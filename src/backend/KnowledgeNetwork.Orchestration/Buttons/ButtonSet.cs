@@ -20,12 +20,12 @@ public enum ButtonSet
 
 internal static class ButtonSets
 {
-    public static IReadOnlyList<string> NamesOf(ButtonSet set) => set switch
+    public static IReadOnlyList<OfferedButton> Offered(ButtonSet set) => set switch
     {
-        ButtonSet.Verdict => [VerdictButton.Name],
-        ButtonSet.Review => [VerdictButton.Name, ReportFindingButton.Name, AnswerFindingButton.Name],
-        ButtonSet.Fix => [AnswerFindingButton.Name],
-        ButtonSet.Check => [CheckButton.Name, ReportFindingButton.Name],
+        ButtonSet.Verdict => [VerdictButton.Offered],
+        ButtonSet.Review => [VerdictButton.Offered, ReportFindingButton.Offered, AnswerFindingButton.Offered],
+        ButtonSet.Fix => [AnswerFindingButton.Offered],
+        ButtonSet.Check => [CheckButton.Offered, ReportFindingButton.Offered],
         _ => [],
     };
 }

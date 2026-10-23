@@ -21,6 +21,8 @@ public static class ReportFindingButton
     public const string Schema =
         """{"type":"object","properties":{"bucket":{"type":"string","enum":["MUST_FIX","OPTIONAL","NIT"]},"what":{"type":"string"},"file":{"type":"string"},"line":{"type":"integer","minimum":1},"breaks":{"type":"string"},"failure":{"type":"string"},"id":{"type":"string"}},"required":["bucket","what"],"additionalProperties":false}""";
 
+    public static OfferedButton Offered { get; } = new(Name, Description, Schema);
+
     /// <summary>What a press says, or the sentence saying what to press instead.</summary>
     public static (FindingReport? Report, string? Refusal) Read(
         JsonObject? arguments,

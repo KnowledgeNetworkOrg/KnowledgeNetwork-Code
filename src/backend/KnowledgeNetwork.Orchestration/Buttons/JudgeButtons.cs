@@ -77,27 +77,30 @@ public static class JudgeButtons
     private static readonly string DoneSchema =
         """{"type":"object","properties":{},"additionalProperties":false}""";
 
+    private static readonly OfferedButton ReportButton =
+        new(ReportSituation, ReportDescription, ReportSchema);
+
+    private static readonly OfferedButton AskButton =
+        new(AskPerson, AskDescription, AskSchema);
+
+    private static readonly OfferedButton StillOpenButton =
+        new(StillOpen, StillOpenDescription, StillOpenSchema);
+
+    private static readonly OfferedButton DoneButton =
+        new(Done, DoneDescription, DoneSchema);
+
     /// <summary>The two buttons every session offers except a reading of an answer, as MCP tools/list wants them.</summary>
-    public static IReadOnlyList<(string Name, string Description, string Schema)> All { get; } =
-    [
-        (ReportSituation, ReportDescription, ReportSchema),
-        (Done, DoneDescription, DoneSchema),
-    ];
+    public static IReadOnlyList<OfferedButton> All { get; } = [ReportButton, DoneButton];
 
     /// <summary>
     /// The buttons one session offers: asking only where something can still be paused, which is
     /// after a round and before Land, and a reading of an answer only the two that read it.
     /// </summary>
-    public static IReadOnlyList<(string Name, string Description, string Schema)> Offered(JudgeMoment moment) =>
+    public static IReadOnlyList<OfferedButton> Offered(JudgeMoment moment) =>
         moment switch
         {
-            JudgeMoment.AfterAnswer =>
-            [
-                (StillOpen, StillOpenDescription, StillOpenSchema),
-                (Done, DoneDescription, DoneSchema),
-            ],
-            JudgeMoment.AfterRound or JudgeMoment.BeforeLand =>
-                [.. All, (AskPerson, AskDescription, AskSchema)],
+            JudgeMoment.AfterAnswer => [StillOpenButton, DoneButton],
+            JudgeMoment.AfterRound or JudgeMoment.BeforeLand => [.. All, AskButton],
             _ => All,
         };
 

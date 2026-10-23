@@ -124,6 +124,34 @@ public sealed class PullRequestWords(
     /// <summary>The heading every pause, and what was answered at it, is listed under.</summary>
     private const string AskedThePersonHeading = "Where the run asked the person";
 
+    /// <summary>
+    /// The reviewer section's heading when the last round had one reviewer. A constant so the order
+    /// and the section itself cannot drift apart; its name keeps it out of the heading reflection
+    /// test, which would demand both variants of a heading chosen at runtime.
+    /// </summary>
+    private const string ReviewerFoundTitle = "What the reviewer found";
+
+    /// <summary>The reviewer section's heading when the last round had two reviewers.</summary>
+    private const string ReviewersFoundTitle = "What the reviewers found";
+
+    /// <summary>
+    /// Every optional section's heading in the order the body writes them. A section is added by
+    /// adding its heading here and its line in <see cref="BodyAsync"/>.
+    /// </summary>
+    private static readonly string[] SectionOrder =
+    [
+        ReviewerFoundTitle,
+        ReviewersFoundTitle,
+        StepReply.ScopeNoticeHeading,
+        ContinueWithoutResolutionFindingsHeading,
+        ContinueWithoutResolutionCheckHeading,
+        ContinueWithoutResolutionConflictHeading,
+        ConflictJudgeQuestionsHeading,
+        AskedThePersonHeading,
+        ChangedAfterTheLastReviewHeading,
+        LockedFilesWaitingHeading,
+    ];
+
     /// <summary>The card's own title, because that is the sentence a person already recognises.</summary>
     public static string Title(Run run) =>
         run.CardTitle is { Length: > 0 } title ? title : $"Run {run.Id} on {run.Repository}";
@@ -146,22 +174,15 @@ public sealed class PullRequestWords(
         string? card = null)
     {
         IReadOnlyList<string> assumptions;
-        IReadOnlyList<string> scopeNotices;
-        string? reviewerSection;
-        string? withoutResolutionFindings;
-        string? withoutResolutionCheck;
-        string? changedAfterTheLastReview;
-        string? lockedFilesWaiting;
-        string? judgeQuestions;
-        string? askedThePerson;
         IReadOnlyList<(string Reply, ReviewVerdict? Verdict)> reviews = [];
+        var sections = new Dictionary<string, string>(StringComparer.Ordinal);
 
         try
         {
             var files = await FilesOfAsync(run, run.Directory!, cancellationToken);
 
             assumptions = StepReply.AssumptionsIn(files);
-            scopeNotices = StepReply.ScopeNoticesIn(files);
+            var scopeNotices = StepReply.ScopeNoticesIn(files);
 
             var reply = await ReviewReplyAsync(run, LastReview(run)?.Step, run.Directory!, cancellationToken);
             var partnerReply = await ReviewReplyAsync(
@@ -170,47 +191,101 @@ public sealed class PullRequestWords(
                 .Select(review => (review.Reply, review.Step.ReviewVerdict))
                 .ToList();
 
-            reviewerSection = ReviewerSection(run, reply, partnerReply);
-            withoutResolutionFindings = ContinueWithoutResolutionFindingsSection(run, reply, partnerReply);
-            withoutResolutionCheck = ContinueWithoutResolutionCheckSection(
-                run, await LastContinueWithoutResolutionCheckReplyAsync(run, run.Directory!, cancellationToken));
-            changedAfterTheLastReview = await ChangedAfterTheLastReviewSectionAsync(run, run.Directory!, cancellationToken);
-            lockedFilesWaiting = await LockedFilesWaitingSectionAsync(run, card, cancellationToken);
-            judgeQuestions = await ConflictJudgeQuestionsSectionAsync(run, run.Directory!, cancellationToken);
-            askedThePerson = await AskedThePersonSectionAsync(run, run.Directory!, cancellationToken);
+            // Only a run with a review step has anything to show here; without one the body is
+            // exactly what it was before this section existed.
+            Add(
+                sections,
+                CountedPartner(run) is null ? ReviewerFoundTitle : ReviewersFoundTitle,
+                ReviewerSection(run, reply, partnerReply));
+
+            // The notices a step wrote outside the card, carried whole under the step's own heading
+            // rather than summarised (#165).
+            Add(
+                sections,
+                StepReply.ScopeNoticeHeading,
+                scopeNotices.Count == 0
+                    ? null
+                    : string.Join(Environment.NewLine, scopeNotices.Select(notice => $"- {notice}")));
+
+            // A loop ended without resolution leaves the reviewer's Must fix findings open, so they
+            // stay here with the reviewer's own words.
+            Add(
+                sections,
+                ContinueWithoutResolutionFindingsHeading,
+                ContinueWithoutResolutionFindingsSection(run, reply, partnerReply));
+
+            // The change lands although its last Check did not pass (#195), so the Check's words
+            // travel with it.
+            Add(
+                sections,
+                ContinueWithoutResolutionCheckHeading,
+                ContinueWithoutResolutionCheckSection(
+                    run, await LastContinueWithoutResolutionCheckReplyAsync(run, run.Directory!, cancellationToken)));
+
+            // These changes came after the last review (ADR-013 §10), so the description says so
+            // rather than leaving part of the branch unexplained.
+            Add(
+                sections,
+                ChangedAfterTheLastReviewHeading,
+                await ChangedAfterTheLastReviewSectionAsync(run, run.Directory!, cancellationToken));
+
+            // The person has not answered these yet; the draft names each file so they can.
+            Add(
+                sections,
+                LockedFilesWaitingHeading,
+                await LockedFilesWaitingSectionAsync(run, card, cancellationToken));
+
+            // A judge's questions and what it was told are part of the run's account even when they
+            // were never asked on the pull request.
+            Add(
+                sections,
+                ConflictJudgeQuestionsHeading,
+                await ConflictJudgeQuestionsSectionAsync(run, run.Directory!, cancellationToken));
+
+            // Every pause and its answer, so a person can see where the run stopped for them.
+            Add(
+                sections,
+                AskedThePersonHeading,
+                await AskedThePersonSectionAsync(run, run.Directory!, cancellationToken));
         }
         catch (GitCommandException ex)
         {
             logger.LogWarning(ex, "Run {RunId} could not gather what its steps said", run.Id);
 
             assumptions = [];
-            scopeNotices = [];
-            reviewerSection = null;
-            withoutResolutionFindings = null;
-            withoutResolutionCheck = null;
-            changedAfterTheLastReview = null;
-            lockedFilesWaiting = null;
-            judgeQuestions = null;
-            askedThePerson = null;
+            sections.Clear();
             reviews = [];
         }
+
+        // The branch was not merged with the base, so the reader is told the conflict is theirs to resolve.
+        Add(sections, ContinueWithoutResolutionConflictHeading, ContinueWithoutResolutionConflictSection(run));
 
         return Body(
             run,
             size,
             run.BaseBranch!,
             assumptions,
-            scopeNotices,
-            reviewerSection,
-            withoutResolutionFindings,
-            withoutResolutionCheck,
-            changedAfterTheLastReview,
-            lockedFilesWaiting,
-            ContinueWithoutResolutionConflictSection(run),
-            judgeQuestions,
-            askedThePerson,
+            Ordered(sections),
             RunBlock.Write(run, reviews, assumptions));
     }
+
+    private static void Add(
+        IDictionary<string, string> sections,
+        string heading,
+        string? text)
+    {
+        if (text is null)
+        {
+            return;
+        }
+
+        sections[heading] = text;
+    }
+
+    private static IReadOnlyList<PullRequestSection> Ordered(IReadOnlyDictionary<string, string> sections) =>
+        [.. SectionOrder
+            .Where(sections.ContainsKey)
+            .Select(heading => new PullRequestSection(heading, sections[heading]))];
 
     /// <summary>
     /// The body: what the run did, what the reviewer found, what it had to guess, and how to read
@@ -221,15 +296,7 @@ public sealed class PullRequestWords(
         DiffSize size,
         string baseBranch,
         IReadOnlyList<string> assumptions,
-        IReadOnlyList<string> scopeNotices,
-        string? reviewerSection,
-        string? withoutResolutionFindings,
-        string? withoutResolutionCheck,
-        string? changedAfterTheLastReview,
-        string? lockedFilesWaiting,
-        string? withoutResolutionConflict,
-        string? judgeQuestions,
-        string? askedThePerson,
+        IReadOnlyList<PullRequestSection> sections,
         string runBlock)
     {
         var body = new StringBuilder();
@@ -265,95 +332,12 @@ public sealed class PullRequestWords(
             body.AppendLine(Line(run, step));
         }
 
-        // Written only when the run has a review step at all: a run with none gets the body it got
-        // before this section existed, and an empty heading would read as a review that found
-        // nothing rather than no review at all.
-        if (reviewerSection is not null)
+        foreach (var section in sections)
         {
             body.AppendLine();
-            body.AppendLine(CountedPartner(run) is null ? "## What the reviewer found" : "## What the reviewers found");
+            body.AppendLine($"## {section.Heading}");
             body.AppendLine();
-            body.AppendLine(reviewerSection);
-        }
-
-        // The reviewer's or fixer's own words about a change this card does not own, carried whole
-        // rather than filed anywhere: the tool files nothing (#165).
-        if (scopeNotices.Count > 0)
-        {
-            body.AppendLine();
-            body.AppendLine($"## {StepReply.ScopeNoticeHeading}");
-            body.AppendLine();
-
-            foreach (var notice in scopeNotices)
-            {
-                body.AppendLine($"- {notice}");
-            }
-        }
-
-        // A loop the person ended with Continue without resolution: the review's open findings are
-        // listed where a later reader sees them rather than silently dropped.
-        if (withoutResolutionFindings is not null)
-        {
-            body.AppendLine();
-            body.AppendLine($"## {ContinueWithoutResolutionFindingsHeading}");
-            body.AppendLine();
-            body.AppendLine(withoutResolutionFindings);
-        }
-
-        // A check decision the person answered Continue without resolution: the change lands without
-        // a passing check, so the failing Check's own words go where the reviewer sees them (#195).
-        if (withoutResolutionCheck is not null)
-        {
-            body.AppendLine();
-            body.AppendLine($"## {ContinueWithoutResolutionCheckHeading}");
-            body.AppendLine();
-            body.AppendLine(withoutResolutionCheck);
-        }
-
-        // A Land-loop decision the person answered Continue without resolution: the branch was not
-        // merged with the base, so whoever reads the pull request is told the conflict is theirs to
-        // resolve.
-        if (withoutResolutionConflict is not null)
-        {
-            body.AppendLine();
-            body.AppendLine($"## {ContinueWithoutResolutionConflictHeading}");
-            body.AppendLine();
-            body.AppendLine(withoutResolutionConflict);
-        }
-
-        if (judgeQuestions is not null)
-        {
-            body.AppendLine();
-            body.AppendLine($"## {ConflictJudgeQuestionsHeading}");
-            body.AppendLine();
-            body.AppendLine(judgeQuestions);
-        }
-
-        if (askedThePerson is not null)
-        {
-            body.AppendLine();
-            body.AppendLine($"## {AskedThePersonHeading}");
-            body.AppendLine();
-            body.AppendLine(askedThePerson);
-        }
-
-        // The changes no review saw: a Fix or Resolve after the last review, or the stray files a
-        // Review or a Check left behind. Listed so a reader knows which part of the branch has no
-        // review after it (ADR-013 §10).
-        if (changedAfterTheLastReview is not null)
-        {
-            body.AppendLine();
-            body.AppendLine($"## {ChangedAfterTheLastReviewHeading}");
-            body.AppendLine();
-            body.AppendLine(changedAfterTheLastReview);
-        }
-
-        if (lockedFilesWaiting is not null)
-        {
-            body.AppendLine();
-            body.AppendLine($"## {LockedFilesWaitingHeading}");
-            body.AppendLine();
-            body.AppendLine(lockedFilesWaiting);
+            body.AppendLine(section.Text);
         }
 
         body.AppendLine();

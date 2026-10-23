@@ -1,0 +1,107 @@
+The agents claude and opencode did this card inside an isolated copy of the repository. Every commit on the branch was written by the tool rather than by the agent: the agent edits files and nothing else, and is denied git, the GitHub CLI and docker while it works. Every step was pushed to GitHub as soon as it finished, so the branch was readable there while the run was still working.
+
+Closes #35
+
+## What the run did
+
+The review level was **Minimal**: Fix Must fix findings only; one reviewer signs off.
+
+- **check** (claude) — The build and tests failed.
+- **review** (reviewer; claude · opus) — Reviewed the change.
+- **review** (second reviewer; opencode · opencode-go/deepseek-v4.1-flash) — Signed off the change.
+- **fix** (claude) — Fixed what the reviews found.
+- **approve** — The judge asked. — Continued with feedback.
+
+## What the reviewers found
+
+### Reviewer, opus-high
+
+**REVISE**
+
+REVISE
+
+Must fix:
+1. src/Reader.cs:2 does not buffer.
+
+An edit step ran after this review; its commit says which findings it fixed.
+
+### Second reviewer, opencode-go/deepseek-v4.1-flash
+
+**REVISE**
+
+REVISE
+
+Must fix:
+1. src/Writer.cs:9 drops the last line.
+
+Noticed outside this card's scope:
+1. src/Config.cs also reads the old key.
+
+An edit step ran after this review; its commit says which findings it fixed.
+
+## Noticed outside this card's scope
+
+- 1. src/Config.cs also reads the old key.
+
+## Continued with open findings
+
+1. src/Reader.cs:2 does not buffer.
+1. src/Writer.cs:9 drops the last line.
+
+An edit step ran after this review; its commit says which findings it fixed.
+
+## Continued without a passing check
+
+A person chose to land this change although its last check did not pass. This is what that check said:
+
+> FAIL
+> ReaderTests fails.
+
+## Landed with a conflict
+
+A person chose to land without merging main in. This pull request conflicts with main, and the conflict is resolved on GitHub.
+
+## Raised by the conflict judge
+
+- **10.1** Is this allowed?
+  It saw: The change ignores the card.
+  Answer: continued with feedback
+
+## Where the run asked the person
+
+- Pause 5 (check loop): continued without resolution
+  - 5.1 (the loop's reason): 
+- Pause 9 (review loop): continued without resolution
+  - 9.1 (the loop's reason): 
+- Pause 10 (conflict judge): continued with feedback
+  - 10.1 (the judge's question): Is this allowed? It saw: The change ignores the card.
+- Pause 11 (Land loop): continued without resolution
+  - 11.1 (the loop's reason):
+
+## Changed after the last review
+
+No review saw these changes. They were made after the last review: to make the build and tests pass, to resolve a conflict with the base branch, by a step that was told only to read, or in a locked file the person dropped.
+
+- **fix** (claude) — Fixed what the reviews found.
+
+## Locked files waiting for the person
+
+- `CLAUDE.md` — the change is on this branch and will not be published until you allow or drop it.
+
+## What the agent assumed
+
+It recorded nothing that it had to guess at.
+
+## Reading it back
+
+no files, on ``, cut from `main` at `basecaf`.
+
+Every commit carries structured trailers — the run, the step, the card, the agent and the outcome — so the history is queryable with git alone:
+
+```
+git log basecaf.. --first-parent --format='%(trailers:only=true,unfold=true)'
+```
+
+<!-- kn-code-run v1
+{"v":1,"card":35,"steps":[{"key":"step-prepare-1","name":"prepare","kind":"Prepare","state":"next","round":1,"who":"the tool"},{"key":"step-plan-1","name":"plan","kind":"Plan","state":"next","round":1,"who":"claude"},{"key":"step-edit-1","name":"edit","kind":"Edit","state":"next","round":1,"who":"claude"},{"key":"step-check-1","name":"check","kind":"Check","state":"done","round":1,"who":"claude","sentence":"The build and tests failed."},{"key":"step-approve-1","name":"approve","kind":"Approve","state":"next","round":1,"who":"a person"},{"key":"step-review-1","name":"review","kind":"Review","state":"done","round":1,"who":"claude","model":"opus","sentence":"Reviewed the change."},{"key":"step-review-2","name":"review","kind":"Review","state":"done","round":2,"who":"opencode","model":"opencode-go/deepseek-v4.1-flash","sentence":"Signed off the change."},{"key":"step-fix-1","name":"fix","kind":"Edit","state":"done","round":1,"who":"claude","sentence":"Fixed what the reviews found."},{"key":"step-approve-2","name":"approve","kind":"Approve","state":"next","round":2,"who":"a person"},{"key":"step-approve-3","name":"approve","kind":"Approve","state":"next","round":3,"who":"a person","sentence":"The judge asked. \u2014 Continued with feedback."},{"key":"step-approve-4","name":"approve","kind":"Approve","state":"next","round":4,"who":"a person"},{"key":"step-land-1","name":"land","kind":"Land","state":"next","round":1,"who":"the tool"}],"review":{"verdict":"REVISE","mustFix":["1. src/Reader.cs:2 does not buffer.","1. src/Writer.cs:9 drops the last line."]},"assumptions":[]}
+-->

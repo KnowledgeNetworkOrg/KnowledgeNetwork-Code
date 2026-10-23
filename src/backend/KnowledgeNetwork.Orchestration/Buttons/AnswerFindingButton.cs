@@ -18,6 +18,8 @@ public static class AnswerFindingButton
     public const string Schema =
         """{"type":"object","properties":{"id":{"type":"string"},"answer":{"type":"string","enum":["STILL_OPEN","FIXED","DROPPED","NOT_FIXED","DUPLICATE"]},"because":{"type":"string"},"duplicate_of":{"type":"string"}},"required":["id","answer"],"additionalProperties":false}""";
 
+    public static OfferedButton Offered { get; } = new(Name, Description, Schema);
+
     /// <summary>What a press says, or the sentence saying what to press instead.</summary>
     /// <param name="answered">
     /// The answers the step has pressed so far, so a DUPLICATE never names a finding this step

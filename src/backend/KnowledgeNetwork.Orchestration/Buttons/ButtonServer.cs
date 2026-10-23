@@ -20,6 +20,10 @@ public sealed record ButtonReply(int Status, string? Body);
 /// </remarks>
 public sealed class ButtonServer(ILogger<ButtonServer> logger)
 {
+    private const string ServerName = "knowledge-network-code";
+
+    private const string ServerVersion = "1";
+
     private readonly Dictionary<string, object> _open = [];
 
     private readonly object _gate = new();
@@ -165,6 +169,21 @@ public sealed class ButtonServer(ILogger<ButtonServer> logger)
             return new ButtonReply(400, null);
         }
 
+        IReadOnlyList<OfferedButton> offered;
+        Func<string, JsonNode?, (string Text, bool Refused)> press;
+
+        if (buttons is StepButtons step)
+        {
+            offered = ButtonSets.Offered(step.Set);
+            press = (name, arguments) => Call(step, name, arguments, offered);
+        }
+        else
+        {
+            var judge = (JudgeSessionButtons)buttons;
+            offered = JudgeButtons.Offered(judge.Moment);
+            press = (name, arguments) => CallJudge(judge, name, arguments, offered);
+        }
+
         if (root is JsonArray batch)
         {
             var answers = new JsonArray();
@@ -173,7 +192,7 @@ public sealed class ButtonServer(ILogger<ButtonServer> logger)
             {
                 if (message is JsonObject request && request.ContainsKey("id"))
                 {
-                    answers.Add(buttons is StepButtons step ? Handle(step, request) : Handle((JudgeSessionButtons)buttons, request));
+                    answers.Add(Handle(request, offered, press));
                 }
             }
 
@@ -185,17 +204,17 @@ public sealed class ButtonServer(ILogger<ButtonServer> logger)
         if (root is JsonObject single)
         {
             return single.ContainsKey("id")
-                ? new ButtonReply(
-                    200,
-                    (buttons is StepButtons step2 ? Handle(step2, single) : Handle((JudgeSessionButtons)buttons, single))
-                        .ToJsonString())
+                ? new ButtonReply(200, Handle(single, offered, press).ToJsonString())
                 : new ButtonReply(202, null);
         }
 
         return new ButtonReply(400, null);
     }
 
-    private JsonObject Handle(StepButtons buttons, JsonObject request)
+    private JsonObject Handle(
+        JsonObject request,
+        IReadOnlyList<OfferedButton> offered,
+        Func<string, JsonNode?, (string Text, bool Refused)> press)
     {
         var id = request["id"]?.DeepClone();
         var method = TextOf(Member(request, "method"));
@@ -221,8 +240,8 @@ public sealed class ButtonServer(ILogger<ButtonServer> logger)
                     ["capabilities"] = new JsonObject { ["tools"] = new JsonObject() },
                     ["serverInfo"] = new JsonObject
                     {
-                        ["name"] = "knowledge-network-code",
-                        ["version"] = "1",
+                        ["name"] = ServerName,
+                        ["version"] = ServerVersion,
                     },
                 });
 
@@ -230,72 +249,46 @@ public sealed class ButtonServer(ILogger<ButtonServer> logger)
                 return Answer(new JsonObject());
 
             case "tools/list":
-                return Answer(new JsonObject { ["tools"] = Tools(buttons.Set) });
+                return Answer(new JsonObject { ["tools"] = Tools(offered) });
 
             case "tools/call":
-                return Call(buttons, request, Answer);
+                var name = TextOf(Member(Member(request, "params"), "name")) ?? "";
+                var arguments = Member(Member(request, "params"), "arguments");
+                var (text, refused) = press(name, arguments);
+                var result = new JsonObject
+                {
+                    ["content"] = new JsonArray(new JsonObject { ["type"] = "text", ["text"] = text }),
+                };
+
+                if (refused)
+                {
+                    result["isError"] = true;
+                }
+
+                return Answer(result);
 
             default:
                 return Error(-32601, $"Method not found: {method}");
         }
     }
 
-    private static JsonArray Tools(ButtonSet set)
-    {
-        var tools = new JsonArray();
-
-        foreach (var name in ButtonSets.NamesOf(set))
+    private static JsonArray Tools(IReadOnlyList<OfferedButton> offered) =>
+        new([.. offered.Select(button => (JsonNode)new JsonObject
         {
-            if (name == VerdictButton.Name)
-            {
-                tools.Add(new JsonObject
-                {
-                    ["name"] = VerdictButton.Name,
-                    ["description"] = VerdictButton.Description,
-                    ["inputSchema"] = JsonNode.Parse(VerdictButton.Schema),
-                });
-            }
-            else if (name == CheckButton.Name)
-            {
-                tools.Add(new JsonObject
-                {
-                    ["name"] = CheckButton.Name,
-                    ["description"] = CheckButton.Description,
-                    ["inputSchema"] = JsonNode.Parse(CheckButton.Schema),
-                });
-            }
-            else if (name == ReportFindingButton.Name)
-            {
-                tools.Add(new JsonObject
-                {
-                    ["name"] = ReportFindingButton.Name,
-                    ["description"] = ReportFindingButton.Description,
-                    ["inputSchema"] = JsonNode.Parse(ReportFindingButton.Schema),
-                });
-            }
-            else if (name == AnswerFindingButton.Name)
-            {
-                tools.Add(new JsonObject
-                {
-                    ["name"] = AnswerFindingButton.Name,
-                    ["description"] = AnswerFindingButton.Description,
-                    ["inputSchema"] = JsonNode.Parse(AnswerFindingButton.Schema),
-                });
-            }
-        }
+            ["name"] = button.Name,
+            ["description"] = button.Description,
+            ["inputSchema"] = JsonNode.Parse(button.Schema),
+        })]);
 
-        return tools;
-    }
-
-    private JsonObject Call(
+    private (string Text, bool Refused) Call(
         StepButtons buttons,
-        JsonObject request,
-        Func<JsonNode, JsonObject> answer)
+        string name,
+        JsonNode? arguments,
+        IReadOnlyList<OfferedButton> offered)
     {
         buttons.Pressed();
 
-        var name = TextOf(Member(Member(request, "params"), "name")) ?? "";
-        var arguments = Member(Member(request, "params"), "arguments") as JsonObject;
+        var typed = arguments as JsonObject;
 
         string text;
 
@@ -304,14 +297,14 @@ public sealed class ButtonServer(ILogger<ButtonServer> logger)
         string? logged = null;
         var refused = false;
 
-        if (!ButtonSets.NamesOf(buttons.Set).Contains(name, StringComparer.Ordinal))
+        if (!offered.Any(button => string.Equals(button.Name, name, StringComparison.Ordinal)))
         {
             text = $"No such button: {name}.";
             refused = true;
         }
         else if (name == VerdictButton.Name)
         {
-            var said = ButtonArguments.Text(arguments, "verdict");
+            var said = ButtonArguments.Text(typed, "verdict");
 
             if (VerdictButton.Read(said) is not { } verdict)
             {
@@ -326,8 +319,8 @@ public sealed class ButtonServer(ILogger<ButtonServer> logger)
         }
         else if (name == CheckButton.Name)
         {
-            var said = ButtonArguments.Text(arguments, "verdict");
-            var because = ButtonArguments.Text(arguments, "because")?.Trim();
+            var said = ButtonArguments.Text(typed, "verdict");
+            var because = ButtonArguments.Text(typed, "because")?.Trim();
 
             if (CheckButton.Read(said) is not { } verdict)
             {
@@ -352,7 +345,7 @@ public sealed class ButtonServer(ILogger<ButtonServer> logger)
         else if (name == ReportFindingButton.Name)
         {
             var check = buttons.Set == ButtonSet.Check;
-            var (report, refusal) = ReportFindingButton.Read(arguments, check, buttons.Handed);
+            var (report, refusal) = ReportFindingButton.Read(typed, check, buttons.Handed);
 
             if (report is null)
             {
@@ -391,7 +384,7 @@ public sealed class ButtonServer(ILogger<ButtonServer> logger)
         else
         {
             var review = buttons.Set == ButtonSet.Review;
-            var (pressed, refusal) = AnswerFindingButton.Read(arguments, review, buttons.Handed, buttons.Answers);
+            var (pressed, refusal) = AnswerFindingButton.Read(typed, review, buttons.Handed, buttons.Answers);
 
             if (pressed is null)
             {
@@ -409,92 +402,30 @@ public sealed class ButtonServer(ILogger<ButtonServer> logger)
             "Run {RunId} step {StepId} pressed {Button}: {Outcome}",
             buttons.RunId, buttons.StepId, name, logged ?? text);
 
-        var result = new JsonObject
-        {
-            ["content"] = new JsonArray(new JsonObject { ["type"] = "text", ["text"] = text }),
-        };
-
-        if (refused)
-        {
-            result["isError"] = true;
-        }
-
-        return answer(result);
+        return (text, refused);
     }
 
-    private JsonObject Handle(JudgeSessionButtons buttons, JsonObject request)
-    {
-        var id = request["id"]?.DeepClone();
-        var method = TextOf(Member(request, "method"));
-
-        JsonObject Answer(JsonNode result) =>
-            new() { ["jsonrpc"] = "2.0", ["id"] = id, ["result"] = result };
-
-        JsonObject Error(int code, string message) =>
-            new()
-            {
-                ["jsonrpc"] = "2.0",
-                ["id"] = id,
-                ["error"] = new JsonObject { ["code"] = code, ["message"] = message },
-            };
-
-        switch (method)
-        {
-            case "initialize":
-                return Answer(new JsonObject
-                {
-                    ["protocolVersion"] =
-                        TextOf(Member(Member(request, "params"), "protocolVersion")) ?? "2025-06-18",
-                    ["capabilities"] = new JsonObject { ["tools"] = new JsonObject() },
-                    ["serverInfo"] = new JsonObject
-                    {
-                        ["name"] = "knowledge-network-code",
-                        ["version"] = "1",
-                    },
-                });
-
-            case "ping":
-                return Answer(new JsonObject());
-
-            case "tools/list":
-                return Answer(new JsonObject
-                {
-                    ["tools"] = new JsonArray(
-                        [.. JudgeButtons.Offered(buttons.Moment).Select(button => (JsonNode)new JsonObject
-                        {
-                            ["name"] = button.Name,
-                            ["description"] = button.Description,
-                            ["inputSchema"] = JsonNode.Parse(button.Schema),
-                        })]),
-                });
-
-            case "tools/call":
-                return CallJudge(buttons, request, Answer);
-
-            default:
-                return Error(-32601, $"Method not found: {method}");
-        }
-    }
-
-    private JsonObject CallJudge(
+    private (string Text, bool Refused) CallJudge(
         JudgeSessionButtons buttons,
-        JsonObject request,
-        Func<JsonNode, JsonObject> answer)
+        string name,
+        JsonNode? arguments,
+        IReadOnlyList<OfferedButton> offered)
     {
         buttons.Pressed();
-
-        var name = TextOf(Member(Member(request, "params"), "name")) ?? "";
-        var arguments = Member(Member(request, "params"), "arguments");
 
         string text;
         bool refused;
 
-        if (string.Equals(name, JudgeButtons.Done, StringComparison.Ordinal))
+        if (!offered.Any(button => string.Equals(button.Name, name, StringComparison.Ordinal)))
+        {
+            text = $"No such button: {name}.";
+            refused = true;
+        }
+        else if (string.Equals(name, JudgeButtons.Done, StringComparison.Ordinal))
         {
             refused = !buttons.TryDone(out text);
         }
-        else if (string.Equals(name, JudgeButtons.ReportSituation, StringComparison.Ordinal)
-            && buttons.Moment != JudgeMoment.AfterAnswer)
+        else if (string.Equals(name, JudgeButtons.ReportSituation, StringComparison.Ordinal))
         {
             refused = !buttons.TryReport(
                 TextOf(Member(arguments, "criterion")),
@@ -503,16 +434,14 @@ public sealed class ButtonServer(ILogger<ButtonServer> logger)
                 TextOf(Member(arguments, "proposedName")),
                 out text);
         }
-        else if (string.Equals(name, JudgeButtons.StillOpen, StringComparison.Ordinal)
-            && buttons.Moment == JudgeMoment.AfterAnswer)
+        else if (string.Equals(name, JudgeButtons.StillOpen, StringComparison.Ordinal))
         {
             refused = !buttons.TryStillOpen(
                 TextOf(Member(arguments, "concern")),
                 TextOf(Member(arguments, "missing")),
                 out text);
         }
-        else if (string.Equals(name, JudgeButtons.AskPerson, StringComparison.Ordinal)
-            && buttons.Moment is JudgeMoment.AfterRound or JudgeMoment.BeforeLand)
+        else if (string.Equals(name, JudgeButtons.AskPerson, StringComparison.Ordinal))
         {
             refused = !buttons.TryAsk(
                 TextOf(Member(arguments, "criterion")),
@@ -531,17 +460,7 @@ public sealed class ButtonServer(ILogger<ButtonServer> logger)
             "Run {RunId} judge session {Session} pressed {Button}: {Outcome}",
             buttons.RunId, buttons.Session, name, text);
 
-        var result = new JsonObject
-        {
-            ["content"] = new JsonArray(new JsonObject { ["type"] = "text", ["text"] = text }),
-        };
-
-        if (refused)
-        {
-            result["isError"] = true;
-        }
-
-        return answer(result);
+        return (text, refused);
     }
 
     private static JsonNode? Member(JsonNode? node, string name) =>

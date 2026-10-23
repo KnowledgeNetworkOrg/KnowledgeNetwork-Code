@@ -22,6 +22,8 @@ public static class CheckButton
     public const string Schema =
         """{"type":"object","properties":{"verdict":{"type":"string","enum":["PASS","FAIL","BLOCKED"]},"because":{"type":"string"}},"required":["verdict"],"additionalProperties":false}""";
 
+    public static OfferedButton Offered { get; } = new(Name, Description, Schema);
+
     /// <summary>The verdict one of the three words names, or null for anything else.</summary>
     public static CheckVerdict? Read(string? said)
     {

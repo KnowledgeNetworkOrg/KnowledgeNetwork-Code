@@ -19,6 +19,8 @@ public static class VerdictButton
     public const string Schema =
         """{"type":"object","properties":{"verdict":{"type":"string","enum":["PASS","MINOR","REVISE"]}},"required":["verdict"],"additionalProperties":false}""";
 
+    public static OfferedButton Offered { get; } = new(Name, Description, Schema);
+
     /// <summary>The verdict one of the three words names, or null for anything else.</summary>
     public static ReviewVerdict? Read(string? said)
     {

@@ -546,6 +546,123 @@ public sealed class ButtonServerTests
         session.Situations.ShouldBeEmpty();
     }
 
+    [Fact]
+    public void Answer_ListedButtonOfEachSet_IsNeverNoSuchButton()
+    {
+        // A button tools/list shows must be pressable at that address, whatever set it is.
+        var server = Server();
+
+        foreach (var set in Enum.GetValues<ButtonSet>())
+        {
+            var listed = ToolsOf(server.Answer(
+                TokenOf(server.Open("run", 1, set)), Message("tools/list")));
+
+            foreach (var name in listed)
+            {
+                var buttons = server.Open("run", 1, set);
+
+                Text(server.Answer(TokenOf(buttons), PressTool(name)))
+                    .ShouldNotContain("No such button", Case.Sensitive);
+            }
+        }
+    }
+
+    [Fact]
+    public void Answer_UnlistedButtonOfEachSet_IsNoSuchButton()
+    {
+        // A name the set does not offer must be refused, or an agent could press a button it was never shown.
+        var server = Server();
+        var everyButton = EveryButtonOfEachSet(server);
+
+        foreach (var set in Enum.GetValues<ButtonSet>())
+        {
+            var listed = ToolsOf(server.Answer(
+                TokenOf(server.Open("run", 1, set)), Message("tools/list")));
+
+            foreach (var name in everyButton.Where(button => !listed.Contains(button)))
+            {
+                var buttons = server.Open("run", 1, set);
+                var reply = server.Answer(TokenOf(buttons), PressTool(name));
+
+                Result(reply)["isError"]!.GetValue<bool>().ShouldBeTrue();
+                Text(reply).ShouldBe($"No such button: {name}.");
+            }
+        }
+    }
+
+    [Fact]
+    public void Answer_ListedButtonAtEachJudgeMoment_IsNeverNoSuchButton()
+    {
+        // The moment decides the list, so every button it shows must be pressable there.
+        var server = Server();
+
+        foreach (var moment in Enum.GetValues<JudgeMoment>())
+        {
+            var listed = ToolsOf(server.Answer(
+                TokenOf(server.OpenJudge("run", 1, moment)), Message("tools/list")));
+
+            foreach (var name in listed)
+            {
+                var session = server.OpenJudge("run", 1, moment);
+
+                Text(server.Answer(TokenOf(session), PressTool(name)))
+                    .ShouldNotContain("No such button", Case.Sensitive);
+            }
+        }
+    }
+
+    [Fact]
+    public void Answer_UnlistedButtonAtEachJudgeMoment_IsNoSuchButton()
+    {
+        // A button another moment offers must be refused here, or the list and the press could disagree.
+        var server = Server();
+        var everyButton = EveryButtonOfEachMoment(server);
+
+        foreach (var moment in Enum.GetValues<JudgeMoment>())
+        {
+            var listed = ToolsOf(server.Answer(
+                TokenOf(server.OpenJudge("run", 1, moment)), Message("tools/list")));
+
+            foreach (var name in everyButton.Where(button => !listed.Contains(button)))
+            {
+                var session = server.OpenJudge("run", 1, moment);
+                var reply = server.Answer(TokenOf(session), PressTool(name));
+
+                Result(reply)["isError"]!.GetValue<bool>().ShouldBeTrue();
+                Text(reply).ShouldBe($"No such button: {name}.");
+            }
+        }
+    }
+
+    // Every button any set shows, so a name added to one set is still checked against the others.
+    private static IReadOnlyList<string> EveryButtonOfEachSet(ButtonServer server) =>
+        [.. Enum.GetValues<ButtonSet>()
+            .SelectMany(set => ToolsOf(server.Answer(
+                TokenOf(server.Open("run", 1, set)), Message("tools/list"))))
+            .Distinct()];
+
+    // Every button any moment shows, so a name added to one moment is still checked against the others.
+    private static IReadOnlyList<string> EveryButtonOfEachMoment(ButtonServer server) =>
+        [.. Enum.GetValues<JudgeMoment>()
+            .SelectMany(moment => ToolsOf(server.Answer(
+                TokenOf(server.OpenJudge("run", 1, moment)), Message("tools/list"))))
+            .Distinct()];
+
+    [Fact]
+    public void Answer_InitializeAtAJudgeAddress_AnswersAsAStepAddressDoes()
+    {
+        // Both kinds of address speak the same protocol; only the buttons they offer differ.
+        var server = Server();
+        var step = server.Open("run", 1);
+        var judge = server.OpenJudge("run", 1, JudgeMoment.AfterRound);
+
+        foreach (var method in new[] { "initialize", "ping", "unknown" })
+        {
+            server.Answer(TokenOf(step), Message(method)).Body
+                .ShouldBe(server.Answer(TokenOf(judge), Message(method)).Body);
+        }
+    }
+
     private static string Text(ButtonReply reply) =>
         JsonNode.Parse(reply.Body!)!["result"]!["content"]![0]!["text"]!.GetValue<string>();
 

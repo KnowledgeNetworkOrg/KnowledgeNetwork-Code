@@ -1,9 +1,11 @@
+using System.Reflection;
 using KnowledgeNetwork.Orchestration.Buttons;
 using KnowledgeNetwork.Orchestration.Git;
 using KnowledgeNetwork.Orchestration.Runs.BranchRecord;
 using KnowledgeNetwork.Orchestration.Runs.PullRequestText;
 using KnowledgeNetwork.Orchestration.Runs.RunModel;
 using Microsoft.Extensions.Logging.Abstractions;
+using NSubstitute;
 using Shouldly;
 
 namespace KnowledgeNetwork.Orchestration.Tests.Runs.PullRequestText;
@@ -2141,16 +2143,48 @@ public sealed partial class PullRequestWordsTests
     [InlineData("CheckContinuedWithoutResolution")]
     [InlineData("ChangeNoReviewSaw")]
     [InlineData("WithAPullRequest")]
+    [InlineData("EverySection")]
     public async Task BodyAsync_EachKindOfRun_MatchesApprovedText(string name)
     {
         // The fragment checks elsewhere pin what must stay true under any wording. This one shows
         // every change to the whole body, so a pull request carries it as a difference a person reads.
         var (run, commits) = BodyOf(name);
 
-        var body = await new PullRequestWords(commits, NullLogger<PullRequestWords>.Instance)
+        var body = await new PullRequestWords(
+                commits,
+                NullLogger<PullRequestWords>.Instance,
+                lockedFiles: name == "EverySection" ? LockedFilesGuardWaiting("CLAUDE.md") : null)
             .BodyAsync(run, DiffSize.Nothing);
 
         body.ShouldMatchApproved(b => b.NoDiff().WithDiscriminator(name));
+    }
+
+    [Fact]
+    public async Task BodyAsync_EverySectionPresent_WritesEveryHeadingConstant()
+    {
+        // A heading constant the every-section case does not produce is a section nobody would see.
+        var (run, commits) = BodyOf("EverySection");
+
+        var body = await new PullRequestWords(
+                commits,
+                NullLogger<PullRequestWords>.Instance,
+                lockedFiles: LockedFilesGuardWaiting("CLAUDE.md"))
+            .BodyAsync(run, DiffSize.Nothing);
+
+        var headings = typeof(PullRequestWords)
+            .GetFields(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static)
+            .Where(field => field is { IsLiteral: true } && field.FieldType == typeof(string))
+            .Select(field => (Name: field.Name, Value: (string?)field.GetRawConstantValue()))
+            .Where(field => field.Name.EndsWith("Heading", StringComparison.Ordinal))
+            .Select(field => field.Value!)
+            .ToList();
+
+        headings.ShouldNotBeEmpty();
+
+        foreach (var heading in headings)
+        {
+            body.ShouldContain($"## {heading}", Case.Sensitive);
+        }
     }
 
     /// <summary>
@@ -2278,6 +2312,17 @@ public sealed partial class PullRequestWordsTests
             },
             new BodyCommits("") { SizeOfCommit = _ => new DiffSize(1, 1, 1) }),
 
+        "EverySection" => (
+            EverySectionRun(),
+            new BodyCommits(
+                "REVISE\n\nMust fix:\n1. src/Reader.cs:2 does not buffer.",
+                "FAIL\nReaderTests fails.",
+                "REVISE\n\nMust fix:\n1. src/Writer.cs:9 drops the last line.\n\n"
+                + "Noticed outside this card's scope:\n1. src/Config.cs also reads the old key.")
+            {
+                SizeOfCommit = _ => new DiffSize(1, 1, 1),
+            }),
+
         _ => (
             BareRun(RunStepKind.Prepare, RunStepKind.Land) with
             {
@@ -2289,6 +2334,91 @@ public sealed partial class PullRequestWordsTests
             },
             new BodyCommits("")),
     };
+
+    /// <summary>
+    /// A run whose body has every optional section at once, so a new section cannot be added without
+    /// showing where it lands.
+    /// </summary>
+    private static Run EverySectionRun() =>
+        WithACopy(RunBuilder.WithSteps(
+                StepBuilder.Prepare(),
+                StepBuilder.Plan(),
+                StepBuilder.Edit(),
+                StepBuilder.Check(),
+                StepBuilder.Approve(),
+                JourneyReview(),
+                SecondReview(),
+                StepBuilder.Edit(),
+                StepBuilder.Approve(),
+                StepBuilder.Approve(),
+                StepBuilder.Approve(),
+                StepBuilder.Land()))
+            .Succeeded(3, "The build and tests failed.")
+            .Recording(3, "check-commit", null)
+            .WithStep(4, step => step with
+            {
+                Origin = RunStepOrigin.CheckLoop,
+                Decision = DecideAnswer.ContinueWithoutResolution,
+            })
+            .Succeeded(5, "Reviewed the change.")
+            .Recording(5, "review-commit", null, verdict: ReviewVerdict.Revise)
+            .Succeeded(6, "Signed off the change.")
+            .Recording(6, "second-commit", null, verdict: ReviewVerdict.Revise)
+            .WithStep(7, step => step with
+            {
+                Name = "Fix",
+                Origin = RunStepOrigin.ReviewLoop,
+                State = RunStepState.Succeeded,
+                StartCommit = "fix-base",
+                Commit = "after-commit",
+                Detail = "Fixed what the reviews found.",
+            })
+            .WithStep(8, step => step with
+            {
+                Origin = RunStepOrigin.ReviewLoop,
+                Decision = DecideAnswer.ContinueWithoutResolution,
+            })
+            .WithStep(9, step => step with
+            {
+                Origin = RunStepOrigin.ConflictJudge,
+                Decision = DecideAnswer.ContinueWithFeedback,
+                Detail = LoopRules.AnsweredSentence("The judge asked.", DecideAnswer.ContinueWithFeedback),
+                Concerns =
+                [
+                    new PauseConcern
+                    {
+                        Id = "10.1",
+                        Kind = PauseConcernKind.JudgeQuestion,
+                        Sentence = "Is this allowed?",
+                        Seen = "The change ignores the card.",
+                        Reason = "rule-gap",
+                        Session = 1,
+                        Place = 0,
+                    },
+                ],
+            })
+            .WithStep(10, step => step with
+            {
+                Origin = RunStepOrigin.LandLoop,
+                Decision = DecideAnswer.ContinueWithoutResolution,
+            }) with
+        {
+            Judge = new JudgePick { Agent = "claude" },
+        };
+
+    private static ILockedFilesGuard LockedFilesGuardWaiting(string file)
+    {
+        var guard = Substitute.For<ILockedFilesGuard>();
+
+        guard.UnallowedAsync(
+                Arg.Any<string>(),
+                Arg.Any<Run>(),
+                Arg.Any<string>(),
+                Arg.Any<CancellationToken>())
+            .Returns(Task.FromResult<IReadOnlyList<string>>([file]));
+
+        return guard;
+    }
 
     [Fact]
     public async Task BodyAsync_BlockWouldPassGitHubsLimit_LeavesTheBlockOut()
