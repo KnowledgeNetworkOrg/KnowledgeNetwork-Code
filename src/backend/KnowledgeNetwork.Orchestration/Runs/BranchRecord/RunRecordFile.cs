@@ -53,11 +53,21 @@ public sealed class RunRecordFile(ILogger<RunRecordFile> logger) : IRunRecordFil
     /// The folder a run keeps the tool's own bookkeeping in, inside the working copy.
     /// </summary>
     /// <remarks>
-    /// Deliberately <b>not</b> in <c>.gitignore</c>: the file under it is committed on purpose, so
+    /// Deliberately <b>not</b> in <c>.gitignore</c>: the record under it is committed on purpose, so
     /// that the branch on GitHub carries it. What keeps it from being mistaken for work the run did
-    /// is a path filter on the two questions <see cref="StepCommits"/> asks git, not an ignore rule.
+    /// is a path filter on the questions <see cref="StepCommits"/> asks git: only
+    /// <see cref="RunsFolder"/> is left out, and the rest of this folder is not.
     /// </remarks>
     public const string Folder = ".kncode";
+
+    /// <summary>
+    /// The folder a run keeps its own record and step files in, below <see cref="Folder"/>.
+    /// </summary>
+    /// <remarks>
+    /// Named once here so that the change checks' exclusion, the record's path and the step files'
+    /// folder cannot drift apart.
+    /// </remarks>
+    public const string RunsFolder = $"{Folder}/runs";
 
     public string PathOf(Run run) => RelativePathOf(run);
 
@@ -65,7 +75,7 @@ public sealed class RunRecordFile(ILogger<RunRecordFile> logger) : IRunRecordFil
     /// <see cref="PathOf"/> for a caller with no record file in hand, such as a retry putting the
     /// page back from a commit.
     /// </summary>
-    public static string RelativePathOf(Run run) => $"{Folder}/runs/{run.Id}.md";
+    public static string RelativePathOf(Run run) => $"{RunsFolder}/{run.Id}.md";
 
     public async Task WriteAsync(
         Run run,
@@ -110,7 +120,7 @@ public sealed class RunRecordFile(ILogger<RunRecordFile> logger) : IRunRecordFil
     }
 
     private static string FullPath(Run run, string directory) =>
-        Path.Combine(directory, Folder, "runs", $"{run.Id}.md");
+        Path.Combine(directory, RunsFolder, $"{run.Id}.md");
 
     /// <summary>
     /// The whole page, built from the run record and nothing else — no git, no agent output.

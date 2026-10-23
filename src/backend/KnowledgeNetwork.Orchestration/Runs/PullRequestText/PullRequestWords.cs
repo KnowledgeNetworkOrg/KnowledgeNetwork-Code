@@ -1082,7 +1082,8 @@ public sealed class PullRequestWords(
     /// <remarks>
     /// A Fix a later review saw is not named: it is exactly the change a review read. A Fix that
     /// changed only the run's own record and words changed nothing of the work, because
-    /// <see cref="IStepCommits.MeasureAsync"/> leaves the bookkeeping folder out.
+    /// <see cref="IStepCommits.MeasureAsync"/> leaves the run records' folder,
+    /// <see cref="RunRecordFile.RunsFolder"/>, out.
     /// </remarks>
     private async Task<string?> ChangedAfterTheLastReviewSectionAsync(
         Run run,
@@ -1371,7 +1372,7 @@ public sealed class PullRequestWords(
 
         // A Fix or a Resolve is an Edit the workflow did not write. It counts only when it succeeded
         // and its commit changed something beyond the run's own record and words, which
-        // MeasureAsync leaves out because they are under the bookkeeping folder.
+        // MeasureAsync leaves out because they are under the run records' folder.
         if (step is not { Kind: RunStepKind.Edit, State: RunStepState.Succeeded }
             || step.Origin == RunStepOrigin.Workflow)
         {

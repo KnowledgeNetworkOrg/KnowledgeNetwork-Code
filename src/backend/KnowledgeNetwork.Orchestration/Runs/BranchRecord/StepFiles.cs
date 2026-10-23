@@ -36,7 +36,7 @@ public static class StepFiles
     };
 
     /// <summary>The folder a run's step files live in, as git names a path.</summary>
-    public static string FolderOf(Run run) => $"{RunRecordFile.Folder}/runs/{run.Id}";
+    public static string FolderOf(Run run) => $"{RunRecordFile.RunsFolder}/{run.Id}";
 
     /// <summary>
     /// A step's words with the findings it pressed added at the end, so its commit carries them

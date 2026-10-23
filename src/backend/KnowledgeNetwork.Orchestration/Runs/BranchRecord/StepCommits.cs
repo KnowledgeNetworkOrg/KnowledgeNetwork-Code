@@ -101,9 +101,10 @@ public interface IStepCommits
     /// <remarks>
     /// A Review or a Check is told only to read, so the paths this names are the files it left
     /// behind — the ones committed apart from it rather than swept into the next step's commit
-    /// (ADR-013 §5). Narrower than <see cref="AnythingChangedAsync"/>'s bookkeeping on purpose:
-    /// the locked-files list sits in the same folder, and a change to it is a stray edit like any
-    /// other, held as <see cref="ILockedFilesGuard.HeldAsync"/> holds it.
+    /// (ADR-013 §5). The same bookkeeping rule applies as to <see cref="AnythingChangedAsync"/>:
+    /// only the run's own records are left out, so a stray edit to the locked-files list, which
+    /// sits in the same folder, is still named here and held as
+    /// <see cref="ILockedFilesGuard.HeldAsync"/> holds it.
     /// </remarks>
     Task<IReadOnlyList<string>> ChangedPathsAsync(string directory, CancellationToken cancellationToken = default);
 
@@ -203,20 +204,26 @@ public sealed class StepCommits(
     ILogger<StepCommits> logger) : IStepCommits
 {
     /// <summary>
-    /// Everything except the tool's own bookkeeping folder, as git spells a pathspec.
+    /// Everything except the runs' own records, as git spells a pathspec.
     /// </summary>
     /// <remarks>
-    /// One rule, and both questions below are asked through it: <b>nothing under
-    /// <see cref="RunRecordFile.Folder"/> ever counts as a change the run made.</b> The run writes
-    /// its own record into the working copy and commits it on purpose, so without this a run whose
-    /// agent changed nothing would look as though it had changed one file — and would open a
-    /// pointless pull request instead of reporting that it ended where it started.
+    /// One rule, and the change checks below are asked through it: <b>nothing under
+    /// <see cref="RunRecordFile.RunsFolder"/> ever counts as a change the run made.</b> The run
+    /// writes its own record and step files into the working copy and commits them on purpose, so
+    /// without this a run whose agent changed nothing would look as though it had changed one file
+    /// — and would open a pointless pull request instead of reporting that it ended where it
+    /// started.
     /// <para>
-    /// Shared between the two rather than written out twice, because the two answers going out of
-    /// step would be a bug nobody could see from either one alone.
+    /// The rest of <see cref="RunRecordFile.Folder"/> is not bookkeeping. A run's card may change
+    /// the locked-files list, the settings or a profile there, and a profile is reviewed like code
+    /// (ADR-012 §5), so those changes count, are measured and are handed to a reviewer.
+    /// </para>
+    /// <para>
+    /// Shared between them rather than written out twice, because the answers going out of step
+    /// would be a bug nobody could see from any one of them alone.
     /// </para>
     /// </remarks>
-    private static readonly string[] ExceptBookkeeping = [".", $":(exclude){RunRecordFile.Folder}"];
+    private static readonly string[] ExceptBookkeeping = [".", $":(exclude){RunRecordFile.RunsFolder}"];
 
     public async Task<string> HeadAsync(string directory, CancellationToken cancellationToken = default)
     {
@@ -247,7 +254,7 @@ public sealed class StepCommits(
             directory,
             [
                 "status", "--porcelain=v1", "-z", "--untracked-files=all", "--",
-                ".", $":(exclude){RunRecordFile.Folder}/runs",
+                ".", $":(exclude){RunRecordFile.RunsFolder}",
             ],
             cancellationToken: cancellationToken);
 

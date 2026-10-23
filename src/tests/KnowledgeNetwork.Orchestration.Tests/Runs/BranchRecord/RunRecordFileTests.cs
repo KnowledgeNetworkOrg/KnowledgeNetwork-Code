@@ -81,6 +81,18 @@ public sealed class RunRecordFileTests
     }
 
     [Fact]
+    public void RunsFolder_RecordPath_SitsUnderIt()
+    {
+        New().PathOf(FiveSteps()).ShouldStartWith($"{RunRecordFile.RunsFolder}/");
+    }
+
+    [Fact]
+    public void RunsFolder_StepFolder_SitsUnderIt()
+    {
+        StepFiles.FolderOf(FiveSteps()).ShouldStartWith($"{RunRecordFile.RunsFolder}/");
+    }
+
+    [Fact]
     public async Task WriteAsync_RepeatedStepName_RendersBoth()
     {
         // A run carries any number of steps in any order, including two with the same name. The

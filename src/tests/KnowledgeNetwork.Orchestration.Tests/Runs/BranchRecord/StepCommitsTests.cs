@@ -225,6 +225,40 @@ public sealed class StepCommitsTests
     }
 
     [NeedsGitFact]
+    public async Task AnythingChangedAsync_SettingsFileChanged_ReturnsTrue()
+    {
+        // A run's card may add settings, which are the run's work even though they sit beside its
+        // records.
+        using var repository = await TempRepository.NewAsync();
+
+        await repository.WriteAsync(".kncode/settings.json", "{}\n");
+
+        (await repository.Commits.AnythingChangedAsync(repository.Path)).ShouldBeTrue();
+    }
+
+    [NeedsGitFact]
+    public async Task AnythingChangedAsync_ProfileChanged_ReturnsTrue()
+    {
+        // ADR-012 §5 reviews a profile like code, so a change under profiles is not bookkeeping.
+        using var repository = await TempRepository.NewAsync();
+
+        await repository.WriteAsync(".kncode/profiles/reviewer.md", "a profile\n");
+
+        (await repository.Commits.AnythingChangedAsync(repository.Path)).ShouldBeTrue();
+    }
+
+    [NeedsGitFact]
+    public async Task AnythingChangedAsync_LockedFilesChanged_ReturnsTrue()
+    {
+        // The locked-files list sits beside the runs folder, but a change to it is work the run made.
+        using var repository = await TempRepository.NewAsync();
+
+        await repository.WriteAsync(".kncode/locked-files", "CLAUDE.md\n");
+
+        (await repository.Commits.AnythingChangedAsync(repository.Path)).ShouldBeTrue();
+    }
+
+    [NeedsGitFact]
     public async Task MeasureAsync_OnlyBookkeepingCommitted_MeasuresNothing()
     {
         // The same rule asked the other way round, because the landing step decides whether to
@@ -246,6 +280,63 @@ public sealed class StepCommitsTests
 
         size.IsNothing.ShouldBeTrue();
         size.Describe().ShouldBe("no files");
+    }
+
+    [NeedsGitFact]
+    public async Task MeasureAsync_SettingsFileCommitted_MeasuresIt()
+    {
+        using var repository = await TempRepository.NewAsync();
+
+        var before = await repository.Commits.HeadAsync(repository.Path);
+
+        await repository.WriteAsync(".kncode/settings.json", "{}\n");
+
+        var after = await repository.Commits.WriteAsync(new StepCommitRequest
+        {
+            Directory = repository.Path,
+            Subject = "Settings #31",
+            StageEverything = true,
+        });
+
+        (await repository.Commits.MeasureAsync(repository.Path, before, after)).Files.ShouldBe(1);
+    }
+
+    [NeedsGitFact]
+    public async Task MeasureAsync_ProfileCommitted_MeasuresIt()
+    {
+        using var repository = await TempRepository.NewAsync();
+
+        var before = await repository.Commits.HeadAsync(repository.Path);
+
+        await repository.WriteAsync(".kncode/profiles/reviewer.md", "a profile\n");
+
+        var after = await repository.Commits.WriteAsync(new StepCommitRequest
+        {
+            Directory = repository.Path,
+            Subject = "Profile #31",
+            StageEverything = true,
+        });
+
+        (await repository.Commits.MeasureAsync(repository.Path, before, after)).Files.ShouldBe(1);
+    }
+
+    [NeedsGitFact]
+    public async Task MeasureAsync_LockedFilesCommitted_MeasuresIt()
+    {
+        using var repository = await TempRepository.NewAsync();
+
+        var before = await repository.Commits.HeadAsync(repository.Path);
+
+        await repository.WriteAsync(".kncode/locked-files", "CLAUDE.md\n");
+
+        var after = await repository.Commits.WriteAsync(new StepCommitRequest
+        {
+            Directory = repository.Path,
+            Subject = "Locked files #31",
+            StageEverything = true,
+        });
+
+        (await repository.Commits.MeasureAsync(repository.Path, before, after)).Files.ShouldBe(1);
     }
 
     [NeedsGitFact]
@@ -327,6 +418,66 @@ public sealed class StepCommitsTests
         });
 
         (await repository.Commits.DiffAsync(repository.Path, before)).ShouldBe("");
+    }
+
+    [NeedsGitFact]
+    public async Task DiffAsync_SettingsFileCommitted_NamesIt()
+    {
+        using var repository = await TempRepository.NewAsync();
+
+        var before = await repository.Commits.HeadAsync(repository.Path);
+
+        await repository.WriteAsync(".kncode/settings.json", "{}\n");
+
+        await repository.Commits.WriteAsync(new StepCommitRequest
+        {
+            Directory = repository.Path,
+            Subject = "Settings #31",
+            StageEverything = true,
+        });
+
+        (await repository.Commits.DiffAsync(repository.Path, before))
+            .ShouldContain(".kncode/settings.json", Case.Sensitive);
+    }
+
+    [NeedsGitFact]
+    public async Task DiffAsync_ProfileCommitted_NamesIt()
+    {
+        using var repository = await TempRepository.NewAsync();
+
+        var before = await repository.Commits.HeadAsync(repository.Path);
+
+        await repository.WriteAsync(".kncode/profiles/reviewer.md", "a profile\n");
+
+        await repository.Commits.WriteAsync(new StepCommitRequest
+        {
+            Directory = repository.Path,
+            Subject = "Profile #31",
+            StageEverything = true,
+        });
+
+        (await repository.Commits.DiffAsync(repository.Path, before))
+            .ShouldContain(".kncode/profiles/reviewer.md", Case.Sensitive);
+    }
+
+    [NeedsGitFact]
+    public async Task DiffAsync_LockedFilesCommitted_NamesIt()
+    {
+        using var repository = await TempRepository.NewAsync();
+
+        var before = await repository.Commits.HeadAsync(repository.Path);
+
+        await repository.WriteAsync(".kncode/locked-files", "CLAUDE.md\n");
+
+        await repository.Commits.WriteAsync(new StepCommitRequest
+        {
+            Directory = repository.Path,
+            Subject = "Locked files #31",
+            StageEverything = true,
+        });
+
+        (await repository.Commits.DiffAsync(repository.Path, before))
+            .ShouldContain(".kncode/locked-files", Case.Sensitive);
     }
 
     [NeedsGitFact]
