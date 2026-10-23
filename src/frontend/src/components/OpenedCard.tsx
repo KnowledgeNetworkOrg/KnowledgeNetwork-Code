@@ -198,7 +198,7 @@ export function OpenedCard({
   card: BoardCard
   /** The shown project, whose item ids the card carries. */
   project?: string | null
-  /** The shown board is the one set in Settings, so its cards offer a start. */
+  /** The shown board is a listed board, so its cards offer a start. */
   configured: boolean
   /** The card's own runs, every one of them. */
   runs: Run[]

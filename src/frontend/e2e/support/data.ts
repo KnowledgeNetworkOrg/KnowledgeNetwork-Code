@@ -19,7 +19,7 @@ import type {
   RunStepState,
   WorkflowStepApi,
 } from '../../src/api/runs'
-import type { SettingsView } from '../../src/api/settings'
+import type { BoardRead, SettingsView } from '../../src/api/settings'
 
 /** Where every test's clock starts. Times in the fixtures are counted back from it. */
 export const NOW = Date.parse('2026-10-05T12:00:00Z')
@@ -435,15 +435,26 @@ export const agents = (): AgentEntry[] => [
   },
 ]
 
+/** What reading a listed board gives when it can be read. */
+export const readBoard = (): BoardRead => ({
+  availableStatuses: ['Ready', 'In progress', 'Done'],
+  boardError: null,
+  missingStatuses: [],
+})
+
 export const settings = (): SettingsView => ({
   settings: {
-    board: { owner: 'acme', projectNumber: 1 },
-    statusMapping: {
-      runStarted: null,
-      pullRequestOpened: null,
-      pullRequestMerged: null,
-      runFailed: null,
-    },
+    boards: [
+      {
+        board: { owner: 'acme', projectNumber: 1 },
+        statusMapping: {
+          runStarted: null,
+          pullRequestOpened: null,
+          pullRequestMerged: null,
+          runFailed: null,
+        },
+      },
+    ],
     runs: {
       runsAtOnce: 2,
       silenceNoteMinutes: 20,
@@ -456,9 +467,7 @@ export const settings = (): SettingsView => ({
     judge: { agent: '', model: '', effort: '', timeLimitMinutes: 15 },
   },
   filePath: 'C:/kn/settings.json',
-  availableStatuses: ['Ready', 'In progress', 'Done'],
-  boardError: null,
-  missingStatuses: [],
+  boards: [readBoard()],
   levels: [
     { name: 'Exhaustive', description: 'Fix every finding, Nits included.', offered: false },
     { name: 'Strict', description: 'Fix Must fix and Optional findings.', offered: true },

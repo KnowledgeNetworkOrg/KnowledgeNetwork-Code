@@ -19,11 +19,11 @@ export function useBoardRead({
   onMissingProject,
 }: {
   active?: boolean
-  /** The project shown in the header; null reads the configured one. */
+  /** The project shown in the header; null reads the first listed board. */
   project?: string | null
   onRead?: (board: ProjectBoard) => void
   onOffline?: (offline: boolean) => void
-  /** GitHub no longer has the shown project: forget it and fall back to the configured board. */
+  /** GitHub no longer has the shown project: forget it and fall back to the first listed board. */
   onMissingProject?: () => void
 } = {}) {
   // Kept with the project it was read for: a board read before a switch is never drawn after it, so
@@ -83,7 +83,7 @@ export function useBoardRead({
       setError(null)
     } catch (caught) {
       if (isStale()) return
-      // A stored board GitHub no longer has would fail every read; fall back to the configured one.
+      // A stored board GitHub no longer has would fail every read; fall back to the first listed one.
       if (project !== null && caught instanceof ApiError && caught.status === 404) {
         missingSeam.current?.()
       }

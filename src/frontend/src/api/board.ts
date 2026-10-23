@@ -48,7 +48,7 @@ export interface BoardColumn {
 export interface ProjectBoard {
   projectId: string
   title: string
-  /** True when this is the board set in Settings, where a run can keep its card up to date. */
+  /** True when this is a listed board, where a run can keep its card up to date. */
   configured: boolean
   /** The project's own page on GitHub. */
   url: string | null
@@ -93,7 +93,7 @@ const withProject = (path: string, project?: string | null) =>
 export const fetchBoard = (project?: string | null, signal?: AbortSignal) =>
   request<ProjectBoard>(withProject('/api/board', project), { signal })
 
-/** Every project the app can show: the configured owner's and the viewer's. */
+/** Every project the app can show: each listed owner's and the viewer's. */
 export const fetchProjects = (signal?: AbortSignal) =>
   request<ProjectSummary[]>('/api/board/projects', { signal })
 

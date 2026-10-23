@@ -1,8 +1,9 @@
+using System.Collections.Concurrent;
 using System.Globalization;
 using System.Text.Json;
 using KnowledgeNetwork.Orchestration.Board;
+using KnowledgeNetwork.Orchestration.Settings;
 using Microsoft.Extensions.Logging;
-using Microsoft.Extensions.Options;
 
 namespace KnowledgeNetwork.Orchestration.GitHub;
 
@@ -47,8 +48,8 @@ public interface IBoardStatusWriter
     /// Moves one card to the named column.
     /// </summary>
     /// <param name="projectId">
-    /// The project the card is on, or null for the configured one. A shown board may be another
-    /// project than the configured one, and its item ids belong to it.
+    /// The project the card is on, or null for the first listed board. A shown board may be another
+    /// project than the first listed one, and its item ids belong to it.
     /// </param>
     /// <returns>
     /// False when the board has no column of that name — a settings mistake rather than a failure,
@@ -74,7 +75,7 @@ public interface IBoardStatusWriter
     /// <see cref="MoveAsync(string, string, CancellationToken, string?)"/>, this always writes the order: a
     /// run moving its own card has no opinion about it.
     /// </param>
-    /// <param name="projectId">The project the card is on, or null for the configured one.</param>
+    /// <param name="projectId">The project the card is on, or null for the first listed board.</param>
     /// <remarks>
     /// The place is written before the column, so a failed column write leaves the card in its own
     /// column rather than moved and reported as not moved; its place there may have changed.
@@ -97,7 +98,7 @@ public interface IBoardStatusWriter
         string? projectId = null);
 
     /// <summary>Archives one card; it can be restored from the project's archived items on GitHub.</summary>
-    /// <param name="projectId">The project the card is on, or null for the configured one.</param>
+    /// <param name="projectId">The project the card is on, or null for the first listed board.</param>
     /// <returns>False when no card was named, or the project has no Status field.</returns>
     /// <exception cref="BoardCardNotFoundException">GitHub has no such card.</exception>
     /// <exception cref="GitHubCliException">GitHub refused the change, or could not be reached.</exception>
@@ -108,7 +109,7 @@ public interface IBoardStatusWriter
         string? projectId = null);
 
     /// <summary>Closes the issue behind a card as completed.</summary>
-    /// <param name="projectId">The project the card is on, or null for the configured one.</param>
+    /// <param name="projectId">The project the card is on, or null for the first listed board.</param>
     /// <returns>
     /// False when no card was named, the project has no Status field, or the card is not an issue
     /// on it.
@@ -122,7 +123,7 @@ public interface IBoardStatusWriter
         string? projectId = null);
 
     /// <summary>Reopens the issue behind a card.</summary>
-    /// <param name="projectId">The project the card is on, or null for the configured one.</param>
+    /// <param name="projectId">The project the card is on, or null for the first listed board.</param>
     /// <returns>
     /// False when no card was named, the project has no Status field, or the card is not an issue
     /// on it.
@@ -134,14 +135,22 @@ public interface IBoardStatusWriter
         string itemId,
         CancellationToken cancellationToken = default,
         string? projectId = null);
+
+    /// <summary>The node id of the project a card is on.</summary>
+    /// <returns>
+    /// Null when GitHub has no such card, or the node is not a project item. An item never changes
+    /// project, so an id found is kept; a null is not.
+    /// </returns>
+    /// <exception cref="GitHubCliException">GitHub refused the question, or could not be reached.</exception>
+    Task<string?> ProjectOfAsync(string itemId, CancellationToken cancellationToken = default);
 }
 
 public sealed class BoardStatusWriter(
     IGhCliRunner gh,
     IGitHubBoardClient board,
-    // A monitor rather than a fixed value: the board can be repointed from the settings page while
-    // the tool is running, and a card must never be moved on the project somebody just left.
-    IOptionsMonitor<BoardOptions> options,
+    // Not a fixed value: the list can be edited from the settings page while the tool is running,
+    // and a card must never be moved on the project somebody just left.
+    ListedBoards boards,
     ILogger<BoardStatusWriter> logger,
     TimeSpan? gateWait = null) : IBoardStatusWriter
 {
@@ -206,23 +215,27 @@ public sealed class BoardStatusWriter(
 
     /// <summary>What it takes to move or archive a card, once, for one project.</summary>
     private sealed record StatusField(
-        string Lookup,
         string ProjectId,
         string FieldId,
         IReadOnlyList<BoardStatusOption> Options,
         string UnsetColumnName);
 
     /// <summary>
-    /// The last answer, kept so that moving or archiving several cards costs one board read rather
-    /// than several.
+    /// The last answer for each board, kept so that moving or archiving several cards costs one
+    /// board read rather than several.
     /// </summary>
     /// <remarks>
     /// Safe to hold because it is identifiers rather than content: which project, which field,
     /// which options. Renaming a column changes its name and not its id, so a stale entry moves
     /// cards to the right place under an old name. Only a column added since would be missed, and
     /// that case re-reads before giving up. A person's drop into a column reads afresh instead.
+    /// Read without the gate and written under it. The same board can be held under two keys, by
+    /// owner and number and by project id, which only costs a second read.
     /// </remarks>
-    private StatusField? _known;
+    private readonly ConcurrentDictionary<string, StatusField> _known = new();
+
+    /// <summary>The project each card was found on. A card never changes project.</summary>
+    private readonly ConcurrentDictionary<string, string> _projects = new();
 
     /// <summary>One reader at a time, so two runs starting together do not both fetch the board.</summary>
     private readonly SemaphoreSlim _gate = new(1, 1);
@@ -359,6 +372,58 @@ public sealed class BoardStatusWriter(
         return true;
     }
 
+    public async Task<string?> ProjectOfAsync(string itemId, CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(itemId))
+        {
+            return null;
+        }
+
+        if (_projects.TryGetValue(itemId, out var known))
+        {
+            return known;
+        }
+
+        string json;
+
+        try
+        {
+            json = await gh.GraphQlAsync(
+                ItemQueryTemplate,
+                [GraphQlVariable.Text("item", itemId)],
+                cancellationToken);
+        }
+        catch (GitHubCliException ex) when (ex.NotFound)
+        {
+            logger.LogInformation("GitHub has no card {ItemId}, so it is on no project.", itemId);
+
+            return null;
+        }
+
+        try
+        {
+            using var document = JsonDocument.Parse(json);
+
+            var node = document.RootElement.GetProperty("data").GetProperty("node");
+
+            if (node.ValueKind != JsonValueKind.Object
+                || !node.TryGetProperty("project", out var project)
+                || project.ValueKind != JsonValueKind.Object
+                || project.GetProperty("id").GetString() is not { Length: > 0 } projectId)
+            {
+                logger.LogInformation("Card {ItemId} is not an item on a project.", itemId);
+
+                return null;
+            }
+
+            return _projects[itemId] = projectId;
+        }
+        catch (Exception ex) when (ex is JsonException or KeyNotFoundException or InvalidOperationException)
+        {
+            throw new GitHubCliException("GitHub returned a card that could not be read.", ex);
+        }
+    }
+
     private async Task PlaceAsync(
         StatusField field,
         string itemId,
@@ -449,7 +514,7 @@ public sealed class BoardStatusWriter(
     }
 
     /// <summary>
-    /// The issue behind a card, or null unless the card is an issue on the configured project.
+    /// The issue behind a card, or null unless the card is an issue on the project asked about.
     /// </summary>
     /// <remarks>
     /// Asked of GitHub rather than taken from the caller, so that only an item id this board was
@@ -492,7 +557,7 @@ public sealed class BoardStatusWriter(
                 || content.GetProperty("repository").GetProperty("nameWithOwner").GetString()
                     is not { Length: > 0 } repository)
             {
-                logger.LogWarning("Card {ItemId} is not an issue on the configured project, so it was left alone.", itemId);
+                logger.LogWarning("Card {ItemId} is not an issue on this project, so it was left alone.", itemId);
 
                 return null;
             }
@@ -546,14 +611,15 @@ public sealed class BoardStatusWriter(
         string? projectId,
         CancellationToken cancellationToken)
     {
-        var owner = options.CurrentValue.Owner;
-        var number = options.CurrentValue.ProjectNumber;
+        var first = boards.First.Board;
+        var owner = first.Owner;
+        var number = first.ProjectNumber;
         var byId = !string.IsNullOrWhiteSpace(projectId);
         var lookup = byId
             ? $"id:{projectId}"
             : $"{owner}#{number}".ToLowerInvariant();
 
-        if (!reread && _known is { } cached && cached.Lookup == lookup)
+        if (!reread && _known.TryGetValue(lookup, out var cached))
         {
             return cached;
         }
@@ -575,8 +641,8 @@ public sealed class BoardStatusWriter(
                 return null;
             }
 
-            return _known = new StatusField(
-                lookup, read.ProjectId, fieldId, read.StatusChoices, read.UnsetColumnName);
+            return _known[lookup] = new StatusField(
+                read.ProjectId, fieldId, read.StatusChoices, read.UnsetColumnName);
         }
         finally
         {

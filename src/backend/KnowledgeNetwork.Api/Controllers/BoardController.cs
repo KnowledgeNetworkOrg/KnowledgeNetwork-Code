@@ -2,8 +2,8 @@ using KnowledgeNetwork.Orchestration.Agents;
 using KnowledgeNetwork.Orchestration.Board;
 using KnowledgeNetwork.Orchestration.GitHub;
 using KnowledgeNetwork.Orchestration.Runs.PullRequestText;
+using KnowledgeNetwork.Orchestration.Settings;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.Extensions.Options;
 
 namespace KnowledgeNetwork.Api.Controllers;
 
@@ -22,12 +22,10 @@ public class BoardController(
     IBoardStatusWriter boardWriter,
     IGitHubIssueReader issues,
     IPullRequestRunReader pullRequestRuns,
-    // A snapshot rather than IOptions: the board can be repointed from the settings page while
-    // the tool is running, and a cached singleton would keep serving the old project.
-    IOptionsSnapshot<BoardOptions> options,
+    ListedBoards boards,
     ILogger<BoardController> logger) : ControllerBase
 {
-    /// <summary>The configured project board, as columns of cards.</summary>
+    /// <summary>The project board, as columns of cards: the first listed board unless a project is named.</summary>
     [HttpGet]
     [ProducesResponseType(typeof(ProjectBoard), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
@@ -36,22 +34,21 @@ public class BoardController(
         [FromQuery] string? project,
         CancellationToken cancellationToken)
     {
-        var board = options.Value;
-
         try
         {
+            var first = boards.First.Board;
+
             var location = string.IsNullOrWhiteSpace(project)
-                ? new ProjectLocation(board.Owner, board.ProjectNumber)
+                ? new ProjectLocation(first.Owner, first.ProjectNumber)
                 : await boardClient.ResolveProjectAsync(project, cancellationToken);
 
             var drawn = await boardClient.GetBoardAsync(location.Owner, location.Number, cancellationToken);
 
-            // Only the configured board's cards offer a run, since a run moves its card there.
-            // Removed when runs follow their own board (#539).
+            // Only a listed board's cards offer a run: the column mapping a run moves its card by
+            // belongs to a listed board.
             return Ok(drawn with
             {
-                Configured = location.Number == board.ProjectNumber
-                    && string.Equals(location.Owner, board.Owner, StringComparison.OrdinalIgnoreCase),
+                Configured = boards.Find(location.Owner, location.Number) is not null,
             });
         }
         catch (ProjectBoardNotFoundException ex)
@@ -80,12 +77,12 @@ public class BoardController(
         [FromQuery] string? project,
         CancellationToken cancellationToken)
     {
-        var board = options.Value;
+        var first = boards.First.Board;
 
         try
         {
             return Ok(string.IsNullOrWhiteSpace(project)
-                ? await boardClient.GetArchivedItemsAsync(board.Owner, board.ProjectNumber, cancellationToken)
+                ? await boardClient.GetArchivedItemsAsync(first.Owner, first.ProjectNumber, cancellationToken)
                 : await boardClient.GetArchivedItemsAsync(project, cancellationToken));
         }
         catch (ProjectBoardNotFoundException ex)
@@ -126,7 +123,7 @@ public class BoardController(
         {
             if (!await boardWriter.ArchiveAsync(itemId, projectId: project))
             {
-                return NotFound(new { error = "Nothing was archived: the configured project has no Status field." });
+                return NotFound(new { error = "Nothing was archived: this project has no Status field." });
             }
         }
         catch (BoardCardNotFoundException)
@@ -177,7 +174,7 @@ public class BoardController(
                 return NotFound(new
                 {
                     error = "Nothing was moved: that column is no longer a Status option on GitHub, "
-                            + "or the configured project has no Status field.",
+                            + "or this project has no Status field.",
                 });
             }
         }
@@ -228,7 +225,7 @@ public class BoardController(
                 return NotFound(new
                 {
                     error = "Nothing was closed: that card is not an issue on this board, "
-                            + "or the configured project has no Status field.",
+                            + "or this project has no Status field.",
                 });
             }
         }
@@ -274,7 +271,7 @@ public class BoardController(
                 return NotFound(new
                 {
                     error = "Nothing was reopened: that card is not an issue on this board, "
-                            + "or the configured project has no Status field.",
+                            + "or this project has no Status field.",
                 });
             }
         }
@@ -352,29 +349,65 @@ public class BoardController(
         }
     }
 
-    /// <summary>Every project the app can show: the configured owner's and the viewer's.</summary>
+    /// <summary>Every project the app can show: each listed owner's and the viewer's.</summary>
+    /// <remarks>
+    /// One read for each distinct owner, so a failing owner costs only its own projects. It is an
+    /// error only when every read failed.
+    /// </remarks>
     [HttpGet("projects")]
     [ProducesResponseType(typeof(IReadOnlyList<ProjectSummary>), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status502BadGateway)]
     public async Task<ActionResult<IReadOnlyList<ProjectSummary>>> GetProjects(CancellationToken cancellationToken)
     {
-        try
-        {
-            return Ok(await boardClient.GetProjectsAsync(options.Value.Owner, cancellationToken));
-        }
-        catch (GitHubCliException ex)
-        {
-            logger.LogError(ex, "Could not read the project boards from GitHub.");
+        var owners = boards.All
+            .Select(entry => entry.Board.Owner.Trim())
+            .Distinct(StringComparer.OrdinalIgnoreCase);
 
-            return StatusCode(StatusCodes.Status502BadGateway, new { error = ex.Message });
+        var projects = new List<ProjectSummary>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        GitHubCliException? firstError = null;
+        var anyRead = false;
+
+        foreach (var owner in owners)
+        {
+            try
+            {
+                foreach (var project in await boardClient.GetProjectsAsync(owner, cancellationToken))
+                {
+                    if (seen.Add(project.Id))
+                    {
+                        projects.Add(project);
+                    }
+                }
+
+                anyRead = true;
+            }
+            catch (GitHubCliException ex)
+            {
+                logger.LogError(ex, "Could not read the project boards of {Owner} from GitHub.", owner);
+
+                firstError ??= ex;
+            }
         }
+
+        if (!anyRead)
+        {
+            return StatusCode(StatusCodes.Status502BadGateway, new { error = firstError?.Message });
+        }
+
+        return Ok(projects);
     }
 
-    /// <summary>Which board is configured, without contacting GitHub. Useful when the board fails to load.</summary>
+    /// <summary>The first listed board, without contacting GitHub. Useful when the board fails to load.</summary>
     [HttpGet("config")]
-    public ActionResult<object> GetConfig() => Ok(new
+    public ActionResult<object> GetConfig()
     {
-        options.Value.Owner,
-        options.Value.ProjectNumber,
-    });
+        var first = boards.First.Board;
+
+        return Ok(new
+        {
+            first.Owner,
+            first.ProjectNumber,
+        });
+    }
 }

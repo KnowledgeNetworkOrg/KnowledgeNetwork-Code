@@ -136,7 +136,7 @@ export function BoardPage({
   onOpenItem,
 }: {
   active?: boolean
-  /** The project the header shows; null reads the configured one. */
+  /** The project the header shows; null reads the first listed board. */
   project: string | null
   /** Null forgets the picked project, when GitHub no longer has it. */
   onProject: (id: string | null) => void
@@ -227,7 +227,7 @@ export function BoardPage({
   const onBoardRead = useCallback((next: ProjectBoard) => {
     setPending((moves) => settled(moves, next))
     setOpened((current) => (current !== null && cardOf(next, current) === undefined ? null : current))
-    // Not remembered as a pick: with none, the configured board is read, so Settings still steers it.
+    // Not remembered as a pick: with none, the first listed board is read, so Settings still steers it.
     if (next.projectId) onShown?.(next.projectId)
   }, [onShown])
 

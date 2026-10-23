@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Check, Save } from 'lucide-react'
+import { Check, Plus, Save, Trash2 } from 'lucide-react'
 import clsx from 'clsx'
 import { LoadingLine, Notice, Select, Spinner, type SelectOption } from '../ds/components'
 import { fetchAgents, type AgentEntry } from '../api/agents'
@@ -10,13 +10,31 @@ import {
   MOMENTS,
   MOMENT_TEXT,
   fetchSettings,
+  newBoardEntry,
+  sameBoard,
   saveSettings,
   settled,
+  type BoardEntry,
+  type BoardRead,
+  type BoardSettings,
   type JudgeSettings,
   type Moment,
   type SettingsView,
   type ToolSettings,
 } from '../api/settings'
+
+const SECONDARY_BUTTON =
+  'flex items-center gap-2 rounded-lg border border-rule bg-raised px-3 py-1.5 text-sm text-ink-1 transition-colors hover:bg-sunken'
+
+/**
+ * What was read of the saved board that is the same board as this one, or null for a board that
+ * has not been saved yet or has had its owner or number edited since. Matched by board, never by
+ * position: removing a middle board must not show one board's columns on another.
+ */
+const readOf = (view: SettingsView, board: BoardSettings): BoardRead | null => {
+  const at = view.settings.boards.findIndex((saved) => sameBoard(saved.board, board))
+  return view.boards[at] ?? null
+}
 
 /**
  * The settings to edit. A stored default that is no review level at all is shown as Balanced, so it
@@ -37,9 +55,9 @@ const withKnownLevel = (view: SettingsView): ToolSettings => ({
  * angle on that workspace, so it sits off the slider entirely. Keeping it off is what keeps the
  * slide meaning something.
  *
- * What it exists for: this tool currently assumes one specific GitHub project, whose owner and
- * number ship inside the repository, and a run writes column names — "In progress", "In
- * review" — that are true of that project and of nobody else's. Both of those are somebody's
+ * What it exists for: the boards a run starts from ship as one specific GitHub project, whose
+ * owner and number are inside the repository, and a run writes column names — "In progress",
+ * "In review" — that are true of that project and of nobody else's. Both of those are somebody's
  * answer rather than something code can know.
  */
 export function SettingsPage() {
@@ -112,14 +130,15 @@ export function SettingsPage() {
       <header className="mb-6">
         <h2 className="text-xl font-semibold text-ink-1">Settings</h2>
         <p className="mt-1 text-sm text-ink-2">
-          Which board this tool reads, and what its own steps mean on that board.
+          Which boards this tool runs cards from, and what its own steps mean on each. It ships
+          listing the board it was built against, which is almost certainly not yours.
         </p>
       </header>
 
       <Notice style={{ marginBottom: 24 }}>
         <b>Saving this page changes nothing on GitHub.</b> A run moves its card when it reaches
-        one of the moments below, and only to the column you choose for that moment here. A moment
-        with no column chosen moves nothing.
+        one of the moments below, on the board the card is on, and only to the column you choose
+        for that moment there. A moment with no column chosen moves nothing.
       </Notice>
 
       {error && (
@@ -132,70 +151,36 @@ export function SettingsPage() {
 
       {draft && view && (
         <>
-          <Section
-            title="Which board"
-            blurb="The GitHub project this tool mirrors. It ships pointing at the board it was built against, which is almost certainly not yours."
-          >
-            <Field
-              label="Owner"
-              hint="The GitHub user or organisation that owns the project."
-              value={draft.board.owner}
-              onChange={(owner) => setDraft({ ...draft, board: { ...draft.board, owner } })}
-            />
-
-            <Field
-              label="Project number"
-              hint="The number in the project's own URL — /projects/2 is project number 2."
-              value={draft.board.projectNumber === 0 ? '' : String(draft.board.projectNumber)}
-              inputMode="numeric"
-              onChange={(text) =>
+          {draft.boards.map((entry, index) => (
+            <BoardBlock
+              // The list has no other identity, and every field is controlled by the draft.
+              key={index}
+              number={index + 1}
+              entry={entry}
+              read={readOf(view, entry.board)}
+              canRemove={draft.boards.length > 1}
+              onChange={(next) =>
                 setDraft({
                   ...draft,
-                  board: { ...draft.board, projectNumber: Number(text.replace(/\D/g, '')) || 0 },
+                  boards: draft.boards.map((one, at) => (at === index ? next : one)),
                 })
               }
+              onRemove={() =>
+                setDraft({ ...draft, boards: draft.boards.filter((_, at) => at !== index) })
+              }
             />
+          ))}
 
-            <BoardStatus view={view} />
-          </Section>
-
-          <Section
-            title="What the tool's moments mean on your board"
-            blurb="The tool knows a fixed handful of moments in a run. Which of your columns each one corresponds to is your answer, not something it can work out."
-          >
-            {view.availableStatuses.length === 0 && (
-              <p className="mb-4 text-sm text-ink-walk">
-                Your board's columns cannot be listed until it can be read, so these are shown as
-                plain text. Fix the board above and they become a list to pick from.
-              </p>
-            )}
-
-            <div className="flex flex-col gap-4">
-              {MOMENTS.map((moment) => (
-                <MomentRow
-                  key={moment}
-                  moment={moment}
-                  value={draft.statusMapping[moment]}
-                  options={view.availableStatuses}
-                  onChange={(status) =>
-                    setDraft({
-                      ...draft,
-                      statusMapping: { ...draft.statusMapping, [moment]: status },
-                    })
-                  }
-                />
-              ))}
-            </div>
-
-            {view.missingStatuses.length > 0 && (
-              <Notice tone="caution" size="sm" style={{ marginTop: 16 }}>
-                {view.missingStatuses.length === 1 ? 'One setting points' : 'Some settings point'}{' '}
-                at a column this board does not have —{' '}
-                {view.missingStatuses.map((missing) => `"${missing.status}"`).join(', ')}. Probably
-                a renamed or deleted column. Pick again, or leave it and nothing will be written.
-              </Notice>
-            )}
-          </Section>
+          <div className="mb-6">
+            <button
+              type="button"
+              onClick={() => setDraft({ ...draft, boards: [...draft.boards, newBoardEntry()] })}
+              className={SECONDARY_BUTTON}
+            >
+              <Plus size={16} />
+              Add a board
+            </button>
+          </div>
 
           <Section title="Runs" blurb="How the tool shares this machine between runs.">
             <Field
@@ -344,12 +329,114 @@ export function SettingsPage() {
   )
 }
 
-/** Whether the configured board can actually be read, said plainly either way. */
-function BoardStatus({ view }: { view: SettingsView }) {
-  if (view.boardError) {
+/** One listed board: where it is, whether it can be read, and what a run's moments mean on it. */
+function BoardBlock({
+  number,
+  entry,
+  read,
+  canRemove,
+  onChange,
+  onRemove,
+}: {
+  number: number
+  entry: BoardEntry
+  /** Null until the board, as it stands in the fields, has been saved and read. */
+  read: BoardRead | null
+  canRemove: boolean
+  onChange: (entry: BoardEntry) => void
+  onRemove: () => void
+}) {
+  const columns = read?.availableStatuses ?? []
+  const missing = read?.missingStatuses ?? []
+
+  return (
+    <Section
+      title={`Board ${number}`}
+      blurb="A GitHub project this tool runs cards from."
+    >
+      <Field
+        label="Owner"
+        hint="The GitHub user or organisation that owns the project."
+        value={entry.board.owner}
+        onChange={(owner) => onChange({ ...entry, board: { ...entry.board, owner } })}
+      />
+
+      <Field
+        label="Project number"
+        hint="The number in the project's own URL — /projects/2 is project number 2."
+        value={entry.board.projectNumber === 0 ? '' : String(entry.board.projectNumber)}
+        inputMode="numeric"
+        onChange={(text) =>
+          onChange({
+            ...entry,
+            board: { ...entry.board, projectNumber: Number(text.replace(/\D/g, '')) || 0 },
+          })
+        }
+      />
+
+      <BoardStatus read={read} />
+
+      <div>
+        <h4 className="text-sm font-medium text-ink-1">
+          What the tool's moments mean on this board
+        </h4>
+        <p className="mt-1 mb-4 text-sm leading-relaxed text-ink-2">
+          The tool knows a fixed handful of moments in a run. Which of this board's columns each
+          one corresponds to is your answer, not something it can work out.
+        </p>
+
+        {columns.length === 0 && (
+          <p className="mb-4 text-sm text-ink-walk">
+            This board's columns cannot be listed until it can be read, so these are shown as
+            plain text. Once it can be read they become a list to pick from.
+          </p>
+        )}
+
+        <div className="flex flex-col gap-4">
+          {MOMENTS.map((moment) => (
+            <MomentRow
+              key={moment}
+              moment={moment}
+              value={entry.statusMapping[moment]}
+              options={columns}
+              onChange={(status) =>
+                onChange({ ...entry, statusMapping: { ...entry.statusMapping, [moment]: status } })
+              }
+            />
+          ))}
+        </div>
+
+        {missing.length > 0 && (
+          <Notice tone="caution" size="sm" style={{ marginTop: 16 }}>
+            {missing.length === 1 ? 'One setting points' : 'Some settings point'} at a column this
+            board does not have — {missing.map((one) => `"${one.status}"`).join(', ')}. Probably a
+            renamed or deleted column. Pick again, or leave it and nothing will be written.
+          </Notice>
+        )}
+      </div>
+
+      {canRemove && (
+        <div>
+          <button type="button" onClick={onRemove} className={SECONDARY_BUTTON}>
+            <Trash2 size={16} />
+            Remove this board
+          </button>
+        </div>
+      )}
+    </Section>
+  )
+}
+
+/** Whether a board can actually be read, said plainly either way. */
+function BoardStatus({ read }: { read: BoardRead | null }) {
+  if (read === null) {
+    return <p className="mt-1 text-sm text-ink-3">Not read yet. Save to read this board.</p>
+  }
+
+  if (read.boardError) {
     return (
       <Notice tone="danger" size="sm" title="This board cannot be read" style={{ marginTop: 4 }}>
-        {view.boardError}
+        {read.boardError}
       </Notice>
     )
   }
@@ -357,8 +444,8 @@ function BoardStatus({ view }: { view: SettingsView }) {
   return (
     <p className="mt-1 flex items-center gap-2 text-sm text-ink-accent">
       <Check size={15} className="shrink-0" />
-      Read this board — {view.availableStatuses.length} column
-      {view.availableStatuses.length === 1 ? '' : 's'}: {view.availableStatuses.join(', ')}
+      Read this board — {read.availableStatuses.length} column
+      {read.availableStatuses.length === 1 ? '' : 's'}: {read.availableStatuses.join(', ')}
     </p>
   )
 }

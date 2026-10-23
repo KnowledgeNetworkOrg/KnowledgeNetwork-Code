@@ -143,7 +143,7 @@ public sealed class BoardStatusWriterTests
         var writer = new BoardStatusWriter(
             gh,
             boards,
-            new FixedOptions<BoardOptions>(new BoardOptions { Owner = "someone", ProjectNumber = 2 }),
+            ListedBoardsBuilder.Listing(ListedBoardsBuilder.Entry("someone", 2)),
             NullLogger<BoardStatusWriter>.Instance,
             gateWait: TimeSpan.FromMilliseconds(50));
 
@@ -557,7 +557,7 @@ public sealed class BoardStatusWriterTests
     [Fact]
     public async Task MoveAsync_ProjectId_ReadsThatProjectAndWritesThere()
     {
-        // A shown board may be another project than the configured one; its item ids are only on it.
+        // A shown board may be another project than the first listed one; its item ids are only on it.
         var gh = new RecordingGh();
         var boards = Substitute.For<IGitHubBoardClient>();
         boards.GetBoardAsync("PVT_other", Arg.Any<CancellationToken>())
@@ -565,7 +565,7 @@ public sealed class BoardStatusWriterTests
         var writer = new BoardStatusWriter(
             gh,
             boards,
-            new FixedOptions<BoardOptions>(new BoardOptions { Owner = "someone", ProjectNumber = 2 }),
+            ListedBoardsBuilder.Listing(ListedBoardsBuilder.Entry("someone", 2)),
             NullLogger<BoardStatusWriter>.Instance);
 
         (await writer.MoveAsync(Item, "In review", projectId: "PVT_other")).ShouldBeTrue();
@@ -573,6 +573,79 @@ public sealed class BoardStatusWriterTests
         gh.Calls.ShouldHaveSingleItem().ShouldContain("project=PVT_other");
         await boards.Received(1).GetBoardAsync("PVT_other", Arg.Any<CancellationToken>());
         await boards.DidNotReceive().GetBoardAsync(Arg.Any<string>(), Arg.Any<int>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task MoveAsync_BoardsAlternate_ReadsEachBoardOnce()
+    {
+        // Two boards' runs move cards side by side; a cache of one board would re-read on every move.
+        var gh = new RecordingGh();
+        var boards = Substitute.For<IGitHubBoardClient>();
+        BoardAnswersWith(boards, Board([new BoardStatusOption("df73e18b", "In review")]));
+        boards.GetBoardAsync("PVT_other", Arg.Any<CancellationToken>())
+            .Returns(Board([new BoardStatusOption("0b7e2c41", "In review")]) with { ProjectId = "PVT_other" });
+        var writer = new BoardStatusWriter(
+            gh,
+            boards,
+            ListedBoardsBuilder.Listing(ListedBoardsBuilder.Entry("someone", 2)),
+            NullLogger<BoardStatusWriter>.Instance);
+
+        await writer.MoveAsync(Item, "In review");
+        await writer.MoveAsync(Item, "In review", projectId: "PVT_other");
+        await writer.MoveAsync(Item, "In review");
+
+        BoardWasRead(boards, times: 1);
+        await boards.Received(1).GetBoardAsync("PVT_other", Arg.Any<CancellationToken>());
+        gh.Calls[0].ShouldContain("project=PVT_board");
+        gh.Calls[0].ShouldContain("option=df73e18b");
+        gh.Calls[1].ShouldContain("project=PVT_other");
+        gh.Calls[1].ShouldContain("option=0b7e2c41");
+        gh.Calls[2].ShouldContain("project=PVT_board");
+    }
+
+    [Fact]
+    public async Task ProjectOfAsync_SameCardTwice_AsksGitHubOnce()
+    {
+        // A card never changes project, so what GitHub said is kept.
+        var gh = new AnsweringGh(_ => ItemAnswer("PVT_other", AnIssue));
+        var writer = Writer(gh, out _);
+
+        (await writer.ProjectOfAsync(Item)).ShouldBe("PVT_other");
+        (await writer.ProjectOfAsync(Item)).ShouldBe("PVT_other");
+
+        gh.Calls.ShouldHaveSingleItem();
+    }
+
+    [Fact]
+    public async Task ProjectOfAsync_GitHubHasNoSuchCard_ReturnsNullAndKeepsNothing()
+    {
+        // A card may come back, such as one restored from the archive, so a no is not remembered.
+        var gh = new AnsweringGh(_ => throw NotFound(Item));
+        var writer = Writer(gh, out _);
+
+        (await writer.ProjectOfAsync(Item)).ShouldBeNull();
+        (await writer.ProjectOfAsync(Item)).ShouldBeNull();
+
+        gh.Calls.Count.ShouldBe(2);
+    }
+
+    [Fact]
+    public async Task ProjectOfAsync_NodeIsNotAProjectItem_ReturnsNull()
+    {
+        var gh = new AnsweringGh(_ => """{ "data": { "node": {} } }""");
+        var writer = Writer(gh, out _);
+
+        (await writer.ProjectOfAsync(Item)).ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task ProjectOfAsync_GitHubCannotBeReached_Throws()
+    {
+        var writer = Writer(new RefusingGh("Could not reach GitHub"), out _);
+
+        var caught = await Should.ThrowAsync<GitHubCliException>(() => writer.ProjectOfAsync(Item));
+
+        caught.Message.ShouldContain("Could not reach GitHub", Case.Sensitive);
     }
 
     [Fact]
@@ -585,7 +658,7 @@ public sealed class BoardStatusWriterTests
         var writer = new BoardStatusWriter(
             gh,
             boards,
-            new FixedOptions<BoardOptions>(new BoardOptions { Owner = "someone", ProjectNumber = 2 }),
+            ListedBoardsBuilder.Listing(ListedBoardsBuilder.Entry("someone", 2)),
             NullLogger<BoardStatusWriter>.Instance);
 
         (await writer.CloseIssueAsync(Item, projectId: "PVT_other")).ShouldBeTrue();
@@ -776,7 +849,7 @@ public sealed class BoardStatusWriterTests
         return new BoardStatusWriter(
             gh,
             boards,
-            new FixedOptions<BoardOptions>(new BoardOptions { Owner = "someone", ProjectNumber = 2 }),
+            ListedBoardsBuilder.Listing(ListedBoardsBuilder.Entry("someone", 2)),
             NullLogger<BoardStatusWriter>.Instance);
     }
 

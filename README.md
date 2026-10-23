@@ -104,7 +104,7 @@ and the agent are reported by the engine instead, once it is able to run.
 
 ## Running it
 
-Which board it mirrors, and which column names it writes back, are set on the
+Which boards it runs cards from, each with the column names it writes back, are set on the
 **Settings** page while the tool is running. Saving writes a file under your user
 profile — `%LOCALAPPDATA%\KnowledgeNetwork-Code\settings.json` on Windows — which
 layers over the defaults in `src/backend/KnowledgeNetwork.Api/appsettings.json` and

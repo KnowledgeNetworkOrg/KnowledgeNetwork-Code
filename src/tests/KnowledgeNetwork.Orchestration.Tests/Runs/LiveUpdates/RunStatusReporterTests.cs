@@ -1,7 +1,10 @@
+using KnowledgeNetwork.Orchestration.Board;
 using KnowledgeNetwork.Orchestration.GitHub;
 using KnowledgeNetwork.Orchestration.Runs.LiveUpdates;
 using KnowledgeNetwork.Orchestration.Settings;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
+using NSubstitute;
 using Shouldly;
 
 namespace KnowledgeNetwork.Orchestration.Tests.Runs.LiveUpdates;
@@ -116,16 +119,125 @@ public sealed class RunStatusReporterTests
         writer.Moves.ShouldHaveSingleItem();
     }
 
+    [Fact]
+    public async Task ReportAsync_CardOnSecondListedBoard_MovesToThatBoardsColumnOnThatBoard()
+    {
+        var writer = new PretendBoardWriter();
+        writer.Projects["PVTI_card"] = "PVT_b";
+        var boards = ListedBoardsBuilder.Listing(
+            ListedBoardsBuilder.Entry("acme", 1, new StatusMappingOptions { RunStarted = "In progress" }),
+            ListedBoardsBuilder.Entry("beta", 2, new StatusMappingOptions { RunStarted = "Doing" }));
+
+        await Report(writer, boards, RunMoment.Started, client: Client(("PVT_b", "Beta", 2)));
+
+        // The card is on board B, so it moves by B's mapping, and on B, not on the first board.
+        writer.Moves.ShouldBe([("PVTI_card", "Doing")]);
+        writer.MoveProjects.ShouldBe(["PVT_b"]);
+    }
+
+    [Fact]
+    public async Task ReportAsync_CardOnUnlistedBoard_MovesNothingAndLogsOneLine()
+    {
+        var writer = new PretendBoardWriter();
+        writer.Projects["PVTI_card"] = "PVT_c";
+        var log = new RecordingLogger<RunStatusReporter>();
+
+        await Report(
+            writer,
+            ListedBoardsBuilder.Listing(
+                ListedBoardsBuilder.Entry("acme", 1, new StatusMappingOptions { RunStarted = "In progress" })),
+            RunMoment.Started,
+            client: Client(("PVT_c", "gamma", 3)),
+            logger: log);
+
+        writer.Moves.ShouldBeEmpty();
+
+        var line = log.Entries.ShouldHaveSingleItem();
+
+        line.Message.ShouldContain("gamma #3", Case.Sensitive);
+    }
+
+    [Fact]
+    public async Task ReportAsync_GitHubNoLongerHasTheCard_MovesNothing()
+    {
+        var writer = new PretendBoardWriter();
+        writer.Projects["PVTI_card"] = null;
+
+        await Report(writer, new StatusMappingOptions { RunStarted = "In progress" }, RunMoment.Started);
+
+        writer.Moves.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task ReportAsync_MomentMappedOnlyOnAnotherBoard_MovesNothing()
+    {
+        // Board A maps the moment, but the card is on B, whose mapping says nothing for it.
+        var writer = new PretendBoardWriter();
+        writer.Projects["PVTI_card"] = "PVT_b";
+        var boards = ListedBoardsBuilder.Listing(
+            ListedBoardsBuilder.Entry("acme", 1, new StatusMappingOptions { RunStarted = "In progress" }),
+            ListedBoardsBuilder.Entry("beta", 2));
+
+        await Report(writer, boards, RunMoment.Started, client: Client(("PVT_b", "beta", 2)));
+
+        writer.Moves.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task ReportAsync_MomentNoBoardMaps_AsksGitHubNothing()
+    {
+        var writer = Substitute.For<IBoardStatusWriter>();
+        var client = Substitute.For<IGitHubBoardClient>();
+        var boards = ListedBoardsBuilder.Listing(
+            ListedBoardsBuilder.Entry("acme", 1, new StatusMappingOptions { RunStarted = "In progress" }),
+            ListedBoardsBuilder.Entry("beta", 2));
+
+        await Report(writer, boards, RunMoment.Failed, client: client);
+
+        writer.ShouldHaveReceivedNoCallsBut();
+        client.ShouldHaveReceivedNoCallsBut();
+    }
+
+    [Fact]
+    public async Task ReportAsync_TwoMomentsOnOneBoard_ResolvesItsProjectOnce()
+    {
+        var writer = new PretendBoardWriter();
+        var client = Client();
+        var boards = ListedBoardsBuilder.Listing(
+            ListedBoardsBuilder.Entry(
+                "acme",
+                1,
+                new StatusMappingOptions { RunStarted = "In progress", PullRequestOpened = "In review" }));
+        var reporter = new RunStatusReporter(writer, client, boards, NullLogger<RunStatusReporter>.Instance);
+        var run = RunBuilder.Usual().Identified("0badcafe").OnBoardItem("PVTI_card").Build();
+
+        await reporter.ReportAsync(run, RunMoment.Started);
+        await reporter.ReportAsync(run, RunMoment.PullRequestOpened);
+
+        writer.Moves.ShouldBe([("PVTI_card", "In progress"), ("PVTI_card", "In review")]);
+        await client.Received(1).ResolveProjectAsync(PretendBoardWriter.UsualProject, Arg.Any<CancellationToken>());
+    }
+
     private static Task Report(
         IBoardStatusWriter writer,
         StatusMappingOptions mapping,
         RunMoment moment,
-        string? itemId = "PVTI_card")
+        string? itemId = "PVTI_card") =>
+        Report(writer, ListedBoardsBuilder.Listing(ListedBoardsBuilder.Entry("acme", 1, mapping)), moment, itemId);
+
+    private static Task Report(
+        IBoardStatusWriter writer,
+        ListedBoards boards,
+        RunMoment moment,
+        string? itemId = "PVTI_card",
+        IGitHubBoardClient? client = null,
+        ILogger<RunStatusReporter>? logger = null)
     {
         var reporter = new RunStatusReporter(
             writer,
-            new FixedOptions<StatusMappingOptions>(mapping),
-            NullLogger<RunStatusReporter>.Instance);
+            client ?? Client(),
+            boards,
+            logger ?? NullLogger<RunStatusReporter>.Instance);
 
         return reporter.ReportAsync(
             RunBuilder.Usual()
@@ -134,5 +246,25 @@ public sealed class RunStatusReporterTests
                 .OnBoardItem(itemId!)
                 .Build(),
             moment);
+    }
+
+    /// <summary>
+    /// A board client that knows where each project is: the writer's usual project is acme's board
+    /// number 1, and the others are as named.
+    /// </summary>
+    private static IGitHubBoardClient Client(params (string Project, string Owner, int Number)[] others)
+    {
+        var client = Substitute.For<IGitHubBoardClient>();
+
+        client.ResolveProjectAsync(PretendBoardWriter.UsualProject, Arg.Any<CancellationToken>())
+            .Returns(new ProjectLocation("acme", 1));
+
+        foreach (var (project, owner, number) in others)
+        {
+            client.ResolveProjectAsync(project, Arg.Any<CancellationToken>())
+                .Returns(new ProjectLocation(owner, number));
+        }
+
+        return client;
     }
 }

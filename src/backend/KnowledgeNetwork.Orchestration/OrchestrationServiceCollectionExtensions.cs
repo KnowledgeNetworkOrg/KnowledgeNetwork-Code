@@ -29,7 +29,10 @@ public static class OrchestrationServiceCollectionExtensions
         IConfiguration configuration,
         DataFolder dataFolder)
     {
+        // Board and StatusMapping stay bound for a settings file from before the list of boards;
+        // ListedBoards is the only reader that decides what they mean.
         services.Configure<BoardOptions>(configuration.GetSection(BoardOptions.SectionName));
+        services.Configure<BoardListOptions>(configuration);
         services.Configure<WorkspaceOptions>(configuration.GetSection(WorkspaceOptions.SectionName));
         services.Configure<StatusMappingOptions>(configuration.GetSection(StatusMappingOptions.SectionName));
         services.Configure<AgentOptions>(configuration.GetSection(AgentOptions.SectionName));
@@ -139,6 +142,9 @@ public static class OrchestrationServiceCollectionExtensions
         // The judge watches a run beside its steps and records what it saw (ADR-014). One instance,
         // because its sessions and the run's store must see the same rows.
         services.AddSingleton<IConflictJudge, ConflictJudge>();
+
+        // Which boards the settings list, asked of by everything that reads the board or writes to it.
+        services.AddSingleton<ListedBoards>();
 
         // Saying so on the project board, where a person put the card in the first place.
         services.AddSingleton<IRunStatusReporter, RunStatusReporter>();

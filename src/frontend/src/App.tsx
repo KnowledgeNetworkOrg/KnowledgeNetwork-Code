@@ -45,8 +45,8 @@ function Shell() {
     detail: p.repository ?? undefined,
     open: p.open,
   }))
-  // Only a person's pick is remembered; null reads the board Settings configures, so changing that
-  // setting still changes the board. `shown` is whichever board the last read actually drew.
+  // Only a person's pick is remembered; null reads the first board Settings lists, so changing that
+  // list still changes the board. `shown` is whichever board the last read actually drew.
   const [project, setProject] = useState<string | null>(() => ProjectStore.read())
   const [shown, setShown] = useState<string | null>(null)
   const chooseProject = (key: string | null) => {

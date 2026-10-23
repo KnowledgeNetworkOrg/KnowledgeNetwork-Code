@@ -1,8 +1,9 @@
+using System.Collections.Concurrent;
+using KnowledgeNetwork.Orchestration.Board;
 using KnowledgeNetwork.Orchestration.GitHub;
 using KnowledgeNetwork.Orchestration.Runs.RunModel;
 using KnowledgeNetwork.Orchestration.Settings;
 using Microsoft.Extensions.Logging;
-using Microsoft.Extensions.Options;
 
 namespace KnowledgeNetwork.Orchestration.Runs.LiveUpdates;
 
@@ -48,10 +49,16 @@ public interface IRunStatusReporter
 /// </summary>
 public sealed class RunStatusReporter(
     IBoardStatusWriter board,
-    // A monitor, because the mapping is edited on the settings page while the tool is running.
-    IOptionsMonitor<StatusMappingOptions> mapping,
+    IGitHubBoardClient boardClient,
+    ListedBoards boards,
     ILogger<RunStatusReporter> logger) : IRunStatusReporter
 {
+    /// <summary>
+    /// The owner and number of each project met, by node id. A project never changes owner or
+    /// number, so only a successful read is kept.
+    /// </summary>
+    private readonly ConcurrentDictionary<string, ProjectLocation> _locations = new();
+
     public async Task ReportAsync(
         Run run,
         RunMoment moment,
@@ -64,14 +71,40 @@ public sealed class RunStatusReporter(
             return;
         }
 
-        if (Column(moment) is not { Length: > 0 } status)
+        // Asked before GitHub is, so a moment nobody mapped costs nothing.
+        if (!boards.All.Any(entry => Column(entry.StatusMapping, moment) is { Length: > 0 }))
         {
             return;
         }
 
+        string? status = null;
+
         try
         {
-            await board.MoveAsync(itemId, status, cancellationToken);
+            if (await board.ProjectOfAsync(itemId, cancellationToken) is not { } projectId)
+            {
+                return;
+            }
+
+            var location = await LocationOfAsync(projectId, cancellationToken);
+
+            if (boards.Find(location.Owner, location.Number) is not { } listed)
+            {
+                logger.LogInformation(
+                    "Run {RunId}'s card is on {Owner} #{Number}, which is not a listed board, so it was left alone.",
+                    run.Id, location.Owner, location.Number);
+
+                return;
+            }
+
+            if (Column(listed.StatusMapping, moment) is not { Length: > 0 } column)
+            {
+                return;
+            }
+
+            status = column;
+
+            await board.MoveAsync(itemId, status, cancellationToken, projectId);
         }
         catch (Exception ex)
         {
@@ -84,16 +117,26 @@ public sealed class RunStatusReporter(
             logger.LogWarning(
                 ex,
                 "Run {RunId} could not move its card to {Status}. The run is unaffected.",
-                run.Id, status);
+                run.Id, status ?? "a column");
         }
     }
 
-    private string? Column(RunMoment moment) => moment switch
+    private async Task<ProjectLocation> LocationOfAsync(string projectId, CancellationToken cancellationToken)
     {
-        RunMoment.Started => mapping.CurrentValue.RunStarted,
-        RunMoment.PullRequestOpened => mapping.CurrentValue.PullRequestOpened,
-        RunMoment.PullRequestMerged => mapping.CurrentValue.PullRequestMerged,
-        RunMoment.Failed => mapping.CurrentValue.RunFailed,
+        if (_locations.TryGetValue(projectId, out var known))
+        {
+            return known;
+        }
+
+        return _locations[projectId] = await boardClient.ResolveProjectAsync(projectId, cancellationToken);
+    }
+
+    private static string? Column(StatusMappingOptions mapping, RunMoment moment) => moment switch
+    {
+        RunMoment.Started => mapping.RunStarted,
+        RunMoment.PullRequestOpened => mapping.PullRequestOpened,
+        RunMoment.PullRequestMerged => mapping.PullRequestMerged,
+        RunMoment.Failed => mapping.RunFailed,
         _ => null,
     };
 }

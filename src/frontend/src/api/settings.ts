@@ -46,6 +46,28 @@ export interface BoardSettings {
 
 export type StatusMapping = Record<Moment, string | null>
 
+/** One listed board and the column names a run writes on it. */
+export interface BoardEntry {
+  board: BoardSettings
+  statusMapping: StatusMapping
+}
+
+/** A listed board with nothing filled in yet. The keys are in the order the server writes them. */
+export const newBoardEntry = (): BoardEntry => ({
+  board: { owner: '', projectNumber: 0 },
+  statusMapping: {
+    runStarted: null,
+    pullRequestOpened: null,
+    pullRequestMerged: null,
+    runFailed: null,
+  },
+})
+
+/** Whether two boards are the same project, compared as the server compares them. */
+export const sameBoard = (a: BoardSettings, b: BoardSettings) =>
+  a.projectNumber === b.projectNumber &&
+  a.owner.trim().toLowerCase() === b.owner.trim().toLowerCase()
+
 export interface RunSettings {
   /** How many runs may be under way at once; the server refuses anything below 1. */
   runsAtOnce: number
@@ -75,8 +97,8 @@ export interface JudgeSettings {
 }
 
 export interface ToolSettings {
-  board: BoardSettings
-  statusMapping: StatusMapping
+  /** The boards runs start from, in the order listed; the first is the one read when none is picked. */
+  boards: BoardEntry[]
   runs: RunSettings
   judge: JudgeSettings
 }
@@ -111,15 +133,21 @@ export interface ReviewLevel {
   offered: boolean
 }
 
-export interface SettingsView {
-  settings: ToolSettings
-  /** Where the settings are stored, so the file is findable without documentation. */
-  filePath: string
+/** What reading one listed board gave. */
+export interface BoardRead {
   /** The column names this board offers. Empty when the board could not be read. */
   availableStatuses: string[]
   /** Why the board could not be read, in words meant for a person. Null when it could. */
   boardError: string | null
   missingStatuses: MissingStatus[]
+}
+
+export interface SettingsView {
+  settings: ToolSettings
+  /** Where the settings are stored, so the file is findable without documentation. */
+  filePath: string
+  /** What was read of each saved board, in the order of `settings.boards`. */
+  boards: BoardRead[]
   /** The review levels, in the order of the table. */
   levels: ReviewLevel[]
 }

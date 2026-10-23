@@ -40,7 +40,7 @@ export function Navigation({
             gone and the menu ignores a pick of the board already shown. */}
         <NavLink
           to={onSettings ? '/' : '/settings'}
-          title={onSettings ? 'Back to the board' : 'Which board this reads, and what its steps mean on it'}
+          title={onSettings ? 'Back to the board' : 'Which boards runs start from, and what the steps of a run mean on each'}
           aria-label="Settings"
           aria-current={onSettings ? 'page' : undefined}
           style={{ width: NEEDS_YOU_METRICS.button, height: NEEDS_YOU_METRICS.button }}

@@ -3,10 +3,11 @@ using KnowledgeNetwork.Orchestration.Agents;
 using KnowledgeNetwork.Orchestration.Board;
 using KnowledgeNetwork.Orchestration.GitHub;
 using KnowledgeNetwork.Orchestration.Runs.PullRequestText;
+using KnowledgeNetwork.Orchestration.Settings;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Logging.Abstractions;
-using Microsoft.Extensions.Options;
 using NSubstitute;
+using NSubstitute.ExceptionExtensions;
 using Shouldly;
 
 namespace KnowledgeNetwork.Orchestration.Tests.Api.Controllers;
@@ -82,6 +83,36 @@ public sealed class BoardControllerTests
     }
 
     [Fact]
+    public async Task Get_SecondListedBoardNamedById_SaysItIsConfigured()
+    {
+        var board = new ProjectBoard { ProjectId = "PVT_second", Title = "Second", Columns = [], FetchedAt = DateTimeOffset.UtcNow };
+        var client = Substitute.For<IGitHubBoardClient>();
+        client.ResolveProjectAsync("PVT_second", Arg.Any<CancellationToken>())
+            .Returns(new ProjectLocation("Beta", 7));
+        client.GetBoardAsync("Beta", 7, Arg.Any<CancellationToken>()).Returns(board);
+        var controller = Controller(client, Entry("acme", 1), Entry("beta", 7));
+
+        var result = await controller.Get("PVT_second", CancellationToken.None);
+
+        result.Result.ShouldBeOfType<OkObjectResult>().Value.ShouldBeOfType<ProjectBoard>().Configured.ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task Get_ProjectNotAmongTheListedBoards_SaysItIsNotConfigured()
+    {
+        var board = new ProjectBoard { ProjectId = "PVT_other", Title = "Other", Columns = [], FetchedAt = DateTimeOffset.UtcNow };
+        var client = Substitute.For<IGitHubBoardClient>();
+        client.ResolveProjectAsync("PVT_other", Arg.Any<CancellationToken>())
+            .Returns(new ProjectLocation("beta", 8));
+        client.GetBoardAsync("beta", 8, Arg.Any<CancellationToken>()).Returns(board);
+        var controller = Controller(client, Entry("acme", 1), Entry("beta", 7));
+
+        var result = await controller.Get("PVT_other", CancellationToken.None);
+
+        result.Result.ShouldBeOfType<OkObjectResult>().Value.ShouldBeOfType<ProjectBoard>().Configured.ShouldBeFalse();
+    }
+
+    [Fact]
     public async Task GetProjects_Always_ReturnsTheCatalogue()
     {
         ProjectSummary[] projects =
@@ -95,20 +126,84 @@ public sealed class BoardControllerTests
 
         var result = await controller.GetProjects(CancellationToken.None);
 
-        result.Result.ShouldBeOfType<OkObjectResult>().Value.ShouldBe(projects);
+        result.Result.ShouldBeOfType<OkObjectResult>().Value.ShouldBeAssignableTo<IEnumerable<ProjectSummary>>()
+            .ShouldBe(projects);
     }
 
-    private static BoardController Controller(IGitHubBoardClient client)
+    [Fact]
+    public async Task GetProjects_SeveralListedBoards_AsksForEachOwnerOnceAndDropsAProjectSeenTwice()
     {
-        var options = Substitute.For<IOptionsSnapshot<BoardOptions>>();
-        options.Value.Returns(new BoardOptions { Owner = "acme", ProjectNumber = 1 });
+        // The viewer's own projects come with every owner's read, so the same project turns up twice.
+        ProjectSummary mine = new() { Id = "PVT_viewer", Title = "My board", Owner = "cookc", Open = 0 };
+        ProjectSummary acme = new() { Id = "PVT_acme", Title = "Acme", Owner = "acme", Open = 1 };
+        ProjectSummary beta = new() { Id = "PVT_beta", Title = "Beta", Owner = "beta", Open = 3 };
+        var client = Substitute.For<IGitHubBoardClient>();
+        ProjectSummary[] fromAcme = [acme, mine];
+        ProjectSummary[] fromBeta = [beta, mine];
+        client.GetProjectsAsync("acme", Arg.Any<CancellationToken>()).Returns(fromAcme);
+        client.GetProjectsAsync("beta", Arg.Any<CancellationToken>()).Returns(fromBeta);
+        var controller = Controller(client, Entry("acme", 1), Entry("beta", 7), Entry(" ACME ", 4));
 
-        return new BoardController(
+        var result = await controller.GetProjects(CancellationToken.None);
+
+        result.Result.ShouldBeOfType<OkObjectResult>().Value.ShouldBeAssignableTo<IEnumerable<ProjectSummary>>()
+            .ShouldBe([acme, mine, beta]);
+        await client.Received(1).GetProjectsAsync("acme", Arg.Any<CancellationToken>());
+        await client.Received(1).GetProjectsAsync("beta", Arg.Any<CancellationToken>());
+        await client.DidNotReceive().GetProjectsAsync("ACME", Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task GetProjects_OneOwnerFails_AnswersWithWhatTheOtherGave()
+    {
+        ProjectSummary beta = new() { Id = "PVT_beta", Title = "Beta", Owner = "beta", Open = 3 };
+        var client = Substitute.For<IGitHubBoardClient>();
+        client.GetProjectsAsync("acme", Arg.Any<CancellationToken>()).ThrowsAsync(new GitHubCliException("no access"));
+        ProjectSummary[] fromBeta = [beta];
+        client.GetProjectsAsync("beta", Arg.Any<CancellationToken>()).Returns(fromBeta);
+        var controller = Controller(client, Entry("acme", 1), Entry("beta", 7));
+
+        var result = await controller.GetProjects(CancellationToken.None);
+
+        result.Result.ShouldBeOfType<OkObjectResult>().Value.ShouldBeAssignableTo<IEnumerable<ProjectSummary>>()
+            .ShouldBe(fromBeta);
+    }
+
+    [Fact]
+    public async Task GetProjects_EveryOwnerFails_AnswersBadGatewayWithTheFirstError()
+    {
+        var client = Substitute.For<IGitHubBoardClient>();
+        client.GetProjectsAsync("acme", Arg.Any<CancellationToken>()).ThrowsAsync(new GitHubCliException("first"));
+        client.GetProjectsAsync("beta", Arg.Any<CancellationToken>()).ThrowsAsync(new GitHubCliException("second"));
+        var controller = Controller(client, Entry("acme", 1), Entry("beta", 7));
+
+        var result = await controller.GetProjects(CancellationToken.None);
+
+        var answer = result.Result.ShouldBeOfType<ObjectResult>();
+
+        answer.StatusCode.ShouldBe(502);
+        answer.Value!.GetType().GetProperty("error")!.GetValue(answer.Value).ShouldBe("first");
+    }
+
+    [Fact]
+    public void GetConfig_SeveralListedBoards_GivesTheFirst()
+    {
+        var controller = Controller(Substitute.For<IGitHubBoardClient>(), Entry("acme", 1), Entry("beta", 7));
+
+        var value = controller.GetConfig().Result.ShouldBeOfType<OkObjectResult>().Value.ShouldNotBeNull();
+
+        value.GetType().GetProperty("Owner")!.GetValue(value).ShouldBe("acme");
+        value.GetType().GetProperty("ProjectNumber")!.GetValue(value).ShouldBe(1);
+    }
+
+    private static BoardEntry Entry(string owner, int number) => ListedBoardsBuilder.Entry(owner, number);
+
+    private static BoardController Controller(IGitHubBoardClient client, params BoardEntry[] listed) =>
+        new(
             client,
             Substitute.For<IBoardStatusWriter>(),
             Substitute.For<IGitHubIssueReader>(),
             Substitute.For<IPullRequestRunReader>(),
-            options,
+            ListedBoardsBuilder.Listing(listed.Length == 0 ? new[] { Entry("acme", 1) } : listed),
             NullLogger<BoardController>.Instance);
-    }
 }

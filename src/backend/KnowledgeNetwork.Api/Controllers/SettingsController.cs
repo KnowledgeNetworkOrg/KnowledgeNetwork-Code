@@ -9,9 +9,9 @@ namespace KnowledgeNetwork.Api.Controllers;
 /// What a person can change about how this tool behaves.
 /// </summary>
 /// <remarks>
-/// Two things, and the second is the reason this exists. <b>Which board</b> — currently shipped
+/// Two things, and the second is the reason this exists. <b>Which boards</b> — the shipped one is
 /// in a source-controlled file, which means anybody but its author is reading somebody else's
-/// project. And <b>what a run's moments mean on that board</b>, because "In review" is a column
+/// project. And <b>what a run's moments mean on each board</b>, because "In review" is a column
 /// name that is true here and nowhere in particular else.
 /// <para>
 /// Nothing on this page writes to GitHub; it decides what a run is <em>allowed</em> to say about
@@ -27,7 +27,7 @@ public class SettingsController(
     IGitHubBoardClient boardClient,
     ILogger<SettingsController> logger) : ControllerBase
 {
-    /// <summary>The settings in force, and the column names the configured board actually offers.</summary>
+    /// <summary>The settings in force, and the column names each listed board actually offers.</summary>
     [HttpGet]
     public async Task<ActionResult<SettingsView>> Get(CancellationToken cancellationToken)
         => Ok(await BuildViewAsync(store.Read(), cancellationToken));
@@ -72,10 +72,36 @@ public class SettingsController(
     }
 
     /// <summary>
-    /// Adds to the settings everything the page needs to be usable, including when the board
+    /// Adds to the settings everything the page needs to be usable, including when a board
     /// cannot be read — which is exactly when somebody opens this page.
     /// </summary>
     private async Task<SettingsView> BuildViewAsync(ToolSettings settings, CancellationToken cancellationToken)
+    {
+        // One after another, and a board that cannot be read costs only its own columns.
+        var boards = new List<BoardReadView>();
+
+        foreach (var entry in settings.Boards)
+        {
+            boards.Add(await ReadBoardAsync(entry, cancellationToken));
+        }
+
+        return new SettingsView
+        {
+            Settings = settings,
+            FilePath = store.FilePath,
+            Boards = boards,
+            Levels = ReviewLevels.All
+                .Select(level => new ReviewLevelView
+                {
+                    Name = level.Name,
+                    Description = level.Description,
+                    Offered = level.Offered,
+                })
+                .ToList(),
+        };
+    }
+
+    private async Task<BoardReadView> ReadBoardAsync(BoardEntry entry, CancellationToken cancellationToken)
     {
         IReadOnlyList<string> statuses = [];
         string? boardError = null;
@@ -83,7 +109,7 @@ public class SettingsController(
         try
         {
             var board = await boardClient.GetBoardAsync(
-                settings.Board.Owner, settings.Board.ProjectNumber, cancellationToken);
+                entry.Board.Owner, entry.Board.ProjectNumber, cancellationToken);
 
             statuses = board.StatusOptions;
         }
@@ -101,27 +127,17 @@ public class SettingsController(
         // mapping would look wrong, which would be alarming and meaningless.
         var missing = statuses.Count == 0
             ? []
-            : settings.StatusMapping.All()
-                .Where(entry => entry.Status is not null
-                                && !statuses.Contains(entry.Status, StringComparer.OrdinalIgnoreCase))
-                .Select(entry => new MissingStatus { Moment = entry.Moment, Status = entry.Status! })
+            : entry.StatusMapping.All()
+                .Where(mapped => mapped.Status is not null
+                                 && !statuses.Contains(mapped.Status, StringComparer.OrdinalIgnoreCase))
+                .Select(mapped => new MissingStatus { Moment = mapped.Moment, Status = mapped.Status! })
                 .ToList();
 
-        return new SettingsView
+        return new BoardReadView
         {
-            Settings = settings,
-            FilePath = store.FilePath,
             AvailableStatuses = statuses,
             BoardError = boardError,
             MissingStatuses = missing,
-            Levels = ReviewLevels.All
-                .Select(level => new ReviewLevelView
-                {
-                    Name = level.Name,
-                    Description = level.Description,
-                    Offered = level.Offered,
-                })
-                .ToList(),
         };
     }
 }
@@ -134,6 +150,19 @@ public sealed record SettingsView
     /// <summary>Where the settings are stored, shown so the file is findable without documentation.</summary>
     public required string FilePath { get; init; }
 
+    /// <summary>What was read of each listed board, in the order of <c>Settings.Boards</c>.</summary>
+    public required IReadOnlyList<BoardReadView> Boards { get; init; }
+
+    /// <summary>
+    /// The review levels, in the order of ADR-013 §3's table. Served rather than written again in
+    /// the front end, so the pick, Settings and the pull request text say the same thing.
+    /// </summary>
+    public required IReadOnlyList<ReviewLevelView> Levels { get; init; }
+}
+
+/// <summary>What reading one listed board gave.</summary>
+public sealed record BoardReadView
+{
     /// <summary>
     /// The column names this board offers. Empty when the board could not be read, which the page
     /// has to survive rather than treat as an error.
@@ -145,12 +174,6 @@ public sealed record SettingsView
 
     /// <summary>Mappings pointing at a column this board no longer has — a renamed or deleted column.</summary>
     public required IReadOnlyList<MissingStatus> MissingStatuses { get; init; }
-
-    /// <summary>
-    /// The review levels, in the order of ADR-013 §3's table. Served rather than written again in
-    /// the front end, so the pick, Settings and the pull request text say the same thing.
-    /// </summary>
-    public required IReadOnlyList<ReviewLevelView> Levels { get; init; }
 }
 
 /// <summary>One review level as a person sees it.</summary>

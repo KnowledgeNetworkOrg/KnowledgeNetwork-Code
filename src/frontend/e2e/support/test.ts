@@ -8,7 +8,20 @@ import { test as base, expect, type Request } from '@playwright/test'
 import type { BoardConfig, ProjectBoard } from '../../src/api/board'
 import type { RunEvent } from '../../src/api/runEvents'
 import type { JudgeSession, Run, StartRunRequest, StepWords } from '../../src/api/runs'
-import { NOW, agents, idleQueue, ISSUE_TEXT, progress, quietBoard, run, settings, workflow, workflowSteps } from './data'
+import type { SettingsView, ToolSettings } from '../../src/api/settings'
+import {
+  NOW,
+  agents,
+  idleQueue,
+  ISSUE_TEXT,
+  progress,
+  quietBoard,
+  readBoard,
+  run,
+  settings,
+  workflow,
+  workflowSteps,
+} from './data'
 
 export { expect }
 
@@ -145,7 +158,17 @@ function usualReplies(app: App): Array<[method: string, path: RegExp, reply: (ca
     ['GET', /^\/api\/agents$/, () => ({ json: agents() })],
     ['GET', /^\/api\/workflow$/, () => ({ json: workflowSteps() })],
     ['GET', /^\/api\/settings$/, () => ({ json: settings() })],
-    ['PUT', /^\/api\/settings$/, () => ({ json: settings() })],
+    [
+      'PUT',
+      /^\/api\/settings$/,
+      // Echoes what was sent, as the server answers with what it stored, so a save shows its result.
+      (call) => {
+        const sent = call.body as ToolSettings
+        return {
+          json: { ...settings(), settings: sent, boards: sent.boards.map(readBoard) } satisfies SettingsView,
+        }
+      },
+    ],
   ]
 }
 

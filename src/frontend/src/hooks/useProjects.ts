@@ -13,7 +13,7 @@ export function useProjects() {
         if (!controller.signal.aborted) setProjects(next)
       })
       .catch(() => {
-        // The board still reads the configured project when no list is known.
+        // The board still reads the first listed board when no list is known.
       })
 
     return () => controller.abort()

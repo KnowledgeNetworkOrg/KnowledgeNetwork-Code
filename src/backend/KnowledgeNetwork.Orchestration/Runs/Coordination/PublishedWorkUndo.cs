@@ -97,7 +97,15 @@ public sealed class PublishedWorkUndo(
 
             try
             {
-                if (!await board.MoveAsync(itemId, status, token))
+                // The card goes back on the board it is on, listed or not: the column to return to
+                // is the one stored on the run, so no mapping is needed to undo a move.
+                if (await board.ProjectOfAsync(itemId, token) is not { } projectId)
+                {
+                    logger.LogWarning(
+                        "Could not move the card for run {RunId} back to {Status}: GitHub does not say which project it is on",
+                        run.Id, status);
+                }
+                else if (!await board.MoveAsync(itemId, status, token, projectId))
                 {
                     logger.LogWarning("Could not move the card for run {RunId} back to {Status}: the board has no such column", run.Id, status);
                 }

@@ -37,8 +37,7 @@ public interface ISettingsStore
 /// </para>
 /// </remarks>
 public sealed class SettingsStore(
-    IOptionsMonitor<BoardOptions> board,
-    IOptionsMonitor<StatusMappingOptions> statusMapping,
+    ListedBoards boards,
     IOptionsMonitor<RunOptions> runs,
     IOptionsMonitor<JudgeOptions> judge,
     DataFolder data,
@@ -53,12 +52,17 @@ public sealed class SettingsStore(
 
     public ToolSettings Read() => new()
     {
-        Board = new BoardOptions
-        {
-            Owner = board.CurrentValue.Owner,
-            ProjectNumber = board.CurrentValue.ProjectNumber,
-        },
-        StatusMapping = statusMapping.CurrentValue.Clean(),
+        Boards = boards.All
+            .Select(entry => new BoardEntry
+            {
+                Board = new BoardOptions
+                {
+                    Owner = entry.Board.Owner,
+                    ProjectNumber = entry.Board.ProjectNumber,
+                },
+                StatusMapping = entry.StatusMapping.Clean(),
+            })
+            .ToList(),
         Runs = new RunOptions
         {
             RunsAtOnce = runs.CurrentValue.RunsAtOnce,
@@ -116,12 +120,17 @@ public sealed class SettingsStore(
 
     private static ToolSettings Normalise(ToolSettings settings) => new()
     {
-        Board = new BoardOptions
-        {
-            Owner = settings.Board.Owner.Trim(),
-            ProjectNumber = settings.Board.ProjectNumber,
-        },
-        StatusMapping = settings.StatusMapping.Clean(),
+        Boards = settings.Boards
+            .Select(entry => new BoardEntry
+            {
+                Board = new BoardOptions
+                {
+                    Owner = entry.Board.Owner.Trim(),
+                    ProjectNumber = entry.Board.ProjectNumber,
+                },
+                StatusMapping = entry.StatusMapping.Clean(),
+            })
+            .ToList(),
         Runs = new RunOptions
         {
             RunsAtOnce = settings.Runs.RunsAtOnce,

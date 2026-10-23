@@ -1,4 +1,3 @@
-using KnowledgeNetwork.Orchestration.Board;
 using KnowledgeNetwork.Orchestration.Runs.RunModel;
 
 namespace KnowledgeNetwork.Orchestration.Settings;
@@ -112,9 +111,7 @@ public sealed class JudgeOptions
 /// </remarks>
 public sealed class ToolSettings
 {
-    public BoardOptions Board { get; set; } = new();
-
-    public StatusMappingOptions StatusMapping { get; set; } = new();
+    public List<BoardEntry> Boards { get; set; } = [];
 
     public RunOptions Runs { get; set; } = new();
 
@@ -124,19 +121,16 @@ public sealed class ToolSettings
     /// Why these settings cannot be saved, in a sentence a person reads, or null when they can.
     /// </summary>
     /// <remarks>
-    /// A section sent as null is refused rather than read: the page always sends all three, so a
-    /// null one is a broken request, and reading it would fail as a server error instead.
+    /// A section sent as null is refused rather than read: the page always sends every section, so
+    /// a null one is a broken request, and reading it would fail as a server error instead.
     /// </remarks>
     public string? WhyRefused() => this switch
     {
-        { Board: null } => "The board section is missing.",
-        { StatusMapping: null } => "The status mapping section is missing.",
+        { Boards: null } => "The boards section is missing.",
+        { Boards.Count: 0 } => "At least one board is needed.",
+        _ when WhyBoardsRefused() is { } why => why,
         { Runs: null } => "The runs section is missing.",
         { Judge: null } => "The judge section is missing.",
-        _ when string.IsNullOrWhiteSpace(Board.Owner) =>
-            "A board owner is needed — the GitHub user or organisation that owns the project.",
-        _ when Board.ProjectNumber <= 0 =>
-            "A project number is needed. It is the number in the project's own URL, not its id.",
         _ when Runs.RunsAtOnce < 1 => "Runs at once must be 1 or more.",
         _ when Runs.ReviewRounds < 1 || Runs.CheckFixes < 1 || Runs.ConflictRounds < 1 =>
             "Each loop's rounds must be 1 or more.",
@@ -154,4 +148,60 @@ public sealed class ToolSettings
             "The conflict judge's time limit must be 1 minute or more.",
         _ => null,
     };
+
+    /// <summary>
+    /// Why the list of boards cannot be saved, for a list that is neither missing nor empty. Each
+    /// rule is checked across the whole list before the next, so the same mistake is always
+    /// named first.
+    /// </summary>
+    private string? WhyBoardsRefused()
+    {
+        for (var i = 0; i < Boards.Count; i++)
+        {
+            if (Boards[i]?.Board is null)
+            {
+                return $"The board section of board {i + 1} is missing.";
+            }
+        }
+
+        for (var i = 0; i < Boards.Count; i++)
+        {
+            if (Boards[i].StatusMapping is null)
+            {
+                return $"The status mapping section of board {i + 1} is missing.";
+            }
+        }
+
+        for (var i = 0; i < Boards.Count; i++)
+        {
+            var board = Boards[i].Board;
+            var which = Boards.Count > 1 ? $"Board {i + 1}: " : "";
+
+            if (string.IsNullOrWhiteSpace(board.Owner))
+            {
+                return which + "A board owner is needed — the GitHub user or organisation that owns the project.";
+            }
+
+            if (board.ProjectNumber <= 0)
+            {
+                return which + "A project number is needed. It is the number in the project's own URL, not its id.";
+            }
+        }
+
+        for (var i = 0; i < Boards.Count; i++)
+        {
+            var first = Boards[i].Board;
+
+            for (var j = i + 1; j < Boards.Count; j++)
+            {
+                if (Boards[j].Board.IsSameBoard(first.Owner, first.ProjectNumber))
+                {
+                    return $"{first.Owner.Trim()} #{first.ProjectNumber} is listed twice. "
+                        + "Each board can be listed once, because each has one column mapping.";
+                }
+            }
+        }
+
+        return null;
+    }
 }

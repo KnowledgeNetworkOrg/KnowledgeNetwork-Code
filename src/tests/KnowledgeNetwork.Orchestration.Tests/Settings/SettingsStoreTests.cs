@@ -1,4 +1,5 @@
 using System.Reflection;
+using System.Text.Json;
 using KnowledgeNetwork.Orchestration.Board;
 using KnowledgeNetwork.Orchestration.Runs.RunModel;
 using KnowledgeNetwork.Orchestration.Settings;
@@ -31,25 +32,89 @@ public sealed class SettingsStoreTests
     {
         using var folder = new TempFolder();
 
-        var mapping = new FixedOptions<StatusMappingOptions>(new StatusMappingOptions());
-        var store = NewStore(FileIn(folder), mapping);
+        var listed = new FixedOptions<BoardListOptions>(new BoardListOptions());
+        var store = NewStore(FileIn(folder), boards: listed);
 
         var wanted = EveryColumnSet();
 
-        var stored = await store.SaveAsync(new ToolSettings
-        {
-            Board = new BoardOptions { Owner = "someone", ProjectNumber = 7 },
-            StatusMapping = wanted,
-        });
+        var stored = await store.SaveAsync(new ToolSettings { Boards = OneBoard(wanted) });
 
         // Saving copies the mapping, so a moment that copy forgets is silently dropped here.
-        AssertEveryColumnSurvived(wanted, stored.StatusMapping);
+        AssertEveryColumnSurvived(wanted, stored.Boards[0].StatusMapping);
 
-        // And reading copies it again, separately: lay the saved values over the options the way
-        // the file watcher would, then read them back.
-        mapping.CurrentValue = stored.StatusMapping;
+        // And reading copies it again, separately: lay the saved list over the options the way
+        // the file watcher would, then read it back.
+        listed.CurrentValue = new BoardListOptions { Boards = stored.Boards };
 
-        AssertEveryColumnSurvived(wanted, store.Read().StatusMapping);
+        AssertEveryColumnSurvived(wanted, store.Read().Boards[0].StatusMapping);
+    }
+
+    [Fact]
+    public async Task SaveAsync_TwoBoards_KeepsBothInOrderEachWithItsOwnMapping()
+    {
+        using var folder = new TempFolder();
+
+        var listed = new FixedOptions<BoardListOptions>(new BoardListOptions());
+        var store = NewStore(FileIn(folder), boards: listed);
+
+        var stored = await store.SaveAsync(new ToolSettings
+        {
+            Boards =
+            [
+                new BoardEntry
+                {
+                    Board = new BoardOptions { Owner = "  someone ", ProjectNumber = 7 },
+                    StatusMapping = new StatusMappingOptions { RunStarted = "In progress" },
+                },
+                new BoardEntry
+                {
+                    Board = new BoardOptions { Owner = "other", ProjectNumber = 2 },
+                    StatusMapping = new StatusMappingOptions { RunStarted = "Doing" },
+                },
+            ],
+        });
+
+        stored.Boards.Select(entry => (entry.Board.Owner, entry.Board.ProjectNumber, entry.StatusMapping.RunStarted))
+            .ShouldBe([("someone", 7, "In progress"), ("other", 2, "Doing")]);
+
+        listed.CurrentValue = new BoardListOptions { Boards = stored.Boards };
+
+        store.Read().Boards.Select(entry => (entry.Board.Owner, entry.Board.ProjectNumber, entry.StatusMapping.RunStarted))
+            .ShouldBe([("someone", 7, "In progress"), ("other", 2, "Doing")]);
+    }
+
+    [Fact]
+    public async Task SaveAsync_AnyBoards_WritesBoardsAndNoBoardOrStatusMapping()
+    {
+        // A file from before the list holds Board and StatusMapping at the top. The first save of
+        // it must leave them out, or a later read could not tell which of the two the person meant.
+        using var folder = new TempFolder();
+
+        var file = FileIn(folder);
+        var store = NewStore(file);
+
+        await store.SaveAsync(new ToolSettings { Boards = OneBoard() });
+
+        using var written = JsonDocument.Parse(await File.ReadAllTextAsync(file.SettingsFile));
+
+        written.RootElement.TryGetProperty("Boards", out _).ShouldBeTrue();
+        written.RootElement.TryGetProperty("Board", out _).ShouldBeFalse();
+        written.RootElement.TryGetProperty("StatusMapping", out _).ShouldBeFalse();
+    }
+
+    [Fact]
+    public void Read_NoBoardsListed_ReadsTheBoardAndMappingAsAListOfOne()
+    {
+        using var folder = new TempFolder();
+
+        var store = NewStore(
+            FileIn(folder),
+            new FixedOptions<StatusMappingOptions>(new StatusMappingOptions { RunStarted = " In progress " }));
+
+        var read = store.Read().Boards.ShouldHaveSingleItem();
+
+        (read.Board.Owner, read.Board.ProjectNumber, read.StatusMapping.RunStarted)
+            .ShouldBe(("someone", 7, "In progress"));
     }
 
     [Fact]
@@ -61,17 +126,13 @@ public sealed class SettingsStoreTests
             FileIn(folder),
             new FixedOptions<StatusMappingOptions>(new StatusMappingOptions()));
 
-        var stored = await store.SaveAsync(new ToolSettings
-        {
-            Board = new BoardOptions { Owner = "someone", ProjectNumber = 7 },
-            StatusMapping = EveryColumnSet("   "),
-        });
+        var stored = await store.SaveAsync(new ToolSettings { Boards = OneBoard(EveryColumnSet("   ")) });
 
         // Blank and whitespace both mean "write nothing", so a column somebody cleared does not
         // become an empty string that later code has to remember to test for.
         foreach (var column in Columns)
         {
-            column.GetValue(stored.StatusMapping).ShouldBeNull();
+            column.GetValue(stored.Boards[0].StatusMapping).ShouldBeNull();
         }
     }
 
@@ -94,7 +155,7 @@ public sealed class SettingsStoreTests
 
         await store.SaveAsync(new ToolSettings
         {
-            Board = new BoardOptions { Owner = "someone", ProjectNumber = 7 },
+            Boards = OneBoard(),
         });
 
         (await File.ReadAllTextAsync(path)).ShouldNotContain("\"Review\"", Case.Sensitive);
@@ -111,7 +172,7 @@ public sealed class SettingsStoreTests
 
         var stored = await store.SaveAsync(new ToolSettings
         {
-            Board = new BoardOptions { Owner = "someone", ProjectNumber = 7 },
+            Boards = OneBoard(),
             Judge = new JudgeOptions
             {
                 Agent = "  opencode  ",
@@ -138,7 +199,7 @@ public sealed class SettingsStoreTests
 
         var stored = await store.SaveAsync(new ToolSettings
         {
-            Board = new BoardOptions { Owner = "someone", ProjectNumber = 7 },
+            Boards = OneBoard(),
             Judge = new JudgeOptions { Agent = "claude", Effort = "  high  " },
         });
 
@@ -150,7 +211,7 @@ public sealed class SettingsStoreTests
 
         var empty = await store.SaveAsync(new ToolSettings
         {
-            Board = new BoardOptions { Owner = "someone", ProjectNumber = 7 },
+            Boards = OneBoard(),
             Judge = new JudgeOptions { Agent = "claude", Effort = "   " },
         });
 
@@ -176,7 +237,7 @@ public sealed class SettingsStoreTests
 
         var stored = await store.SaveAsync(new ToolSettings
         {
-            Board = new BoardOptions { Owner = "someone", ProjectNumber = 7 },
+            Boards = OneBoard(),
             Runs = new RunOptions { RunsAtOnce = 2 },
         });
 
@@ -218,7 +279,7 @@ public sealed class SettingsStoreTests
 
         var stored = await store.SaveAsync(new ToolSettings
         {
-            Board = new BoardOptions { Owner = "someone", ProjectNumber = 7 },
+            Boards = OneBoard(),
             Runs = new RunOptions { RunsAtOnce = 2, SilenceNoteMinutes = 1, SilenceStopMinutes = 2 },
         });
 
@@ -245,7 +306,7 @@ public sealed class SettingsStoreTests
 
         var stored = await store.SaveAsync(new ToolSettings
         {
-            Board = new BoardOptions { Owner = "someone", ProjectNumber = 7 },
+            Boards = OneBoard(),
             Runs = new RunOptions { RunsAtOnce = 2, ReviewRounds = 8, CheckFixes = 4, ConflictRounds = 2 },
         });
 
@@ -270,7 +331,7 @@ public sealed class SettingsStoreTests
 
         var stored = await store.SaveAsync(new ToolSettings
         {
-            Board = new BoardOptions { Owner = "someone", ProjectNumber = 7 },
+            Boards = OneBoard(),
             Runs = new RunOptions { RunsAtOnce = 2, Level = ReviewLevels.StrictName },
         });
 
@@ -308,7 +369,7 @@ public sealed class SettingsStoreTests
 
         var stored = await store.SaveAsync(new ToolSettings
         {
-            Board = new BoardOptions { Owner = "someone", ProjectNumber = 7 },
+            Boards = OneBoard(),
             Runs = new RunOptions
             {
                 RunsAtOnce = 2,
@@ -342,7 +403,7 @@ public sealed class SettingsStoreTests
 
         var stored = await store.SaveAsync(new ToolSettings
         {
-            Board = new BoardOptions { Owner = "someone", ProjectNumber = 7 },
+            Boards = OneBoard(),
             Runs = new RunOptions { RunsAtOnce = 2, CancelWaitSeconds = 20, CancelRecordLimitMinutes = 15 },
         });
 
@@ -398,16 +459,28 @@ public sealed class SettingsStoreTests
 
     private static SettingsStore NewStore(
         DataFolder file,
-        FixedOptions<StatusMappingOptions> mapping,
+        FixedOptions<StatusMappingOptions>? mapping = null,
         FixedOptions<RunOptions>? runs = null,
-        FixedOptions<JudgeOptions>? judge = null) =>
+        FixedOptions<JudgeOptions>? judge = null,
+        FixedOptions<BoardListOptions>? boards = null) =>
         new(
-            new FixedOptions<BoardOptions>(new BoardOptions { Owner = "someone", ProjectNumber = 7 }),
-            mapping,
+            new ListedBoards(
+                boards ?? new FixedOptions<BoardListOptions>(new BoardListOptions()),
+                new FixedOptions<BoardOptions>(new BoardOptions { Owner = "someone", ProjectNumber = 7 }),
+                mapping ?? new FixedOptions<StatusMappingOptions>(new StatusMappingOptions())),
             runs ?? new FixedOptions<RunOptions>(new RunOptions()),
             judge ?? new FixedOptions<JudgeOptions>(new JudgeOptions()),
             file,
             NullLogger<SettingsStore>.Instance);
+
+    private static List<BoardEntry> OneBoard(StatusMappingOptions? mapping = null) =>
+    [
+        new BoardEntry
+        {
+            Board = new BoardOptions { Owner = "someone", ProjectNumber = 7 },
+            StatusMapping = mapping ?? new StatusMappingOptions(),
+        },
+    ];
 
     /// <summary>A mapping with a distinct, non-blank column set on every moment the model has.</summary>
     private static StatusMappingOptions EveryColumnSet(string? value = null)

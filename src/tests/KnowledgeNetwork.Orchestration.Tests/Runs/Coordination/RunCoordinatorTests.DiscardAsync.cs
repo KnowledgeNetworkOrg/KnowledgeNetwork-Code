@@ -456,6 +456,64 @@ public sealed partial class RunCoordinatorTests
     }
 
     /// <summary>
+    /// The card goes back to its column on the board it is on, whether or not that board is listed:
+    /// the column is the one stored on the run, so undoing a move needs no mapping.
+    /// </summary>
+    [Fact]
+    public async Task DiscardAsync_CardOnAnotherBoard_MovesItBackOnThatBoard()
+    {
+        await WithFreshStore(async store =>
+        {
+            var board = new PretendBoardWriter();
+            board.Projects["PVTI_abc123"] = "PVT_other";
+
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithPullRequests(new PretendPullRequests())
+                .WithBranches(new PretendBranches())
+                .WithBoard(board)
+                .Build();
+
+            var run = FinishedRunWithCard();
+
+            StoredRuns.AddWithMoves(store, run);
+
+            (await coordinator.DiscardAsync(run.Id))!.Succeeded.ShouldBeTrue();
+
+            board.Moves.ShouldHaveSingleItem().ShouldBe(("PVTI_abc123", "In progress"));
+            board.MoveProjects.ShouldBe(["PVT_other"]);
+        });
+    }
+
+    /// <summary>
+    /// A card GitHub no longer has is not moved, and the run is still forgotten: a failed move
+    /// never keeps a run.
+    /// </summary>
+    [Fact]
+    public async Task DiscardAsync_CardGitHubNoLongerHas_MovesNothingAndForgets()
+    {
+        await WithFreshStore(async store =>
+        {
+            var board = new PretendBoardWriter();
+            board.Projects["PVTI_abc123"] = null;
+
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithPullRequests(new PretendPullRequests())
+                .WithBranches(new PretendBranches())
+                .WithBoard(board)
+                .Build();
+
+            var run = FinishedRunWithCard();
+
+            StoredRuns.AddWithMoves(store, run);
+
+            (await coordinator.DiscardAsync(run.Id))!.Succeeded.ShouldBeTrue();
+
+            board.Moves.ShouldBeEmpty();
+            store.Find(run.Id).ShouldBeNull();
+        });
+    }
+
+    /// <summary>
     /// A draft already closed, which most failed or cancelled runs leave, is not closed again, and
     /// its branch and card are still undone.
     /// </summary>

@@ -34,7 +34,7 @@ export function ColumnCard({
   card: BoardCard
   /** The shown project, whose item ids the card carries. */
   project?: string | null
-  /** The shown board is the one set in Settings, so its cards offer a run. */
+  /** The shown board is a listed board, so its cards offer a run. */
   configured: boolean
   column: number
   index: number
@@ -96,7 +96,7 @@ export function ColumnCard({
       tabIndex={tabIndex}
       className="flex flex-col gap-2 rounded-xl outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-ink-accent"
     >
-      {/* Off the configured board the grown card is drawn instead, with its note in place of ▶ run. */}
+      {/* Off the listed boards the grown card is drawn instead, with its note in place of ▶ run. */}
       {isChoosing && configured ? (
         <RunPanelCard
           card={card}

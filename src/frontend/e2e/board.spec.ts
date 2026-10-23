@@ -129,19 +129,19 @@ test('The second reviewer follows a change to the Reviewer until it is picked', 
 })
 
 test('A board other than the one in Settings offers no run, and says why', async ({ page, app }) => {
-  // A run moves its card on the configured board, so this board's cards cannot offer one.
+  // The tool has no column mapping for a board that is not listed, so its cards cannot offer a run.
   app.board = board({ Ready: [card()], 'In progress': [], Done: [] }, { configured: false })
   await app.open()
 
   await openPopup(page)
   await expect(dialog(page).getByRole('button', { name: /start/i })).toHaveCount(0)
   await expect(dialog(page).getByRole('button', { name: 'change…' })).toHaveCount(0)
-  await expect(dialog(page).getByText('Runs start from the board set in Settings.')).toBeVisible()
+  await expect(dialog(page).getByText('Runs start from the boards listed in Settings.')).toBeVisible()
 
   await page.keyboard.press('Escape')
   await expect(dialog(page)).toHaveCount(0)
   await expect(grown(page).getByRole('button', { name: /run/ })).toHaveCount(0)
-  await expect(grown(page).getByText('Runs start from the board set in Settings.')).toBeVisible()
+  await expect(grown(page).getByText('Runs start from the boards listed in Settings.')).toBeVisible()
 })
 
 test('Off the board in Settings a card whose run ended offers no run again, and keeps its retry', async ({
@@ -155,7 +155,7 @@ test('Off the board in Settings a card whose run ended offers no run again, and 
 
   await openPopup(page)
   await expect(dialog(page).getByRole('button', { name: /run again/ })).toHaveCount(0)
-  await expect(dialog(page).getByText('Runs start from the board set in Settings.')).toBeVisible()
+  await expect(dialog(page).getByText('Runs start from the boards listed in Settings.')).toBeVisible()
   await page.keyboard.press('Escape')
   await expect(dialog(page)).toHaveCount(0)
 

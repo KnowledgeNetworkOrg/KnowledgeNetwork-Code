@@ -147,8 +147,8 @@ public sealed record ProjectBoard
     public required string Title { get; init; }
 
     /// <summary>
-    /// True when this is the board set in Settings. A run moves its card on that board, so only
-    /// here does a card offer one; removed when runs follow their own board (#539).
+    /// True when this board is listed in Settings. Only a listed board has a column mapping, so
+    /// only here does a card offer a run.
     /// </summary>
     public bool Configured { get; init; }
 

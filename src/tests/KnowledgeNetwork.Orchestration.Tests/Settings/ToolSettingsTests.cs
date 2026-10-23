@@ -18,15 +18,26 @@ public sealed class ToolSettingsTests
     private static readonly JsonSerializerOptions Web = new(JsonSerializerDefaults.Web);
 
     [Theory]
-    [InlineData("""{"board":null,"statusMapping":{},"runs":{"runsAtOnce":5}}""", "The board section is missing.")]
-    [InlineData("""{"board":{"owner":"someone","projectNumber":7},"statusMapping":null,"runs":{"runsAtOnce":5}}""", "The status mapping section is missing.")]
-    [InlineData("""{"board":{"owner":"someone","projectNumber":7},"statusMapping":{},"runs":null}""", "The runs section is missing.")]
-    [InlineData("""{"board":{"owner":"someone","projectNumber":7},"statusMapping":{},"runs":{"runsAtOnce":5},"judge":null}""", "The judge section is missing.")]
+    [InlineData("""{"boards":null,"runs":{"runsAtOnce":5}}""", "The boards section is missing.")]
+    [InlineData("""{"boards":[null],"runs":{"runsAtOnce":5}}""", "The board section of board 1 is missing.")]
+    [InlineData("""{"boards":[{"board":{"owner":"someone","projectNumber":7},"statusMapping":{}},{"board":null,"statusMapping":{}}],"runs":{"runsAtOnce":5}}""", "The board section of board 2 is missing.")]
+    [InlineData("""{"boards":[{"board":{"owner":"someone","projectNumber":7},"statusMapping":{}},{"board":{"owner":"other","projectNumber":8},"statusMapping":null}],"runs":{"runsAtOnce":5}}""", "The status mapping section of board 2 is missing.")]
+    [InlineData("""{"boards":[{"board":{"owner":"someone","projectNumber":7},"statusMapping":{}}],"runs":null}""", "The runs section is missing.")]
+    [InlineData("""{"boards":[{"board":{"owner":"someone","projectNumber":7},"statusMapping":{}}],"runs":{"runsAtOnce":5},"judge":null}""", "The judge section is missing.")]
     public void WhyRefused_SectionSentAsNull_SaysWhichIsMissing(string body, string expected)
     {
         var settings = JsonSerializer.Deserialize<ToolSettings>(body, Web)!;
 
         settings.WhyRefused().ShouldBe(expected);
+    }
+
+    [Fact]
+    public void WhyRefused_NoBoards_Refuses()
+    {
+        var settings = Complete();
+        settings.Boards = [];
+
+        settings.WhyRefused().ShouldBe("At least one board is needed.");
     }
 
     [Fact]
@@ -76,9 +87,48 @@ public sealed class ToolSettingsTests
     public void WhyRefused_NoBoardOwner_Refuses()
     {
         var settings = Complete();
-        settings.Board = new BoardOptions { Owner = " ", ProjectNumber = 7 };
+        settings.Boards[0].Board = new BoardOptions { Owner = " ", ProjectNumber = 7 };
 
         settings.WhyRefused().ShouldStartWith("A board owner is needed", Case.Sensitive);
+    }
+
+    [Fact]
+    public void WhyRefused_NoProjectNumberOnSecondOfTwoBoards_NamesTheBoard()
+    {
+        var settings = Complete();
+        settings.Boards.Add(new BoardEntry { Board = new BoardOptions { Owner = "other", ProjectNumber = 0 } });
+
+        settings.WhyRefused().ShouldBe(
+            "Board 2: A project number is needed. It is the number in the project's own URL, not its id.");
+    }
+
+    [Fact]
+    public void WhyRefused_NoProjectNumberOnOnlyBoard_DoesNotNameTheBoard()
+    {
+        var settings = Complete();
+        settings.Boards[0].Board = new BoardOptions { Owner = "someone", ProjectNumber = 0 };
+
+        settings.WhyRefused().ShouldBe(
+            "A project number is needed. It is the number in the project's own URL, not its id.");
+    }
+
+    [Fact]
+    public void WhyRefused_SameBoardTwiceWhateverTheCaseAndSpaces_Refuses()
+    {
+        var settings = Complete();
+        settings.Boards.Add(new BoardEntry { Board = new BoardOptions { Owner = "  SomeOne ", ProjectNumber = 7 } });
+
+        settings.WhyRefused().ShouldBe(
+            "someone #7 is listed twice. Each board can be listed once, because each has one column mapping.");
+    }
+
+    [Fact]
+    public void WhyRefused_SameOwnerOnTwoProjects_SavesThem()
+    {
+        var settings = Complete();
+        settings.Boards.Add(new BoardEntry { Board = new BoardOptions { Owner = "someone", ProjectNumber = 8 } });
+
+        settings.WhyRefused().ShouldBeNull();
     }
 
     [Theory]
@@ -138,7 +188,7 @@ public sealed class ToolSettingsTests
 
     private static ToolSettings Complete() => new()
     {
-        Board = new BoardOptions { Owner = "someone", ProjectNumber = 7 },
+        Boards = [new BoardEntry { Board = new BoardOptions { Owner = "someone", ProjectNumber = 7 } }],
         Runs = new RunOptions { RunsAtOnce = 2 },
     };
 }

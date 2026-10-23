@@ -5,7 +5,7 @@ using Microsoft.Extensions.Logging;
 
 namespace KnowledgeNetwork.Orchestration.GitHub;
 
-/// <summary>Raised when the configured owner has no project with the configured number.</summary>
+/// <summary>Raised when the owner asked about has no project with the number asked about.</summary>
 public sealed class ProjectBoardNotFoundException(string message, Exception? inner = null)
     : Exception(message, inner);
 
@@ -29,7 +29,7 @@ public interface IGitHubBoardClient
         string projectId,
         CancellationToken cancellationToken = default);
 
-    /// <summary>The owner and number behind a project's node id, so a caller can compare it to the configured board.</summary>
+    /// <summary>The owner and number behind a project's node id, so a caller can compare it to the listed boards.</summary>
     Task<ProjectLocation> ResolveProjectAsync(
         string projectId,
         CancellationToken cancellationToken = default);
@@ -48,7 +48,7 @@ public interface IGitHubBoardClient
         string projectId,
         CancellationToken cancellationToken = default);
 
-    /// <summary>Every project the app can show: the viewer's and the configured owner's.</summary>
+    /// <summary>Every project the app can show: the viewer's and the given owner's.</summary>
     Task<IReadOnlyList<ProjectSummary>> GetProjectsAsync(
         string owner,
         CancellationToken cancellationToken = default);
@@ -156,7 +156,7 @@ public sealed class GitHubBoardClient(
         """;
 
     /// <summary>
-    /// The viewer's and the configured owner's projects. GitHub keeps the two under different roots
+    /// The viewer's and the given owner's projects. GitHub keeps the two under different roots
     /// and treats a wrong guess as an error, so they are asked for separately and merged by id.
     /// </summary>
     private const string ViewerProjectsQuery = """
@@ -195,7 +195,7 @@ public sealed class GitHubBoardClient(
         }
         """;
 
-    /// <summary>The project's owner and number, so a project named by node id reads through the same path as the configured one.</summary>
+    /// <summary>The project's owner and number, so a project named by node id reads through the same path as one named by owner and number.</summary>
     private const string ProjectLocationQuery = """
         query($id: ID!) {
           node(id: $id) {
