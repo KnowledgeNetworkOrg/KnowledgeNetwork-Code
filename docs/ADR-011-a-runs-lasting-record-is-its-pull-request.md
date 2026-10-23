@@ -107,6 +107,8 @@ It **keeps**:
   2026-10-06). It leaves when it is discarded, or when the card is run again (#289). Its working
   copy is released after a set number of days (#91), whether it failed, was interrupted, was
   cancelled, or finished without changing anything.
+  *(Narrowed 2026-10-22 by ADR-012's addendum of 2026-10-22: a run's draft opens after its first
+  pushed step, so only a run that stops before its first push has no pull request.)*
 - **GitHub only, for now.** The tool is internal. Git-based hosts come next (GitLab and Azure
   DevOps, with #131), and the pull ref does not carry over to them unchanged (Still open). Jira is
   later and needs its own answer, because it holds no commits. *(Narrowed 2026-10-09 by ADR-012 §1
@@ -235,6 +237,8 @@ as well as dollars) are this record's reading of "cost data", for the owner to c
   (#289) or its working copy expires (#91), because the tool cannot tell that close from its own.
 - **A failed run is not seen from another computer**, until something carries a run that never
   opened a pull request.
+  *(Narrowed 2026-10-22 by ADR-012's addendum of 2026-10-22: another computer draws a failed or
+  cancelled run while its branch exists. One that stops before its first push is still never seen.)*
 - **People also commit to a run's branch.** #307's pull ref has nine commits pushed by hand after
   the run, one of them a merge of `main`. A `Run-Id` trailer is not enough to tell a step: the
   landing's cleanup commit, a retry's commit and a left-behind commit carry one too. A reader takes

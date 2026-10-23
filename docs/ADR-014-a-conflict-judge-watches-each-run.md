@@ -62,6 +62,8 @@ In the owner's words, 2026-10-13:
 - **One agent session at a time, with its own pick** of agent, model and effort, set in Settings. The
   tool reads it when a run starts and stores it on the run, as it does the run's three picks, so it
   does not change during a run. A run started before the judge existed has no judge.
+  *(Narrowed 2026-10-22 by ADR-012's addendum of 2026-10-22: the pick has a team default in the
+  profile, which a person may override, "off" included.)*
 - **It is not a step in the run's list.** The list stays the person's line plus what loops add
   (ADR-004, ADR-008), and a judge that failed would otherwise fail the run. Each of its sessions is
   recorded on the run beside the steps: when, at which moment, what it named, what it cost. The
@@ -237,6 +239,7 @@ The owner decided the judge, its folder, counting rather than arguing, the audit
 criteria, its right to escalate, and the escalation in the pull request. The writer settled:
 
 - **Its own pick in Settings,** stored on the run when it starts, a cheap model by default (§1).
+  *(Narrowed 2026-10-22 by ADR-012's addendum of 2026-10-22, as §1 is.)*
 - **The ceiling never holds back a judge session,** though its cost counts (§1).
 - **The tool checks the working copy after a judge session,** and treats a change as a reader's
   (§1).

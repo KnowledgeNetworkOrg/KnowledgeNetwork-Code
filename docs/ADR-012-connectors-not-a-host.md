@@ -4,6 +4,8 @@ Decided 2026-10-09 by the owner, in a conversation about sharing the work once a
 joined the team, and revised the same day with the owner's answers to the first draft. §1 and §5
 gained where a person's own settings are kept on 2026-10-10. Status:
 **accepted: §1 to §7. Open: the questions listed at the bottom.** The cards are named under *What it changes in the cards*.
+*(Amended 2026-10-22: an addendum of that date, at the end, adds several projects on one computer, a
+person's own settings over the team's, and a run seen from other computers while it is under way.)*
 
 This record **reverses**:
 
@@ -119,6 +121,8 @@ offers:
 | who is running a card | the card's assignee (§4) |
 | a run's result and its lasting record | its pull request and pull ref (ADR-011) |
 | a review a person gives | the pull request's review and comments |
+*(Narrowed 2026-10-22 by the addendum of that date: a run under way is also read from its draft pull
+request, by every computer.)*
 
 Nothing in this list needs a store of our own. The forge already enforces the permissions on it,
 keeps its history and lets every computer read it.
@@ -156,6 +160,10 @@ between profiles on top of those files. `.kncode/` already holds each run's reco
   The shipped `appsettings.json` and the code's defaults sit below all three. Sections merge key by
   key and a value replaces the one below it; a blank value doesn't unset one. `%LOCALAPPDATA%` stops
   holding the settings file; the run workspaces and logs stay there.
+  *(Narrowed 2026-10-22 by the addendum of that date: the personal file also holds the person's
+  overrides of how a run goes. This computer's name, its home repositories and how many runs at once
+  move to a fourth file, `~/.kncode/computer.json`, which is never moved to a private settings
+  repository.)*
 - **The board is the team's and can't be overridden.** The board and the status mapping are read
   only from `.kncode/settings.json`. A value for them in either other file has no effect, and the
   settings page shows it as ignored, with the file it sits in. The page shows the board read-only;
@@ -168,11 +176,16 @@ between profiles on top of those files. `.kncode/` already holds each run's reco
   so it belongs with that repository, as `.claude/` does: a run looks for the active profile's
   name in the card's repository first, then in the home repository, then falls back to the
   shipped default profile.
+  *(Narrowed 2026-10-22 by the addendum of that date: a computer serves several projects, each a
+  home repository of its own, listed in `~/.kncode/computer.json`.)*
 - **Files are read from checkouts on this computer**, as Claude Code reads `.claude/`. The home
   repository is read as checked out, edits not yet committed included, and a change reaches the
   other computer once that computer has pulled. The card's repository is read from the copy the
   run works in, at the commit the run starts from. A home repository with no
   `.kncode/settings.json` runs on the shipped defaults.
+  *(Narrowed 2026-10-22 by the addendum of that date: profiles are read through the forge when the
+  run starts, at the head of each repository's default branch, before any working copy exists. A
+  profile edit in a checkout counts once it is merged.)*
 - **Which agents run, with what, and which steps, is a profile**, the way Claude Code keeps
   `CLAUDE.md` and `agents/` beside its settings. A profile is a folder,
   `.kncode/profiles/<name>/`, holding `profile.json` (which provider writes and which reviews, with
@@ -184,15 +197,22 @@ between profiles on top of those files. `.kncode/` already holds each run's reco
   has none. A profile's flags and Markdown run on every computer that pulls them, so a change to
   one is reviewed like code. Personal profiles, edited from the tool, come later, once a fixed set
   proves too stiff.
+  *(Narrowed 2026-10-22 by the addendum of that date: how a run goes, each role's pick, the level
+  and the loop limits, can be set from the tool, as a person's own or, through a pull request the
+  tool opens, as the team's default.)*
 - **The settings page switches profiles.** The active profile is the one named in the personal
   file, else the shared file's default, else the shipped default profile; both files are the home
   repository's. If the named profile is
   gone after a pull, the tool uses the next one down and says so on the page. The page writes only
   the personal file and the user file, never the shared file or a profile, and shows each value
   with the file it came from. The header shows the active profile and switches it too.
+  *(Narrowed 2026-10-22 by the addendum of that date: the page may open a pull request that changes
+  a profile, from a working copy of the tool's own. It never commits to a default branch.)*
 - **Settings merge; a profile doesn't.** A profile is used whole, never mixed with another: a value
   it leaves out falls back to the shipped default profile. That keeps "which profile ran this" a
   complete answer.
+  *(Narrowed 2026-10-22 by the addendum of that date: a person's override sits on top of the
+  profile, and a run records each value with where it came from.)*
 - **A run reads the files when it starts and copies the active profile**, its workflow and its
   Markdown included. It records the profile's name and the commit it was read at with its steps, so
   its pull request says which one ran (ADR-011). A change to the files, or a switch, changes the
@@ -213,6 +233,9 @@ between profiles on top of those files. `.kncode/` already holds each run's reco
     connector, keeps a checkout of it under `~/.kncode/`, pulls it at start and commits and pushes
     each change the settings page makes, so every computer the person uses reads the same. Only
     that person, and the forge hosting it, can read it.
+    *(Narrowed 2026-10-22 by the addendum of that date: what describes this computer, its name, its
+    checkouts and how many runs at once, is kept in `~/.kncode/computer.json`, which never moves
+    here.)*
 
   The choice moves where the two files are kept, not their place in the merge. Nothing secret is
   ever written there: sign-ins, tokens and keys stay on each computer with each agent and forge
@@ -221,6 +244,10 @@ between profiles on top of those files. `.kncode/` already holds each run's reco
 - **Moving off `%LOCALAPPDATA%` happens once, on first start.** The runs-at-once and silence values
   are copied to `~/.kncode/settings.json`. The board and status mapping are shown on the page, for
   the person to commit into `.kncode/settings.json`. The old file is then left alone.
+  *(Narrowed 2026-10-22 by the addendum of that date: the runs-at-once value goes to
+  `~/.kncode/computer.json`, and each board, with its mapping, is shown for its own home repository.
+  The level and loop limits become the person's override where they differ from the shipped
+  defaults.)*
 
 There is no profile service. Profiles are files in the repository and travel with it.
 
@@ -274,6 +301,8 @@ candidate; another harness is one more agent connector (§2).
 - **No server means no live picture across computers.** One person's board shows another person's
   runs only as the forge sees them: the card's column, its assignee and its draft pull request.
   The steps of a run on another computer appear once its pull request carries them (#302).
+  *(Narrowed 2026-10-22 by the addendum of that date: a run under way on another computer is drawn
+  from its draft pull request, as of its last change of state.)*
 - **Each provider's terms decide whether their sign-in may drive an unattended run.** The tool uses
   the person's own sign-in and never pools or shares one. Whether a subscription login, rather than
   an API key, may be used this way is checked per provider and written down beside its connector.
@@ -306,9 +335,13 @@ candidate; another harness is one more agent connector (§2).
 
 - **Settings shared across several projects** (an organisation level above the project) come
   later, if needed.
+  *(2026-10-22: not the several projects of the addendum of that date, which each keep their own
+  settings. This is one set of settings above them.)*
 - **Personal profiles** (§5): decided to come after the shared ones (owner, 2026-10-09), once
   the preconfigured set proves too stiff. Open: where they are kept and how they are edited; the
   person's private repository (§5) is the obvious place.
+  *(Narrowed 2026-10-22 by the addendum of that date: a person's override of how a run goes is
+  answered there. Whole personal profiles stay open.)*
 - **Switching between the team's setup and a personal one** (owner, 2026-10-10, #359): a person works either as part of the team (the team's home repository, its board and
   shared profiles) or on their own (their own setup), and switches between the two from the tool.
   Open: what "their own" holds (only profiles and settings, or a board of their own too) and
@@ -319,3 +352,222 @@ candidate; another harness is one more agent connector (§2).
   doesn't decide whether, or how, that becomes a business.
 - **Which local harness comes first** (§7): opencode pointed at a local model, or a harness of its
   own. It is decided on the card that adds it, by trying it.
+
+## Addendum, 2026-10-22 — several projects on one computer, a person's own settings over the team's, and a run seen from other computers while it is under way
+
+Decided by the owner on 2026-10-22, when the settings cards were reworked. The picture is this.
+One copy of the tool on a computer serves several projects, each with its own board. A run's
+progress lives on the forge, in its branch and its draft pull request. Every computer that reads
+the forge sees the run while it is under way, as well as after it ends.
+
+What the owner decided is under *Decided*. What was worked out while writing this addendum is
+under *Settled while writing it*, for the owner to correct when reviewing the change. The marks
+this addendum leaves are in:
+
+- this record: eight in §5, one in §3, one in *What it costs, honestly* and two in *Still open*;
+- ADR-010's list of what the tool writes on this computer;
+- ADR-011 §1 and *What it costs, honestly*;
+- ADR-013 §3, §6 and its addendum of 2026-10-13 on loop limits;
+- ADR-014 §1 and its list of what was settled.
+
+`IMPLEMENTATION_ORDER.md`'s milestone 4 is rewritten in the same change.
+
+**Words used here.**
+
+- **A project:** one board, with the home repository that holds its settings.
+- **The run block:** the hidden note at the end of a run's draft pull request description, which
+  the tool writes and the board reads (ADR-011 §2, #302).
+- **How a run goes:** each role's agent, model and effort, the review's strictness level (ADR-013
+  §3), and the loop limits (ADR-013's addendum of 2026-10-13).
+
+### Decided
+
+1. **Settings are the foundation of milestone 4**, and are reworked for three things:
+   - several projects served by one copy of the tool on one computer;
+   - a run's progress kept on the forge, through its branch;
+   - that progress seen from other computers' copies of the tool.
+2. **Another computer reads a run still under way from its draft pull request's run block**, not by
+   reading the run's branch directly.
+3. **The settings cards are milestone 4's first stage, and milestone 4 comes before milestone 3**
+   (the engine redesign).
+4. **Working on one's own stays its own card** (#359), with its questions still open.
+5. **How a run goes has a team default in the profile, and a person may override it for their own
+   runs.** The settings page shows both and can set either. This covers the level and the loop
+   limits as well as each role's pick (owner, confirmed 2026-10-22). It narrows ADR-013's addendum
+   of 2026-10-13, which made the loop limits the person's setting: they still are, now over a team
+   default.
+6. **Setting a team default from the page opens a pull request.** The tool writes the change in a
+   working copy of its own and opens the pull request; it never writes in the person's checkout.
+   The change applies once the pull request merges.
+7. **A run that failed or was cancelled is still drawn on other computers, while it is kept**, so
+   they can see that the card is stuck, and with whom.
+
+### Settled while writing it
+
+**Projects**
+
+- **The computer lists its projects.** §5's one home repository becomes a list of checkouts on
+  this computer, in `~/.kncode/computer.json` (below). One home repository named in
+  `~/.kncode/settings.json`, as §5 has it, is read as a list of one.
+- **Each project's own files hold its settings**, by §5's rules:
+  - its board and column mapping come from its committed `.kncode/settings.json`;
+  - its profiles come from its `.kncode/profiles/`;
+  - the person's own choices for it come from its `.kncode/settings.local.json`.
+- **From #539, agreed with the owner when it was split into #574 on 2026-10-22:**
+  - the header shows one project's board at a time;
+  - one runs-at-once limit is shared by every project, because it protects the computer;
+  - a run moves only its card on the board it was started from.
+
+  One board has one column mapping, so when two projects name the same board, the second is left
+  out, with a sentence naming both on the settings page and in the start window. The tool itself
+  still starts, so that a teammate's merged change cannot stop it opening.
+
+**What stays on this computer**
+
+Three values describe this computer:
+
+- **a name for it**, shown on another computer beside a run this one is running, which defaults
+  to the computer's host name;
+- **the list of checkouts**;
+- **the runs-at-once limit.**
+
+They sit in a file of their own, `~/.kncode/computer.json`. That file is never moved to a person's
+private settings repository (§5, #358), which every computer of theirs reads. The user file keeps
+what is the person's, such as the silence lengths, and may move there as §5 says. The port and the
+data folder are in no settings file: they stay on the command line, in the environment or in
+`appsettings.json` (#538).
+
+**How a run goes**
+
+- **A profile names an agent, a model and an effort for each role**, and the level and the loop
+  limits. Its card settles which roles get a row. At least these do: the writer, the journey
+  reviewer, the second reviewer and the conflict judge.
+- **The conflict judge's "off"** (no agent) is a value like any other: a team default that a
+  person may override.
+- **The person's override** for a project sits in its `.kncode/settings.local.json`.
+- **Profiles are read through the forge when the run starts**, at the head of each repository's
+  default branch: the card's repository first, then the home repository, then the shipped default
+  profile. The picks are chosen and checked before the run's working copy exists, and the Run
+  choices need them earlier still. So a profile change reaches runs once it is merged on the
+  forge, and edits in a person's checkout that are not merged do not count. This replaces two
+  things in §5, for profiles only: "read from the copy the run works in, at the commit the run
+  starts from", and the home repository read "as checked out". The run records the commit it read
+  the profile at. A project's `.kncode/settings.json` and `.kncode/settings.local.json` are still
+  read from its checkout.
+- **A run takes each value from the first of these that sets it:**
+  1. the Run choices for this run;
+  2. the person's override;
+  3. the active profile;
+  4. the shipped default profile.
+- **A run records each value with where it came from**, so "which profile ran this" is still a
+  complete answer, with any override shown beside it. A profile is still never mixed with another
+  profile.
+- **The start's existing checks apply whatever the picks came from.** In particular, a second
+  reviewer on the journey reviewer's model is refused while another model can run (ADR-013 §4).
+- **A profile's flags, workflow and Markdown cannot be overridden.** They run on every computer
+  that pulls them, and are reviewed like code (§5).
+- **On first start, today's settings move once.** The level and the loop limits are set per
+  computer today. A value that differs from the shipped default becomes the person's override in
+  each listed project. A value equal to the shipped default is not copied, so that person follows
+  the team's default from then on. Nothing changes for anyone until a project's profile sets a
+  value of its own.
+- **The settings page shows, for each value**, the team's default, with the profile it comes from,
+  and the person's override if there is one. It offers two actions:
+  - **"Use for me"** writes the override at once.
+  - **"Make it the team's default"** writes the change into the project's home repository's
+    profile. When only the shipped default profile exists, it is written as a new profile there.
+    The tool works in a working copy in its own data folder, on a new branch, pushes it and opens a
+    pull request there. It never commits to a default branch.
+
+  The page belongs to a project, not a card. A card's repository may hold its own copy of a profile
+  with the same name, which a run in that repository uses first (§5). Where one does, the page names
+  that copy, and the copy is changed by a pull request in that repository.
+
+  The board and the column mapping are still changed by hand, by pull request (§5).
+
+**The run seen from other computers**
+
+Every step's commit is already pushed (ADR-003), and the draft's description is already rebuilt
+after each step (#144). On top of that:
+
+- **The draft opens after the run's first pushed step**, not just before its first review, so a
+  run is seen almost from its start, including a run with no review step. A step that fails or is
+  cancelled has already pushed its commit, so if the run has no draft yet, the tool opens one and
+  then closes it. GitHub opens no pull request before the branch has a commit, so a run that stops
+  before its first push is still never seen elsewhere.
+- **The run block also says**:
+  - who started the run, by forge login;
+  - on which computer, by the name above;
+  - with which profile;
+  - the run's own state.
+
+  The run's state is one of six:
+  - **under way:** a step is running;
+  - **waiting on a person:** it stopped at a pause, or at a step that is a person's;
+  - **failed;**
+  - **cancelled;**
+  - **interrupted:** in the middle of a step, the tool stopped, the agent went silent too long, or
+    its allowance ran out, as the tool already records it;
+  - **finished:** its pull request is ready for review.
+
+  Adding fields keeps the block at version 1 (#302).
+- **The description is rebuilt at every change of the run's state**, not only after a step that
+  commits. That includes when the tool closes a failed or cancelled run's draft: the description is
+  rebuilt after the close, so the closed draft says why it closed. A tool that is stopping writes nothing to GitHub, so
+  "interrupted" is written when the tool next starts. Until then the description shows the run's
+  last state, as for a computer that is off (*Still open*).
+- **Another computer's board draws the run on its card**, read-only and with no buttons.
+  - A run has one writer, the computer that ran it (ADR-011), so a pause is answered there.
+  - It reads any open pull request from a run, draft or ready. It also reads a closed one that never
+    merged and whose branch still exists, found by the `run/` prefix of its branch's name, when its
+    state is failed, cancelled or interrupted. A run that finished with nothing to publish leaves a
+    closed draft too, and is not drawn.
+  - The tool deletes a run's branch when the run is discarded, so a closed pull request with its
+    branch belongs to a run still kept on the computer that ran it. Releasing a run's working copy
+    after some days (#91) keeps both its row and its branch, so the run is still drawn until it is
+    discarded.
+  - It refreshes on the board's existing 30-second poll of GitHub, in one request for several
+    repositories, not one per card.
+- **The card's assignee says who holds it** (§4, #341).
+
+**What it costs**
+
+- **A pull request's checks run on every pushed step**, wherever the repository runs checks on
+  draft pull requests, because the draft now opens earlier.
+- **This reverses "No server means no live picture across computers" only as far as the forge
+  reaches.** Another computer sees the run as of its last change of state, not its live
+  transcript.
+
+**Working on one's own.** A person may list a project of their own beside the team's. Whether
+working on one's own means more than that is #359's question.
+
+### Still open, added by this addendum
+
+- **Answering another computer's pause from this one.**
+- **A run whose computer has been off for days.** Another computer shows its last state, with
+  nothing to say that the run has stopped moving.
+- **The forge's request limits**, once every open board reads every project's run pull requests
+  every 30 seconds. The card that draws them measures this.
+
+### What it changes in the cards
+
+All of these are proposed as one group in milestone 4, under one parent card:
+
+- **#574** (several boards in today's settings file) is unchanged, and goes first.
+- **#342 is split in two.**
+  - #342 keeps the settings files, the list of projects and the first-start move.
+  - A new card takes the profiles: their folder, each role's pick, the level and the loop limits,
+    reading the person's override, the profile switchers on the page and in the header, the Run
+    choices preselecting what applies, and a run copying the active profile when it starts.
+- **#426 becomes the card for the page's rows and its two actions**, which write the person's
+  override and open the pull request for a team default. #122's rule
+  that the profile holds the writer and the reviewer (this record's list of cards) is carried by
+  the profiles card and #426.
+- **#345** (the models a person offers), **#358** (a person's own settings in a private repository)
+  and **#341** (claiming a card by assigning it) are read against several projects.
+- **#359** stays, its questions still the owner's to answer.
+- **New card:** the draft opens after the first pushed step, the run block gains who, where, which
+  profile and the run's state, and the description is rebuilt at every change of state.
+- **New card:** another computer's board draws a run under way elsewhere.
+- **#539** closes once #574 and #342 have merged.
+- **#313, #314, #375, #90 and #91** stay in the milestone, each read against `main` before it runs.

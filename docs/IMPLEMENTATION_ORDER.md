@@ -15,6 +15,10 @@ delayed, and will be done in stages rather than in one step. First an engine ref
 changes no behaviour, comes after Test foundations and before the review cards that edit the run
 engine (#484).
 
+**Amended on 2026-10-22 for ADR-012's addendum of that date** (owner, 2026-10-22): milestone 4
+is rewritten around several projects on one computer and runs seen from other computers while
+under way. The settings cards are its first stage, and it comes before milestone 3.
+
 ## How this file stays true
 
 - **Nothing here changes because a card merged.** A line that would need editing when work
@@ -89,6 +93,10 @@ other:
   engine refactor now does that split.)*
 - **Sharing across machines comes last.** It lets more people see runs; it does not make the tool
   run itself.
+  *(Changed 2026-10-22 by the owner: it comes before milestone 3. The reasons, the writer's, which
+  the owner accepted when choosing it: no stage of the redesign is designed yet, most of milestone 4
+  changes settings, the board and the pull request rather than the run engine, and milestone 2's
+  roles call for a model per role set once.)*
 
 ## Milestone 1 — "Review stage": one run goes from Run to merge without being watched
 
@@ -140,7 +148,8 @@ against the new code, not the reply. Fixed round limits give way to measured pro
 strictness level, review and test become one sealed block that tests first, and a cost ceiling
 pauses a run, never fails it. *(The cost ceiling is parked, 2026-10-13: cost is an epic of its own,
 ADR-013's addendum of that date on the cost ceiling. The fixed round limits do not give way: they
-are the person's settings, its addendum on loop limits.)* The rules are
+are the person's settings, its addendum on loop limits.)* *(Narrowed 2026-10-22 by ADR-012's addendum of 2026-10-22: they
+have a team default in the profile, which the person's own setting overrides.)* The rules are
 `ADR-013-reviews-run-to-agreement-and-loops-end-on-progress.md` (owner, 2026-10-12 and 2026-10-13,
 #328's six decisions, revised with the owner's answers to its audit). A conflict judge watches each
 run and records what goes wrong (`ADR-014-a-conflict-judge-watches-each-run.md`). The owner still
@@ -203,31 +212,68 @@ not its plan.
   requests are reviewed by the tool's own two reviewers. From the refactored engine, so each stage
   reworks one part at a time instead of one large class. *(Changed 2026-10-16: the second reason
   is new.)*
+  *(Changed 2026-10-22: it starts after milestone 4, which now comes before it.)*
 - **One stage at a time.** A stage is designed, built and merged before the next is designed, so
   what the earlier stage taught shapes the next.
 - **Splitting the repository into two solutions (#287)** waits on the owner and is not placed.
   *(Changed 2026-10-16: its runner half belonged to this milestone.)*
 
-## Milestone 4 — "Shared across machines": a finished run reads the same on any computer
+## Milestone 4 — "Shared across machines": several projects on one computer, and every computer sees each run
 
-**For:** a finished run is read from its pull request on any computer (ADR-011), with the forge
-as the only shared layer and no server of the tool's own (ADR-012).
+*(Rewritten 2026-10-22 by the owner, for ADR-012's addendum of that date. It now comes before
+milestone 3. It was "a finished run reads the same on any computer", and seeing a run still in
+progress from another computer was not designed.)*
 
-**Reached when:** on another computer, a finished run's record shows its steps in their final
-order, each with its attempts and what it spent, read from the pull request alone. (Every state
-change a step went through stays in the local runs database and is deleted with the run's row at
-merge, ADR-011.)
+**For:**
+
+- One copy of the tool on a computer serves several projects, each with its own board.
+- Every computer that reads the forge sees each run: while it is under way, from its draft pull
+  request, and after it ends, from its pull request (ADR-011).
+- The forge is the only shared layer, and the tool has no server of its own (ADR-012).
+
+Settings come in three layers:
+
+- **The team's**, one set per project, committed in its home repository.
+- **This computer's own**, in a file that never leaves it: its name, its checkouts and how many runs
+  it takes at once.
+- **The person's own**, on this computer or in a private repository of theirs.
+
+How a run goes (each role's agent, model and effort, the level and the loop limits) has a team
+default in the profile, and a person can override it for their own runs.
+
+**Reached when:** two computers each serve two projects, and:
+
+- **While it runs:** a run started on one computer shows on the other's board. It names who
+  started it, on which computer, with which profile, and its state.
+- **After it merges:** its record reads the same on both computers, with its steps in their final
+  order, each with its attempts and what it spent, read from the pull request alone. Every state
+  change a step went through stays in the local runs database and is deleted with the run's row
+  at merge (ADR-011).
+- **A changed setting:** a role's model changed as the team's default on one computer reaches the
+  other through a merged pull request. One changed as a person's own does not.
 
 **The order inside it:**
 
+- **Settings first: the settings files and the list of projects, then profiles.** Everything else
+  in this milestone reads them. #574, which lists several boards in today's settings file, comes
+  before both.
+- **The person's override and the page's two actions come after profiles**, since they edit
+  what a profile holds.
+- **Claude Code lists its own models (#256) before a person picks the models they offer (#345):**
+  a list has to exist before a person can narrow it.
+- **The draft opens early and names its computer before another computer draws it.**
 - **What a step spent goes into its commit before a run's local record is let go**, or the cost is
   lost with the record.
 - **One builder renders the record** for the board, the pull request and the run record page,
   before the final order of steps is drawn, so all three show the same run.
 
-**Not designed: seeing a run still in progress from another computer.** The owner and the
-designer asked for it on 2026-10-05. ADR-012 says that without a server one person's board shows
-another person's runs only as the forge sees them, so this needs its own decision before any card.
+*(Proposed on 2026-10-22, for the owner to confirm: the milestone's cards that change only
+settings, the settings page or the board run beside milestone 2's last cards. One that edits the
+run engine waits its turn, as "How cards run side by side" says.)*
+
+**Still not built: answering another computer's pause from this one, and a run's live transcript
+seen from another computer.** ADR-012's addendum of 2026-10-22 lists them as open. Another computer
+sees a run as of its last change of state.
 
 ## Beside the milestones
 
@@ -235,6 +281,9 @@ another person's runs only as the forge sees them, so this needs its own decisio
   out as Claude Code's `.claude/` folder is but in the tool's own `.kncode/` folders, each person's
   own list of models, and contract tests for each agent connector. Its cards carry no milestone
   until the owner places them.
+  *(Changed 2026-10-22: claiming, settings, profiles, each person's list of models, a person's own
+  settings repository (#358) and working on one's own (#359) are now in milestone 4. The contract
+  tests (#343) stay here.)*
 - **Design-system cards** (KC-0NN, from the claude.ai design system) run beside the backend cards,
   in the order the design system gives them.
 - **Code-health cards** (label `refactor`) run beside the backend cards, in the order their own

@@ -214,6 +214,9 @@ writes it down.
     The settings an agent needs travel on its command line or in its environment (§3, §6).
   - `.kncode/settings.json` and `.kncode/profiles/` are committed files, changed only by a pull
     request (ADR-012 §5).
+    *(Narrowed 2026-10-22 by ADR-012's addendum of 2026-10-22: the settings page may open that pull
+    request for a profile, from a working copy in the tool's own folder, never in the person's
+    checkout.)*
 
   What it writes on the forge, branches, pull requests and their comments, a card's assignee,
   and a person's private settings repository, is ADR-012 §3 and §5's, and this list does not

@@ -270,6 +270,8 @@ has; then the block's Check must pass on the code signed off (§1). The verdict 
   start, they never change at a decision, a restart or a Retry. A run stored before levels existed
   reads as Minimal, the closest to today's behaviour: one reviewer, Must fix only. New runs default
   to Balanced.
+  *(Narrowed 2026-10-22 by ADR-012's addendum of 2026-10-22: the default for new runs is the active
+  profile's, which a person may override for their own runs.)*
 - **The cost ceiling is not a column.** It is one setting for every level (§7).
 
 ### 4. The review journey: rounds, the second reviewer, and the sign-off
@@ -452,6 +454,8 @@ decision rather than a setting, as ADR-001 §6 requires.
   *(Changed 2026-10-13 by the owner: the numbers stay, as the person's settings. A measure or the
   cost ceiling, once built, may stop a loop sooner; neither replaces them. The addendum of that date
   on loop limits.)*
+  *(Narrowed 2026-10-22 by ADR-012's addendum of 2026-10-22: the numbers have a team default in the
+  profile, which a person may override.)*
 - **`(again)`.** Today a review marks a Must fix that repeats one raised anywhere in the thread
   with `(again)`, and the loop pauses at once. It keeps doing so until the count is built. From
   then, a repeated finding is an open finding in the count, and the level's patience decides.
@@ -810,6 +814,9 @@ another dimension on top of them, not their replacement.
 - **Three settings, under Runs:** the rounds of review before the run asks (default five,
   `Workflow.DefaultMaxFixes`), the fixes a failing Check gets (default three), and the tries at a
   merge conflict before Land asks (default three). Each is 1 or more.
+  *(Narrowed 2026-10-22 by ADR-012's addendum of 2026-10-22: each has a team default in the profile,
+  and the person's own setting overrides it. Today's settings become the person's override, so
+  nothing changes at first.)*
 - **A run keeps the limits it started with.** They are copied onto its steps when it starts, as a
   Review's, a Check's and Land's `MaxFixes`, so a setting changed later never moves the limit under
   a run already going, nor under its Retry. A run stored before the settings reads the old numbers.
