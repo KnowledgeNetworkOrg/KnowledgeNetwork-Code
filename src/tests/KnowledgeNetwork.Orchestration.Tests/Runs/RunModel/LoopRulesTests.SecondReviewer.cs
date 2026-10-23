@@ -707,7 +707,7 @@ public sealed partial class LoopRulesTests
     [Fact]
     public void AfterAnswer_ContinueWithFeedbackAtABlockDecisionWithTwoReviewers_IsFixAndBothReviewersFromTheDecision()
     {
-        // The round adds three steps, not the two the log used to name from their shape.
+        // The round adds a Fix and a Review by each reviewer, so the log must say both review it.
         var run = AtLevel(
             ReviewLevels.StrictName,
             BlockCheck(W, null), BlockReview(W, null),

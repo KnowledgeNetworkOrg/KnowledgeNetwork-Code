@@ -853,6 +853,30 @@ public sealed partial class LoopRulesTests
     }
 
     [Fact]
+    public void AfterStepEnded_LandCheckAtItsLimitWithNoFewerFailures_AsksBecauseOfNoFewerFailures()
+    {
+        // No progress is checked before the limit, so the person reads why the fixes stalled.
+        var run = Around(
+            ReviewStep(W, null),
+            CheckStep(W, null, stage: RunStage.Review),
+            Resolve(1),
+            CheckStep(LL, 1, stage: RunStage.Delivery) with
+            {
+                CheckVerdict = CheckVerdict.Fail,
+                Findings = Failures(2),
+                MaxFixes = 1,
+            },
+            Fix(LL, 1) with { ForACheck = true },
+            CheckStep(LL, 1, stage: RunStage.Delivery) with { MaxFixes = 1 });
+
+        var decision = Ended(run, 8, check: CheckVerdict.Fail, findings: Failures(2));
+
+        decision.Outcome.ShouldBe(LoopOutcome.AskThePerson);
+        decision.Change!.Added.ShouldHaveSingleItem().Detail.ShouldBe(
+            "The check after the fix still reports 2 failures, no fewer than 2 before it.");
+    }
+
+    [Fact]
     public void AfterStepEnded_LandCheckFailsWithFewerFailures_AddsAnotherFix()
     {
         // Fewer failures than the Check before is progress, so the Land loop goes round again.
@@ -2508,6 +2532,56 @@ public sealed partial class LoopRulesTests
     public void AfterAnswer_EachDecisionTheLoopsMake_NamesItsKind(LoopDecisionKind kind)
     {
         AnswerOfKind(kind).Kind.ShouldBe(kind);
+    }
+
+    [Fact]
+    public void AfterStepEnded_ResolveSucceeds_AddsTheCheckWithNothingToLog()
+    {
+        // The Check it adds is the Land loop's own, so the Resolve has nothing to say.
+        var decision = Ended(Around(Resolve(1)), 3);
+
+        decision.Kind.ShouldBe(LoopDecisionKind.Nothing);
+        decision.Change!.Added.ShouldHaveSingleItem().Kind.ShouldBe(RunStepKind.Check);
+    }
+
+    [Fact]
+    public void AfterTrial_ConflictsWithResolvesLeft_AddsAResolveWithNothingToLog()
+    {
+        // Nothing logs what the trial merge decides, so the Resolve round it adds claims no Kind a log would read.
+        var run = Around(ReviewStep(W, null), CheckStep(W, null, CheckAgent, CheckModel, RunStage.Review));
+
+        var decision = LoopRules.AfterTrial(run, ["a.cs"]);
+
+        decision.Kind.ShouldBe(LoopDecisionKind.Nothing);
+        decision.Change!.Added.ShouldHaveSingleItem().Kind.ShouldBe(RunStepKind.Edit);
+    }
+
+    [Theory]
+    [InlineData(DecideAnswer.ContinueWithFeedback)]
+    [InlineData(DecideAnswer.ContinueWithoutResolution)]
+    public void AfterAnswer_LockedFilesDecisionWithConcernsContinued_HasNothingToLog(DecideAnswer answer)
+    {
+        // Only Allow and Drop settle locked files as a whole; a decision with concerns is answered per concern.
+        var run = Around(
+            LockedFilesDecision() with
+            {
+                Concerns =
+                [
+                    new PauseConcern
+                    {
+                        Id = "3.1",
+                        Kind = PauseConcernKind.LockedFiles,
+                        Sentence = "`CLAUDE.md` differs from the version you last allowed.",
+                        File = "CLAUDE.md",
+                    },
+                ],
+            },
+            ReviewStep(W, null));
+
+        var decision = LoopRules.AfterAnswer(run, 3, answer);
+
+        decision.Kind.ShouldBe(LoopDecisionKind.Nothing);
+        decision.Change!.Answer.ShouldBe(answer);
     }
 
     private static (Run Run, int Position) CheckJudgedBy(RunStepOrigin loop) => loop switch

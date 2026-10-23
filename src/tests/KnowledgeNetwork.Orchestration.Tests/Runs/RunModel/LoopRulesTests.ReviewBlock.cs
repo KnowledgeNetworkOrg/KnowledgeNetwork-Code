@@ -587,8 +587,8 @@ public sealed partial class LoopRulesTests
     public void AfterAnswer_ContinueWithFeedbackAfterABlockedCheckWithAHeldFileOpen_IsCheckAgainAfterBlocked(
         RunStepOrigin loop)
     {
-        // The asked-again decision goes first, so the steps alone no longer tell the log what the
-        // answer added.
+        // The first added step is the asked-again decision, so only the Kind says the answer ran the
+        // Check again.
         var (run, at) = BlockedCheckAnsweredIn(loop);
 
         var decision = LoopRules.AfterAnswer(
@@ -610,6 +610,47 @@ public sealed partial class LoopRulesTests
         decision.Change!.Added[0].Origin.ShouldBe(RunStepOrigin.LockedFiles);
         decision.Change.Added.Count.ShouldBe(2);
     }
+
+    [Theory]
+    [InlineData(LoopDecisionKind.EndedWithoutAPassingCheck)]
+    [InlineData(LoopDecisionKind.EndedWithOpenFindings)]
+    [InlineData(LoopDecisionKind.FixAndCheckFromTheDecision)]
+    [InlineData(LoopDecisionKind.FixAndReviewFromTheDecision)]
+    public void AfterAnswer_EachDecisionTheReviewBlockMakes_NamesItsKind(LoopDecisionKind kind)
+    {
+        // The block sets these Kinds in its own branch, so the old loops' answers that share them do not cover it.
+        BlockAnswerOfKind(kind).Kind.ShouldBe(kind);
+    }
+
+    private static LoopDecision BlockAnswerOfKind(LoopDecisionKind kind) => kind switch
+    {
+        LoopDecisionKind.EndedWithoutAPassingCheck => LoopRules.AfterAnswer(
+            Around(
+                BlockCheck(W, null, RunStepState.FixRequested),
+                BlockDecision(TestsPart, 0), BlockReview(W, null, RunStepState.Waiting)),
+            4,
+            DecideAnswer.ContinueWithoutResolution),
+        LoopDecisionKind.EndedWithOpenFindings => LoopRules.AfterAnswer(
+            Around(
+                BlockCheck(W, null), BlockReview(W, null), BlockFix(ReviewsPart, 1), BlockReview(RL, 1),
+                BlockDecision(ReviewsPart, 1)),
+            7,
+            DecideAnswer.ContinueWithoutResolution),
+        LoopDecisionKind.FixAndCheckFromTheDecision => LoopRules.AfterAnswer(
+            Around(
+                BlockCheck(W, null, RunStepState.FixRequested), BlockFix(TestsPart, 1),
+                BlockCheck(RL, 1, RunStepState.FixRequested, CheckVerdict.Fail), BlockDecision(TestsPart, 1),
+                BlockReview(W, null, RunStepState.Waiting)),
+            6,
+            DecideAnswer.ContinueWithFeedback),
+        LoopDecisionKind.FixAndReviewFromTheDecision => LoopRules.AfterAnswer(
+            Around(
+                BlockCheck(W, null, RunStepState.FixRequested), BlockFix(TestsPart, 1), BlockCheck(RL, 1),
+                BlockReview(W, null), BlockFix(ReviewsPart, 2), BlockReview(RL, 2), BlockDecision(ReviewsPart, 2)),
+            9,
+            DecideAnswer.ContinueWithFeedback),
+        _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, null),
+    };
 
     private static (Run Run, int At) BlockedCheckAnsweredIn(RunStepOrigin loop) => loop switch
     {
