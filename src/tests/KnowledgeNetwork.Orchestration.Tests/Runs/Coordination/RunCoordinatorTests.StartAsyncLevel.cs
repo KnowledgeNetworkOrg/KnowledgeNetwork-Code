@@ -10,7 +10,7 @@ public sealed partial class RunCoordinatorTests
     [Fact]
     public async Task StartAsync_NoLevel_StartsAtBalanced()
     {
-        var run = await RunToCompletion(Reviewing(ReviewVerdict.Pass));
+        var run = await RunToCompletion(Reviewing(ReviewVerdict.Pass), request: Request(null));
 
         run.Level.ShouldBe(ReviewLevels.BalancedName);
     }

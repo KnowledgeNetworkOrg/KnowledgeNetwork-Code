@@ -106,7 +106,7 @@ public static class ReviewLevels
     public static readonly ReviewLevelForm Strict = new()
     {
         Name = StrictName,
-        Description = "Fix Must fix and Optional findings; Nits may be left. Acts like Balanced until its second reviewer is built.",
+        Description = "Fix Must fix and Optional findings; Nits may be left.",
         Fixes = [FindingBucket.MustFix, FindingBucket.Optional],
         SecondReviewerAfter = 3,
         SignsOffWithTwo = true,
@@ -200,7 +200,19 @@ public enum BlockAddition
 
     /// <summary>A Fix answering the review, then the Review again.</summary>
     ReviewRound,
+
+    /// <summary>The second reviewer's Review alone, straight after the journey reviewer's clean review.</summary>
+    SignOffRound,
+
+    /// <summary>A Fix answering the review, then the journey Review and the second reviewer's Review.</summary>
+    ReviewRoundOfTwo,
+
+    /// <summary>The journey Review and the second reviewer's, with no Fix before them.</summary>
+    ReviewsOfTwo,
 }
+
+/// <summary>One reviewer's question, as a round with two reviewers asks it.</summary>
+public sealed record ReviewerFlag(ReviewerRole Reviewer, Flag Flag);
 
 /// <summary>A change to a run's list that a loop decided, applied by RunEdits.Applying in one write.</summary>
 public sealed record LoopChange
@@ -258,6 +270,13 @@ public sealed record LoopDecision
     /// <summary>The change to write; null when the list does not change.</summary>
     public LoopChange? Change { get; init; }
 
+    /// <summary>
+    /// The questions a round with two reviewers asks in its one decision. The walk writes them onto
+    /// the decision as concerns once the change is applied, because a concern's id is built from the
+    /// decision's own, which only that write gives.
+    /// </summary>
+    public IReadOnlyList<ReviewerFlag>? ReviewerQuestions { get; init; }
+
     /// <summary>An answer the loop could not take: logged as a warning, and nothing is written. A log message template with one placeholder, {RunId}.</summary>
     public string? NotTakenWarning { get; init; }
 }
@@ -306,6 +325,11 @@ public static class LoopRules
     /// this name, only <see cref="IsDecision"/>.
     /// </summary>
     public const string DecisionName = "Decide";
+
+    /// <summary>The sentence of the one decision a round with two reviewers stops at when either asks a question.</summary>
+    public const string ReviewersAskSentence = "The reviewers have something to ask the person.";
+
+    private const string RepeatedFindingReason = "The review repeated an earlier finding, so another round will not change it.";
 
     /// <summary>What an answered decision's sentence adds after its reason.</summary>
     public const string ContinueWithFeedbackEnding = " — Continued with feedback.";
@@ -403,11 +427,25 @@ public static class LoopRules
     /// A Check is a round's end, whether the check loop or the Land loop owns it. A Review is a
     /// round's end only when a review loop is running: one the loop added, or one whose own limit
     /// starts it. A Review with no limit outside the loop, a Fix, a Plan and an Edit end no round.
+    /// A journey Review whose partner comes after it ends none either: the round ends with the
+    /// second reviewer (ADR-013 §4). The run is the one after the step's write, so a sign-off
+    /// Review that the very ending added is in it.
     /// </remarks>
-    public static bool EndsARound(RunStep step) =>
-        step.Kind == RunStepKind.Check
-        || (step.Kind == RunStepKind.Review
-            && (step.Origin == RunStepOrigin.ReviewLoop || step.MaxFixes is not null));
+    public static bool EndsARound(Run run, int position)
+    {
+        var step = run.Steps[position];
+
+        return (step.Kind == RunStepKind.Check
+                || (step.Kind == RunStepKind.Review
+                    && (step.Origin == RunStepOrigin.ReviewLoop || step.MaxFixes is not null)))
+            && !WaitsForItsPartner(run, position);
+    }
+
+    private static bool WaitsForItsPartner(Run run, int position) =>
+        IsBlockReview(run.Steps[position])
+        && RoleOf(run.Steps[position]) == ReviewerRole.Journey
+        && PartnerOf(run, position) is { } partner
+        && partner > position;
 
     /// <summary>Whether a step is a decision the tool inserted, recognised by its origin and not its name.</summary>
     public static bool IsDecision(RunStep step) =>
@@ -511,6 +549,19 @@ public static class LoopRules
                         Sentence = ReasonOf(step),
                     },
                 ];
+
+    /// <summary>
+    /// The concerns of a round with two reviewers' one decision: a reviewer's question each, in the
+    /// order given, numbered from the decision's own id.
+    /// </summary>
+    public static IReadOnlyList<PauseConcern> ConcernsOfQuestions(int decision, IReadOnlyList<ReviewerFlag> asked) =>
+        [.. asked.Select((question, index) => new PauseConcern
+        {
+            Id = $"{decision}.{index + 1}",
+            Kind = PauseConcernKind.ReviewerQuestion,
+            Sentence = $"{(question.Reviewer == ReviewerRole.Second ? "Second reviewer" : "Reviewer")}: "
+                + $"{question.Flag.Category}: {question.Flag.Question}",
+        })];
 
     /// <summary>The kind of the one concern a decision shows when it stores none of its own.</summary>
     public static PauseConcernKind ConcernKindOf(RunStep step) =>
@@ -674,6 +725,21 @@ public static class LoopRules
             [
                 BlockFixOf(run, judgedPosition, RunStepBlockPart.Reviews, round),
                 BlockJudgeOf(run, judgedPosition, RunStepKind.Review, RunStepBlockPart.Reviews, round),
+            ],
+            BlockAddition.SignOffRound =>
+            [
+                AddedReview(run, judgedPosition, ReviewerRole.Second, round),
+            ],
+            BlockAddition.ReviewRoundOfTwo =>
+            [
+                BlockFixOf(run, judgedPosition, RunStepBlockPart.Reviews, round),
+                AddedReview(run, judgedPosition, ReviewerRole.Journey, round),
+                AddedReview(run, judgedPosition, ReviewerRole.Second, round),
+            ],
+            BlockAddition.ReviewsOfTwo =>
+            [
+                AddedReview(run, judgedPosition, ReviewerRole.Journey, round),
+                AddedReview(run, judgedPosition, ReviewerRole.Second, round),
             ],
             _ => throw new ArgumentOutOfRangeException(
                 nameof(addition), addition, $"The review block does not add steps for {addition}."),
@@ -1149,11 +1215,7 @@ public static class LoopRules
 
         if (step.Kind == RunStepKind.Review && result.HadNoProgress)
         {
-            return AsksThePersonAfter(
-                run,
-                position,
-                loop,
-                "The review repeated an earlier finding, so another round will not change it.");
+            return AsksThePersonAfter(run, position, loop, RepeatedFindingReason);
         }
 
         if (!ReviewLevels.Of(run).GoesRoundOn(result.Verdict) || step.MaxFixes is not { } bound)
@@ -1217,7 +1279,7 @@ public static class LoopRules
                     run,
                     position,
                     RunStage.Review,
-                    AddSomeSteps(run, position, BlockAddition.ReviewAlone, HighestBlockRound(run) + 1)),
+                    AddSomeSteps(run, position, ReviewsBeginAddition(run), HighestBlockRound(run) + 1)),
             };
         }
 
@@ -1265,6 +1327,36 @@ public static class LoopRules
             return new LoopDecision { Loop = loop, Outcome = LoopOutcome.Passes };
         }
 
+        if (step.Kind != RunStepKind.Review)
+        {
+            return result.Flag is { } fixFlag
+                ? AsksThePersonAfter(
+                    run, position, loop, $"{fixFlag.Category}: {fixFlag.Question}", reviewerQuestion: true, blockPart: part)
+                : new LoopDecision { Loop = loop, Outcome = LoopOutcome.Passes };
+        }
+
+        // The review is judged with its own presses applied, so a finding it answered or raised again
+        // counts before the step is written.
+        var judged = run.Recording(position, null, null, verdict: result.Verdict, findings: result.Findings);
+
+        return RoleOf(step) == ReviewerRole.Second
+            ? AfterSecondReviewer(run, judged, position, result)
+            : AfterJourneyReview(run, judged, position, result);
+    }
+
+    private static LoopDecision AfterJourneyReview(Run run, Run judged, int position, AgentStepResult result)
+    {
+        var step = run.Steps[position];
+        var loop = Review.Name;
+        var part = step.BlockPart!.Value;
+        var level = ReviewLevels.Of(run);
+
+        // The round is judged once its second reviewer has ended.
+        if (WaitsForItsPartner(run, position))
+        {
+            return new LoopDecision { Loop = loop, Outcome = LoopOutcome.Passes };
+        }
+
         // Asking the person wins over going again, so a flag or a repeat is read first.
         if (result.Flag is { } flag)
         {
@@ -1272,22 +1364,105 @@ public static class LoopRules
                 run, position, loop, $"{flag.Category}: {flag.Question}", reviewerQuestion: true, blockPart: part);
         }
 
-        if (step.Kind == RunStepKind.Review && result.HadNoProgress)
+        if (result.HadNoProgress)
+        {
+            return AsksThePersonAfter(run, position, loop, RepeatedFindingReason, blockPart: part);
+        }
+
+        if (IsClean(judged, position))
+        {
+            return level.SignsOffWithTwo
+                ? new LoopDecision
+                {
+                    Loop = loop,
+                    Outcome = LoopOutcome.Again,
+                    Change = ChangeAfter(
+                        run,
+                        position,
+                        RunStage.Review,
+                        AddSomeSteps(run, position, BlockAddition.SignOffRound, step.Round ?? 0)),
+                }
+                : SignedOff(run, position);
+        }
+
+        if (step.MaxFixes is not { } bound)
+        {
+            return SignedOff(run, position);
+        }
+
+        if (ReviewFixesSinceDecision(run, position) >= bound)
         {
             return AsksThePersonAfter(
+                run, position, loop, $"{RoundsOf(bound)} of review did not reach a clean review.", blockPart: part);
+        }
+
+        var secondJoins = HadSecondReviewer(run)
+            || (level.SecondReviewerAfter is { } after && JourneyReviewsCounted(run, position) >= after);
+
+        return new LoopDecision
+        {
+            Loop = loop,
+            Outcome = LoopOutcome.Again,
+            Change = ChangeAfter(
                 run,
                 position,
-                loop,
-                "The review repeated an earlier finding, so another round will not change it.",
-                blockPart: part);
-        }
+                RunStage.Review,
+                AddSomeSteps(
+                    run,
+                    position,
+                    secondJoins ? BlockAddition.ReviewRoundOfTwo : BlockAddition.ReviewRound,
+                    HighestBlockRound(run) + 1)),
+        };
+    }
 
-        if (step.Kind != RunStepKind.Review)
+    /// <summary>
+    /// A round with two reviewers judged once the second has ended (ADR-013 §4, §5): a flag from
+    /// either, then a repeat from the journey reviewer, then both clean, then the round limit, and
+    /// otherwise one Fix and both again. In a sign-off round the partner is the clean journey
+    /// Review before it.
+    /// </summary>
+    private static LoopDecision AfterSecondReviewer(Run run, Run judged, int position, AgentStepResult result)
+    {
+        var step = run.Steps[position];
+        var loop = Review.Name;
+        var part = step.BlockPart!.Value;
+        int? journey = PartnerOf(run, position) is { } partner && partner < position ? partner : null;
+
+        var asked = new List<ReviewerFlag>();
+
+        if (journey is { } earlier && run.Steps[earlier].Flag is { } journeyFlag)
         {
-            return new LoopDecision { Loop = loop, Outcome = LoopOutcome.Passes };
+            asked.Add(new ReviewerFlag(ReviewerRole.Journey, journeyFlag));
         }
 
-        if (!ReviewLevels.Of(run).GoesRoundOn(result.Verdict) || step.MaxFixes is not { } bound)
+        if (result.Flag is { } secondFlag)
+        {
+            asked.Add(new ReviewerFlag(ReviewerRole.Second, secondFlag));
+        }
+
+        if (asked.Count > 0)
+        {
+            return AsksThePersonAfter(
+                    run, position, loop, ReviewersAskSentence, reviewerQuestion: true, blockPart: part) with
+            {
+                ReviewerQuestions = asked,
+            };
+        }
+
+        // The second reviewer has no thread to mark a repeat in, so only the journey reviewer's counts.
+        if (journey is { } repeating && run.Steps[repeating].HadNoProgress)
+        {
+            return AsksThePersonAfter(run, position, loop, RepeatedFindingReason, blockPart: part);
+        }
+
+        if ((journey is not { } reviewed || IsClean(judged, reviewed)) && IsClean(judged, position))
+        {
+            return SignedOff(run, position);
+        }
+
+        // A Review with no bound ends the reviews, as the journey reviewer's does. One the loop adds
+        // always copies the bound of the Review it follows, so this is only a hand-built or old run.
+        if (step.MaxFixes is not { } bound)
         {
             return SignedOff(run, position);
         }
@@ -1306,9 +1481,66 @@ public static class LoopRules
                 run,
                 position,
                 RunStage.Review,
-                AddSomeSteps(run, position, BlockAddition.ReviewRound, HighestBlockRound(run) + 1)),
+                AddSomeSteps(run, position, BlockAddition.ReviewRoundOfTwo, HighestBlockRound(run) + 1)),
         };
     }
+
+    /// <summary>
+    /// Whether the Review at <paramref name="position"/> is clean (ADR-013 §2, §4): its verdict does
+    /// not send the loop round, none of its own findings is open in a bucket the level fixes in the
+    /// ledger after it, and neither is any it raised again, whoever raised it first. The run must
+    /// carry the step's presses.
+    /// </summary>
+    private static bool IsClean(Run run, int position)
+    {
+        var step = run.Steps[position];
+        var level = ReviewLevels.Of(run);
+
+        if (level.GoesRoundOn(step.ReviewVerdict))
+        {
+            return false;
+        }
+
+        var role = RoleOf(step);
+        var raisedAgain = (step.Findings?.Reports ?? [])
+            .Where(report => report.RaisedAgain && report.Id is not null)
+            .Select(report => report.Id!)
+            .ToHashSet(StringComparer.Ordinal);
+
+        return !FindingsLedger.After(run, position).Any(finding =>
+            finding.Status is FindingStatus.Open or FindingStatus.ClaimedFixed
+            && level.Fixes.Contains(finding.Bucket)
+            && ((finding.RaisedByKind == RunStepKind.Review && finding.RaisedByRole == role)
+                || raisedAgain.Contains(finding.Id)));
+    }
+
+    private static bool HadSecondReviewer(Run run) =>
+        run.Steps.Any(step => IsBlockReview(step) && RoleOf(step) == ReviewerRole.Second);
+
+    /// <summary>
+    /// The journey reviewer's Reviews of the block that have succeeded, plus the one at
+    /// <paramref name="position"/>, which is still running in the run the decision is handed.
+    /// </summary>
+    private static int JourneyReviewsCounted(Run run, int position) =>
+        1 + JourneyReviewsSucceededBefore(run, position);
+
+    private static int JourneyReviewsSucceededBefore(Run run, int position) =>
+        run.Steps
+            .Take(position)
+            .Count(step => IsBlockReview(step)
+                && RoleOf(step) == ReviewerRole.Journey
+                && step.State == RunStepState.Succeeded);
+
+    private static BlockAddition ReviewsBeginAddition(Run run) =>
+        HadSecondReviewer(run) ? BlockAddition.ReviewsOfTwo : BlockAddition.ReviewAlone;
+
+    // A pause on the review that reached the level's count must not push the second reviewer
+    // one round late, so a decision's answer counts the Reviews before it as the count does.
+    private static BlockAddition ReviewRoundAddition(Run run, int decision) =>
+        HadSecondReviewer(run)
+        || (ReviewLevels.Of(run).SecondReviewerAfter is { } after && JourneyReviewsSucceededBefore(run, decision) >= after)
+            ? BlockAddition.ReviewRoundOfTwo
+            : BlockAddition.ReviewRound;
 
     /// <summary>
     /// The sign-off: the block is done unless a Fix came after the Check last passed, when the Check
@@ -1375,7 +1607,7 @@ public static class LoopRules
                 loop,
                 answer,
                 RunStage.Review,
-                AddSomeSteps(run, decision, BlockAddition.ReviewRound, HighestBlockRound(run) + 1));
+                AddSomeSteps(run, decision, ReviewRoundAddition(run, decision), HighestBlockRound(run) + 1));
         }
 
         if (before < 0 || run.Steps[before].Kind is not (RunStepKind.Check or RunStepKind.Edit))
@@ -1415,7 +1647,7 @@ public static class LoopRules
         if (ended == RunStepBlockPart.Tests)
         {
             return ReviewsBeginAgain(run, decision)
-                ? AddSomeSteps(run, decision, BlockAddition.ReviewAlone, HighestBlockRound(run) + 1)
+                ? AddSomeSteps(run, decision, ReviewsBeginAddition(run), HighestBlockRound(run) + 1)
                 : [];
         }
 

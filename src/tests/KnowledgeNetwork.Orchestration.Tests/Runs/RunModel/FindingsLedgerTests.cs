@@ -641,6 +641,68 @@ public sealed class FindingsLedgerTests
     }
 
     [Fact]
+    public void After_JourneyReviewOfARoundWithTwoReviewers_LeavesOutTheSecondReviewersPresses()
+    {
+        // The journey reviewer's cleanness is read where its own review left the ledger, before the
+        // second reviewer's presses.
+        var run = SecondReviewerAfterItsPartner()
+            .WithStep(3, step => step with { Findings = Reported(Report("R2-3")) });
+
+        FindingsLedger.After(run, 2).Select(finding => finding.Id).ShouldBe(["R1-1", "R2-2"]);
+        FindingsLedger.After(run, 3).Select(finding => finding.Id).ShouldBe(["R1-1", "R2-2", "R2-3"]);
+    }
+
+    [Fact]
+    public void After_APosition_AppliesTheStepsUpToAndIncludingIt()
+    {
+        var run = ReviewFixReview(
+            Reported(Report("R1-1")),
+            Answered(AnswerAt("R1-1", FindingAnswerKind.Fixed, "changed it")),
+            Answered(AnswerAt("R1-1", FindingAnswerKind.Fixed)));
+
+        FindingsLedger.After(run, 0).Single().Status.ShouldBe(FindingStatus.Open);
+        FindingsLedger.After(run, 1).Single().Status.ShouldBe(FindingStatus.ClaimedFixed);
+        FindingsLedger.After(run, 2).Single().Status.ShouldBe(FindingStatus.Fixed);
+    }
+
+    [Fact]
+    public void After_SecondReviewersPosition_KeepsWhatItsPartnerRaisedAndAnswered()
+    {
+        // Unlike what a second reviewer is handed, nothing is left out.
+        var run = SecondReviewerAfterItsPartner();
+
+        FindingsLedger.After(run, 3).Select(finding => finding.Id).ShouldBe(["R1-1", "R2-2"]);
+        FindingsLedger.After(run, 3).Single(finding => finding.Id == "R1-1").Status.ShouldBe(FindingStatus.Fixed);
+    }
+
+    [Fact]
+    public void After_JourneyDropsASecondReviewersFinding_LeavesItOpen()
+    {
+        // The objection stands until the reviewer that raised it accepts the reason, so the journey
+        // reviewer's drop leaves the finding open and the round is not clean.
+        var run = RunBuilder.WithSteps(
+                StepBuilder.Review().InStage(RunStage.Review).InTheBlock(RunStepBlockPart.Reviews),
+                StepBuilder.Review().InStage(RunStage.Review).InTheBlock(RunStepBlockPart.Reviews)
+                    .InsertedBy(RunStepOrigin.ReviewLoop, 0).AsReviewer(ReviewerRole.Second),
+                StepBuilder.Edit().InStage(RunStage.Review).InTheBlock(RunStepBlockPart.Reviews)
+                    .InsertedBy(RunStepOrigin.ReviewLoop, 1),
+                StepBuilder.Review().InStage(RunStage.Review).InTheBlock(RunStepBlockPart.Reviews)
+                    .InsertedBy(RunStepOrigin.ReviewLoop, 1))
+            .Build()
+            .WithStep(1, step => step with { Findings = Reported(Report("R0-1")) })
+            .WithStep(2, step => step with
+            {
+                Findings = Answered(AnswerAt("R0-1", FindingAnswerKind.NotFixed, "src/Reader.cs:2 is fine")),
+            })
+            .WithStep(3, step => step with
+            {
+                Findings = Answered(AnswerAt("R0-1", FindingAnswerKind.Dropped, "src/Reader.cs:2 is fine")),
+            });
+
+        FindingsLedger.After(run, 3).Single().Status.ShouldBe(FindingStatus.Open);
+    }
+
+    [Fact]
     public void Of_SecondReviewersPartner_StillKeepsWhatThePartnerRaised()
     {
         // The cut is only for what the second reviewer is handed; the run's own ledger holds both.

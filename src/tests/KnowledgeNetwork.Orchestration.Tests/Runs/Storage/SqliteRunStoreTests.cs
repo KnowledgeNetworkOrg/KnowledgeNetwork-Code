@@ -196,6 +196,43 @@ public sealed class SqliteRunStoreTests : IDisposable
     }
 
     [Fact]
+    public void Add_StepFlagAndRepeat_RoundTripThem()
+    {
+        // A round with two reviewers is judged once the second has ended, so the first's flag and
+        // its repeat are read back from its step. They ride in the one JSON step list.
+        var store = NewStore();
+        var steps = NewRun().Steps.ToList();
+        var flag = new Flag { Category = "scope", Question = "Is this inside the card?" };
+
+        steps[3] = steps[3] with { Flag = flag, HadNoProgress = true };
+
+        store.Add(NewRun() with { Steps = steps });
+
+        var found = store.Find(NewRun().Id)!.Steps[3];
+
+        found.Flag.ShouldBe(flag);
+        found.HadNoProgress.ShouldBeTrue();
+    }
+
+    [Fact]
+    public void Find_StepsStoredWithoutAFlagOrARepeat_ReadThemAsNoFlagAndNoRepeat()
+    {
+        // A row written before they were recorded has neither field, and it reads as none rather
+        // than making the row unreadable.
+        var store = NewStore();
+        var run = NewRun();
+
+        store.Add(run);
+        RemoveFromStoredSteps(run.Id, "flag");
+        RemoveFromStoredSteps(run.Id, "hadNoProgress");
+
+        var found = store.Find(run.Id);
+
+        found.ShouldNotBeNull();
+        found!.Steps.ShouldAllBe(step => step.Flag == null && !step.HadNoProgress);
+    }
+
+    [Fact]
     public void Find_StepWithFindings_ReadsThemBack()
     {
         // Every field of a report and an answer rides in the step's own JSON, so a restart reads the
@@ -1294,6 +1331,30 @@ public sealed class SqliteRunStoreTests : IDisposable
 
         (move.FromState, move.Event, move.ToState).ShouldBe((RunStepState.Interrupted, StepEvent.Retry, RunStepState.Running));
         move.BranchCommit.ShouldBe("feed003");
+    }
+
+    [Fact]
+    public void Move_RetryOfAReviewThatFlagged_KeepsNoFlagFromTheEarlierAttempt()
+    {
+        // Recording reads null as "nothing new", so a retried Review that kept the last attempt's
+        // flag would pause the round again for a question it never asked.
+        var store = NewStore();
+        var run = store.Add(NewRun());
+        var flag = new Flag { Category = "adr", Question = "May I change the record?" };
+
+        MovedRun(store.Move(run.Id, 0, StepEvent.Finish, "Copied."));
+        MovedRun(store.Move(run.Id, 1, StepEvent.Start, startCommit: "c0ffee1"));
+        MovedRun(store.Move(
+            run.Id, 1, StepEvent.Interrupt, "The tool was stopped before this step finished.",
+            otherChanges: current => current.Recording(
+                1, "beefed2", "sess-1", flag: flag, hadNoProgress: true)));
+
+        store.Find(run.Id)!.Steps[1].Flag.ShouldBe(flag);
+
+        var retried = MovedRun(store.Move(run.Id, 1, StepEvent.Retry, startCommit: "feed003")).Steps[1];
+
+        retried.Flag.ShouldBeNull();
+        retried.HadNoProgress.ShouldBeFalse();
     }
 
     [Fact]

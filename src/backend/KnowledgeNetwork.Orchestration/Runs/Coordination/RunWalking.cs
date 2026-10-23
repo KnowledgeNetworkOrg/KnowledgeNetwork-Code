@@ -420,9 +420,22 @@ public sealed class RunWalking(
                     {
                         var recorded = run.Recording(
                             position, result.Commit, result.SessionId, result.RanWith, result.CheckVerdict,
-                            result.FilesCommittedApart, result.Verdict, result.Findings);
+                            result.FilesCommittedApart, result.Verdict, result.Findings, result.Flag,
+                            result.HadNoProgress);
 
-                        return decision.Change is { } change ? recorded.Applying(change) : recorded;
+                        if (decision.Change is not { } change)
+                        {
+                            return recorded;
+                        }
+
+                        var applied = recorded.Applying(change);
+
+                        // The decision's id exists only now, and its questions are numbered from it.
+                        return decision.ReviewerQuestions is { Count: > 0 } questions
+                            ? applied.WithStep(
+                                change.InsertAfterPosition + 1,
+                                added => added with { Concerns = LoopRules.ConcernsOfQuestions(added.Id, questions) })
+                            : applied;
                     });
             }
             catch (InvalidOperationException ex)
@@ -445,7 +458,7 @@ public sealed class RunWalking(
                     slept: power.Read().SleptSince(asleep),
                     alsoChanging: run => run.Recording(
                         position, null, null, checkVerdict: result.CheckVerdict, verdict: result.Verdict,
-                        findings: result.Findings),
+                        findings: result.Findings, flag: result.Flag, hadNoProgress: result.HadNoProgress),
                     filesCommittedApart: result.FilesCommittedApart);
 
                 return;
@@ -487,7 +500,7 @@ public sealed class RunWalking(
             // between; the pause for a held file is still written here.
             JudgePause? pause = null;
 
-            if (LoopRules.EndsARound(step))
+            if (LoopRules.EndsARound(ended, position))
             {
                 IReadOnlyList<JudgeQuestion> asked = [];
                 var judgeRunsHere = judge is not null

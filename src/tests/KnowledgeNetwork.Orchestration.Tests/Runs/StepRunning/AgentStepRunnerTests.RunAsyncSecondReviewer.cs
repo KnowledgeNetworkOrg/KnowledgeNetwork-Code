@@ -183,6 +183,51 @@ public sealed partial class AgentStepRunnerTests
         return run;
     }
 
+    /// <summary>
+    /// A block run of a plan, a change, two test Fixes and the reviewer's clean review after them at
+    /// position 5, so the second reviewer is next at position 6 with the Fixes before its partner.
+    /// </summary>
+    private static async Task<(Run Run, ScriptedAgent Journey)> ThroughTwoFixesAndTheJourneyReviewerAsync(
+        TempRepository repository)
+    {
+        var baseCommit = await repository.Commits.HeadAsync(repository.Path);
+
+        var run = RunBuilder.WithSteps(
+                StepBuilder.Prepare(),
+                StepBuilder.Plan(),
+                StepBuilder.Edit(),
+                StepBuilder.Edit().InStage(RunStage.Review).InTheBlock(RunStepBlockPart.Tests)
+                    .InsertedBy(RunStepOrigin.ReviewLoop, 1),
+                StepBuilder.Edit().InStage(RunStage.Review).InTheBlock(RunStepBlockPart.Tests)
+                    .InsertedBy(RunStepOrigin.ReviewLoop, 2),
+                InTheReviews(StepBuilder.Review()).InsertedBy(RunStepOrigin.ReviewLoop, 2),
+                InTheReviews(StepBuilder.Review()).InsertedBy(RunStepOrigin.ReviewLoop, 2).AsReviewer(ReviewerRole.Second),
+                StepBuilder.Land())
+            .InDirectory(repository.Path)
+            .OnBranch(RunBranch)
+            .CutFrom("main", baseCommit)
+            .Build();
+
+        run = await RanAsync(repository, run, 1, ScriptedAgent.Saying("1. Buffer the reads.\nAssumptions: none"));
+        run = await RanAsync(repository, run, 2, ScriptedAgent.Editing("src/Reader.cs", "one\n", "Changed the reader."));
+
+        for (var round = 1; round <= 2; round++)
+        {
+            run = await RanAsync(
+                repository,
+                run,
+                2 + round,
+                ScriptedAgent.Editing(
+                    "src/Reader.cs",
+                    string.Concat(Enumerable.Repeat("line\n", round + 1)),
+                    $"FIX-{round}-WORDS: made the tests pass."));
+        }
+
+        var journey = ScriptedAgent.Reviewing(AgentStepRunnerBuilder.Buttons, "PASS", JourneyWords);
+
+        return (await RanAsync(repository, run, 5, journey), journey);
+    }
+
     private static string PreviousStepOf(string prompt)
     {
         var start = prompt.IndexOf("<previous-step>", StringComparison.Ordinal);
@@ -376,6 +421,84 @@ public sealed partial class AgentStepRunnerTests
         PreviousStepOf(prompt).ShouldContain("FIX-1-WORDS", Case.Sensitive);
         prompt.ShouldNotContain("<entry step=\"Fix, round 1\">", Case.Sensitive);
         CountOf("FIX-1-WORDS", prompt).ShouldBe(1);
+    }
+
+    [NeedsGitFact]
+    public async Task RunAsync_BothReviewersOfARoundAfterTwoFixes_AreHandedBothFixesAndNeitherTheOthersWords()
+    {
+        using var repository = await TempRepository.NewAsync();
+
+        var (run, journey) = await ThroughTwoFixesAndTheJourneyReviewerAsync(repository);
+        var second = ScriptedAgent.Reviewing(AgentStepRunnerBuilder.Buttons, "PASS", SecondWords);
+
+        (await new AgentStepRunnerBuilder(new TestAgentRegistry(second), repository.Commits)
+            .Build()
+            .RunAsync(run, 6, Brief)).Succeeded.ShouldBeTrue();
+
+        var prompts = new[] { journey.Prompts.ShouldHaveSingleItem(), second.Prompts.ShouldHaveSingleItem() };
+
+        foreach (var prompt in prompts)
+        {
+            var previous = PreviousStepOf(prompt);
+            var first = previous.IndexOf("FIX-1-WORDS", StringComparison.Ordinal);
+            var last = previous.IndexOf("FIX-2-WORDS", StringComparison.Ordinal);
+
+            (first >= 0 && first < last).ShouldBeTrue("both Fixes are handed, the older first");
+            previous.ShouldContain("<entry step=\"Fix, round 1\">", Case.Sensitive);
+            previous.ShouldContain("<entry step=\"Fix, round 2\">", Case.Sensitive);
+        }
+
+        prompts[0].ShouldNotContain(SecondWords, Case.Sensitive);
+        prompts[1].ShouldNotContain(JourneyWords, Case.Sensitive);
+    }
+
+    [NeedsGitFact]
+    public async Task RunAsync_JourneyReviewAfterARoundWithTwoReviewers_ReadsTheSecondReviewersReviewAsItsOwnInTheThread()
+    {
+        // A later journey review is handed the earlier round in its thread, where the second
+        // reviewer's review is labelled as such and the journey reviewer's keeps its plain label.
+        using var repository = await TempRepository.NewAsync();
+
+        var run = await ThroughTheJourneyReviewerAsync(repository);
+
+        run = await RanAsync(repository, run, 6, ScriptedAgent.Pressing(
+            AgentStepRunnerBuilder.Buttons,
+            [
+                (ReportFindingButton.Name, new
+                {
+                    bucket = "MUST_FIX",
+                    what = "the second reviewer's own problem",
+                    file = "src/Reader.cs",
+                    line = 2,
+                    breaks = "the card asks for buffering",
+                }),
+                (VerdictButton.Name, new { verdict = "REVISE" }),
+            ],
+            SecondWords));
+        run = await RanAsync(repository, run, 7, ScriptedAgent.Saying("Nothing to fix."));
+
+        // The next round's journey review, placed where the loop would add it: after that Fix.
+        var next = run with
+        {
+            Steps =
+            [
+                .. run.Steps.Take(8),
+                InTheReviews(StepBuilder.Review()).InsertedBy(RunStepOrigin.ReviewLoop, 3).BuildIn(RunStage.Review, id: 100),
+                .. run.Steps.Skip(8),
+            ],
+        };
+
+        var reviewer = ScriptedAgent.Reviewing(AgentStepRunnerBuilder.Buttons, "PASS", "Must fix: none.");
+
+        (await new AgentStepRunnerBuilder(new TestAgentRegistry(reviewer), repository.Commits)
+            .Build()
+            .RunAsync(next, 8, Brief)).Succeeded.ShouldBeTrue();
+
+        var prompt = reviewer.Prompts.ShouldHaveSingleItem();
+
+        prompt.ShouldContain("Review (second reviewer), round 1", Case.Sensitive);
+        prompt.ShouldContain("Review, round 1", Case.Sensitive);
+        prompt.ShouldContain("the second reviewer, round 1", Case.Sensitive);
     }
 
     /// <summary>What a second reviewer's working copy held while it ran, and what it was told.</summary>

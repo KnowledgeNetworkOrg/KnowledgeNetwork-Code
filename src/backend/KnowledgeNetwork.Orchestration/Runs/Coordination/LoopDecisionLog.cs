@@ -118,8 +118,20 @@ public sealed class LoopDecisionLog(ILogger<LoopDecisionLog> logger)
                     logger.LogInformation("Run {RunId} checks again after {Step}.", runId, step.Name);
                     break;
 
+                case [{ Kind: RunStepKind.Review, ReviewerRole: ReviewerRole.Second }]:
+                    logger.LogInformation("Run {RunId} asks the second reviewer to sign off after {Step}.", runId, step.Name);
+                    break;
+
                 case [{ Kind: RunStepKind.Review }]:
                     logger.LogInformation("Run {RunId} reviews again after {Step}, to read the fixes the tests asked for.", runId, step.Name);
+                    break;
+
+                case [{ Kind: RunStepKind.Review }, { Kind: RunStepKind.Review }]:
+                    logger.LogInformation("Run {RunId} reviews again with both reviewers after {Step}, to read the fixes the tests asked for.", runId, step.Name);
+                    break;
+
+                case [{ Kind: RunStepKind.Edit }, { Kind: RunStepKind.Review }, { Kind: RunStepKind.Review }]:
+                    logger.LogInformation("Run {RunId} adds a Fix and a review by both reviewers after {Step}.", runId, step.Name);
                     break;
 
                 default:

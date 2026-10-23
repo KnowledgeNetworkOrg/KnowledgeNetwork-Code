@@ -6,8 +6,14 @@ using KnowledgeNetwork.Orchestration.Runs.StepRunning;
 namespace KnowledgeNetwork.Orchestration.Tests.Support.Fakes;
 
 /// <summary>Steps that report whatever the test told them to, without launching anything.</summary>
-internal sealed class PretendSteps(Func<string, AgentStepResult> answer) : IAgentStepRunner
+internal sealed class PretendSteps(Func<Run, int, AgentStepResult> answer) : IAgentStepRunner
 {
+    /// <summary>Steps told apart by their name alone.</summary>
+    public PretendSteps(Func<string, AgentStepResult> answer)
+        : this((run, position) => answer(run.Steps[position].Name))
+    {
+    }
+
     public ConcurrentQueue<string> Ran { get; } = new();
 
     public ConcurrentQueue<int> RanAt { get; } = new();
@@ -24,7 +30,7 @@ internal sealed class PretendSteps(Func<string, AgentStepResult> answer) : IAgen
         Ran.Enqueue(step);
         RanAt.Enqueue(position);
 
-        return Task.FromResult(answer(step));
+        return Task.FromResult(answer(run, position));
     }
 
     /// <summary>The positions a cancel was recorded at, in order.</summary>

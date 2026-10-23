@@ -131,12 +131,13 @@ public sealed partial class RunCoordinatorTests
     }
 
     [Fact]
-    public async Task StartAsync_BalancedMinorThenPass_InsertsOneFixAndReview()
+    public async Task StartAsync_BalancedMinorThenPass_InsertsOneFixAndReviewThenTheSignOff()
     {
         // At Balanced a MINOR means an Optional finding is open, and Balanced fixes those, so the
-        // loop goes round once more and ends on the clean review that follows. Balanced is also the
-        // default, so the Minimal test above is what shows the loop reads the level stamped on the
-        // run: the same MINOR ends the loop there.
+        // loop goes round once more. The clean review that follows is signed off by the second
+        // reviewer before the reviews are done. Balanced is also the default, so the Minimal test
+        // above is what shows the loop reads the level stamped on the run: the same MINOR ends the
+        // loop there.
         var steps = Reviewing(ReviewVerdict.Minor, ReviewVerdict.Pass);
         var landing = new PretendLanding();
 
@@ -145,8 +146,9 @@ public sealed partial class RunCoordinatorTests
 
         run.Level.ShouldBe(ReviewLevels.BalancedName);
         run.Steps.Select(step => step.Name).ShouldBe(
-            ["Prepare", "Plan", "Edit", "Check", "Review", "Fix", "Review", "Check", "Land"]);
-        steps.Ran.ToArray().ShouldBe(["Plan", "Edit", "Check", "Review", "Fix", "Review", "Check"]);
+            ["Prepare", "Plan", "Edit", "Check", "Review", "Fix", "Review", "Review", "Check", "Land"]);
+        run.Steps[7].ReviewerRole.ShouldBe(ReviewerRole.Second);
+        steps.Ran.ToArray().ShouldBe(["Plan", "Edit", "Check", "Review", "Fix", "Review", "Review", "Check"]);
         run.Steps.ShouldAllBe(step => step.State == RunStepState.Succeeded);
         landing.WasAsked.ShouldBeTrue();
     }

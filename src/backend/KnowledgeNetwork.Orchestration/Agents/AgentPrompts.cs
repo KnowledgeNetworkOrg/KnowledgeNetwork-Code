@@ -837,7 +837,11 @@ public static class AgentPrompts
 
         var entries = handed.Open.Select(finding => FindingEntry(
             finding,
-            finding.RaisedByKind == RunStepKind.Check ? "a check" : $"a review, round {finding.Round}",
+            finding.RaisedByKind == RunStepKind.Check
+                ? "a check"
+                : finding.RaisedByRole == ReviewerRole.Second
+                    ? $"the second reviewer, round {finding.Round}"
+                    : $"a review, round {finding.Round}",
             handed.MustAnswer.Any(answer => answer.Id == finding.Id)));
 
         return $"""

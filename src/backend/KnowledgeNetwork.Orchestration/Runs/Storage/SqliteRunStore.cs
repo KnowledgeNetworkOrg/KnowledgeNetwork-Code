@@ -884,6 +884,8 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts, IJudgeSessions
                 RanWith = null,
                 CheckVerdict = null,
                 ReviewVerdict = null,
+                Flag = null,
+                HadNoProgress = false,
                 Findings = null,
                 FilesCommittedApart = Array.Empty<string>(),
             },
@@ -1310,6 +1312,8 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts, IJudgeSessions
                 ReviewerRole = step.ReviewerRole,
                 CheckVerdict = step.CheckVerdict,
                 ReviewVerdict = step.ReviewVerdict,
+                Flag = step.Flag,
+                HadNoProgress = step.HadNoProgress,
                 Findings = step.Findings,
                 RanWith = step.RanWith,
                 Decision = step.Decision,
@@ -1406,6 +1410,18 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts, IJudgeSessions
         /// <see cref="Agent"/>.
         /// </summary>
         public ReviewVerdict? ReviewVerdict { get; init; }
+
+        /// <summary>
+        /// The question a Review raised, or null — in every row written before it was recorded, by
+        /// the same no-upgrade reasoning as <see cref="Agent"/>.
+        /// </summary>
+        public Flag? Flag { get; init; }
+
+        /// <summary>
+        /// Whether a Review marked a finding <c>(again)</c>, false in every row written before it was
+        /// recorded, by the same no-upgrade reasoning as <see cref="Agent"/>.
+        /// </summary>
+        public bool HadNoProgress { get; init; }
 
         /// <summary>
         /// The findings and answers the step pressed, or null — in every row written before findings

@@ -37,6 +37,18 @@ public static class FindingsLedger
         return state.Order.Select(id => state.Findings[id].ToLedgerFinding()).ToList();
     }
 
+    /// <summary>The ledger with the steps up to and including <paramref name="position"/> applied.</summary>
+    /// <remarks>
+    /// No step is left out, unlike what a second reviewer is handed: it reads where a review left
+    /// the findings, partner's words included (ADR-013 §4).
+    /// </remarks>
+    public static IReadOnlyList<LedgerFinding> After(Run run, int position)
+    {
+        var state = Apply(run, position + 1);
+
+        return state.Order.Select(id => state.Findings[id].ToLedgerFinding()).ToList();
+    }
+
     /// <summary>What a step at <paramref name="position"/> is handed and may press about.</summary>
     /// <remarks>
     /// A second reviewer is handed the ledger as it stood before its partner's review of the same

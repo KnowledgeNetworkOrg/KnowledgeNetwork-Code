@@ -1730,6 +1730,19 @@ public sealed class AgentPromptsTests
     }
 
     [Fact]
+    public void Fix_WithAFindingTheSecondReviewerRaised_NamesTheSecondReviewerAsItsRaiser()
+    {
+        var second = Finding() with { Id = "R1-3", RaisedByRole = ReviewerRole.Second };
+        var journey = Finding() with { RaisedByRole = ReviewerRole.Journey };
+        var handed = Handed(journey, second);
+
+        var prompt = AgentPrompts.Fix(Brief, "the plan", "the review", findings: handed);
+
+        prompt.ShouldContain("raised-by=\"the second reviewer, round 1\"", Case.Sensitive);
+        prompt.ShouldContain("<finding id=\"R1-2\" bucket=\"MUST_FIX\" raised-by=\"a review, round 1\"", Case.Sensitive);
+    }
+
+    [Fact]
     public void Fix_WithOpenFindings_SaysToAnswerThemAsWellAsEdit()
     {
         AgentPrompts.Fix(Brief, "the plan", "the review", findings: Handed(Finding()))

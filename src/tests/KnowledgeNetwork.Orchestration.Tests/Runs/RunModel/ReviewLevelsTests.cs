@@ -36,4 +36,11 @@ public sealed class ReviewLevelsTests
     {
         ReviewLevels.All.ShouldAllBe(level => level.Description.Length > 0 && !level.Description.Contains('\n'));
     }
+
+    [Fact]
+    public void Strict_Always_NoLongerSaysItActsLikeBalanced()
+    {
+        // Its second reviewer is built, so it no longer waits on one.
+        ReviewLevels.Strict.Description.ShouldBe("Fix Must fix and Optional findings; Nits may be left.");
+    }
 }

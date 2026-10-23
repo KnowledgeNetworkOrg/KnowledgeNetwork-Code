@@ -2583,7 +2583,7 @@ public sealed partial class LoopRulesTests
             step = step.AllowingFixes(3);
         }
 
-        LoopRules.EndsARound(step.Build()).ShouldBe(expected);
+        LoopRules.EndsARound(Around(step.Build()), 3).ShouldBe(expected);
     }
 
     /// <summary>The run these steps make, under a fixed id.</summary>

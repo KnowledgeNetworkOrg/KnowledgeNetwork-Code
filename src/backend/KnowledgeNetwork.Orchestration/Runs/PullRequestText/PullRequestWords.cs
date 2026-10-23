@@ -484,11 +484,12 @@ public sealed class PullRequestWords(
     /// <summary>
     /// The agent a line names, led by the Review's role once the run has had a second reviewer, so
     /// every round's two reviewers are told apart and not only the last's. A second reviewer still
-    /// waiting has not been had, so it names no role, as the section's heading counts none.
+    /// waiting or running has not been had, so it names no role, as the section's heading counts none.
     /// </summary>
     private static string Described(Run run, RunStep step) =>
         step.Kind == RunStepKind.Review
-        && run.Steps.Any(one => one.ReviewerRole == ReviewerRole.Second && one.State != RunStepState.Waiting)
+        && run.Steps.Any(one => one.ReviewerRole == ReviewerRole.Second
+            && one.State is not (RunStepState.Waiting or RunStepState.Running))
             ? $"{RoleName(step).ToLowerInvariant()}; {RunAgents.Label(run, step)}"
             : RunAgents.Label(run, step);
 
@@ -1357,40 +1358,46 @@ public sealed class PullRequestWords(
     /// </summary>
     /// <remarks>
     /// A Review the loop has only queued must not hide the findings of the one before it, which is
-    /// what a closed draft would otherwise show after the Fix between them failed.
+    /// what a closed draft would otherwise show after the Fix between them failed. A second reviewer
+    /// that is still running is passed over too: its words are not in yet, and the draft is rebuilt
+    /// while it works.
     /// </remarks>
     private static (int Position, RunStep Step)? LastReview(Run run)
     {
-        (int Position, RunStep Step)? waiting = null;
+        (int Position, RunStep Step)? passedOver = null;
 
         for (var position = run.Steps.Count - 1; position >= 0; position--)
         {
-            if (run.Steps[position].Kind != RunStepKind.Review)
+            var review = run.Steps[position];
+
+            if (review.Kind != RunStepKind.Review)
             {
                 continue;
             }
 
-            if (run.Steps[position].State != RunStepState.Waiting)
+            if (review.State != RunStepState.Waiting
+                && !(review.ReviewerRole == ReviewerRole.Second && review.State == RunStepState.Running))
             {
-                return (position, run.Steps[position]);
+                return (position, review);
             }
 
-            waiting ??= (position, run.Steps[position]);
+            passedOver ??= (position, review);
         }
 
-        return waiting;
+        return passedOver;
     }
 
     /// <summary>
     /// The last review's partner when the last round had both reviewers: the nearest Review of the
-    /// other role, once it has left Waiting. A partner still waiting, as the second reviewer is while
-    /// the journey reviewer's result is shown, or after the journey reviewer failed, does not count.
+    /// other role, once it has ended. A partner still waiting, as the second reviewer is while the
+    /// journey reviewer's result is shown, or still running, or after the journey reviewer failed,
+    /// does not count.
     /// </summary>
     private static (int Position, RunStep Step)? CountedPartner(Run run)
     {
         if (LastReview(run) is not { } last
             || LoopRules.PartnerOf(run, last.Position) is not { } at
-            || run.Steps[at].State == RunStepState.Waiting)
+            || run.Steps[at].State is RunStepState.Waiting or RunStepState.Running)
         {
             return null;
         }

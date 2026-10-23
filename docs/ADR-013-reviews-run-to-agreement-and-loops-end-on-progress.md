@@ -402,7 +402,8 @@ decision rather than a setting, as ADR-001 §6 requires.
 - **Until this is built**, the two reviewers of a round run one after the other under the same rules
   for judging the round, one flag decision included. The one that runs second is handed the ledger
   as it stood when the round began, and never has its partner's words in the working copy; when the
-  first does not succeed, the second still runs.
+  first does not succeed, the second still runs. *(Narrowed by the addendum of 2026-10-22: until
+  #417, a reviewer that does not succeed stops the run, and the second does not run.)*
 
 ### 6. What stops a loop: progress, not a count
 
@@ -637,6 +638,10 @@ that only reports and presses its failures is #420, the Land loop's Fix told fro
 #419. #251, #414, #201, #213, #413, #432 and #415 have merged: the pressed verdict, the three
 buckets, the effort chosen with the model, findings with IDs, a reader's edits committed apart,
 the conflict judge's first card, and the levels with their pick are built.)*
+
+*(Changed 2026-10-22 by the addendum of that date: the second reviewer and the sign-off (§4) are
+built by #416, #568, #569 and #570, the two reviewers running one after the other. Reviewers side
+by side (§5), and the second running when the first does not succeed, wait on #417.)*
 
 Until a level exists, every run behaves as today.
 
@@ -1044,3 +1049,28 @@ failure rather than pause at once.
   held to only the Check's failures. A FAIL that names no failure is one unnamed failure, as §1
   already says; #420 stores it as a press. The Fix may still edit whatever the failures need;
   review findings still open are left for the next Review.
+
+## Addendum, 2026-10-22 — the second reviewer runs after the first, and a failed reviewer stops the run until #417
+
+Decided by the owner on 2026-10-21, when #416 was split into #416, #568, #569 and #570.
+
+- **Until #417, the two reviewers of a round run one after the other,** as §5's last bullet
+  already allows. The journey reviewer runs first and the second reviewer after it.
+- **Narrowed: when a reviewer does not succeed, the run stops at it,** as at any failed step, and
+  when it is the first, the second does not run. Retry runs the failed reviewer again, then any
+  that follows it, then judges the round. §5's last bullet said the second still runs; building
+  that for reviewers one after the other would change how Retry goes back, how the walk skips a
+  step that already succeeded, and how a run's state is read while its partner runs. #417 has to
+  change all three for reviewers side by side anyway, so it is built once, there.
+- **"Clean" is read from the verdict and the ledger together** (§2, §4). A reviewer is clean when
+  its verdict does not send the loop round at the run's level, none of its own findings is open
+  in a bucket the level fixes, and none of the findings it re-raised in this review is. So a
+  reviewer that presses PASS while one of its own earlier findings is still open is not clean.
+- **The second reviewer's default pick,** when the start names none, follows #416's two passes,
+  since §3 says only "preselected": first a model that is neither the writer's nor the journey
+  reviewer's, then one that is not the journey reviewer's. When neither finds one, it is the
+  journey reviewer's own agent and model, in a fresh session.
+- **Both reviewers of a round are handed the same Fixes,** decided by the owner on 2026-10-22
+  (§5, "Neither sees the other's words"). A sign-off round's second reviewer is handed the Fixes
+  its partner was handed, so "when there are none, as in a sign-off round" there now means a
+  round with no Fix before it at all.

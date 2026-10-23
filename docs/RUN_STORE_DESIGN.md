@@ -1023,3 +1023,15 @@ Retry never move who writes or reviews (ADR-013 §3, §4).
   reviewer.
 - **The layout version is 11.** A file at version 10 is older and refused, and the start offers the
   wipe as §16 and §17 describe. A row written by hand without `Picks` still loads with null picks.
+
+## 22. Addendum, 2026-10-22 - a Review's flag and repeat ride on its step (#570)
+
+A round with two reviewers is judged once the second has ended, so the first's ending is read from
+its step and not from a result (ADR-013 §4, §5).
+
+- **The stored step gains `flag` and `hadNoProgress`.** `flag` is the category and question a Review
+  raised with a `FLAG:` line, and `hadNoProgress` whether it marked a finding `(again)`. A row
+  written without them reads as no flag and no repeat, and the layout version does not change (§11).
+- **A Retry clears them** with the rest of the step's ending, and so does `RunEdits.Unended`:
+  `Recording` reads null as "nothing new", so a retried Review would otherwise keep the last
+  attempt's flag.

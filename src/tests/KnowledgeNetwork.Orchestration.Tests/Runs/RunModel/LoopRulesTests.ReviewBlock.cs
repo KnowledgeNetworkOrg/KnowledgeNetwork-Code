@@ -264,9 +264,22 @@ public sealed partial class LoopRulesTests
     }
 
     [Fact]
-    public void AfterStepEnded_ReviewMinorAtLenient_SignsOff()
+    public void AfterStepEnded_ReviewMinorAtLenient_IsCleanAndAsksTheSecondReviewerToSignOff()
     {
+        // Lenient fixes Must fix only, so a MINOR is clean; it signs off with two, so the second
+        // reviewer reviews the same code before the reviews are done.
         var run = Around(BlockCheck(W, null), BlockReview(W, null)) with { Level = ReviewLevels.LenientName };
+
+        var decision = Ended(run, 4, verdict: ReviewVerdict.Minor);
+
+        decision.Outcome.ShouldBe(LoopOutcome.Again);
+        decision.Change!.Added.ShouldHaveSingleItem().ReviewerRole.ShouldBe(ReviewerRole.Second);
+    }
+
+    [Fact]
+    public void AfterStepEnded_ReviewMinorAtMinimal_SignsOffWithOneReviewer()
+    {
+        var run = Around(BlockCheck(W, null), BlockReview(W, null)) with { Level = ReviewLevels.MinimalName };
 
         var decision = Ended(run, 4, verdict: ReviewVerdict.Minor);
 

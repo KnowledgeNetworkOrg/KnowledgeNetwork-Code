@@ -417,7 +417,12 @@ public sealed partial class RunCoordinatorTests
         });
     }
 
-    private static StartRunRequest Request(string? level = null) => new()
+    /// <summary>
+    /// A request at Minimal unless a test picks a level. A run with no level is Balanced, where a
+    /// clean review is followed by the second reviewer's sign-off, which a test about something else
+    /// does not want in its step list; the tests of that default say so with a null level.
+    /// </summary>
+    private static StartRunRequest Request(string? level = ReviewLevels.MinimalName) => new()
     {
         Repository = "someone/some-repo",
         CardNumber = 31,

@@ -202,6 +202,75 @@ public sealed partial class PullRequestWordsTests
     }
 
     [Fact]
+    public async Task BodyAsync_SecondReviewerRunning_ShowsTheJourneyReviewersReviewAlone()
+    {
+        // The draft is rebuilt after every step and again when a Retry restarts one, so it can be
+        // written while the second reviewer works. Its words are not in yet, so the section reads
+        // as it did with the journey reviewer alone, and no line names a role in the first round.
+        var run = WithACopy(RunBuilder.WithSteps(
+                StepBuilder.Prepare(),
+                StepBuilder.Plan(),
+                StepBuilder.Edit(),
+                JourneyReview(),
+                SecondReview(),
+                StepBuilder.Land()))
+            .Succeeded(3, "Reviewed the change.")
+            .Recording(3, "review-commit", null, verdict: ReviewVerdict.Pass)
+            .Starting(4);
+
+        var body = await BodyOfAsync(run);
+
+        body.ShouldContain("## What the reviewer found", Case.Sensitive);
+        body.ShouldNotContain("## What the reviewers found", Case.Sensitive);
+        Section(body, "What the reviewer found").ShouldNotContain("###", Case.Sensitive);
+        body.ShouldContain("- **review** (claude · opus) — Reviewed the change.", Case.Sensitive);
+        body.ShouldNotContain("(second reviewer", Case.Sensitive);
+    }
+
+    [Fact]
+    public void ReviewerSection_SecondReviewerRunning_ReadsAsWithOneReviewer()
+    {
+        var run = WithACopy(RunBuilder.WithSteps(
+                StepBuilder.Prepare(),
+                StepBuilder.Plan(),
+                StepBuilder.Edit(),
+                JourneyReview(),
+                SecondReview(),
+                StepBuilder.Land()))
+            .Succeeded(3, "Reviewed the change.")
+            .Recording(3, "review-commit", null, verdict: ReviewVerdict.Pass)
+            .Starting(4);
+
+        PullRequestWords.ReviewerSection(run, CleanReply, SecondReply)
+            .ShouldNotBeNull().ReplaceLineEndings("\n").ShouldBe("**PASS**\n\nMust fix: none.");
+    }
+
+    [Fact]
+    public async Task BodyAsync_SecondReviewerEnded_HeadsTheSectionWithBothAndNamesTheRoles()
+    {
+        // The same run once the second reviewer has ended: both reviews, and a role on each line.
+        var run = WithACopy(RunBuilder.WithSteps(
+                StepBuilder.Prepare(),
+                StepBuilder.Plan(),
+                StepBuilder.Edit(),
+                JourneyReview(),
+                SecondReview(),
+                StepBuilder.Land()))
+            .Succeeded(3, "Reviewed the change.")
+            .Recording(3, "review-commit", null, verdict: ReviewVerdict.Pass)
+            .Succeeded(4, "Signed off the change.")
+            .Recording(4, "second-commit", null, verdict: ReviewVerdict.Pass);
+
+        var body = await BodyOfAsync(run);
+
+        body.ShouldContain("## What the reviewers found", Case.Sensitive);
+        body.ShouldContain("- **review** (reviewer; claude · opus) — Reviewed the change.", Case.Sensitive);
+        body.ShouldContain(
+            "(second reviewer; opencode · opencode-go/deepseek-v4.1-flash) — Signed off the change.",
+            Case.Sensitive);
+    }
+
+    [Fact]
     public async Task BodyAsync_AnEarlierRoundHadBothReviewers_NamesTheRoleOfEveryReview()
     {
         // The second reviewer of the last round has not run yet, but the earlier round's two reviews

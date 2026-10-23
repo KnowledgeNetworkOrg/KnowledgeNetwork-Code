@@ -22,9 +22,10 @@ public sealed class StepInstructions(IStepCommits commits, ILogger<StepInstructi
     /// after a Check is handed that check's words, and is stopped the same way when there are none.
     /// A Review or Fix the review loop inserted is also handed the loop's earlier rounds, and a
     /// Review the workflow wrote the nearest earlier Review. A Review of the review block is handed
-    /// every Fix since the block's reviews last ran, never its partner's words; a second reviewer is
-    /// handed no earlier rounds at all, and a Fix after a round with two reviewers is handed both
-    /// reviews (ADR-013 §4, §5).
+    /// every Fix since the block's reviews last ran, never its partner's words, and its partner's
+    /// Review does not end that walk, so both reviewers of a round, a sign-off round's second
+    /// reviewer included, are handed the same Fixes; a second reviewer is handed no earlier rounds
+    /// at all, and a Fix after a round with two reviewers is handed both reviews (ADR-013 §4, §5).
     /// Every other step is handed the nearest earlier agent step's file, and nothing when there is
     /// none. Every step, whatever its kind, is also handed what the person said at the nearest
     /// earlier gate, in a slot of its own: the agent step's slot is labelled as the plan for an
@@ -351,6 +352,8 @@ public sealed class StepInstructions(IStepCommits commits, ILogger<StepInstructi
                 _ => "",
             },
         { Origin: RunStepOrigin.Workflow, Kind: RunStepKind.Review } => "Review, round 0 (the workflow's own)",
+        { Kind: RunStepKind.Review, ReviewerRole: ReviewerRole.Second } =>
+            $"Review (second reviewer), round {step.Round ?? 0}",
         { Kind: RunStepKind.Review } => $"Review, round {step.Round ?? 0}",
         { Kind: RunStepKind.Edit } => $"Fix, round {step.Round ?? 0}",
         _ => $"{step.Kind}, round {step.Round ?? 0}",
@@ -502,11 +505,14 @@ public sealed class StepInstructions(IStepCommits commits, ILogger<StepInstructi
     /// <summary>
     /// Every Fix since the review block's reviews last ran, oldest first with their positions: test
     /// Fixes included, and before the block's first review every Fix since the run's Edit. Empty for
-    /// any step but a Review of the block, and for one with no Fix before it, as a sign-off round's.
+    /// any step but a Review of the block, and for one with no Fix before it at all.
     /// </summary>
     /// <remarks>
-    /// The walk stops at the block's last Review and at the Edit the workflow wrote, which a Review
-    /// with no Fix before it is handed instead (see <see cref="AnsweredBy"/>). A Resolve is no Fix.
+    /// The walk stops at the block's last Review that is not the step's partner, and at the Edit the
+    /// workflow wrote, which a Review with no Fix before it is handed instead (see
+    /// <see cref="AnsweredBy"/>). The partner is stepped over, so the two reviewers of a round are
+    /// handed the same Fixes whichever of them ran first, and a sign-off round's second reviewer is
+    /// handed the Fixes its partner was. A Resolve is no Fix.
     /// </remarks>
     internal static IReadOnlyList<(int Position, RunStep Step)> FixesSinceReviews(Run run, int position)
     {
@@ -516,10 +522,16 @@ public sealed class StepInstructions(IStepCommits commits, ILogger<StepInstructi
         }
 
         var fixes = new List<(int Position, RunStep Step)>();
+        var partner = LoopRules.PartnerOf(run, position);
 
         for (var at = position - 1; at >= 0; at--)
         {
             var earlier = run.Steps[at];
+
+            if (at == partner)
+            {
+                continue;
+            }
 
             if (earlier is { Kind: RunStepKind.Review, BlockPart: not null }
                 || earlier is { Kind: RunStepKind.Edit, Origin: RunStepOrigin.Workflow })

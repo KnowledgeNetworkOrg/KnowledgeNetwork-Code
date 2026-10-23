@@ -525,6 +525,23 @@ public sealed record RunStep
     public ReviewVerdict? ReviewVerdict { get; init; }
 
     /// <summary>
+    /// The question a step raised by ending its reply with a <c>FLAG:</c> line: a Review's, or a
+    /// Fix's, though only a Review's is read. Null for a step that raised none, and for every step
+    /// stored before it was recorded.
+    /// </summary>
+    /// <remarks>
+    /// Stored because a round with two reviewers is judged once the second has ended, when the
+    /// first's ending is read from its step rather than from a result (ADR-013 §4).
+    /// </remarks>
+    public Flag? Flag { get; init; }
+
+    /// <summary>
+    /// Whether a Review marked one of its Must fix findings <c>(again)</c>. False for every other
+    /// step and for every step stored before it was recorded.
+    /// </summary>
+    public bool HadNoProgress { get; init; }
+
+    /// <summary>
     /// What the step pressed about findings (#213): the findings it reported and its answers. Null
     /// for a step offered no finding buttons, for one whose presses did not count (ADR-010 §4), and
     /// for every step stored before it was recorded.

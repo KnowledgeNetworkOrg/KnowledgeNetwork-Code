@@ -423,6 +423,38 @@ public sealed class RunEditsTests
     }
 
     [Fact]
+    public void Recording_AFlagAndARepeat_StoresThemOnTheStep()
+    {
+        var flag = new Flag { Category = "scope", Question = "Is this inside the card?" };
+
+        var recorded = NewRun().Recording(3, "abc", null, flag: flag, hadNoProgress: true).Steps[3];
+
+        recorded.Flag.ShouldBe(flag);
+        recorded.HadNoProgress.ShouldBeTrue();
+    }
+
+    [Fact]
+    public void Recording_NothingNew_LeavesTheStoredFlagAndRepeatAlone()
+    {
+        var flag = new Flag { Category = "adr", Question = "May I change the record?" };
+        var run = NewRun().WithStep(3, step => step with { Flag = flag, HadNoProgress = true });
+
+        var recorded = run.Recording(3, "abc", null).Steps[3];
+
+        recorded.Flag.ShouldBe(flag);
+        recorded.HadNoProgress.ShouldBeTrue();
+    }
+
+    [Fact]
+    public void Recording_AReviewWithNoFlag_StoresNoFlag()
+    {
+        var recorded = NewRun().Recording(3, "abc", null, flag: null, hadNoProgress: false).Steps[3];
+
+        recorded.Flag.ShouldBeNull();
+        recorded.HadNoProgress.ShouldBeFalse();
+    }
+
+    [Fact]
     public void Unended_AnEndedReview_ReadsAsRunningWithNoEnding()
     {
         var started = DateTimeOffset.UtcNow;
@@ -435,6 +467,8 @@ public sealed class RunEditsTests
             Commit = "9f3b0cbdeadbeef0000000000000000000000000",
             RanWith = new StepRanWith { Program = "claude-code", Model = "claude-opus", Effort = "high" },
             ReviewVerdict = ReviewVerdict.Revise,
+            Flag = new Flag { Category = "scope", Question = "Is this inside the card?" },
+            HadNoProgress = true,
             Findings = new StepFindings { Reports = [Report("R1-1")] },
             FilesCommittedApart = ["notes.md"],
             Attempt = 2,
@@ -449,6 +483,8 @@ public sealed class RunEditsTests
         unended.Commit.ShouldBeNull();
         unended.RanWith.ShouldBeNull();
         unended.ReviewVerdict.ShouldBeNull();
+        unended.Flag.ShouldBeNull();
+        unended.HadNoProgress.ShouldBeFalse();
         unended.Findings.ShouldBeNull();
         unended.FilesCommittedApart.ShouldBeEmpty();
 
