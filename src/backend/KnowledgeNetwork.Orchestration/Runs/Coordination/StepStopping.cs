@@ -19,7 +19,7 @@ public sealed class StepStopping(
     IRunEventHub events,
     LiveAttempts live,
     TimeProvider time,
-    IConflictJudge? judge,
+    JudgeAsking judge,
     ILogger<StepStopping> logger)
 {
     /// <summary>
@@ -190,7 +190,7 @@ public sealed class StepStopping(
 
             // A failure session records only, and a failure at Prepare has no working copy to judge
             // (ADR-014 §2, decision 5). The ending is written first, so the board already says Failed.
-            if (judged is not null && judged.Judge is not null && judge is not null && position != 0)
+            if (judged is not null && judged.Judge is not null && position != 0)
             {
                 await JudgeFailureAsync(runId, position);
             }
@@ -208,11 +208,7 @@ public sealed class StepStopping(
 
             try
             {
-                await judge!.RunAsync(runId, JudgeMoment.AfterFailure, position, null, attempt.Token);
-            }
-            catch (Exception ex)
-            {
-                logger.LogWarning(ex, "Run {RunId} could not run its conflict judge after failing", runId);
+                await judge.AskAsync(runId, JudgeMoment.AfterFailure, position, null, attempt.Token);
             }
             finally
             {
@@ -225,14 +221,7 @@ public sealed class StepStopping(
             return;
         }
 
-        try
-        {
-            await judge!.RunAsync(runId, JudgeMoment.AfterFailure, position, null, CancellationToken.None);
-        }
-        catch (Exception ex)
-        {
-            logger.LogWarning(ex, "Run {RunId} could not run its conflict judge after failing", runId);
-        }
+        await judge.AskAsync(runId, JudgeMoment.AfterFailure, position, null, CancellationToken.None);
     }
 
     /// <summary>

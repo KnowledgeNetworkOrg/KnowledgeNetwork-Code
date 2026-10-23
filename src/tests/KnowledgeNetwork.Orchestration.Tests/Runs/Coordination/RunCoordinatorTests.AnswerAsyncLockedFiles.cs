@@ -1,4 +1,5 @@
 using KnowledgeNetwork.Orchestration.Agents;
+using KnowledgeNetwork.Orchestration.Git;
 using KnowledgeNetwork.Orchestration.Runs.BranchRecord;
 using KnowledgeNetwork.Orchestration.Runs.Coordination;
 using KnowledgeNetwork.Orchestration.Runs.RunModel;
@@ -424,6 +425,137 @@ public sealed partial class RunCoordinatorTests
 
             await coordinator.DiscardAsync(started.Id);
         });
+    }
+
+    [Fact]
+    public async Task StartAsync_LockedFilesUnreadableAtTheEndOfARound_PausesWithoutThemAndLandStillStops()
+    {
+        await WithFreshStore(async store =>
+        {
+            var landing = new PretendLanding();
+
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(FlaggingOnce())
+                .WithLanding(landing)
+                .WithLockedFiles(new UnreadableLockedFiles(
+                    new GitCommandException("git status exited with code 128", GitFailure.NetworkUnreachable)))
+                .Build();
+
+            var started = await coordinator.StartAsync(Request());
+            var waiting = await WaitForDecide(store, started.Id);
+            var decision = waiting.Steps[waiting.CurrentPosition!.Value];
+
+            decision.Origin.ShouldBe(RunStepOrigin.ReviewLoop);
+            decision.ReviewerQuestion.ShouldBeTrue();
+            decision.Concerns.ShouldBeNull();
+
+            (await coordinator.AnswerAsync(started.Id, "", DecideAnswer.ContinueWithFeedback))!
+                .Succeeded.ShouldBeTrue();
+
+            var stopped = await WaitForEnd(store, started.Id);
+
+            stopped.State.ShouldBe(RunState.Failed);
+            Step(stopped, "Land").Detail.ShouldNotBeNull().ShouldContain(
+                "could not be checked, so nothing was published", Case.Sensitive);
+            landing.WasAsked.ShouldBeFalse();
+        });
+    }
+
+    [Fact]
+    public async Task StartAsync_LockedFilesUnreadableAtTheTrialMerge_StopsAtLandAndPublishesNothing()
+    {
+        await WithFreshStore(async store =>
+        {
+            var landing = new PretendLanding();
+
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(new PretendSteps(PretendSteps.Fine))
+                .WithWorkflows(NoReviewList())
+                .WithLanding(landing)
+                .WithLockedFiles(new UnreadableLockedFiles(
+                    new GitCommandException("git status exited with code 128", GitFailure.NetworkUnreachable)))
+                .Build();
+
+            var started = await coordinator.StartAsync(Request());
+            var stopped = await WaitForEnd(store, started.Id);
+
+            stopped.State.ShouldBe(RunState.Failed);
+            Step(stopped, "Land").Detail.ShouldNotBeNull().ShouldContain(
+                "could not be checked, so nothing was published", Case.Sensitive);
+            landing.WasAsked.ShouldBeFalse();
+        });
+    }
+
+    [Fact]
+    public async Task StartAsync_LockedFilesReadThrowsSomethingElseBeforeLand_StopsAtLandWithTheSentence()
+    {
+        await WithFreshStore(async store =>
+        {
+            var landing = new PretendLanding();
+
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(new PretendSteps(PretendSteps.Fine))
+                .WithWorkflows(NoReviewList())
+                .WithLanding(landing)
+                .WithLockedFiles(new UnreadableLockedFiles(new IOException("The disk went away.")))
+                .Build();
+
+            var started = await coordinator.StartAsync(Request());
+            var stopped = await WaitForEnd(store, started.Id);
+            var detail = Step(stopped, "Land").Detail;
+
+            stopped.State.ShouldBe(RunState.Failed);
+            detail.ShouldNotBeNull();
+            detail.ShouldContain("could not be checked, so nothing was published", Case.Sensitive);
+            detail.ShouldContain("The disk went away.", Case.Sensitive);
+            detail.ShouldNotContain("between its steps", Case.Sensitive);
+            landing.WasAsked.ShouldBeFalse();
+        });
+    }
+
+    /// <summary>A guard whose locked-files read always fails.</summary>
+    private sealed class UnreadableLockedFiles(Exception failure) : ILockedFilesGuard
+    {
+        public Task<IReadOnlyList<string>> HeldAsync(
+            string directory,
+            Run run,
+            string card,
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult<IReadOnlyList<string>>([]);
+
+        public Task<AllowedVersion> AllowedVersionAsync(
+            string directory,
+            Run run,
+            string path,
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult(new AllowedVersion(null, false));
+
+        public Task<IReadOnlyList<string>> UnallowedAsync(
+            string directory,
+            Run run,
+            string card,
+            CancellationToken cancellationToken = default) =>
+            throw failure;
+
+        public Task RestoreAllowedAsync(
+            string directory,
+            Run run,
+            IReadOnlyList<string> paths,
+            CancellationToken cancellationToken = default) =>
+            Task.CompletedTask;
+
+        public Task<IReadOnlyList<string>> HeldByAsync(
+            string directory,
+            string commit,
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult<IReadOnlyList<string>>([]);
+
+        public Task PutBackAsync(
+            string directory,
+            string revision,
+            IReadOnlyList<string> paths,
+            CancellationToken cancellationToken = default) =>
+            Task.CompletedTask;
     }
 
     /// <summary>A step that seals and pushes its commit as the agent runner does, so a held commit reaches the remote.</summary>

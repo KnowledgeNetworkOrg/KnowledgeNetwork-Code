@@ -23,11 +23,10 @@ public sealed class RunLanding(
     LiveAttempts live,
     StepStopping stepStopping,
     StepCommitPoints commitPoints,
-    TimeProvider time,
-    IConflictJudge? judge,
+    JudgeAsking judge,
     ILogger<RunLanding> logger,
-    ILockedFilesGuard? lockedFiles = null,
-    JudgePauses? judgePauses = null)
+    JudgePauses judgePauses,
+    RoundEnding roundEnding)
 {
     /// <summary>
     /// The trial merge before Land: lands when the branch is clean, inserts a Resolve when it
@@ -59,50 +58,45 @@ public sealed class RunLanding(
             return false;
         }
 
-        IReadOnlyList<HeldFileFact> held = [];
+        HeldFilesRead read;
 
-        if (lockedFiles is not null)
+        try
         {
-            IReadOnlyList<string> unallowed;
-
-            try
-            {
-                unallowed = await lockedFiles.UnallowedAsync(
-                    run.Directory!, run, card, attempt.Token);
-            }
-            catch (GitCommandException ex)
-            {
-                logger.LogWarning(ex, "Run {RunId} could not check its locked files before landing", runId);
-
-                await stepStopping.StopAsync(
-                    runId,
-                    land,
-                    "Whether the locked files differ from the version the person allowed could not be "
-                        + $"checked, so nothing was published. {ex.Explanation}",
-                    stopping);
-
-                return false;
-            }
-            catch (OperationCanceledException) when (stopping.IsCancellationRequested)
-            {
-                await stepStopping.InterruptBeforeAsync(runId, land, stopping);
-
-                return false;
-            }
-            catch (Exception) when (live.PersonCancelled(attempt.Token, stopping))
-            {
-                return false;
-            }
-
-            held = await HeldFileFactsAsync(run, unallowed, attempt, stopping);
+            read = await roundEnding.HeldFilesAsync(run, card, attempt, stopping);
         }
+        catch (OperationCanceledException) when (stopping.IsCancellationRequested)
+        {
+            await stepStopping.InterruptBeforeAsync(runId, land, stopping);
+
+            return false;
+        }
+        catch (OperationCanceledException) when (live.PersonCancelled(attempt.Token, stopping))
+        {
+            return false;
+        }
+
+        if (read.Unreadable is { } unreadable)
+        {
+            logger.LogWarning("Run {RunId} could not check its locked files before landing: {Reason}", runId, unreadable);
+
+            await stepStopping.StopAsync(
+                runId,
+                land,
+                "Whether the locked files differ from the version the person allowed could not be "
+                    + $"checked, so nothing was published. {unreadable}",
+                stopping);
+
+            return false;
+        }
+
+        var held = read.Files;
 
         // A Land the person continued without resolution runs without a trial.
         if (!LoopRules.TriesBeforeLand(run))
         {
             if (await JudgeBeforeLandAsync(runId, run, held, attempt, stopping) is { } paused)
             {
-                await ReachAsync(runId, paused, stopping, card);
+                await roundEnding.ReachAsync(runId, paused, stopping, card);
 
                 return false;
             }
@@ -153,7 +147,7 @@ public sealed class RunLanding(
         {
             if (await JudgeBeforeLandAsync(runId, run, held, attempt, stopping) is { } paused)
             {
-                await ReachAsync(runId, paused, stopping, card);
+                await roundEnding.ReachAsync(runId, paused, stopping, card);
 
                 return false;
             }
@@ -187,46 +181,26 @@ public sealed class RunLanding(
         // its reason in the pull request's account of the run (#194, #268).
         await draftPullRequests.KeepPullRequestCurrentAsync(runId, change.InsertAfterPosition, stopping, card);
 
-        JudgePause? pause = null;
-        IReadOnlyList<JudgeQuestion> asked = [];
-
-        if (judge is not null && run.Judge is not null)
-        {
-            try
-            {
-                // The trial is where the Land loop's round, or the round before Land, ends (ADR-014 §2).
-                asked = await judge.RunAsync(
-                    runId,
-                    JudgeMoment.AfterRound,
-                    change.InsertAfterPosition,
-                    new JudgeRound(RunStepOrigin.LandLoop, change.Added.FirstOrDefault()?.Round),
-                    attempt.Token);
-            }
-            catch (Exception ex)
-            {
-                logger.LogWarning(ex, "Run {RunId} could not run its conflict judge after its trial merge", runId);
-            }
-        }
-
-        if (judgePauses is not null && runs.Find(runId) is { } endedForPause)
-        {
-            pause = judgePauses.AfterRound(runId, endedForPause, change.InsertAfterPosition, decision, asked, held);
-        }
-
-        // A question is reached only once the pull request shows why the run stopped. A decision
+        // The trial is where the Land loop's round, or the round before Land, ends (ADR-014 §2). A
+        // question is reached only once the pull request shows why the run stopped; a decision
         // directly before the Resolve stops the walk there rather than letting it resolve.
-        if (pause is not null)
+        if (await roundEnding.EndAsync(
+            runId,
+            new RoundEnd
+            {
+                FollowedPosition = change.InsertAfterPosition,
+                Ended = run,
+                Decision = decision,
+                Round = new JudgeRound(RunStepOrigin.LandLoop, change.Added.FirstOrDefault()?.Round),
+                EndsARound = true,
+                JudgeRuns = true,
+                Held = held,
+            },
+            attempt,
+            card,
+            stopping))
         {
-            await ReachAsync(runId, pause, stopping, card);
-
             return false;
-        }
-
-        // A decision is reached only once the pull request shows why the run stopped, so a person
-        // cannot answer it while the update is still running (#194).
-        if (change.AddsADecision)
-        {
-            runs.Update(runId, current => current.Waiting(change.InsertAfterPosition + 1, time.GetUtcNow()));
         }
 
         if (decision.Outcome == LoopOutcome.Again)
@@ -242,47 +216,6 @@ public sealed class RunLanding(
         return false;
     }
 
-    /// <summary>Updates the pull request for a pause, then marks its decision reached.</summary>
-    private async Task ReachAsync(string runId, JudgePause pause, CancellationToken stopping, string card)
-    {
-        await draftPullRequests.KeepPullRequestCurrentAsync(runId, pause.Position, stopping, card);
-
-        runs.Update(runId, current => current.Waiting(pause.Position, time.GetUtcNow()));
-    }
-
-    /// <summary>Each held file's fact, reading whether an earlier Allow no longer applies.</summary>
-    private async Task<IReadOnlyList<HeldFileFact>> HeldFileFactsAsync(
-        Run run,
-        IReadOnlyList<string> files,
-        LiveAttempt attempt,
-        CancellationToken stopping)
-    {
-        var held = new List<HeldFileFact>();
-
-        foreach (var file in files)
-        {
-            try
-            {
-                var allowed = await lockedFiles!.AllowedVersionAsync(
-                    run.Directory!, run, file, attempt.Token);
-
-                held.Add(new HeldFileFact(file, allowed.EarlierAllowNoLongerApplies));
-            }
-            catch (OperationCanceledException) when (stopping.IsCancellationRequested)
-            {
-                throw;
-            }
-            catch (GitCommandException ex)
-            {
-                logger.LogWarning(ex, "Run {RunId} could not read the allowed version of {Path}", run.Id, file);
-
-                held.Add(new HeldFileFact(file, false));
-            }
-        }
-
-        return held;
-    }
-
     /// <summary>
     /// Runs the before-Land session and writes its questions and held files as a pause directly
     /// before Land. Null when there is nothing to ask, so Land may publish.
@@ -296,19 +229,12 @@ public sealed class RunLanding(
     {
         IReadOnlyList<JudgeQuestion> asked = [];
 
-        if (judge is not null && run.Judge is not null)
+        if (run.Judge is not null)
         {
-            try
-            {
-                asked = await judge.RunAsync(runId, JudgeMoment.BeforeLand, run.Steps.Count - 2, null, attempt.Token);
-            }
-            catch (Exception ex)
-            {
-                logger.LogWarning(ex, "Run {RunId} could not run its conflict judge before landing", runId);
-            }
+            asked = await judge.AskAsync(runId, JudgeMoment.BeforeLand, run.Steps.Count - 2, null, attempt.Token);
         }
 
-        if (judgePauses is null || runs.Find(runId) is not { } current)
+        if (runs.Find(runId) is not { } current)
         {
             return null;
         }
@@ -443,7 +369,7 @@ public sealed class RunLanding(
 
         // The ending is written first, so the board shows the run finished at once; the session
         // keeps the run's place until it ends (ADR-014 §2, decision 4).
-        if (landed is not null && judge is not null && walked.Judge is not null)
+        if (landed is not null && walked.Judge is not null)
         {
             await JudgeAfterEndAsync(runId, land, attempt);
         }
@@ -458,11 +384,7 @@ public sealed class RunLanding(
 
         try
         {
-            await judge!.RunAsync(runId, JudgeMoment.AfterSuccess, land, null, attempt.Token);
-        }
-        catch (Exception ex)
-        {
-            logger.LogWarning(ex, "Run {RunId} could not run its conflict judge after finishing", runId);
+            await judge.AskAsync(runId, JudgeMoment.AfterSuccess, land, null, attempt.Token);
         }
         finally
         {

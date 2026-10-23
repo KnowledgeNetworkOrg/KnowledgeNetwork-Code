@@ -4,6 +4,7 @@ using KnowledgeNetwork.Orchestration.Git;
 using KnowledgeNetwork.Orchestration.GitHub;
 using KnowledgeNetwork.Orchestration.Power;
 using KnowledgeNetwork.Orchestration.Processes;
+using KnowledgeNetwork.Orchestration.Runs.BranchRecord;
 using KnowledgeNetwork.Orchestration.Runs.Coordination;
 using KnowledgeNetwork.Orchestration.Runs.LiveUpdates;
 using KnowledgeNetwork.Orchestration.Runs.RunModel;
@@ -787,6 +788,102 @@ public sealed partial class RunCoordinatorTests
         var result = await coordinator.CancelAsync(started.Id);
 
         return (store.Find(started.Id)!, result);
+    }
+
+    [Fact]
+    public async Task CancelAsync_WhileLockedFilesAreReadAtTheEndOfARound_LogsNoError()
+    {
+        await WithFreshStore(async store =>
+        {
+            var guard = new HeldLockedFilesRead();
+            var factory = new RecordingLoggerFactory();
+
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(new PretendSteps(PretendSteps.Fine))
+                .WithWorkflows(NoReviewList())
+                .WithCommits(new UnmeasurableCommits())
+                .WithLockedFiles(guard)
+                .WithLoggerFactory(factory)
+                .Build();
+
+            var started = await coordinator.StartAsync(Request());
+
+            await guard.Started.WaitAsync(TimeSpan.FromSeconds(10));
+
+            (await coordinator.CancelAsync(started.Id))!.Succeeded.ShouldBeTrue();
+
+            var cancelled = await WaitUntil(store, started.Id, run => run.State.IsEnded());
+
+            cancelled.State.ShouldBe(RunState.Cancelled);
+            factory.Entries.ShouldNotContain(entry => entry.Level == LogLevel.Error);
+        });
+    }
+
+    /// <summary>Commits whose size cannot be measured, so no draft opens before the round ends.</summary>
+    private sealed class UnmeasurableCommits : DelegatingStepCommits
+    {
+        public UnmeasurableCommits() : base(new PretendCommits())
+        {
+        }
+
+        public override Task<DiffSize> MeasureAsync(
+            string directory, string from, string to, CancellationToken cancellationToken = default) =>
+            throw new InvalidOperationException("The size could not be measured.");
+    }
+
+    /// <summary>A guard that waits inside its read until the run's token cancels it.</summary>
+    private sealed class HeldLockedFilesRead : ILockedFilesGuard
+    {
+        private readonly TaskCompletionSource _started = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public Task Started => _started.Task;
+
+        public Task<IReadOnlyList<string>> HeldAsync(
+            string directory,
+            Run run,
+            string card,
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult<IReadOnlyList<string>>([]);
+
+        public Task<AllowedVersion> AllowedVersionAsync(
+            string directory,
+            Run run,
+            string path,
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult(new AllowedVersion(null, false));
+
+        public async Task<IReadOnlyList<string>> UnallowedAsync(
+            string directory,
+            Run run,
+            string card,
+            CancellationToken cancellationToken = default)
+        {
+            _started.TrySetResult();
+
+            await Task.Delay(Timeout.Infinite, cancellationToken);
+
+            return [];
+        }
+
+        public Task RestoreAllowedAsync(
+            string directory,
+            Run run,
+            IReadOnlyList<string> paths,
+            CancellationToken cancellationToken = default) =>
+            Task.CompletedTask;
+
+        public Task<IReadOnlyList<string>> HeldByAsync(
+            string directory,
+            string commit,
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult<IReadOnlyList<string>>([]);
+
+        public Task PutBackAsync(
+            string directory,
+            string revision,
+            IReadOnlyList<string> paths,
+            CancellationToken cancellationToken = default) =>
+            Task.CompletedTask;
     }
 
     /// <summary>

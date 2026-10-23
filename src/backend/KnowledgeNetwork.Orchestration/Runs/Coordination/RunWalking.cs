@@ -1,7 +1,5 @@
 using KnowledgeNetwork.Orchestration.Agents;
-using KnowledgeNetwork.Orchestration.Git;
 using KnowledgeNetwork.Orchestration.Power;
-using KnowledgeNetwork.Orchestration.Runs.BranchRecord;
 using KnowledgeNetwork.Orchestration.Runs.LiveUpdates;
 using KnowledgeNetwork.Orchestration.Runs.RunModel;
 using KnowledgeNetwork.Orchestration.Runs.StepMoves;
@@ -33,10 +31,10 @@ public sealed class RunWalking(
     RunWorkspaces workspaces,
     RunLanding landing,
     StepCommitPoints commitPoints,
-    IConflictJudge? judge,
+    JudgeAsking judge,
     ILogger<RunWalking> logger,
-    JudgePauses? judgePauses = null,
-    ILockedFilesGuard? lockedFiles = null)
+    JudgePauses judgePauses,
+    RoundEnding roundEnding)
 {
     /// <summary>Read through <see cref="PassesUnderWay"/>.</summary>
     private int _passes;
@@ -494,60 +492,40 @@ public sealed class RunWalking(
                 }
             }
 
-            // The judge looks after the round's one write and before anything follows it, a decision
-            // the round added included. When the round changed nothing and Land is next, the
+            // The end of a round: the judge's session, the locked files still unanswered, one pause,
+            // and a decision the round added. When the round changed nothing and Land is next, the
             // BeforeLand session is the round's, so it does not run twice with only the trial
             // between; the pause for a held file is still written here.
-            JudgePause? pause = null;
+            bool endedAtAPause;
 
-            if (LoopRules.EndsARound(ended, position))
+            try
             {
-                IReadOnlyList<JudgeQuestion> asked = [];
-                var judgeRunsHere = judge is not null
-                    && run.Judge is not null
-                    && !(decision.Change is null && position + 1 == ended.Steps.Count - 1);
-
-                if (judgeRunsHere)
-                {
-                    try
+                endedAtAPause = await roundEnding.EndAsync(
+                    runId,
+                    new RoundEnd
                     {
-                        asked = await judge!.RunAsync(
-                            runId,
-                            JudgeMoment.AfterRound,
-                            position,
-                            decision.Loop is { } loop ? new JudgeRound(loop, step.Round) : null,
-                            attempt.Token);
-                    }
-                    catch (Exception ex)
-                    {
-                        logger.LogWarning(ex, "Run {RunId} could not run its conflict judge after {Step}", runId, step.Name);
-                    }
-                }
-
-                var held = await HeldFilesAtAsync(ended, card, attempt);
-
-                if (judgePauses is not null)
-                {
-                    pause = judgePauses.AfterRound(runId, ended, position, decision, asked, held);
-                }
+                        FollowedPosition = position,
+                        Ended = ended,
+                        Decision = decision,
+                        Round = decision.Loop is { } loop ? new JudgeRound(loop, step.Round) : null,
+                        EndsARound = LoopRules.EndsARound(ended, position),
+                        JudgeRuns = !(decision.Change is null && position + 1 == ended.Steps.Count - 1),
+                        Held = null,
+                    },
+                    attempt,
+                    card,
+                    stopping);
             }
-
-            // A question is reached only once the pull request shows why the run stopped, and a
-            // question beside a round's own decision updates the pull request a second time.
-            if (pause is not null)
+            catch (OperationCanceledException) when (
+                live.PersonCancelled(attempt.Token, stopping) || stopping.IsCancellationRequested)
             {
-                await draftPullRequests.KeepPullRequestCurrentAsync(runId, pause.Position, stopping, card);
-
-                runs.Update(runId, current => current.Waiting(pause.Position, time.GetUtcNow()));
-
+                // The step is already written as ended, so a cancel here records no interruption.
                 return;
             }
 
-            // A decision is reached only once the pull request shows why the run stopped, so a person
-            // cannot answer it while the update is still running (#194).
-            if (decision.Change is { AddsADecision: true } reached)
+            if (endedAtAPause)
             {
-                runs.Update(runId, current => current.Waiting(reached.InsertAfterPosition + 1, time.GetUtcNow()));
+                return;
             }
 
             if (decision.Outcome == LoopOutcome.AskThePerson)
@@ -577,9 +555,7 @@ public sealed class RunWalking(
     internal async Task<bool> ReadAnswerAsync(
         string runId, int position, bool heldPauseAdded, LiveAttempt attempt, CancellationToken stopping)
     {
-        if (judge is null
-            || judgePauses is null
-            || runs.Find(runId) is not { Judge: not null } run
+        if (runs.Find(runId) is not { Judge: not null } run
             || position >= run.Steps.Count
             || run.Steps[position] is not { Decision: DecideAnswer.ContinueWithFeedback } answered
             || LoopRules.QuestionsOf(answered).Count == 0)
@@ -587,16 +563,7 @@ public sealed class RunWalking(
             return false;
         }
 
-        var reading = AnswerReading.NotRead;
-
-        try
-        {
-            reading = await judge.ReadAnswerAsync(runId, position, attempt.Token);
-        }
-        catch (Exception ex)
-        {
-            logger.LogWarning(ex, "Run {RunId} could not read the answer at {Step}", runId, answered.Name);
-        }
+        var reading = await judge.ReadAnswerAsync(runId, position, attempt.Token);
 
         if (live.PersonCancelled(attempt.Token, stopping) || !reading.Read || reading.StillOpen.Count == 0)
         {
@@ -613,55 +580,5 @@ public sealed class RunWalking(
         }
 
         return true;
-    }
-
-    /// <summary>
-    /// The locked files still unanswered, with whether an earlier Allow no longer applies. A git
-    /// failure is logged here and gathered again at the next moment: only Land's own check stops
-    /// the run on one. A file whose allowed version cannot be read is still asked, as Land asks it.
-    /// </summary>
-    private async Task<IReadOnlyList<HeldFileFact>> HeldFilesAtAsync(Run run, string card, LiveAttempt attempt)
-    {
-        if (lockedFiles is null || run.Directory is not { Length: > 0 } directory)
-        {
-            return [];
-        }
-
-        IReadOnlyList<string> files;
-
-        try
-        {
-            files = await lockedFiles.UnallowedAsync(directory, run, card, attempt.Token);
-        }
-        catch (OperationCanceledException) when (attempt.Token.IsCancellationRequested)
-        {
-            throw;
-        }
-        catch (Exception ex)
-        {
-            logger.LogWarning(ex, "Run {RunId} could not gather its locked files for a pause", run.Id);
-
-            return [];
-        }
-
-        var held = new List<HeldFileFact>();
-
-        foreach (var file in files)
-        {
-            try
-            {
-                var allowed = await lockedFiles.AllowedVersionAsync(directory, run, file, attempt.Token);
-
-                held.Add(new HeldFileFact(file, allowed.EarlierAllowNoLongerApplies));
-            }
-            catch (GitCommandException ex)
-            {
-                logger.LogWarning(ex, "Run {RunId} could not read the allowed version of {Path}", run.Id, file);
-
-                held.Add(new HeldFileFact(file, false));
-            }
-        }
-
-        return held;
     }
 }

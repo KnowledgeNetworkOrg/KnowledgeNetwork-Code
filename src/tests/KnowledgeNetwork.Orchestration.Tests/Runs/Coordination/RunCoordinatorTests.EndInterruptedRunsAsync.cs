@@ -848,6 +848,47 @@ public sealed partial class RunCoordinatorTests
         });
     }
 
+    [Fact]
+    public async Task EndInterruptedRunsAsync_JudgeThatThrowsWhileRemovingFolders_StillEndsTheRuns()
+    {
+        await WithFreshStore(async store =>
+        {
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithJudge(new ThrowingRemover())
+                .Build();
+
+            var run = RunBuilder.Usual().Build()
+                .Succeeded(0, "Copied the repository and cut a branch.")
+                .Starting(1);
+
+            StoredRuns.AddWithMoves(store, run);
+
+            await coordinator.EndInterruptedRunsAsync();
+
+            store.Find(run.Id)!.State.ShouldBe(RunState.Interrupted);
+        });
+    }
+
+    /// <summary>A judge stand-in that fails when it is asked to remove what a stopped tool left.</summary>
+    private sealed class ThrowingRemover : IConflictJudge
+    {
+        public Task<IReadOnlyList<JudgeQuestion>> RunAsync(
+            string runId,
+            JudgeMoment moment,
+            int followedPosition,
+            JudgeRound? round,
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult<IReadOnlyList<JudgeQuestion>>([]);
+
+        public Task<AnswerReading> ReadAnswerAsync(
+            string runId,
+            int decisionPosition,
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult(AnswerReading.NotRead);
+
+        public void RemoveLeftoverFolders() => throw new InvalidOperationException("The judge broke.");
+    }
+
     /// <summary>A judge stand-in that removes the folders a stopped tool left.</summary>
     private sealed class RemovingJudge(string folder) : IConflictJudge
     {

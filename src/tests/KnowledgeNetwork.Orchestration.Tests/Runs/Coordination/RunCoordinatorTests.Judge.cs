@@ -8,6 +8,7 @@ using KnowledgeNetwork.Orchestration.Runs.StepRunning;
 using KnowledgeNetwork.Orchestration.Runs.Storage;
 using KnowledgeNetwork.Orchestration.Settings;
 using KnowledgeNetwork.Orchestration.Startup;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Shouldly;
@@ -152,71 +153,69 @@ public sealed partial class RunCoordinatorTests
         }
     }
 
-    /// <summary>A judge that fails every session the way a broken stand-in would.</summary>
-    private sealed class ThrowingJudge : IConflictJudge
+    /// <summary>A judge that fails every session it is told to, and asks nothing everywhere else.</summary>
+    private sealed class ThrowingJudge(JudgeMoment? throwAt = null, RunStepOrigin? loop = null) : IConflictJudge
     {
         public Task<IReadOnlyList<JudgeQuestion>> RunAsync(
             string runId,
             JudgeMoment moment,
             int followedPosition,
             JudgeRound? round,
-            CancellationToken cancellationToken = default) =>
-            throw new InvalidOperationException("The judge broke.");
+            CancellationToken cancellationToken = default)
+        {
+            if (throwAt is null
+                || (moment == throwAt && (loop is null || round?.Loop == loop)))
+            {
+                throw new InvalidOperationException("The judge broke.");
+            }
+
+            return Task.FromResult<IReadOnlyList<JudgeQuestion>>([]);
+        }
 
         public Task<AnswerReading> ReadAnswerAsync(
             string runId,
             int decisionPosition,
             CancellationToken cancellationToken = default) =>
-            throw new InvalidOperationException("The judge broke.");
+            throwAt is null || throwAt == JudgeMoment.AfterAnswer
+                ? throw new InvalidOperationException("The judge broke.")
+                : Task.FromResult(AnswerReading.NotRead);
 
         public void RemoveLeftoverFolders()
         {
         }
     }
 
-    /// <summary>A locked-files guard with nothing locked, so a judge session holds back no file.</summary>
-    private sealed class NothingLocked : ILockedFilesGuard
+    /// <summary>A judge that asks one new question at each round it is asked about.</summary>
+    private sealed class AskingJudge : IConflictJudge
     {
-        public Task<IReadOnlyList<string>> HeldAsync(
-            string directory,
-            Run run,
-            string card,
-            CancellationToken cancellationToken = default) =>
-            Task.FromResult<IReadOnlyList<string>>([]);
+        private int _asked;
 
-        public Task<AllowedVersion> AllowedVersionAsync(
-            string directory,
-            Run run,
-            string path,
-            CancellationToken cancellationToken = default) =>
-            Task.FromResult(new AllowedVersion(null, false));
+        public Task<IReadOnlyList<JudgeQuestion>> RunAsync(
+            string runId,
+            JudgeMoment moment,
+            int followedPosition,
+            JudgeRound? round,
+            CancellationToken cancellationToken = default)
+        {
+            if (moment != JudgeMoment.AfterRound)
+            {
+                return Task.FromResult<IReadOnlyList<JudgeQuestion>>([]);
+            }
 
-        public Task<IReadOnlyList<string>> UnallowedAsync(
-            string directory,
-            Run run,
-            string card,
-            CancellationToken cancellationToken = default) =>
-            Task.FromResult<IReadOnlyList<string>>([]);
+            var number = Interlocked.Increment(ref _asked);
 
-        public Task RestoreAllowedAsync(
-            string directory,
-            Run run,
-            IReadOnlyList<string> paths,
-            CancellationToken cancellationToken = default) =>
-            Task.CompletedTask;
+            return Task.FromResult<IReadOnlyList<JudgeQuestion>>([Question(number, number)]);
+        }
 
-        public Task<IReadOnlyList<string>> HeldByAsync(
-            string directory,
-            string commit,
+        public Task<AnswerReading> ReadAnswerAsync(
+            string runId,
+            int decisionPosition,
             CancellationToken cancellationToken = default) =>
-            Task.FromResult<IReadOnlyList<string>>([]);
+            Task.FromResult(AnswerReading.NotRead);
 
-        public Task PutBackAsync(
-            string directory,
-            string revision,
-            IReadOnlyList<string> paths,
-            CancellationToken cancellationToken = default) =>
-            Task.CompletedTask;
+        public void RemoveLeftoverFolders()
+        {
+        }
     }
 
     private static FixedOptions<JudgeOptions> Judging() =>
@@ -235,7 +234,7 @@ public sealed partial class RunCoordinatorTests
             new RunRecordFile(NullLogger<RunRecordFile>.Instance),
             new PretendBriefs(),
             commits ?? new PretendCommits(),
-            new NothingLocked(),
+            new PretendLockedFiles(),
             store,
             new TestAgentRegistry(ScriptedAgent.Judging(server, [])),
             new PretendAgentModels(PretendAgentModels.Claude, PretendAgentModels.Opencode),
@@ -1138,6 +1137,150 @@ public sealed partial class RunCoordinatorTests
             judgeOptions: Judging());
 
         run.State.ShouldBe(RunState.Finished);
+    }
+
+    [Theory]
+    [InlineData(JudgeMoment.AfterRound, RunStepOrigin.ReviewLoop)]
+    [InlineData(JudgeMoment.AfterRound, RunStepOrigin.LandLoop)]
+    [InlineData(JudgeMoment.BeforeLand, null)]
+    [InlineData(JudgeMoment.AfterSuccess, null)]
+    [InlineData(JudgeMoment.AfterFailure, null)]
+    public async Task StartAsync_JudgeThatThrowsAtEachMoment_TheRunCarriesOnAsWithoutAJudge(
+        JudgeMoment moment, RunStepOrigin? loop)
+    {
+        var (withThrow, warnings) = await RunJourney(
+            moment, loop, new ThrowingJudge(moment, loop), new RecordingLoggerFactory());
+        var (withoutThrow, _) = await RunJourney(moment, loop, null, new RecordingLoggerFactory());
+
+        withThrow.State.ShouldBe(withoutThrow.State);
+        withThrow.Steps.Select(step => step.Kind).ShouldBe(withoutThrow.Steps.Select(step => step.Kind));
+
+        warnings.ShouldContain(message => message.Contains($"at {moment}", StringComparison.Ordinal));
+
+        foreach (var other in Enum.GetValues<JudgeMoment>().Where(one => one != moment))
+        {
+            warnings.ShouldNotContain(message => message.Contains($"at {other}", StringComparison.Ordinal));
+        }
+    }
+
+    [Fact]
+    public async Task StartAsync_RoundEndingAtTheWalkAndAtTheTrialMerge_WriteTheSamePauseShape()
+    {
+        await WithFreshStore(async store =>
+        {
+            var pullRequests = new PretendPullRequests();
+
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(new PretendSteps(PretendSteps.Fine))
+                .WithWorkflows(NoReviewList())
+                .WithBaseMerge(new PretendBaseMerge(["README.md"], []))
+                .WithJudge(new AskingJudge())
+                .WithJudgeSessions(store)
+                .WithJudgeOptions(Judging())
+                .WithPullRequests(pullRequests)
+                .Build();
+
+            var started = await coordinator.StartAsync(Request());
+            var atTheWalk = await WaitForDecide(store, started.Id);
+            var walkDecision = atTheWalk.Steps[atTheWalk.CurrentPosition!.Value];
+
+            // The question reaches the pull request only when the pause is reached, so an update
+            // carrying it is the one for this pause.
+            pullRequests.Updated.ShouldNotBeEmpty();
+            pullRequests.Updated[^1].Body.ShouldContain(Question().Question);
+
+            var walkUpdates = pullRequests.Updated.Count;
+
+            (await coordinator.AnswerAsync(started.Id, "", DecideAnswer.ContinueWithFeedback))!
+                .Succeeded.ShouldBeTrue();
+
+            var atTheTrial = await WaitUntil(store, started.Id, run =>
+                run.CurrentPosition is { } position
+                && run.Steps[position].Name == LoopRules.DecisionName
+                && run.Steps[position].Origin == RunStepOrigin.ConflictJudge
+                && run.Steps[position].Id != walkDecision.Id
+                && run.Steps[position].StartedAt is not null);
+
+            var trialDecision = atTheTrial.Steps[atTheTrial.CurrentPosition!.Value];
+
+            pullRequests.Updated.Count.ShouldBeGreaterThan(walkUpdates);
+            pullRequests.Updated[^1].Body.ShouldContain(Question().Question);
+
+            foreach (var decision in new[] { walkDecision, trialDecision })
+            {
+                decision.Origin.ShouldBe(RunStepOrigin.ConflictJudge);
+                decision.StartedAt.ShouldNotBeNull();
+
+                var concern = decision.Concerns!.ShouldHaveSingleItem();
+
+                concern.Kind.ShouldBe(PauseConcernKind.JudgeQuestion);
+                concern.Sentence.ShouldBe(Question().Question);
+            }
+
+            walkDecision.Concerns![0].Session.ShouldNotBe(trialDecision.Concerns![0].Session);
+            walkDecision.Concerns[0].Place.ShouldNotBe(trialDecision.Concerns[0].Place);
+
+            await Cleared(coordinator, started.Id);
+        });
+    }
+
+    private static RunCoordinatorBuilder JourneyBuilder(
+        RunCoordinatorBuilder builder, JudgeMoment moment, RunStepOrigin? loop)
+    {
+        if (moment == JudgeMoment.AfterFailure)
+        {
+            return builder.WithAgentSteps(new PretendSteps(step => step == "Edit"
+                ? new AgentStepResult
+                {
+                    Succeeded = false,
+                    Detail = "The edit step failed: the agent said nothing.",
+                }
+                : PretendSteps.Fine(step)));
+        }
+
+        if (moment == JudgeMoment.AfterRound && loop == RunStepOrigin.LandLoop)
+        {
+            return builder
+                .WithAgentSteps(new PretendSteps(PretendSteps.Fine))
+                .WithWorkflows(NoBlockList())
+                .WithBaseMerge(new PretendBaseMerge(["README.md"], []));
+        }
+
+        return moment == JudgeMoment.AfterRound
+            ? builder.WithAgentSteps(Reviewing(ReviewVerdict.Revise, ReviewVerdict.Pass))
+            : builder.WithAgentSteps(new PretendSteps(PretendSteps.Fine));
+    }
+
+    private static async Task<(Run Run, IReadOnlyList<string> Warnings)> RunJourney(
+        JudgeMoment moment, RunStepOrigin? loop, IConflictJudge? judge, RecordingLoggerFactory factory)
+    {
+        Run? run = null;
+
+        await WithFreshStore(async store =>
+        {
+            var builder = JourneyBuilder(
+                    new RunCoordinatorBuilder(store).WithLoggerFactory(factory),
+                    moment,
+                    loop)
+                .WithJudgeOptions(Judging());
+
+            if (judge is not null)
+            {
+                builder = builder.WithJudge(judge);
+            }
+
+            using var coordinator = builder.Build();
+            var started = await coordinator.StartAsync(Request());
+
+            run = await WaitForEnd(store, started.Id);
+        });
+
+        return (
+            run!,
+            [.. factory.Entries
+                .Where(entry => entry.Level == LogLevel.Warning
+                    && entry.Message.Contains("could not run its conflict judge at", StringComparison.Ordinal))
+                .Select(entry => entry.Message)]);
     }
 
     [Fact]

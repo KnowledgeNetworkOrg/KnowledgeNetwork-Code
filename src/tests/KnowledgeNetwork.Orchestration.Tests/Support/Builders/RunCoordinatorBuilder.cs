@@ -244,8 +244,11 @@ internal sealed class RunCoordinatorBuilder(IRunStore store)
 
     public RunCoordinator Build()
     {
-        // The words of a pull request read the same commits the coordinator does.
+        // The words of a pull request read the same commits the coordinator does, and only the
+        // sessions and guard the test set: a stand-in it did not set is the coordinator's alone.
         var stepCommits = commits ?? new PretendCommits();
+        var givenSessions = judgeSessions;
+        var givenLockedFiles = lockedFiles;
 
         return new(
             store,
@@ -263,8 +266,8 @@ internal sealed class RunCoordinatorBuilder(IRunStore store)
             new PullRequestWords(
                 stepCommits,
                 NullLogger<PullRequestWords>.Instance,
-                judgeSessions is null ? null : new JudgeSessionList(judgeSessions),
-                lockedFiles),
+                givenSessions is null ? null : new JudgeSessionList(givenSessions),
+                givenLockedFiles),
             reporter ?? new PretendReporter(),
             board ?? new PretendBoardWriter(),
             events ?? new PretendEventHub(),
@@ -275,8 +278,8 @@ internal sealed class RunCoordinatorBuilder(IRunStore store)
             logger ?? NullLogger<RunCoordinator>.Instance,
             loggerFactory ?? NullLoggerFactory.Instance,
             judgeOptions ?? new FixedOptions<JudgeOptions>(new JudgeOptions()),
-            judge,
-            judgeSessions,
-            lockedFiles);
+            judge ?? new PretendJudge(),
+            judgeSessions ?? new PretendJudgeSessions(),
+            lockedFiles ?? new PretendLockedFiles());
     }
 }

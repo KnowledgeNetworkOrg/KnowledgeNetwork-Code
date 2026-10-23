@@ -19,7 +19,8 @@ public interface IConflictJudge
 {
     /// <summary>
     /// Runs one session for a run at a moment, unless the same run, moment, step and attempt
-    /// already has one. Never throws.
+    /// already has one. Never throws. The coordinator calls it only through <see cref="JudgeAsking"/>,
+    /// which also catches, so a stand-in that throws cannot fail a run either.
     /// </summary>
     /// <param name="round">
     /// For an <see cref="JudgeMoment.AfterRound"/> session, the round that ended, as its caller

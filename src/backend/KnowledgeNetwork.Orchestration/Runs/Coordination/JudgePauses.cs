@@ -13,7 +13,7 @@ public sealed record HeldFileFact(string File, bool EarlierAllowNoLongerApplies)
 /// Gathers every question a judge session asked, and every locked file still unanswered, into the
 /// one pause a run stops at, joining a loop's own decision where there is one (ADR-014 §5).
 /// </summary>
-public sealed class JudgePauses(IRunStore runs, IJudgeSessions? sessions)
+public sealed class JudgePauses(IRunStore runs, IJudgeSessions sessions)
 {
     /// <summary>The sentence a new judge's decision carries; its questions are its concerns.</summary>
     private const string DecisionSentence = "The conflict judge has something to ask the person.";
@@ -40,7 +40,7 @@ public sealed class JudgePauses(IRunStore runs, IJudgeSessions? sessions)
             }
         }
 
-        foreach (var session in sessions?.Of(runId) ?? [])
+        foreach (var session in sessions.Of(runId))
         {
             if (session.Outcome != JudgeSessionOutcome.Done)
             {
@@ -62,7 +62,8 @@ public sealed class JudgePauses(IRunStore runs, IJudgeSessions? sessions)
 
     /// <summary>
     /// Writes the questions and held files onto the round's own decision, or onto a new decision
-    /// directly before what follows it. Null when there is nothing to ask.
+    /// directly before what follows it. Null when there is nothing to ask. Called only from
+    /// <c>RoundEnding.EndAsync</c>, the one end of a round; a new end of a round goes through it.
     /// </summary>
     public JudgePause? AfterRound(
         string runId,

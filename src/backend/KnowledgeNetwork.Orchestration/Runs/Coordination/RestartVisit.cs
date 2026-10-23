@@ -17,15 +17,15 @@ public sealed class RestartVisit(
     UnownedFolderSweep sweep,
     IOptionsMonitor<RunOptions> runOptions,
     TimeProvider time,
-    IConflictJudge? judge,
-    IJudgeSessions? judgeSessions,
+    JudgeAsking judge,
+    IJudgeSessions judgeSessions,
     ILogger<RestartVisit> logger)
 {
     internal async Task VisitAsync(CancellationToken cancellationToken)
     {
         // A session the tool stopped is dropped, never run again, and its working folder goes.
-        judgeSessions?.DropUnfinished();
-        judge?.RemoveLeftoverFolders();
+        judgeSessions.DropUnfinished();
+        judge.RemoveLeftoverFolders();
 
         foreach (var run in runs.All())
         {

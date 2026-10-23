@@ -258,10 +258,10 @@ public sealed class RunCoordinator(
     TimeProvider time,
     ILogger<RunCoordinator> logger,
     ILoggerFactory loggerFactory,
-    IOptionsMonitor<JudgeOptions>? judgeOptions = null,
-    IConflictJudge? judge = null,
-    IJudgeSessions? judgeSessions = null,
-    ILockedFilesGuard? lockedFiles = null) : IRunCoordinator, IDisposable
+    IOptionsMonitor<JudgeOptions> judgeOptions,
+    IConflictJudge judge,
+    IJudgeSessions judgeSessions,
+    ILockedFilesGuard lockedFiles) : IRunCoordinator, IDisposable
 {
     /// <summary>
     /// Steps outlive the web request that asked for them, so they must not be cancelled when it
@@ -385,7 +385,7 @@ public sealed class RunCoordinator(
 
         // The judge's pick is read now and kept on the run, so a setting changed later never moves
         // it under a run already going (ADR-014 §1). A bad judge setting never refuses a run.
-        var picked = judgeOptions is null ? null : JudgePick.From(judgeOptions.CurrentValue);
+        var picked = JudgePick.From(judgeOptions.CurrentValue);
 
         if (picked is not null && !agents.Supports(picked.Agent))
         {

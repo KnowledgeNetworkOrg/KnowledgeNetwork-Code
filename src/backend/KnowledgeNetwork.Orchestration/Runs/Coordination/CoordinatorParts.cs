@@ -41,10 +41,16 @@ public sealed class CoordinatorParts
         IOptionsMonitor<RunOptions> runOptions,
         TimeProvider time,
         ILoggerFactory loggerFactory,
-        IConflictJudge? judge = null,
-        IJudgeSessions? judgeSessions = null,
-        ILockedFilesGuard? lockedFiles = null)
+        IConflictJudge judge,
+        IJudgeSessions judgeSessions,
+        ILockedFilesGuard lockedFiles)
     {
+        ArgumentNullException.ThrowIfNull(judge);
+        ArgumentNullException.ThrowIfNull(judgeSessions);
+        ArgumentNullException.ThrowIfNull(lockedFiles);
+
+        var judgeAsking = new JudgeAsking(judge, loggerFactory.CreateLogger<JudgeAsking>());
+
         DraftPullRequests = new(
             runs, briefs, commits, pullRequests, pullRequestWords, loggerFactory.CreateLogger<DraftPullRequestUpkeep>());
 
@@ -66,12 +72,16 @@ public sealed class CoordinatorParts
         Queueing = new(runs, runOptions, time, loggerFactory.CreateLogger<RunQueueing>());
 
         Stopping = new(
-            runs, StepMoves, DraftPullRequests, reporter, events, Live, time, judge,
+            runs, StepMoves, DraftPullRequests, reporter, events, Live, time, judgeAsking,
             loggerFactory.CreateLogger<StepStopping>());
 
         CommitPoints = new(commits, loggerFactory.CreateLogger<StepCommitPoints>());
 
         JudgePauses = new(runs, judgeSessions);
+
+        RoundEnding = new(
+            runs, judgeAsking, JudgePauses, DraftPullRequests, lockedFiles, Live, time,
+            loggerFactory.CreateLogger<RoundEnding>());
 
         Workspaces = new(
             runs, workspaces, StepMoves, Stopping, runOptions, time, loggerFactory.CreateLogger<RunWorkspaces>());
@@ -87,11 +97,10 @@ public sealed class CoordinatorParts
             Live,
             Stopping,
             CommitPoints,
-            time,
-            judge,
+            judgeAsking,
             loggerFactory.CreateLogger<RunLanding>(),
-            lockedFiles,
-            JudgePauses);
+            JudgePauses,
+            RoundEnding);
 
         Walking = new(
             runs,
@@ -111,10 +120,10 @@ public sealed class CoordinatorParts
             Workspaces,
             Landing,
             CommitPoints,
-            judge,
+            judgeAsking,
             loggerFactory.CreateLogger<RunWalking>(),
             JudgePauses,
-            lockedFiles);
+            RoundEnding);
 
         Cancelling = new(
             runs,
@@ -128,7 +137,7 @@ public sealed class CoordinatorParts
             loggerFactory.CreateLogger<RunCancelling>());
 
         Restart = new(
-            runs, StepMoves, events, Sweep, runOptions, time, judge, judgeSessions,
+            runs, StepMoves, events, Sweep, runOptions, time, judgeAsking, judgeSessions,
             loggerFactory.CreateLogger<RestartVisit>());
     }
 
@@ -154,7 +163,9 @@ public sealed class CoordinatorParts
 
     internal StepCommitPoints CommitPoints { get; }
 
-    internal JudgePauses? JudgePauses { get; }
+    internal JudgePauses JudgePauses { get; }
+
+    internal RoundEnding RoundEnding { get; }
 
     internal RunWorkspaces Workspaces { get; }
 

@@ -114,6 +114,56 @@ public sealed partial class TestRulesTests
     }
 
     [Fact]
+    public void EngineFiles_Always_NameTheJudgeInterfaceOnlyWhereItIsWrapped()
+    {
+        var root = RepositoryRoot();
+        var coordination = Path.Combine(root, "src/backend/KnowledgeNetwork.Orchestration/Runs/Coordination");
+        const string within = "src/backend/KnowledgeNetwork.Orchestration/Runs/Coordination/";
+
+        string[] wrapped =
+        [
+            "ConflictJudge.cs",
+            "JudgeAsking.cs",
+            "CoordinatorParts.cs",
+            "RunCoordinator.cs",
+        ];
+
+        var offenders = RepositoryFiles(root, coordination)
+            .Where(path => path.EndsWith(".cs", StringComparison.Ordinal))
+            .Where(path => !wrapped.Contains(path[within.Length..]))
+            .Where(path => File.ReadAllText(Path.Combine(root, path))
+                .Contains(nameof(IConflictJudge), StringComparison.Ordinal))
+            .Select(path => $"{path}: names {nameof(IConflictJudge)} outside the places that wrap it");
+
+        AssertNone(offenders, "The conflict judge is named only where it is wrapped. These files do not:");
+    }
+
+    [Fact]
+    public void EngineFiles_Always_WriteARoundsPauseOnlyInRoundEnding()
+    {
+        var root = RepositoryRoot();
+        var engine = Path.Combine(root, "src/backend/KnowledgeNetwork.Orchestration/Runs");
+        const string runs = "src/backend/KnowledgeNetwork.Orchestration/Runs/";
+
+        string[] named =
+        [
+            "Coordination/JudgePauses.cs",
+            "Coordination/RoundEnding.cs",
+        ];
+
+        // Built from two pieces so this file does not hold the text it searches for.
+        var call = ".After" + "Round(";
+
+        var offenders = RepositoryFiles(root, engine)
+            .Where(path => path.EndsWith(".cs", StringComparison.Ordinal))
+            .Where(path => !named.Contains(path[runs.Length..]))
+            .Where(path => File.ReadAllText(Path.Combine(root, path)).Contains(call, StringComparison.Ordinal))
+            .Select(path => $"{path}: writes a round's pause outside RoundEnding");
+
+        AssertNone(offenders, "The end of a round has one home. These files write its pause elsewhere:");
+    }
+
+    [Fact]
     public void EngineFiles_Always_UseOnlyTheAreasBelowTheirOwn()
     {
         var root = RepositoryRoot();
