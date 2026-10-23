@@ -9,8 +9,8 @@ For any coding agent working in this repository, whichever one it is.
   one: above all, a run changes a file in `.kncode/locked-files` only where its card names the
   file and asks, every change to a locked one waits for the person's Allow, and an ADR is never
   rewritten.
-- **This file holds the pull request review rules for the agents a person runs by hand,** below.
-  They are written here and nowhere else.
+- **This file holds the pull request and card review rules for the agents a person runs by
+  hand,** below. They are written here and nowhere else.
 
 ## Pull request review
 
@@ -92,3 +92,19 @@ GitHub does not let an account approve its own pull request, and every agent is 
 account, so nothing is ever posted as a GitHub review or approval. The reviews reach GitHub
 only inside rule 2's closing comment and any comments that continue it, each review ending
 with its verdict.
+
+## Card review before sign-off
+
+Before the owner signs off a card as ready to run (the `ready to run` label), one reviewer agent
+reviews and refines its requirements and design: a fresh session on Sonnet, not a copy of the
+conversation that wrote the card. It checks the card against the code and the decisions as they
+stand, and hands back the card with its wording fixed and a short list of what it changed and
+why. The agent that wrote the card reads that list, keeps or undoes each change, and gives the
+owner the result to sign off.
+
+One reviewer is enough for this check. It needs neither a second model nor rounds until
+reviewers agree. If the reviewer finds a question only the owner can answer, the card goes to
+the owner with that question instead of being signed off.
+
+This covers only a card's text before it is signed off. Once the card is implemented, its change
+is a pull request and is reviewed under the pull request rules above, unchanged.
