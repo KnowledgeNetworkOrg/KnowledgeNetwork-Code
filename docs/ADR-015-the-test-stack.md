@@ -145,7 +145,9 @@ clock cannot replace it. Those stay until a card of their own deals with them.
 
 - **The short real waits** that give a background task time to act (in the coordinator's tests,
   `RunEventHubTests` and `StreamingProcessRunnerTests`). They wait on threads, not timers. A card of
-  their own if they prove flaky.
+  their own if they prove flaky. *(2026-10-23: the coordinator's did, under a full suite on a busy
+  machine; #620 replaces them with a wait on the run's own background work. They are integration
+  tests now, by the addendum of that date.)*
 - **The front-end tests** are not covered by this record.
 
 ## The cards, in order
@@ -216,3 +218,49 @@ an approved file with `\r\n` still matches.
 - **A helper of our own.** About forty lines, but Shouldly already ships it.
 - **No snapshots.** The prompts and pull request descriptions would stay checked in fragments, the
   problem this record names.
+
+## Addendum, 2026-10-23 — unit tests and integration tests are two projects
+
+Decided 2026-10-23 by the owner, who asked for the integration tests to be split out into a
+project of their own (#619), done by hand rather than by a run.
+
+**What happened.** The suite had grown to about 2,700 tests in one project, taking some 26 minutes
+for one `dotnet test`. Nothing said which tests touched the real world: the `Needs…Fact`
+attributes marked about 400 of them, but only so a machine without git or node skips them. Four
+coordinator tests that walk a real run timed out while the whole suite ran beside them, and
+stopped the Checks of #583, #589, #609 and #612 for changes that never touched them.
+
+**The decision.**
+
+- **Two test projects and a library.** `KnowledgeNetwork.Orchestration.UnitTests` checks one piece
+  with stand-ins around it; `KnowledgeNetwork.Orchestration.IntegrationTests` checks pieces working
+  together for real (real git, a real SQLite file, a started program, a real port, a run walking
+  in the background); `KnowledgeNetwork.Orchestration.TestSupport` holds the helpers both use.
+  `CONTRIBUTING.md` says which a test is.
+- **The boundary keeps itself.** The helpers that touch the real world live only in the integration
+  project, so a unit test that reaches for one does not compile.
+- **A partial test class moves whole**, since its parts share private helpers; a class whose tests
+  are of both kinds keeps its name in both projects, each with its own kind.
+- **The test rules run in each project** from one base class in `TestSupport`; the rules that are
+  not about one project (the engine's areas, the locked list, `TestSupport`'s own files) run once,
+  from the unit project. The rule for areas converted to Shouldly became one rule, since every
+  area was.
+- **A change is checked by both**, the unit tests first, so a broken rule fails in seconds, then
+  the integration tests on their own.
+
+**Considered, and not taken.**
+
+- **One project with a trait** (`[Trait("Kind", "Integration")]` and a filter), #619's first
+  version. It keeps one build and needs no library, but the boundary is a label a test can forget,
+  checked only by a rule; a project boundary is checked by the compiler.
+- **Moving tests from integration to unit**, by giving them stand-ins in place of real git or a
+  real run. Worth doing area by area (#577 counts the overlap), but not in a move that should
+  change no test.
+
+**What it costs.** Every C# test file moved, so open branches that add or edit a test need a
+rebase onto it. The integration project's longest output path, `bin/Debug/net10.0/` and its
+program, is 22 characters longer than the old project's: 200 characters in the owner's checkout
+and 207 inside a run's working copy, 53 under Windows' 260. Past it, `dotnet test` cannot start
+the test program ("The filename or extension is too long"), and run any other way the tests that
+hand node a path from `AppContext.BaseDirectory` fail, because that path then starts `\\?\`, which
+node cannot open. A checkout in a longer folder has to be moved somewhere shorter.

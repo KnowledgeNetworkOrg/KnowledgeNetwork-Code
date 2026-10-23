@@ -197,16 +197,18 @@ The page calls `/api/board`, proxied to the backend in development. Swagger is a
 ## Tests
 
 ```bash
-dotnet test src/tests/KnowledgeNetwork.Orchestration.Tests   # about 2 seconds
+dotnet test src/tests/KnowledgeNetwork.Orchestration.UnitTests          # about a second
+dotnet test src/tests/KnowledgeNetwork.Orchestration.IntegrationTests   # many minutes
 ```
 
-A hundred and twenty tests over the orchestration code — reading the board, streaming a
-running program's output, the agent's three steps, the commits the tool writes after each,
-and what the page server says while it starts. Two of them launch a real agent and are
-skipped unless asked for, because they spend real allowance:
+The tests over the orchestration code are in two projects. The unit tests check one piece at a
+time with stand-ins around it. The integration tests check pieces working together for real:
+commits in a throwaway repository, a real SQLite file, a stand-in program started, a run walking
+its steps. `CONTRIBUTING.md` says which a new test is. A few integration tests launch a real
+agent and are skipped unless asked for, because they spend real allowance:
 
 ```bash
-KN_RUN_AGENT_TESTS=1 dotnet test src/tests/KnowledgeNetwork.Orchestration.Tests
+KN_RUN_AGENT_TESTS=1 dotnet test src/tests/KnowledgeNetwork.Orchestration.IntegrationTests
 ```
 
 The parked analysers have no tests. Their suite was deleted on 2026-09-06: 58 of its

@@ -1,0 +1,166 @@
+using System.Text.Json.Nodes;
+using KnowledgeNetwork.Orchestration.Agents;
+using KnowledgeNetwork.Orchestration.Processes;
+using Microsoft.Extensions.Logging.Abstractions;
+using Shouldly;
+
+namespace KnowledgeNetwork.Orchestration.UnitTests.Agents;
+
+/// <summary>
+/// The shared loop that turns a process's stream into events, and the version probe beside it.
+/// </summary>
+public sealed class AgentProcessTests
+{
+    /// <summary>Any launch will do: nothing here starts a process, so only the stream matters.</summary>
+    private static readonly StreamingProcessRequest Launch = new()
+    {
+        FileName = "claude",
+        Arguments = ["-p"],
+    };
+
+    [Fact]
+    public async Task StreamAsync_StreamTimesOut_FinishesTimedOut()
+    {
+        // A process that outlived its limit ends as a timed-out finish, not a failed one.
+        var processes = new ScriptedStreamingProcessRunner(
+            new ProcessEnded(ProcessOutcome.TimedOut, null, "", TimeSpan.FromSeconds(5)));
+
+        var events = await CollectAsync(processes, _ => []);
+
+        events.ShouldHaveSingleItem().ShouldBeOfType<AgentRunFinished>().Outcome.ShouldBe(AgentOutcome.TimedOut);
+    }
+
+    [Fact]
+    public async Task StreamAsync_ExitWithoutFinish_FinishesFailed()
+    {
+        // It died without a closing record, so standard error is the only account of why.
+        var processes = new ScriptedStreamingProcessRunner(
+            new ProcessEnded(ProcessOutcome.Exited, 1, "the agent crashed", TimeSpan.Zero));
+
+        var events = await CollectAsync(processes, _ => []);
+
+        var finished = events.ShouldHaveSingleItem().ShouldBeOfType<AgentRunFinished>();
+
+        finished.Outcome.ShouldBe(AgentOutcome.Failed);
+        finished.Text.ShouldBe("the agent crashed");
+    }
+
+    [Fact]
+    public async Task StreamAsync_ExitSilentlyWithoutFinish_NamesTheExitCode()
+    {
+        // An agent that dies saying nothing still leaves the board a reason: its exit code.
+        var processes = new ScriptedStreamingProcessRunner(
+            new ProcessEnded(ProcessOutcome.Exited, 3, "", TimeSpan.Zero));
+
+        var events = await CollectAsync(processes, _ => []);
+
+        var finished = events.ShouldHaveSingleItem().ShouldBeOfType<AgentRunFinished>();
+
+        finished.Outcome.ShouldBe(AgentOutcome.Failed);
+        finished.Text.ShouldBe("The agent stopped without finishing (exit code 3).");
+    }
+
+    [Fact]
+    public async Task StreamAsync_LineDoesNotParse_ReportsTrouble()
+    {
+        // A dropped line is indistinguishable from one never written, so it is reported instead.
+        var processes = new ScriptedStreamingProcessRunner(
+            new ProcessOutputLine("this is not json"),
+            new ProcessEnded(ProcessOutcome.Exited, 0, "", TimeSpan.Zero));
+
+        var events = await CollectAsync(processes, _ => []);
+
+        events[0].ShouldBeOfType<AgentTrouble>().Reason.ShouldContain("did not parse", Case.Sensitive);
+    }
+
+    [Fact]
+    public async Task StreamAsync_ExitAfterFinish_AddsNoSecondFinish()
+    {
+        // The closing record is the whole account of the run; a clean exit after it adds nothing.
+        var processes = new ScriptedStreamingProcessRunner(
+            new ProcessOutputLine("""{"done":true}"""),
+            new ProcessEnded(ProcessOutcome.Exited, 0, "", TimeSpan.Zero));
+
+        var events = await CollectAsync(processes, Finishing);
+
+        events.OfType<AgentRunFinished>().ShouldHaveSingleItem();
+    }
+
+    [Fact]
+    public async Task StreamAsync_TimeoutAfterFinish_StillReportsTimedOut()
+    {
+        // The time limit beats anything the agent said on its way out, so a finish already seen
+        // does not stop a time-out being reported.
+        var processes = new ScriptedStreamingProcessRunner(
+            new ProcessOutputLine("""{"done":true}"""),
+            new ProcessEnded(ProcessOutcome.TimedOut, null, "", TimeSpan.FromSeconds(5)));
+
+        var events = await CollectAsync(processes, Finishing);
+
+        events.OfType<AgentRunFinished>().Last().Outcome.ShouldBe(AgentOutcome.TimedOut);
+    }
+
+    [Fact]
+    public async Task StreamAsync_ErrorLine_ReportsTrouble()
+    {
+        // Standard error is the program failing, not the agent talking, and reaches the board so.
+        var processes = new ScriptedStreamingProcessRunner(
+            new ProcessErrorLine("claude: command not found"),
+            new ProcessEnded(ProcessOutcome.Exited, 0, "", TimeSpan.Zero));
+
+        var events = await CollectAsync(processes, _ => []);
+
+        events[0].ShouldBeOfType<AgentTrouble>().Reason.ShouldBe("claude: command not found");
+    }
+
+    [Fact]
+    public async Task VersionAsync_ProbeAnswers_ReturnsLabelAndFirstWord()
+    {
+        // The label and the first word of the answer are what a step's commit records.
+        var processes = new PretendProcesses()
+            .Answers("claude", new ProcessResult(0, "2.1.265 (Claude Code)", ""));
+
+        var description = await AgentProcess.VersionAsync(
+            processes, "claude", "claude-code", NullLogger.Instance);
+
+        description.ShouldBe("claude-code 2.1.265");
+
+        var asked = processes.Requests.ShouldHaveSingleItem();
+        asked.Arguments.ShouldBe(["--version"]);
+        asked.Timeout.ShouldBe(TimeSpan.FromSeconds(30));
+    }
+
+    [Fact]
+    public async Task VersionAsync_ProbeFails_ReturnsLabel()
+    {
+        // A missing CLI must not fail the run; the description just arrives without a number.
+        var processes = new PretendProcesses().CannotStart("claude");
+
+        var description = await AgentProcess.VersionAsync(
+            processes, "claude", "claude-code", NullLogger.Instance);
+
+        description.ShouldBe("claude-code");
+    }
+
+    /// <summary>Plays a script through the shared loop and collects what comes out.</summary>
+    private static async Task<List<AgentEvent>> CollectAsync(
+        ScriptedStreamingProcessRunner processes,
+        Func<JsonNode?, IReadOnlyList<AgentEvent>> translate)
+    {
+        var events = new List<AgentEvent>();
+
+        await foreach (var next in AgentProcess.StreamAsync(
+            processes, Launch, translate, _ => { }, NullLogger.Instance))
+        {
+            events.Add(next);
+        }
+
+        return events;
+    }
+
+    /// <summary>Stands in for a real reader: any parsed line is a run that has already finished.</summary>
+    private static IReadOnlyList<AgentEvent> Finishing(JsonNode? line) =>
+        line is null
+            ? []
+            : [new AgentRunFinished(AgentOutcome.Succeeded, "done", TimeSpan.FromSeconds(1), 1, 0.01m, "ses")];
+}

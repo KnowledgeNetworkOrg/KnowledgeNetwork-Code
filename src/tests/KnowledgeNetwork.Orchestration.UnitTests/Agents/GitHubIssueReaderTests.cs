@@ -1,0 +1,155 @@
+using KnowledgeNetwork.Orchestration.Agents;
+using KnowledgeNetwork.Orchestration.GitHub;
+using Microsoft.Extensions.Logging.Abstractions;
+using Shouldly;
+
+namespace KnowledgeNetwork.Orchestration.UnitTests.Agents;
+
+/// <summary>
+/// Reading an issue's text, and the facts beside it, for a person opening its card.
+/// </summary>
+/// <remarks>
+/// Unlike a run's read, which carries on without the text, this one is said to the person, so a
+/// failure travels as GitHub's own sentence instead of turning into "no such issue".
+/// </remarks>
+public sealed class GitHubIssueReaderTests
+{
+    [Fact]
+    public async Task ReadCardAsync_Always_AsksForTheTextAndTheNewestComments()
+    {
+        // GraphQL, with comments(last: 100), because the popup draws the thread and `first` would
+        // bring back a long thread's OLDEST comments as if they were the latest.
+        var gh = new PretendGh(
+            """
+            {"data":{"repository":{"issueOrPullRequest":{
+              "body":"## What\nThe popup.",
+              "author":{"login":"cookc"},
+              "createdAt":"2026-10-05T09:00:00Z",
+              "comments":{"totalCount":2,"nodes":[
+                {"id":"c1","author":{"login":"someone"},"createdAt":"2026-10-05T12:00:00Z","body":"earlier"},
+                {"id":"c2","author":{"login":"totorocupcake"},"createdAt":"2026-10-06T10:00:00Z","body":"later"}
+              ]}
+            }}}}
+            """);
+
+        var card = await Reader(gh).ReadCardAsync("someone/some-repo", 262);
+
+        card.Body.ShouldBe("## What\nThe popup.");
+        card.Author.ShouldBe("cookc");
+        card.CreatedAt.ShouldBe(DateTimeOffset.Parse("2026-10-05T09:00:00Z"));
+        card.CommentCount.ShouldBe(2);
+        card.Comments.Count.ShouldBe(2);
+        card.Comments[0].Id.ShouldBe("c1");
+        card.Comments[0].By.ShouldBe("someone");
+        card.Comments[0].At.ShouldBe(DateTimeOffset.Parse("2026-10-05T12:00:00Z"));
+        card.Comments[0].Body.ShouldBe("earlier");
+        card.Comments[1].Id.ShouldBe("c2");
+
+        gh.Args.Count.ShouldBe(10);
+        gh.Args.Take(2).ShouldBe(new[] { "api", "graphql" });
+        gh.Args.Skip(2).Take(2).ShouldBe(new[] { "-f", "owner=someone" });
+        gh.Args.Skip(4).Take(2).ShouldBe(new[] { "-f", "name=some-repo" });
+        gh.Args.Skip(6).Take(2).ShouldBe(new[] { "-F", "number=262" });
+        gh.Args[8].ShouldBe("-f");
+        gh.Args[9].ShouldStartWith("query=query($owner", Case.Sensitive);
+        gh.Args[9].ShouldContain("issueOrPullRequest", Case.Sensitive);
+        gh.Args[9].ShouldContain("comments(last: 100)", Case.Sensitive);
+
+        // The fake answers any query alike, so only the query itself shows a pull request is asked for.
+        gh.Args[9].ShouldContain("... on Issue", Case.Sensitive);
+        gh.Args[9].ShouldContain("... on PullRequest", Case.Sensitive);
+    }
+
+    [Fact]
+    public async Task ReadCardAsync_PullRequestCard_ReadsItsTextAndComments()
+    {
+        // A board card can be a pull request, and it opens in the same popup. GitHub has no Issue
+        // for a pull request's number, so the reader must ask for either kind and read both alike.
+        var gh = new PretendGh(
+            """
+            {"data":{"repository":{"issueOrPullRequest":{
+              "body":"## The change",
+              "author":{"login":"cookc"},
+              "createdAt":"2026-10-05T09:00:00Z",
+              "comments":{"totalCount":1,"nodes":[
+                {"id":"c1","author":{"login":"someone"},"createdAt":"2026-10-06T10:00:00Z","body":"a note"}
+              ]}
+            }}}}
+            """);
+
+        var card = await Reader(gh).ReadCardAsync("someone/some-repo", 262);
+
+        card.Body.ShouldBe("## The change");
+        card.Author.ShouldBe("cookc");
+        card.CommentCount.ShouldBe(1);
+        card.Comments.ShouldHaveSingleItem().Body.ShouldBe("a note");
+    }
+
+    [Fact]
+    public async Task ReadCardAsync_NoComments_ReadsNone()
+    {
+        // Most cards have no comments: the count is 0 and the thread is empty.
+        var card = await Reader(new PretendGh(
+                """{"data":{"repository":{"issueOrPullRequest":{"body":"x","author":{"login":"cookc"},"createdAt":"2026-10-05T09:00:00Z","comments":{"totalCount":0,"nodes":[]}}}}}"""))
+            .ReadCardAsync("someone/some-repo", 262);
+
+        card.CommentCount.ShouldBe(0);
+        card.Comments.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task ReadCardAsync_NullBody_ReturnsEmpty()
+    {
+        // An issue opened with no description has a null body, which is a card with no text, not
+        // a failure to read one.
+        var card = await Reader(new PretendGh(
+                """{"data":{"repository":{"issueOrPullRequest":{"body":null,"author":{"login":"cookc"},"createdAt":"2026-10-05T09:00:00Z"}}}}"""))
+            .ReadCardAsync("someone/some-repo", 262);
+
+        card.Body.ShouldBe("");
+    }
+
+    [Fact]
+    public async Task ReadCardAsync_DeletedAuthor_ReadsNoLogin()
+    {
+        // A deleted account comes back as a null author; the popup draws it as "ghost", so the
+        // login travels as null and never as a made-up name.
+        var card = await Reader(new PretendGh(
+                """{"data":{"repository":{"issueOrPullRequest":{"body":"x","author":{"login":"cookc"},"createdAt":"2026-10-05T09:00:00Z","comments":{"totalCount":1,"nodes":[{"id":"c1","author":null,"createdAt":"2026-10-06T10:00:00Z","body":"gone"}]}}}}}"""))
+            .ReadCardAsync("someone/some-repo", 262);
+
+        var comment = card.Comments.ShouldHaveSingleItem();
+        comment.By.ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task ReadCardAsync_GhFails_Throws()
+    {
+        // Signed out or offline: the person needs gh's own sentence to know which, so the failure
+        // is not swallowed into a null the way a run's read is.
+        var reader = Reader(new RefusingGh("gh: To get started with GitHub CLI, please run: gh auth login"));
+
+        var thrown = await Should.ThrowAsync<GitHubCliException>(() => reader.ReadCardAsync("someone/some-repo", 262));
+
+        thrown.ShouldBeOfType<GitHubCliException>().Message.ShouldContain("gh auth login", Case.Sensitive);
+    }
+
+    [Theory]
+    [InlineData("""{"title":"no body here"}""")]
+    [InlineData("""{"data":{"repository":{"issueOrPullRequest":null}}}""")]
+    [InlineData("""{"data":{"repository":{"issueOrPullRequest":{"body":42,"createdAt":"2026-10-05T09:00:00Z"}}}}""")]
+    [InlineData("not json")]
+    public async Task ReadCardAsync_UnreadableReply_Throws(string reply)
+    {
+        // A reply that is not an issue's text is said as a GitHub failure, never shown as the card's
+        // text or thrown as something the endpoint does not catch.
+        var reader = Reader(new PretendGh(reply));
+
+        var thrown = await Should.ThrowAsync<GitHubCliException>(() => reader.ReadCardAsync("someone/some-repo", 262));
+
+        thrown.ShouldBeOfType<GitHubCliException>();
+    }
+
+    private static GitHubIssueReader Reader(IGhCliRunner gh) =>
+        new(gh, NullLogger<GitHubIssueReader>.Instance);
+}

@@ -93,8 +93,10 @@ Inside this repo a bare `KnowledgeNetwork` means this repo under its old name, n
 
 dotnet build src/KnowledgeNetwork.sln
 dotnet run --project src/backend/KnowledgeNetwork.Api   # http://localhost:5000
-dotnet test src/tests/KnowledgeNetwork.Orchestration.Tests
-KN_RUN_AGENT_TESTS=1 dotnet test src/tests/KnowledgeNetwork.Orchestration.Tests   # + a real agent
+dotnet test src/tests/KnowledgeNetwork.Orchestration.UnitTests          # unit tests, about a second
+dotnet test src/tests/KnowledgeNetwork.Orchestration.IntegrationTests   # real git, SQLite, programs, runs
+KN_RUN_AGENT_TESTS=1 dotnet test src/tests/KnowledgeNetwork.Orchestration.IntegrationTests   # + a real agent
+# A change is checked by both: the unit tests first, then the integration tests on their own.
 
 cd src/frontend; npm ci; npm run dev        # Vite; also build (tsc -b && vite build) and lint
 

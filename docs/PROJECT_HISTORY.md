@@ -138,6 +138,12 @@ being written right now. It runs in seconds. A few tests in it launch a real age
 unless asked for, because they spend allowance — set `KN_RUN_AGENT_TESTS=1` to include them. The
 analysers stay untested and stay parked.
 
+**Split in two, 2026-10-23** (#619) — by then about 2,700 tests taking some 26 minutes, the one
+project became `KnowledgeNetwork.Orchestration.UnitTests` (about 1,500 tests, a second) and
+`KnowledgeNetwork.Orchestration.IntegrationTests` (real git, SQLite, programs and runs), with
+their shared helpers in `KnowledgeNetwork.Orchestration.TestSupport`. ADR-015's addendum of that
+date says why.
+
 ## The supersession of "no local storage"
 
 ~~There is **no local storage of any kind**.~~ **Superseded 2026-09-11 by

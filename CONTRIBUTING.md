@@ -69,13 +69,35 @@ public void Plan_CardHasNoBody_SaysNoDescription()
 | `A_gigantic_card_is_cut_down_with_a_note_rather_than_sent_whole` | `Plan_BodyOver100k_SaysHowMuchWasShown` |
 | `Changing_is_handed_the_plan_that_was_produced` | `Edit_Always_IncludesPlanText` |
 
+## Unit tests and integration tests
+
+The C# tests are two projects, each run on its own (decided 2026-10-23, #619; ADR-015's addendum
+of that date):
+
+- **`src/tests/KnowledgeNetwork.Orchestration.UnitTests`** checks one piece of the tool with
+  stand-ins for everything around it: no real git, no real database file, no started program, no
+  real network port, no run walking in the background. Plain files in a throwaway folder are
+  allowed. The whole project runs in about a second.
+- **`src/tests/KnowledgeNetwork.Orchestration.IntegrationTests`** checks pieces working together
+  for real: commits in a throwaway repository, a real SQLite file, a stand-in program actually
+  started, a real local port, or a run walking its steps in the background.
+- **`src/tests/KnowledgeNetwork.Orchestration.TestSupport`** is the library of helpers both use.
+  It holds no tests.
+
+A new test goes where what it touches puts it: a rule or a decision is a unit test; a step that
+really commits, a run that really walks, or a program that really starts is an integration test.
+The helpers that touch the real world (`TempRepository`, the `Needs…Fact` attributes, the
+coordinator's and step runner's builders, `LocalAddresses`…) live only in the integration
+project, so a unit test that reaches for one does not compile. A test class whose tests are of
+both kinds keeps its name in both projects, each holding its own kind.
+
 ## Test classes and files
 
 - **A test class is named after the class it tests, plus `Tests`**: `RunEditsTests` tests
   `RunEdits`. Tests of another class go in that class's own test class, even when they need a
   real agent or a real program to run. The attribute on the test (`NeedsClaudeCliFact`,
   `NeedsGitFact`) says what it needs; the class name does not.
-- **Each file in the test project holds one type, named after the file.** That includes
+- **Each file in a test project holds one type, named after the file.** That includes
   stand-ins, fixtures and attributes: `ScriptedAgent` lives in `ScriptedAgent.cs`, not in the test
   file that used it first. A type used by one test class alone may be nested inside it instead.
 - **A test class too long to read in one file is a `partial` class split by subject into
@@ -89,48 +111,52 @@ snapshots), NSubstitute and `FakeTimeProvider`. Decided 2026-10-14; epic #466 mo
 suite to it, so every test, old or new, is written this way.
 
 - **Folders mirror the code.** A test file sits in the folder that mirrors the namespace of the
-  class it tests (`Runs/`, `Agents/`…), and its own namespace follows its folder:
-  `KnowledgeNetwork.Orchestration.Tests.Runs.RunModel.RunEditsTests` tests
+  class it tests (`Runs/`, `Agents/`…), and its own namespace is its project's followed by its
+  folder: `KnowledgeNetwork.Orchestration.UnitTests.Runs.RunModel.RunEditsTests` tests
   `KnowledgeNetwork.Orchestration.Runs.RunModel.RunEdits`. A class in `KnowledgeNetwork.Orchestration`
   itself, such as `Shortening`, has its tests at the top level too, as does the test of these
   rules, `TestRulesTests`.
-- **Every helper type sits in the folder of `Support/` named for its job,** unless it is nested
-  in the one test class that uses it:
-  - `Support/Builders/` makes what a test starts from: a run, a step, a run part-way through, a
-    workflow's steps, the step runner and the coordinator;
-  - `Support/Fakes/` stands in for a part of the tool, and holds the "no other calls" helper
-    that checks an NSubstitute fake;
-  - `Support/Files/` makes throwaway folders and repositories;
-  - `Support/Conditions/` sets what a test needs from the machine it runs on: whether it may run
-    there (the `Needs…Fact` attributes), the local addresses it may use, and which tests run one
-    after another because they open a real SQLite file.
+- **Every helper type sits in the folder named for its job,** unless it is nested in the one test
+  class that uses it. A helper both projects use is in `TestSupport`, in the folder without a
+  `Support/` above it (`TestSupport/Builders/`); a helper only integration tests use is in the
+  integration project's `Support/`:
+  - `Builders/` makes what a test starts from: a run, a step, a run part-way through, a
+    workflow's steps; and, in the integration project, the step runner and the coordinator;
+  - `Fakes/` stands in for a part of the tool, and holds the "no other calls" helper that checks
+    an NSubstitute fake;
+  - `Files/` makes throwaway folders; and, in the integration project, throwaway repositories;
+  - `Conditions/`, in the integration project only, sets what a test needs from the machine it
+    runs on: whether it may run there (the `Needs…Fact` attributes), the local addresses it may
+    use, and which tests run one after another because they open a real SQLite file;
+  - `Rules/`, in `TestSupport` only, holds the test rules each project runs against itself.
 
   A helper's name says what it does, in as many words as that takes. A helper has no tests of
   its own: the tests that use it fail when it breaks. The one exception is `DelegatingRunStore`
   and `DelegatingStepCommits`, which pass each call on to what they wrap: a call one of them
   drops may break no other test, so `Runs/Storage/IRunStoreTests` and `Runs/BranchRecord/IStepCommitsTests`, named
-  after the interface each wraps, check every member (#404). `StandIns/` and `Recordings/` stay
-  where they are: they hold files the tests read or run, not C# types.
+  after the interface each wraps, check every member (#404). `StandIns/` (the integration
+  project's) and `Recordings/` (the unit project's) stay where they are: they hold files the tests
+  run or read, not C# types.
 - **Builders first.** A run, a step, the step runner and the coordinator are made by the shared
-  builders in `Support/Builders/`, each named after what it builds (`RunBuilder`). A test states
+  builders in `Builders/`, each named after what it builds (`RunBuilder`). A test states
   only what differs from the usual. A private helper stays only where it states something the
   builders cannot, such as a real working folder, and says why.
 - **A shared base class may set up what does not change.** Where several test classes need the
   same unchanging environment, such as a throwaway repository with a store in it, they may share
-  a base class that sets it up. It sits in the folder of `Support/` for its job, holds no tests
+  a base class that sets it up. It sits in the folder for its job (see above), holds no tests
   (a test in a base class runs again in every class built on it), and is built on no other class
   of the test project. What differs from test to test still comes from the builders.
 - **Checks are Shouldly,** written on the value checked: `result.ShouldBe(expected)`, not
   `Assert.Equal(expected, result)`. Every test checks its result.
 - **A simple fake**, one that only returns fixed answers or records its calls, **is made with
-  NSubstitute.** Its analyzers' findings are build errors in the test project. A hand-written
+  NSubstitute.** Its analyzers' findings are build errors in every test project (`src/tests/.editorconfig`). A hand-written
   simple fake becomes NSubstitute when that reads better; it is never forced.
   - A fake that carries behaviour (it scripts a sequence, holds state, or waits to be released)
     stays hand-written. So does one that refuses calls: it fails at the call itself, while the
-    code runs, for a call that must never happen. It sits in `Support/Fakes/`, or nested in its
+    code runs, for a call that must never happen. It sits in a `Fakes/` folder (see above), or nested in its
     test class when only that class uses it (as "Test classes and files" allows).
   - Where it matters that an NSubstitute fake received nothing else, check that afterwards with
-    the shared "no other calls" helper, an extension in `Support/Fakes/`.
+    the shared "no other calls" helper, an extension in `TestSupport/Fakes/`.
 - **A long text is a snapshot:** `text.ShouldMatchApproved(b => b.NoDiff())`, Shouldly's own,
   kept beside its test as `<TestClass>.<TestMethod>.approved.txt`. Always pass `NoDiff()`, so a
   failure never opens a comparison program; a test run once per input adds
@@ -145,7 +171,8 @@ suite to it, so every test, old or new, is written this way.
 - **Time is the fake clock** wherever a test waits on a timer: give the code a `FakeTimeProvider`
   and move time on with `Advance`. A short real wait that gives a background task time to act is
   not a timer, and may stay.
-- **Real git, real SQLite and real processes stay** where a test is about what they do.
+- **Real git, real SQLite and real processes stay** where a test is about what they do, and
+  that test is an integration test.
 
 Checked in review, except what the test of these rules checks (below).
 
@@ -172,7 +199,9 @@ form. Its comments follow the same rule as any other code's.
 
 ## How the test rules are checked
 
-`TestRulesTests` fails the suite and lists every offender, for each of these:
+The rules live once, in `TestSupport/Rules/TestRules.cs`, and each test project runs them against
+itself through a `TestRulesTests` built on them, so each fails its own run and lists every
+offender, for each of these:
 
 - a test not named `Member_Context_ExpectedResult`;
 - a test class not named after a class in the tool, plus `Tests`;
@@ -180,13 +209,21 @@ form. Its comments follow the same rule as any other code's.
 - a file that does not hold exactly one type named after the file;
 - a test class whose namespace does not mirror the class it tests;
 - a file whose folder is not its namespace;
-- a helper type outside the folders of `Support/` that is not nested in a test class;
+- a helper type outside the project's `Support/` folders that is not nested in a test class (the unit
+  project has none, so every helper it uses is in `TestSupport`);
 - a base class of test classes that sits outside them, holds a test or is built on another class
   of the test project;
-- a plain xUnit `Assert` in a converted area. The areas are listed in the test by folder, and
-  cover every test folder but `Support/`, so a new folder of tests is added to the list;
+- a plain xUnit `Assert` anywhere;
 - a step runner or a coordinator made with `new AgentStepRunner(` or `new RunCoordinator(`
-  anywhere but the builders;
+  anywhere but the builders.
+
+The unit project's `TestRulesTests` also checks, once, what is not about one test project:
+
+- a file of `TestSupport` that breaks the file rules above (one type, folder is namespace, no
+  plain `Assert`), sits outside its `Builders/`, `Fakes/`, `Files/` and `Rules/`, or makes a step
+  runner or a coordinator;
+- a helper of the integration project's `Support/` copied into `TestSupport` under its name, or the
+  unit project referencing the integration project;
 - an entry of `.kncode/locked-files` that names no file;
 - a file of the run engine that uses an area above its own. The areas, and what each may use,
   are listed in the test;
