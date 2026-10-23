@@ -1,3 +1,5 @@
+using KnowledgeNetwork.Orchestration.Processes;
+
 namespace KnowledgeNetwork.Orchestration.Agents;
 
 /// <summary>
@@ -28,7 +30,7 @@ public static class OpencodeExecutable
 
         var name = Path.GetFileNameWithoutExtension(configured);
 
-        foreach (var directory in SearchPath())
+        foreach (var directory in SearchPath.Folders())
         {
             if (File.Exists(Path.Combine(directory, name + ".exe")))
             {
@@ -45,8 +47,4 @@ public static class OpencodeExecutable
 
         return configured;
     }
-
-    private static IEnumerable<string> SearchPath() =>
-        (Environment.GetEnvironmentVariable("PATH") ?? "")
-            .Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
 }

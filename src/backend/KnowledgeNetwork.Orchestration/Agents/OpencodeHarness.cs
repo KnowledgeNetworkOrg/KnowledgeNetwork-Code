@@ -25,7 +25,7 @@ public sealed class OpencodeHarness(
     IProcessRunner collect,
     IOptions<OpencodeOptions> options,
     ILogger<OpencodeHarness> logger,
-    TimeProvider? time = null) : IAgentHarness
+    TimeProvider? time = null) : IAgentHarness, IAgentChoices
 {
     /// <summary>
     /// The environment variable a shell keeps its current directory in, which opencode reads.
@@ -44,11 +44,14 @@ public sealed class OpencodeHarness(
 
     private string? _description;
 
+    private string Program => OpencodeExecutable.Resolve(_options.Executable);
+
     public async IAsyncEnumerable<AgentEvent> RunAsync(
         AgentRunRequest request,
         [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
         var model = request.Model ?? _options.Model;
+        var effort = request.Effort ?? Effort;
         var reader = new OpencodeEventReader(model, time);
 
         var home = _options.ResolveHome();
@@ -57,8 +60,8 @@ public sealed class OpencodeHarness(
 
         var launch = new StreamingProcessRequest
         {
-            FileName = OpencodeExecutable.Resolve(_options.Executable),
-            Arguments = Arguments(request.WorkingDirectory),
+            FileName = Program,
+            Arguments = Arguments(request.WorkingDirectory, effort),
             WorkingDirectory = request.WorkingDirectory,
             StandardInput = request.Prompt,
             Timeout = request.Timeout ?? _options.StepTimeout,
@@ -80,8 +83,8 @@ public sealed class OpencodeHarness(
         };
 
         logger.LogInformation(
-            "Launching opencode ({Model}, agent {Agent}) in {Directory}",
-            model, _options.AgentName, request.WorkingDirectory);
+            "Launching opencode ({Model}, effort {Effort}, agent {Agent}) in {Directory}",
+            model, effort, _options.AgentName, request.WorkingDirectory);
 
         await foreach (var next in AgentProcess.StreamAsync(
             processes, launch, reader.Translate, Note, logger, cancellationToken))
@@ -99,7 +102,30 @@ public sealed class OpencodeHarness(
 
         // It answers with a plain version number, e.g. "1.18.31".
         return _description = await AgentProcess.VersionAsync(
-            collect, OpencodeExecutable.Resolve(_options.Executable), "opencode", logger, cancellationToken);
+            collect, Program, "opencode", logger, cancellationToken);
+    }
+
+    public async Task<AgentEntry> ChoicesAsync(string name, CancellationToken cancellationToken = default)
+    {
+        var configured = _options.Model;
+        var variant = Effort;
+
+        var (result, trouble) = await AgentEntries.AskAsync(
+            collect, Program, ["models"], "opencode models", cancellationToken);
+
+        if (result is null)
+        {
+            return AgentEntries.Unavailable(name, configured, variant ?? "", trouble!);
+        }
+
+        // One provider/model per line.
+        var models = result.StandardOutput
+            .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+
+        return models.Length == 0
+            ? AgentEntries.Unavailable(name, configured, variant ?? "", "'opencode models' printed no models.")
+            : AgentEntries.Available(
+                name, models, configured, variant is null ? [] : [variant], variant ?? "");
     }
 
     /// <summary>The configured variant, opencode's word for effort, or null when none is set.</summary>
@@ -121,7 +147,7 @@ public sealed class OpencodeHarness(
     /// needs neither and is unaffected.
     /// </para>
     /// </remarks>
-    private IReadOnlyList<string> Arguments(string workingDirectory)
+    private IReadOnlyList<string> Arguments(string workingDirectory, string? effort)
     {
         // The deny rules and the model live in the config opencode reads; --agent loads the agent
         // that carries them. --auto approves anything not denied, so an ask can never hang a run
@@ -136,7 +162,7 @@ public sealed class OpencodeHarness(
         ];
 
         // Only when one is set: with none, the provider's own default applies.
-        if (Effort is { } variant)
+        if (effort is { } variant)
         {
             args.AddRange(["--variant", variant]);
         }

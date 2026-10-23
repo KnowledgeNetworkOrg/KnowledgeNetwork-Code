@@ -181,7 +181,7 @@ public sealed class ProcessRunner : IProcessRunner
             return fileName;
         }
 
-        foreach (var directory in SearchPath())
+        foreach (var directory in SearchPath.Folders())
         {
             var candidate = Path.Combine(directory, fileName);
 
@@ -194,10 +194,6 @@ public sealed class ProcessRunner : IProcessRunner
         // Left as given, so the failure to start says what was looked for.
         return fileName;
     }
-
-    private static IEnumerable<string> SearchPath() =>
-        (Environment.GetEnvironmentVariable("PATH") ?? "")
-            .Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
 
     private static void TryKill(Process process)
     {

@@ -93,6 +93,110 @@ public sealed class ClaudeCodeHarnessTests
     }
 
     [Fact]
+    public async Task ChoicesAsync_ClaudeCodeAvailable_OffersTheFourAliases()
+    {
+        var entry = await Harness(HealthyMachine()).ChoicesAsync("claude");
+
+        entry.Available.ShouldBeTrue();
+        entry.UnavailableReason.ShouldBeNull();
+        entry.Models.ShouldBe(["fable", "opus", "sonnet", "haiku"]);
+        entry.DefaultModel.ShouldBe("sonnet");
+        entry.Efforts.ShouldBe(["low", "medium", "high", "xhigh", "max"]);
+        entry.DefaultEffort.ShouldBe("xhigh");
+    }
+
+    [Fact]
+    public async Task ChoicesAsync_ClaudeCodeConfiguredAlias_DoesNotRepeatIt()
+    {
+        var entry = await Harness(HealthyMachine(), model: "opus").ChoicesAsync("claude");
+
+        entry.Models.ShouldBe(["fable", "opus", "sonnet", "haiku"]);
+        entry.DefaultModel.ShouldBe("opus");
+    }
+
+    [Fact]
+    public async Task ChoicesAsync_ClaudeCodeConfiguredFullName_AddsItAndMarksItDefault()
+    {
+        // A full model name is not an alias, but it is what the person configured, and the list
+        // never second-guesses that.
+        var entry = await Harness(HealthyMachine(), model: "claude-sonnet-5").ChoicesAsync("claude");
+
+        entry.Models.ShouldBe(["fable", "opus", "sonnet", "haiku", "claude-sonnet-5"]);
+        entry.DefaultModel.ShouldBe("claude-sonnet-5");
+    }
+
+    [Fact]
+    public async Task ChoicesAsync_ClaudeCodeConfiguredEffortNotListed_AddsItAndMarksItDefault()
+    {
+        // The board sends its preselected effort as a choice, so a configured effort missing from
+        // the list would refuse every start from the board.
+        var entry = await Harness(HealthyMachine(), effort: "ultra").ChoicesAsync("claude");
+
+        entry.Efforts.ShouldBe(["low", "medium", "high", "xhigh", "max", "ultra"]);
+        entry.DefaultEffort.ShouldBe("ultra");
+    }
+
+    [Fact]
+    public async Task ChoicesAsync_ClaudeCodeVersionFails_ListedUnavailable()
+    {
+        var machine = HealthyMachine()
+            .Answers("claude", new ProcessResult(1, "", "Something went wrong.\n"));
+
+        var entry = await Harness(machine).ChoicesAsync("claude");
+
+        AssertUnavailable(entry, expectedDefault: "sonnet");
+    }
+
+    [Fact]
+    public async Task ChoicesAsync_ClaudeCodeCannotStart_ListedUnavailable()
+    {
+        var machine = HealthyMachine().CannotStart("claude");
+
+        var entry = await Harness(machine).ChoicesAsync("claude");
+
+        AssertUnavailable(entry, expectedDefault: "sonnet");
+    }
+
+    [Fact]
+    public async Task ChoicesAsync_Always_GivesUpOnTheProgramAfterTenSeconds()
+    {
+        var machine = HealthyMachine();
+
+        await Harness(machine).ChoicesAsync("claude");
+
+        machine.Requests.ShouldHaveSingleItem().Timeout.ShouldBe(TimeSpan.FromSeconds(10));
+    }
+
+    [Fact]
+    public async Task ChoicesAsync_Always_AsksTheProgramForItsVersion()
+    {
+        var machine = HealthyMachine();
+
+        await Harness(machine).ChoicesAsync("claude");
+
+        machine.Requests
+            .Any(request => request.FileName == "claude" && request.Arguments is ["--version"])
+            .ShouldBeTrue("claude was not asked for its version");
+    }
+
+    [Fact]
+    public async Task ChoicesAsync_Always_AsksTheProgramRunAsyncStarts()
+    {
+        var run = new CapturedStreamingProcessRunner();
+        var asked = HealthyMachine();
+        var harness = new ClaudeCodeHarness(
+            run,
+            asked,
+            Options.Create(new AgentOptions()),
+            NullLogger<ClaudeCodeHarness>.Instance);
+
+        await Drain(harness, new AgentRunRequest { WorkingDirectory = ".", Prompt = "hello" });
+        await harness.ChoicesAsync("claude");
+
+        asked.Requests.ShouldHaveSingleItem().FileName.ShouldBe(run.Launched!.FileName);
+    }
+
+    [Fact]
     public async Task RunAsync_Always_ReadsOnlyTheProjectsSettings()
     {
         // Without this the person's own settings load, so their reply style and plugins reach every
@@ -327,6 +431,32 @@ public sealed class ClaudeCodeHarnessTests
     internal const string InstructionHeadingsPrompt =
         "Quote the first heading line of every instruction file you were given, one per line, "
         + "exactly as written, and nothing else.";
+
+    private static PretendProcesses HealthyMachine() =>
+        new PretendProcesses().Answers("claude", new ProcessResult(0, "2.1.269 (Claude Code)", ""));
+
+    private static ClaudeCodeHarness Harness(
+        PretendProcesses processes,
+        string model = "sonnet",
+        string effort = "xhigh") =>
+        new(
+            new CapturedStreamingProcessRunner(),
+            processes,
+            Options.Create(new AgentOptions { Model = model, Effort = effort }),
+            NullLogger<ClaudeCodeHarness>.Instance);
+
+    /// <summary>
+    /// Nothing can be run, so nothing is offered, but the entry still says what it would have
+    /// defaulted to, and says why in words rather than as an empty list.
+    /// </summary>
+    private static void AssertUnavailable(AgentEntry entry, string expectedDefault)
+    {
+        entry.Available.ShouldBeFalse();
+        entry.UnavailableReason.ShouldNotBeNullOrWhiteSpace();
+        entry.Models.ShouldBeEmpty();
+        entry.DefaultModel.ShouldBe(expectedDefault);
+        entry.Efforts.ShouldBeEmpty();
+    }
 
     private static string PersonalClaudeFolder()
     {

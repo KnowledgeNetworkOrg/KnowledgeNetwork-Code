@@ -257,6 +257,21 @@ public sealed partial class RunCoordinatorTests
     }
 
     [Fact]
+    public async Task StartAsync_OpencodeAtItsConfiguredVariant_Starts()
+    {
+        var opencode = PretendAgentModels.Opencode with { Efforts = ["high"], DefaultEffort = "high" };
+
+        var run = await RunToCompletion(
+            new PretendSteps(PretendSteps.Fine),
+            request: Request() with { Agent = "opencode", Effort = "high" },
+            agents: BothAgents(),
+            agentModels: new PretendAgentModels(PretendAgentModels.Claude, opencode));
+
+        run.Agent.ShouldBe("opencode");
+        Step(run, "Edit").Effort.ShouldBe("high");
+    }
+
+    [Fact]
     public async Task StartAsync_ModelNotOfferedByALongList_NamesEightAndCountsTheRest()
     {
         // opencode can offer hundreds of models, and a refusal is one sentence a person reads.

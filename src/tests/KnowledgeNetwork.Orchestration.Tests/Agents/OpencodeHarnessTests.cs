@@ -14,6 +14,20 @@ namespace KnowledgeNetwork.Orchestration.Tests.Agents;
 /// </summary>
 public sealed class OpencodeHarnessTests
 {
+    /// <summary>A full path, which <see cref="OpencodeExecutable.Resolve"/> returns as given.</summary>
+    private const string OpencodePath = "/pretend/opencode";
+
+    /// <summary>
+    /// What <c>opencode models</c> prints: one provider/model per line. The blank and whitespace-only
+    /// lines and the Windows line endings are there on purpose, so the parse is held to them.
+    /// </summary>
+    private const string OpencodeOutput =
+        "opencode/big-pickle\r\n" +
+        "\r\n" +
+        "anthropic/claude-sonnet-4-5\r\n" +
+        "   \r\n" +
+        "openai/gpt-5\r\n";
+
     [Fact]
     public async Task RunAsync_RequestNamesAModel_PutsItInTheConfiguration()
     {
@@ -93,6 +107,167 @@ public sealed class OpencodeHarnessTests
 
         process.Launched!.Arguments.ShouldNotContain("--variant");
         ((IAgentHarness)harness).Effort.ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task RunAsync_RequestNamesAnEffort_PassesItAsTheVariant()
+    {
+        // A step's effort beats the configured variant, the same rule Claude Code follows.
+        using var home = new TempFolder("kn-opencode-");
+        var process = new CapturedStreamingProcessRunner();
+        var harness = new OpencodeHarness(
+            process,
+            new ProcessRunner(),
+            Options.Create(new OpencodeOptions { Variant = "high", HomeFolder = home.Path }),
+            NullLogger<OpencodeHarness>.Instance);
+
+        await Drain(harness, new AgentRunRequest { WorkingDirectory = ".", Prompt = "hello", Effort = "max" });
+
+        var arguments = process.Launched!.Arguments.ToList();
+        var at = arguments.IndexOf("--variant");
+
+        at.ShouldBeGreaterThanOrEqualTo(0, "--variant was not passed");
+        arguments[at + 1].ShouldBe("max");
+        arguments.ShouldNotContain("high");
+    }
+
+    [Fact]
+    public async Task RunAsync_RequestNamesAnEffortWithNoVariantConfigured_PassesIt()
+    {
+        using var home = new TempFolder("kn-opencode-");
+        var process = new CapturedStreamingProcessRunner();
+        var harness = new OpencodeHarness(
+            process,
+            new ProcessRunner(),
+            Options.Create(new OpencodeOptions { HomeFolder = home.Path }),
+            NullLogger<OpencodeHarness>.Instance);
+
+        await Drain(harness, new AgentRunRequest { WorkingDirectory = ".", Prompt = "hello", Effort = "max" });
+
+        var arguments = process.Launched!.Arguments.ToList();
+        var at = arguments.IndexOf("--variant");
+
+        at.ShouldBeGreaterThanOrEqualTo(0, "--variant was not passed");
+        arguments[at + 1].ShouldBe("max");
+    }
+
+    [Fact]
+    public async Task ChoicesAsync_OpencodeOutput_ListsEveryNonBlankLineAsAModel()
+    {
+        var entry = await ChoicesHarness(HealthyMachine()).ChoicesAsync("opencode");
+
+        entry.Available.ShouldBeTrue();
+        entry.UnavailableReason.ShouldBeNull();
+        entry.Models.ShouldBe(["opencode/big-pickle", "anthropic/claude-sonnet-4-5", "openai/gpt-5"]);
+        entry.DefaultModel.ShouldBe("anthropic/claude-sonnet-4-5");
+        entry.Efforts.ShouldBeEmpty();
+        entry.DefaultEffort.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task ChoicesAsync_OpencodeConfiguredModelNotPrinted_AddsItAndMarksItDefault()
+    {
+        var entry = await ChoicesHarness(HealthyMachine(), model: "local/custom-model").ChoicesAsync("opencode");
+
+        entry.Models.ShouldBe(
+            ["opencode/big-pickle", "anthropic/claude-sonnet-4-5", "openai/gpt-5", "local/custom-model"]);
+        entry.DefaultModel.ShouldBe("local/custom-model");
+    }
+
+    [Fact]
+    public async Task ChoicesAsync_OpencodeCannotStart_ListedUnavailable()
+    {
+        var machine = HealthyMachine().CannotStart(OpencodePath);
+
+        var entry = await ChoicesHarness(machine).ChoicesAsync("opencode");
+
+        AssertUnavailable(entry, expectedDefault: "anthropic/claude-sonnet-4-5");
+    }
+
+    [Fact]
+    public async Task ChoicesAsync_OpencodeExitsWithError_ListedUnavailableWithItsComplaint()
+    {
+        var machine = HealthyMachine()
+            .Answers(OpencodePath, new ProcessResult(1, "", "No providers are configured.\n"));
+
+        var entry = await ChoicesHarness(machine).ChoicesAsync("opencode");
+
+        AssertUnavailable(entry, expectedDefault: "anthropic/claude-sonnet-4-5");
+
+        // The exit code alone would send a person to a terminal to find out what it meant.
+        var reason = entry.UnavailableReason.ShouldNotBeNull();
+
+        reason.ShouldContain("code 1", Case.Sensitive);
+        reason.ShouldContain("No providers are configured.", Case.Sensitive);
+    }
+
+    [Fact]
+    public async Task ChoicesAsync_OpencodePrintsNothing_ListedUnavailable()
+    {
+        var machine = HealthyMachine()
+            .Answers(OpencodePath, new ProcessResult(0, "\r\n  \r\n", ""));
+
+        var entry = await ChoicesHarness(machine).ChoicesAsync("opencode");
+
+        AssertUnavailable(entry, expectedDefault: "anthropic/claude-sonnet-4-5");
+    }
+
+    [Fact]
+    public async Task ChoicesAsync_VariantConfigured_OffersItAsTheOneEffortAndTheDefault()
+    {
+        var entry = await ChoicesHarness(HealthyMachine(), variant: "high").ChoicesAsync("opencode");
+
+        entry.Efforts.ShouldBe(["high"]);
+        entry.DefaultEffort.ShouldBe("high");
+    }
+
+    [Fact]
+    public async Task ChoicesAsync_NoVariantConfigured_OffersNoEffort()
+    {
+        var entry = await ChoicesHarness(HealthyMachine()).ChoicesAsync("opencode");
+
+        entry.Efforts.ShouldBeEmpty();
+        entry.DefaultEffort.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task ChoicesAsync_Always_GivesUpOnTheProgramAfterTenSeconds()
+    {
+        var machine = HealthyMachine();
+
+        await ChoicesHarness(machine).ChoicesAsync("opencode");
+
+        machine.Requests.ShouldHaveSingleItem().Timeout.ShouldBe(TimeSpan.FromSeconds(10));
+    }
+
+    [Fact]
+    public async Task ChoicesAsync_Always_AsksTheProgramForItsModels()
+    {
+        var machine = HealthyMachine();
+
+        await ChoicesHarness(machine).ChoicesAsync("opencode");
+
+        machine.Requests
+            .Any(request => request.FileName == OpencodePath && request.Arguments is ["models"])
+            .ShouldBeTrue("opencode was not asked for its models");
+    }
+
+    [Fact]
+    public async Task ChoicesAsync_Always_AsksTheProgramRunAsyncStarts()
+    {
+        using var home = new TempFolder("kn-opencode-");
+        var run = new CapturedStreamingProcessRunner();
+        var asked = HealthyMachine();
+        var harness = new OpencodeHarness(
+            run,
+            asked,
+            Options.Create(new OpencodeOptions { Executable = OpencodePath, HomeFolder = home.Path }),
+            NullLogger<OpencodeHarness>.Instance);
+
+        await Drain(harness, new AgentRunRequest { WorkingDirectory = ".", Prompt = "hello" });
+        await harness.ChoicesAsync("opencode");
+
+        asked.Requests.ShouldHaveSingleItem().FileName.ShouldBe(run.Launched!.FileName);
     }
 
     [Fact]
@@ -309,6 +484,32 @@ public sealed class OpencodeHarnessTests
         answer.ShouldNotContain("Personal Agent Defaults", customMessage: $"the agent answered: {answer}");
 
         PersonSetupFiles.AssertUnchanged(before);
+    }
+
+    private static PretendProcesses HealthyMachine() =>
+        new PretendProcesses().Answers(OpencodePath, new ProcessResult(0, OpencodeOutput, ""));
+
+    private static OpencodeHarness ChoicesHarness(
+        PretendProcesses processes,
+        string variant = "",
+        string model = "anthropic/claude-sonnet-4-5") =>
+        new(
+            new CapturedStreamingProcessRunner(),
+            processes,
+            Options.Create(new OpencodeOptions { Executable = OpencodePath, Variant = variant, Model = model }),
+            NullLogger<OpencodeHarness>.Instance);
+
+    /// <summary>
+    /// Nothing can be run, so nothing is offered, but the entry still says what it would have
+    /// defaulted to, and says why in words rather than as an empty list.
+    /// </summary>
+    private static void AssertUnavailable(AgentEntry entry, string expectedDefault)
+    {
+        entry.Available.ShouldBeFalse();
+        entry.UnavailableReason.ShouldNotBeNullOrWhiteSpace();
+        entry.Models.ShouldBeEmpty();
+        entry.DefaultModel.ShouldBe(expectedDefault);
+        entry.Efforts.ShouldBeEmpty();
     }
 
     private static async Task<string> AnswerAsync(IAgentHarness harness, AgentRunRequest request)

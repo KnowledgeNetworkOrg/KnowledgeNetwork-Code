@@ -19,6 +19,11 @@ internal sealed class TestAgentRegistry(IAgentHarness claude, IAgentHarness? ope
     public IAgentHarness Get(string name) =>
         Find(name) ?? throw new ArgumentException($"Unknown agent '{name}'.", nameof(name));
 
+    public IAgentChoices ChoicesOf(string name) =>
+        Get(name) is IAgentChoices choices
+            ? choices
+            : throw new NotSupportedException();
+
     public IReadOnlyList<string> Names => opencode is null ? ["claude"] : ["claude", "opencode"];
 
     private IAgentHarness? Find(string name) => name switch

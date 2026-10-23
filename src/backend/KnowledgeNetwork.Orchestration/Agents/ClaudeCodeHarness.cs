@@ -10,8 +10,19 @@ public sealed class ClaudeCodeHarness(
     IStreamingProcessRunner processes,
     IProcessRunner collect,
     IOptions<AgentOptions> options,
-    ILogger<ClaudeCodeHarness> logger) : IAgentHarness
+    ILogger<ClaudeCodeHarness> logger) : IAgentHarness, IAgentChoices
 {
+    private const string Program = "claude";
+
+    /// <summary>
+    /// Claude Code has no command that lists models, and <c>--model</c> takes an alias as readily as
+    /// a full name. An alias always means the latest model of its family, so this list never goes stale.
+    /// </summary>
+    private static readonly string[] ClaudeAliases = ["fable", "opus", "sonnet", "haiku"];
+
+    /// <summary>Claude Code's fixed effort levels, in the order its own help lists them.</summary>
+    private static readonly string[] ClaudeEfforts = ["low", "medium", "high", "xhigh", "max"];
+
     private readonly AgentOptions _options = options.Value;
 
     /// <summary>Worked out once. The version does not change while the application is running.</summary>
@@ -43,7 +54,7 @@ public sealed class ClaudeCodeHarness(
 
         var launch = new StreamingProcessRequest
         {
-            FileName = "claude",
+            FileName = Program,
             Arguments = Arguments(model, effort, request.ButtonsAddress),
             WorkingDirectory = request.WorkingDirectory,
             StandardInput = request.Prompt,
@@ -77,7 +88,19 @@ public sealed class ClaudeCodeHarness(
 
         // "claude" answers "2.1.265 (Claude Code)"; the number is the part worth recording.
         return _description = await AgentProcess.VersionAsync(
-            collect, "claude", "claude-code", logger, cancellationToken);
+            collect, Program, "claude-code", logger, cancellationToken);
+    }
+
+    public async Task<AgentEntry> ChoicesAsync(string name, CancellationToken cancellationToken = default)
+    {
+        var configured = _options.Model;
+
+        var (_, trouble) = await AgentEntries.AskAsync(
+            collect, Program, ["--version"], $"{Program} --version", cancellationToken);
+
+        return trouble is null
+            ? AgentEntries.Available(name, ClaudeAliases, configured, ClaudeEfforts, _options.Effort)
+            : AgentEntries.Unavailable(name, configured, _options.Effort, trouble);
     }
 
     private IReadOnlyList<string> Arguments(string model, string effort, string? buttonsAddress)
