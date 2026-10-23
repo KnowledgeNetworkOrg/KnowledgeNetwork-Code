@@ -8,6 +8,7 @@ import type { AgentEntry } from '../../src/api/agents'
 import type { BoardCard, ProjectBoard } from '../../src/api/board'
 import type {
   DecideAnswer,
+  JudgeSession,
   Run,
   RunPause,
   RunPerformer,
@@ -379,6 +380,36 @@ export const judgeAskedAgainRun = (over: Partial<Run> = {}) => {
 
   return run('Idle', progress(steps, 4, 'Waiting'), { ...DRAFT, ...over })
 }
+
+/** Eight conflict judge sessions for `run-1`, enough to crowd a short popup's body. */
+export const manyJudgeSessions = (): JudgeSession[] =>
+  Array.from({ length: 8 }, (_, index) => ({
+    runId: 'run-1',
+    number: index + 1,
+    moment: 'AfterRound',
+    loop: 'ReviewLoop',
+    round: index + 1,
+    stepId: 4,
+    stepAttempt: 1,
+    startedAt: before(600 - index * 30),
+    finishedAt: before(590 - index * 30),
+    agent: 'claude',
+    model: 'haiku',
+    effort: null,
+    outcome: 'Done',
+    situations: [],
+    filesLeft: [],
+    filesPutBack: [],
+    turns: 1,
+    durationMs: 1000,
+    modelMs: 1000,
+    sizeInDollars: null,
+    inputTokens: null,
+    outputTokens: null,
+    cacheReadTokens: null,
+    cacheWriteTokens: null,
+    reasoningTokens: null,
+  }) satisfies JudgeSession)
 
 /** A run waiting at a pause carrying one locked file, with an Allow or Drop to choose beside it. */
 export const heldFilesRun = (over: Partial<Run> = {}) => {

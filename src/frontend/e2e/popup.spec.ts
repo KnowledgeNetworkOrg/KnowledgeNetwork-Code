@@ -12,6 +12,7 @@ import {
   interruptedRun,
   judgeAskedAgainRun,
   judgeAskingRun,
+  manyJudgeSessions,
   mergeableRun,
   pausedRun,
   reviewedRun,
@@ -402,6 +403,43 @@ test('A judge session that read an answer shows each question it found open as s
   await expect(dialog(page)).toContainText('still open: 2.2, Nothing on buffering.')
   await expect(dialog(page)).not.toContainText('still_open')
 })
+
+for (const { width, layout } of [
+  { width: 900, layout: 'wide' },
+  { width: 650, layout: 'narrow' },
+]) {
+  test(`A short ${layout} popup with many judge sessions keeps the pause and its answer box in view`, async ({
+    page,
+    app,
+  }) => {
+    // The list must scroll with the body, not grow a band above it, in either layout.
+    await page.setViewportSize({ width, height: 650 })
+    app.runs = [judgeAskingRun()]
+    app.answer('GET', '/api/runs/run-1/judge-sessions', { json: manyJudgeSessions() })
+    await app.open()
+    await openPopup(page)
+
+    const body = dialog(page).locator('[data-pane-body="scroller"]').first()
+    const question = dialog(page).getByText('The conflict judge has something to ask the person.', { exact: true })
+    const answer = dialog(page).getByRole('textbox', { name: 'Your answer' })
+
+    await expect(question).toBeInViewport({ ratio: 1 })
+    await expect(answer).toBeInViewport({ ratio: 1 })
+
+    const box = await body.boundingBox()
+    if (box === null) throw new Error('The popup body is not on the page')
+
+    await dialog(page).locator('summary').last().click()
+    await expect(dialog(page).locator('details').last()).toHaveJSProperty('open', true)
+
+    await expect.poll(async () => (await body.boundingBox())?.height).toBe(box.height)
+
+    await body.evaluate((element) => {
+      ;(element as HTMLElement).scrollTop = 0
+    })
+    await expect(answer).toBeInViewport({ ratio: 1 })
+  })
+}
 
 test('At a pause carrying a locked file, the popup lists it with Allow and Drop and sends the answer with the choice', async ({
   page,

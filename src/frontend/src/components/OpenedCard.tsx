@@ -954,8 +954,6 @@ export function OpenedCard({
                 <CardLink onClick={() => pick(current)}>← back to the current step</CardLink>
               </div>
             )}
-
-            {viewed !== undefined && <JudgeSessions run={viewed} sessions={judgeSessions} />}
           </>
         }
         aside={
@@ -1006,6 +1004,8 @@ export function OpenedCard({
         ) : (
           text
         )}
+
+        {viewed !== undefined && <JudgeSessions run={viewed} sessions={judgeSessions} />}
       </CardPopup>
 
       {warning !== null && (
