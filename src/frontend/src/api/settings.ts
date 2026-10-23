@@ -129,6 +129,8 @@ export interface ReviewLevel {
   name: string
   /** One line, shown beside the name. */
   description: string
+  /** What the second reviewer does here, or null when it never runs. */
+  secondReviewer: string | null
   /** Whether the pick offers it now. */
   offered: boolean
 }

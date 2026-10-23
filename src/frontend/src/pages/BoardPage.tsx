@@ -64,7 +64,7 @@ import {
 import { messageOf, reasonOf } from '../api/http'
 import { useBoardRead } from '../hooks/useBoardRead'
 import { useNotice } from '../hooks/useNotice'
-import type { RunChoice } from '../hooks/useHeldStart'
+import type { SentChoice } from '../hooks/useHeldStart'
 import { isMerging, mergePullRequest, MERGE_FAILED_TITLE } from '../components/mergePullRequest'
 import { OpenedCard } from '../components/OpenedCard'
 import { ColumnCard } from '../components/board/ColumnCard'
@@ -148,7 +148,7 @@ export function BoardPage({
   holding: string | null
   /** Cards just merged on this machine, drawn closed before GitHub says so (`useMergedCards`). */
   merged: string[]
-  onHold: (card: BoardCard, choice: RunChoice | null) => void
+  onHold: (card: BoardCard, choice: SentChoice | null) => void
   onMerged: (itemId: string) => void
   onRunsChanged: () => void
   /** Told when GitHub goes away and comes back, for the shell's own notices. */
@@ -380,7 +380,7 @@ export function BoardPage({
   const fail = (title: string, caught: unknown) =>
     setActionError({ title, message: messageOf(caught) })
 
-  const hold = (card: BoardCard, choice: RunChoice | null) => {
+  const hold = (card: BoardCard, choice: SentChoice | null) => {
     onHold(card, choice)
     setChoosing(false)
     // Closed with the start, so the undo notice is in plain view for its five seconds.

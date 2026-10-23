@@ -1,7 +1,7 @@
 import { CardNumber } from '../../ds/components'
 import type { BoardCard } from '../../api/board'
 import type { Run } from '../../api/runs'
-import type { RunChoice } from '../../hooks/useHeldStart'
+import type { SentChoice } from '../../hooks/useHeldStart'
 import { ConfirmationText } from '../RunChoices'
 import { RunPanel } from './RunPanel'
 
@@ -24,7 +24,7 @@ export function RunPanelCard({
   isWaiting: boolean
   offline: boolean
   onCancel: () => void
-  onStart: (choice: RunChoice | null) => void
+  onStart: (choice: SentChoice | null) => void
 }) {
   // A start the undo notice still holds, or one sent that has not reached the runs list, has no
   // run yet, but it becomes the second one if this panel starts again.

@@ -95,6 +95,7 @@ public class SettingsController(
                 {
                     Name = level.Name,
                     Description = level.Description,
+                    SecondReviewer = level.SecondReviewerPart,
                     Offered = level.Offered,
                 })
                 .ToList(),
@@ -183,6 +184,9 @@ public sealed record ReviewLevelView
 
     /// <summary>The one line shown beside the name.</summary>
     public required string Description { get; init; }
+
+    /// <summary>What the second reviewer does at this level, or null when it never runs.</summary>
+    public required string? SecondReviewer { get; init; }
 
     public required bool Offered { get; init; }
 }

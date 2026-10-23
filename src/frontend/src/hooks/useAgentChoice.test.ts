@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { AgentEntry } from '../api/agents'
-import { canStartWith, defaultFor, secondReviewerFor, withSecondReviewer } from './useAgentChoice'
+import type { ReviewLevel } from '../api/settings'
+import { canStartWith, defaultFor, secondReviewerFor, sentChoiceOf, withSecondReviewer } from './useAgentChoice'
 import type { AgentChoice, RunChoice } from './useHeldStart'
 
 const claude: AgentEntry = {
@@ -146,17 +147,49 @@ describe('withSecondReviewer', () => {
   })
 })
 
+const levels: ReviewLevel[] = [
+  { name: 'Strict', description: '', secondReviewer: 'joins after 3 reviews, and signs off', offered: true },
+  { name: 'Minimal', description: '', secondReviewer: null, offered: true },
+]
+const strict: RunChoice = {
+  writing: pick('claude', 'sonnet'),
+  reviewing: pick('claude', 'opus'),
+  secondReviewing: pick('opencode', 'opencode/big-pickle'),
+  level: 'Strict',
+}
+
 describe('canStartWith', () => {
   const away: AgentEntry = { ...opencode, available: false, unavailableReason: 'not installed' }
-  const choice: RunChoice = {
-    writing: pick('claude', 'sonnet'),
-    reviewing: pick('claude', 'opus'),
-    secondReviewing: pick('opencode', 'opencode/big-pickle'),
-    level: '',
-  }
+  const choice = strict
 
-  it('needs all three agents to be available', () => {
-    expect(canStartWith([claude, opencode], choice)).toBe(true)
-    expect(canStartWith([claude, away], choice)).toBe(false)
+  it('canStartWith_LevelWithSecondReviewer_NeedsAllThreeAvailable', () => {
+    expect(canStartWith([claude, opencode], choice, levels)).toBe(true)
+    expect(canStartWith([claude, away], choice, levels)).toBe(false)
+  })
+
+  it('canStartWith_LevelWithoutSecondReviewer_IgnoresSecondReviewer', () => {
+    const minimal: RunChoice = { ...choice, level: 'Minimal' }
+
+    expect(canStartWith([claude, away], minimal, levels)).toBe(true)
+  })
+
+  it('canStartWith_NoLevelsServed_NeedsSecondReviewer', () => {
+    expect(canStartWith([claude, away], choice, [])).toBe(false)
+  })
+})
+
+describe('sentChoiceOf', () => {
+  it('sentChoiceOf_LevelWithSecondReviewer_SendsThePick', () => {
+    expect(sentChoiceOf(strict, levels)).toEqual(strict)
+  })
+
+  it('sentChoiceOf_LevelWithoutSecondReviewer_SendsNone', () => {
+    const minimal: RunChoice = { ...strict, level: 'Minimal' }
+
+    expect(sentChoiceOf(minimal, levels)).toEqual({ ...minimal, secondReviewing: null })
+  })
+
+  it('sentChoiceOf_NoLevelsServed_SendsThePick', () => {
+    expect(sentChoiceOf(strict, [])).toEqual(strict)
   })
 })

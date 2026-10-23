@@ -26,6 +26,19 @@ public sealed class ReviewLevelsTests
     }
 
     [Fact]
+    public void All_Always_SayWhatTheSecondReviewerDoes()
+    {
+        ReviewLevels.All.Select(level => level.SecondReviewerPart).ShouldBe(
+        [
+            "joins after 2 reviews, and signs off",
+            "joins after 3 reviews, and signs off",
+            "signs off",
+            "signs off",
+            null,
+        ]);
+    }
+
+    [Fact]
     public void All_Always_OfferEveryLevelButExhaustive()
     {
         ReviewLevels.All.Select(level => level.Offered).ShouldBe([false, true, true, true, true]);

@@ -1,6 +1,6 @@
 import { LoadingLine } from '../../ds/components'
-import { canStartWith, useAgentChoice } from '../../hooks/useAgentChoice'
-import type { RunChoice } from '../../hooks/useHeldStart'
+import { canStartWith, sentChoiceOf, useAgentChoice } from '../../hooks/useAgentChoice'
+import type { SentChoice } from '../../hooks/useHeldStart'
 import { RunChoices } from '../RunChoices'
 import { PanelButtons } from './PanelButtons'
 
@@ -20,7 +20,7 @@ export function RunPanel({
   isAgain: boolean
   offline: boolean
   onCancel: () => void
-  onStart: (choice: RunChoice | null) => void
+  onStart: (choice: SentChoice | null) => void
 }) {
   const {
     agents,
@@ -48,11 +48,11 @@ export function RunPanel({
           onSecondReviewerPicked={() => setSecondReviewerPicked(true)}
         />
         <PanelButtons
-          canStart={canStartWith(agents, choice)}
+          canStart={canStartWith(agents, choice, levels)}
           isAgain={isAgain}
           offline={offline}
           onCancel={onCancel}
-          onStart={() => onStart(choice)}
+          onStart={() => onStart(sentChoiceOf(choice, levels))}
         />
       </>
     )

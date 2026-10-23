@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { BoardCard } from '../api/board'
-import { startRequestOf, type HeldStart, type RunChoice } from './useHeldStart'
+import { startRequestOf, type HeldStart, type SentChoice } from './useHeldStart'
 
 const card: BoardCard = {
   itemId: 'item-1',
@@ -20,7 +20,7 @@ const card: BoardCard = {
   assignees: [],
 }
 
-const held = (choice: RunChoice | null): HeldStart => ({ id: 1, card, choice })
+const held = (choice: SentChoice | null): HeldStart => ({ id: 1, card, choice })
 
 describe('startRequestOf', () => {
   it('names the second reviewer with its model and effort', () => {
@@ -60,6 +60,22 @@ describe('startRequestOf', () => {
     expect(request.secondReviewer).toBe('opencode')
     expect(request.secondReviewerModel).toBeUndefined()
     expect(request.secondReviewerEffort).toBeUndefined()
+  })
+
+  it('startRequestOf_NoSecondReviewerSent_NamesNone', () => {
+    const request = startRequestOf(
+      held({
+        writing: { agent: 'claude', model: 'sonnet', effort: '' },
+        reviewing: { agent: 'opencode', model: '', effort: '' },
+        secondReviewing: null,
+        level: 'Minimal',
+      }),
+    )
+
+    expect(request).toMatchObject({ agent: 'claude', reviewer: 'opencode', level: 'Minimal' })
+    expect(request).not.toHaveProperty('secondReviewer')
+    expect(request).not.toHaveProperty('secondReviewerModel')
+    expect(request).not.toHaveProperty('secondReviewerEffort')
   })
 
   it('names no pick when the agents could not be asked', () => {

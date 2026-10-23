@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react'
 import { fetchAgents, type AgentEntry } from '../api/agents'
 import { messageOf } from '../api/http'
-import { levelKept, preselectedLevel } from '../api/levels'
+import { levelKept, preselectedLevel, secondReviewerPart } from '../api/levels'
 import { fetchSettings, type ReviewLevel } from '../api/settings'
-import { WRITER, type AgentChoice, type RunChoice } from './useHeldStart'
+import { WRITER, type AgentChoice, type RunChoice, type SentChoice } from './useHeldStart'
 
 /**
  * The agents, and the choice of who writes, who reviews and who signs off, preselected once they have
@@ -150,8 +150,13 @@ const defaultChoice = (agents: AgentEntry[], level: string): RunChoice => {
 const isAvailable = (agents: AgentEntry[], agent: string) =>
   agents.some((entry) => entry.name === agent && entry.available)
 
-/** Whether all three agents of a choice can run here. */
-export const canStartWith = (agents: AgentEntry[], choice: RunChoice) =>
+/** Whether every agent a choice will run can run here. */
+export const canStartWith = (agents: AgentEntry[], choice: RunChoice, levels: ReviewLevel[]) =>
   isAvailable(agents, choice.writing.agent) &&
   isAvailable(agents, choice.reviewing.agent) &&
-  isAvailable(agents, choice.secondReviewing.agent)
+  (secondReviewerPart(choice.level, levels) === null ||
+    isAvailable(agents, choice.secondReviewing.agent))
+
+/** What Start sends for a choice: its second reviewer only at a level where one runs. */
+export const sentChoiceOf = (choice: RunChoice, levels: ReviewLevel[]): SentChoice =>
+  secondReviewerPart(choice.level, levels) === null ? { ...choice, secondReviewing: null } : choice

@@ -9,7 +9,7 @@ import {
 } from '../../ds/components'
 import { STAGE_LABEL, type Run, type RunStep, type RunStepKind } from '../../api/runs'
 import type { BoardCard } from '../../api/board'
-import type { RunChoice } from '../../hooks/useHeldStart'
+import type { SentChoice } from '../../hooks/useHeldStart'
 
 /** What a click on a card can do, so the page owns every change and the cards only ask. */
 export interface CardActions {
@@ -18,7 +18,7 @@ export interface CardActions {
   open: (itemId: string) => void
   choose: () => void
   cancelChoosing: () => void
-  hold: (card: BoardCard, choice: RunChoice | null) => void
+  hold: (card: BoardCard, choice: SentChoice | null) => void
   cancel: (run: Run) => Promise<void>
   resume: (run: Run) => Promise<void>
   /** Merge the run's pull request; the promise the pill waits on, undefined offline. */

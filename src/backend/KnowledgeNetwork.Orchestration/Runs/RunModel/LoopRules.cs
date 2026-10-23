@@ -60,6 +60,14 @@ public sealed record ReviewLevelForm
     /// <summary>Whether two reviewers must agree before the sign-off.</summary>
     public bool SignsOffWithTwo { get; init; }
 
+    /// <summary>The one line the Run choices show beside "Second reviewer", or null when the level has none.</summary>
+    public string? SecondReviewerPart =>
+        SecondReviewerAfter is { } after
+            ? $"joins after {after} reviews, and signs off"
+            : SignsOffWithTwo
+                ? "signs off"
+                : null;
+
     /// <summary>Rounds without progress before the run pauses, fixed in code rather than by the settings.</summary>
     public required int Patience { get; init; }
 

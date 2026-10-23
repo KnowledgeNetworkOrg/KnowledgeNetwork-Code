@@ -1,14 +1,46 @@
 import { describe, expect, it } from 'vitest'
-import { DEFAULT_LEVEL, levelKept, offeredLevels, preselectedLevel, settingsLevelChoices } from './levels'
+import {
+  DEFAULT_LEVEL,
+  levelKept,
+  offeredLevels,
+  preselectedLevel,
+  secondReviewerPart,
+  settingsLevelChoices,
+} from './levels'
 import type { ReviewLevel } from './settings'
 
 // The list as the server serves it: Exhaustive is not offered yet.
 const SERVED: ReviewLevel[] = [
-  { name: 'Exhaustive', description: 'Fix every finding.', offered: false },
-  { name: 'Strict', description: 'Fix Must fix and Optional.', offered: true },
-  { name: 'Balanced', description: 'Fix Must fix and Optional.', offered: true },
-  { name: 'Lenient', description: 'Fix Must fix only.', offered: true },
-  { name: 'Minimal', description: 'Fix Must fix only.', offered: true },
+  {
+    name: 'Exhaustive',
+    description: 'Fix every finding.',
+    secondReviewer: 'joins after 2 reviews, and signs off',
+    offered: false,
+  },
+  {
+    name: 'Strict',
+    description: 'Fix Must fix and Optional.',
+    secondReviewer: 'joins after 3 reviews, and signs off',
+    offered: true,
+  },
+  {
+    name: 'Balanced',
+    description: 'Fix Must fix and Optional.',
+    secondReviewer: 'signs off',
+    offered: true,
+  },
+  {
+    name: 'Lenient',
+    description: 'Fix Must fix only.',
+    secondReviewer: 'signs off',
+    offered: true,
+  },
+  {
+    name: 'Minimal',
+    description: 'Fix Must fix only.',
+    secondReviewer: null,
+    offered: true,
+  },
 ]
 
 describe('offeredLevels', () => {
@@ -19,6 +51,25 @@ describe('offeredLevels', () => {
       'Lenient',
       'Minimal',
     ])
+  })
+})
+
+describe('secondReviewerPart', () => {
+  it('secondReviewerPart_LevelServed_IsItsServedLine', () => {
+    expect(secondReviewerPart('Strict', SERVED)).toBe('joins after 3 reviews, and signs off')
+    expect(secondReviewerPart('Balanced', SERVED)).toBe('signs off')
+  })
+
+  it('secondReviewerPart_LevelServesNothing_IsNull', () => {
+    expect(secondReviewerPart('Minimal', SERVED)).toBeNull()
+  })
+
+  it('secondReviewerPart_NothingServed_IsSignsOff', () => {
+    expect(secondReviewerPart('Strict', [])).toBe('signs off')
+  })
+
+  it('secondReviewerPart_UnknownName_IsSignsOff', () => {
+    expect(secondReviewerPart('Sometimes', SERVED)).toBe('signs off')
   })
 })
 

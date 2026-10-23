@@ -1,14 +1,14 @@
 import { RadioGroup, Select } from '../ds/components'
 import type { AgentEntry } from '../api/agents'
-import { offeredLevels } from '../api/levels'
+import { offeredLevels, secondReviewerPart } from '../api/levels'
 import { mostRecentFirst, type Run } from '../api/runs'
 import type { ReviewLevel } from '../api/settings'
 import { defaultFor, otherThan, withSecondReviewer } from '../hooks/useAgentChoice'
 import type { AgentChoice, RunChoice } from '../hooks/useHeldStart'
 
 /**
- * The three choices, preselected, once the agents have answered: who writes and fixes, who reviews,
- * and who signs off.
+ * The choices, preselected, once the agents have answered: who writes and fixes, who reviews, and
+ * who signs off, with the second reviewer only where the level runs one.
  *
  * Controlled, so the grown card's Run panel and the opened card's sheet are one choice drawn in two
  * places.
@@ -56,6 +56,8 @@ export function RunChoices({
     onChange({ ...choice, secondReviewing })
   }
 
+  const secondPart = secondReviewerPart(choice.level, levels)
+
   return (
     <div className="flex flex-col gap-3">
       <Role
@@ -76,15 +78,17 @@ export function RunChoices({
         onModel={(model) => pickReviewer({ ...choice.reviewing, model })}
         onEffort={(effort) => pickReviewer({ ...choice.reviewing, effort })}
       />
-      <Role
-        title="Second reviewer"
-        purpose="signs off"
-        agents={agents}
-        choice={choice.secondReviewing}
-        onAgent={(agent) => pickSecondReviewer(defaultFor(agents, agent))}
-        onModel={(model) => pickSecondReviewer({ ...choice.secondReviewing, model })}
-        onEffort={(effort) => pickSecondReviewer({ ...choice.secondReviewing, effort })}
-      />
+      {secondPart !== null && (
+        <Role
+          title="Second reviewer"
+          purpose={secondPart}
+          agents={agents}
+          choice={choice.secondReviewing}
+          onAgent={(agent) => pickSecondReviewer(defaultFor(agents, agent))}
+          onModel={(model) => pickSecondReviewer({ ...choice.secondReviewing, model })}
+          onEffort={(effort) => pickSecondReviewer({ ...choice.secondReviewing, effort })}
+        />
+      )}
 
       {offeredLevels(levels).length > 0 ? (
         <RadioGroup

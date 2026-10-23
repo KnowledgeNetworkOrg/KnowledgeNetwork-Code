@@ -18,11 +18,18 @@ export interface RunChoice {
   level: string
 }
 
+/**
+ * What a start sends: the panel's choice, with no second reviewer at a level that has none. The
+ * panel keeps the person's pick for when the level changes back; the server picks its own for a
+ * start that names none, and at such a level that reviewer never runs.
+ */
+export type SentChoice = Omit<RunChoice, 'secondReviewing'> & { secondReviewing: AgentChoice | null }
+
 /** A start the undo notice is holding: nothing is sent until it lets go, so undo costs nothing. */
 export interface HeldStart {
   id: number
   card: BoardCard
-  choice: RunChoice | null
+  choice: SentChoice | null
 }
 
 /** A start the server refused after the notice had already said it began. */
@@ -60,9 +67,11 @@ export const startRequestOf = (start: HeldStart): StartRunRequest => ({
     reviewer: start.choice.reviewing.agent,
     reviewerModel: start.choice.reviewing.model || undefined,
     reviewerEffort: start.choice.reviewing.effort || undefined,
-    secondReviewer: start.choice.secondReviewing.agent,
-    secondReviewerModel: start.choice.secondReviewing.model || undefined,
-    secondReviewerEffort: start.choice.secondReviewing.effort || undefined,
+    ...(start.choice.secondReviewing && {
+      secondReviewer: start.choice.secondReviewing.agent,
+      secondReviewerModel: start.choice.secondReviewing.model || undefined,
+      secondReviewerEffort: start.choice.secondReviewing.effort || undefined,
+    }),
     level: start.choice.level || undefined,
   }),
 })
@@ -117,7 +126,7 @@ export function useHeldStart(runs: Run[], onStarted: () => void) {
   }
 
   // A second start while one is held lets the first go ahead, as the undo notice's rule says.
-  const hold = (card: BoardCard, choice: RunChoice | null) => {
+  const hold = (card: BoardCard, choice: SentChoice | null) => {
     if (heldStart.current !== null) release(heldStart.current.id)
 
     const next = { id: ++heldCount.current, card, choice }

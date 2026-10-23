@@ -128,6 +128,70 @@ test('The second reviewer follows a change to the Reviewer until it is picked', 
   await expect(secondModel).toHaveValue('claude-sonnet-5-5')
 })
 
+test('The Run panel shows the second reviewer only where the level runs one, with what it does there', async ({
+  page,
+  app,
+}) => {
+  // Balanced is the fixture's default; its second reviewer signs off, and Minimal never runs one.
+  await app.open()
+  await page.getByRole('button', { name: CARD_TITLE }).click()
+  await grown(page).getByRole('button', { name: /run/ }).click()
+
+  const level = page.getByRole('group', { name: /^Review level/ })
+  const second = page.getByRole('group', { name: /^Second reviewer/ })
+  const start = page.getByRole('button', { name: 'Start', exact: true })
+
+  await expect(second).toBeVisible()
+  await expect(second).toContainText('signs off')
+  await expect(second).not.toContainText('joins after')
+
+  await level.getByRole('radio', { name: 'Strict' }).check()
+  await expect(second).toContainText('joins after 3 reviews, and signs off')
+
+  await page.getByLabel('Second reviewer model', { exact: true }).selectOption('claude-sonnet-5-5')
+
+  await level.getByRole('radio', { name: 'Balanced' }).check()
+  await expect(second).toContainText('signs off')
+  await expect(second).not.toContainText('joins after')
+
+  await level.getByRole('radio', { name: 'Minimal' }).check()
+  await expect(second).toHaveCount(0)
+  await expect(start).toBeEnabled()
+
+  await level.getByRole('radio', { name: 'Strict' }).check()
+  await expect(second).toContainText('joins after 3 reviews, and signs off')
+  await expect(page.getByLabel('Second reviewer model', { exact: true })).toHaveValue('claude-sonnet-5-5')
+})
+
+test('A start at a level with no second reviewer sends none, though the panel keeps the pick', async ({
+  page,
+  app,
+}) => {
+  // The server checks every reviewer a start names, so a hidden pick could refuse the start; left
+  // out, the server picks its own, which never runs at Minimal.
+  await app.open()
+  await page.getByRole('button', { name: CARD_TITLE }).click()
+  await grown(page).getByRole('button', { name: /run/ }).click()
+
+  const level = page.getByRole('group', { name: /^Review level/ })
+  await level.getByRole('radio', { name: 'Strict' }).check()
+  await page.getByLabel('Second reviewer model', { exact: true }).selectOption('claude-sonnet-5-5')
+  await level.getByRole('radio', { name: 'Minimal' }).check()
+
+  await page.getByRole('button', { name: 'Start', exact: true }).click()
+  for (let past = 0; app.sent('POST', '/api/runs').length === 0 && past < UNDO_MS + 500; past += 100) {
+    await page.clock.runFor(100)
+    await app.settle()
+  }
+
+  expect(app.sent('POST', '/api/runs')).toHaveLength(1)
+  const sent = app.sent('POST', '/api/runs')[0].body
+  expect(sent).toMatchObject({ level: 'Minimal', reviewer: 'opencode' })
+  expect(sent).not.toHaveProperty('secondReviewer')
+  expect(sent).not.toHaveProperty('secondReviewerModel')
+  expect(sent).not.toHaveProperty('secondReviewerEffort')
+})
+
 test('A board other than the one in Settings offers no run, and says why', async ({ page, app }) => {
   // The tool has no column mapping for a board that is not listed, so its cards cannot offer a run.
   app.board = board({ Ready: [card()], 'In progress': [], Done: [] }, { configured: false })

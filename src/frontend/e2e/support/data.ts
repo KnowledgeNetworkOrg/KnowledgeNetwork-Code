@@ -505,10 +505,35 @@ export const settings = (): SettingsView => ({
   filePath: 'C:/kn/settings.json',
   boards: [readBoard()],
   levels: [
-    { name: 'Exhaustive', description: 'Fix every finding, Nits included.', offered: false },
-    { name: 'Strict', description: 'Fix Must fix and Optional findings.', offered: true },
-    { name: 'Balanced', description: 'Fix Must fix and Optional findings.', offered: true },
-    { name: 'Lenient', description: 'Fix Must fix findings only.', offered: true },
-    { name: 'Minimal', description: 'Fix Must fix findings only.', offered: true },
+    {
+      name: 'Exhaustive',
+      description: 'Fix every finding, Nits included.',
+      secondReviewer: 'joins after 2 reviews, and signs off',
+      offered: false,
+    },
+    {
+      name: 'Strict',
+      description: 'Fix Must fix and Optional findings.',
+      secondReviewer: 'joins after 3 reviews, and signs off',
+      offered: true,
+    },
+    {
+      name: 'Balanced',
+      description: 'Fix Must fix and Optional findings.',
+      secondReviewer: 'signs off',
+      offered: true,
+    },
+    {
+      name: 'Lenient',
+      description: 'Fix Must fix findings only.',
+      secondReviewer: 'signs off',
+      offered: true,
+    },
+    {
+      name: 'Minimal',
+      description: 'Fix Must fix findings only.',
+      secondReviewer: null,
+      offered: true,
+    },
   ],
 })

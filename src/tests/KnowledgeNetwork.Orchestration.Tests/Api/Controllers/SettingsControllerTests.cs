@@ -49,6 +49,31 @@ public sealed class SettingsControllerTests
     }
 
     [Fact]
+    public async Task Get_EveryReviewLevel_ServesWhatTheSecondReviewerDoes()
+    {
+        var store = Substitute.For<ISettingsStore>();
+        store.FilePath.Returns("C:/kn/settings.json");
+        store.Read().Returns(new ToolSettings());
+        var controller = new SettingsController(
+            store,
+            Substitute.For<IGitHubBoardClient>(),
+            NullLogger<SettingsController>.Instance);
+
+        var result = await controller.Get(CancellationToken.None);
+
+        var view = result.Result.ShouldBeOfType<OkObjectResult>().Value.ShouldBeOfType<SettingsView>();
+
+        view.Levels.Select(level => level.SecondReviewer).ShouldBe(
+        [
+            "joins after 2 reviews, and signs off",
+            "joins after 3 reviews, and signs off",
+            "signs off",
+            "signs off",
+            null,
+        ]);
+    }
+
+    [Fact]
     public async Task Put_SameBoardListedTwice_AnswersBadRequestAndSavesNothing()
     {
         var store = Substitute.For<ISettingsStore>();

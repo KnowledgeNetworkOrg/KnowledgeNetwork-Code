@@ -41,13 +41,13 @@ import {
   type PullRequestRunStep,
   type Run,
 } from '../api/runs'
-import { canStartWith, useAgentChoice } from '../hooks/useAgentChoice'
+import { canStartWith, sentChoiceOf, useAgentChoice } from '../hooks/useAgentChoice'
 import { useIssueCard } from '../hooks/useIssueCard'
 import { useRunEvents } from '../hooks/useRunEvents'
 import { useJudgeSessions } from '../hooks/useJudgeSessions'
 import { useRunWords } from '../hooks/useRunWords'
 import { useWorkflow } from '../hooks/useWorkflow'
-import type { RunChoice } from '../hooks/useHeldStart'
+import type { SentChoice } from '../hooks/useHeldStart'
 import { ArchiveButton, SAVING_TITLE } from './ArchiveButton'
 import { JudgeSessions } from './JudgeSessions'
 import { isMerging, mergePullRequest, MERGE_FAILED_TITLE } from './mergePullRequest'
@@ -223,7 +223,7 @@ export function OpenedCard({
   /** Why the drag rule refuses taking this card out of Done, offline included, or null when it may go. */
   reopenRefusal: string | null
   onShrink: () => void
-  onHold: (choice: RunChoice | null) => void
+  onHold: (choice: SentChoice | null) => void
   onCancel: (run: Run, report: (title: string, caught: unknown) => void) => Promise<void>
   /** After a run changed; `withBoard` when the card itself may have moved or closed. */
   onChanged: (withBoard: boolean) => void
@@ -364,7 +364,8 @@ export function OpenedCard({
     setSecondReviewerPicked,
   } = useAgentChoice(startable && configured)
   const plannedStops = plannedStopsOf(workflow ?? [], choice)
-  const canStart = agents !== null && choice !== null ? canStartWith(agents, choice) : agentsError !== null
+  const canStart =
+    agents !== null && choice !== null ? canStartWith(agents, choice, levels) : agentsError !== null
   const again = runs.length > 0 || isWaiting
   // The sheet belongs to the run it was opened on: drawn only over that run, still the latest, while
   // a start can be made, so one opened before a run started elsewhere does not come back later.
@@ -507,7 +508,7 @@ export function OpenedCard({
   const start = () => {
     if (offline) return
     if (again) setSheet('start')
-    else onHold(choice)
+    else onHold(choice && sentChoiceOf(choice, levels))
   }
 
   const pick = (key: string) => setPicked({ run: viewedKey, key })
@@ -812,7 +813,7 @@ export function OpenedCard({
               glyph="▶"
               disabled={!canStart || offline}
               title={offline ? CARD_DROP_REASONS.offline : undefined}
-              onClick={() => onHold(choice)}
+              onClick={() => onHold(choice && sentChoiceOf(choice, levels))}
             >
               {again ? 'run again' : 'start'}
             </PillButton>
