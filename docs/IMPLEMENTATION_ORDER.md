@@ -306,8 +306,16 @@ sees a run as of its last change of state.
 
 - Cards that edit the same part of the run engine run one at a time; until the engine refactor
   splits them, the coordinator and the step runner are each one part. Cards that change only the
-  screens, or only the instructions given to agents (the prompts), run beside them. *(Changed
-  2026-10-16: this said "Cards that edit the coordinator or the step runner".)*
+  screens, only the instructions given to agents (the prompts), or only the settings and the
+  settings page, run beside them. *(Changed 2026-10-16: this said "Cards that edit the coordinator
+  or the step runner". Changed 2026-10-23 by the owner: settings-only cards added, for milestone
+  4's first stage.)*
+- Running side by side never breaks the build. Two cards can each pass their own Check and still
+  break `main` together, and nothing catches it today: Merge squash-merges the pull request as it
+  stands, GitHub refuses only a text conflict, and the repository has no CI. So of two cards that
+  ran side by side, the one that merges second is first brought up to date with `main`, and its
+  build and tests are run again on the result. It merges only when they pass, and a failure is
+  fixed on its branch, never on `main`. *(Added 2026-10-23 by the owner.)*
 - Check each card's files against what is already running. The board page, the opened card and the
   run reader are shared often.
 - Every card is read against `main` before it runs. Text a card dictates that was written before a
