@@ -464,6 +464,8 @@ data folder are in no settings file: they stay on the command line, in the envir
   profile.
 - **The start's existing checks apply whatever the picks came from.** In particular, a second
   reviewer on the journey reviewer's model is refused while another model can run (ADR-013 §4).
+  *(Narrowed 2026-10-23 by #609: that refusal is gone; the second reviewer is only preselected on a
+  different model, and a person may pick the same one.)*
 - **A profile's flags, workflow and Markdown cannot be overridden.** They run on every computer
   that pulls them, and are reviewed like code (§5).
 - **On first start, today's settings move once.** The level and the loop limits are set per

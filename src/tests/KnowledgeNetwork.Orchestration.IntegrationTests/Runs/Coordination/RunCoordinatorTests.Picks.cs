@@ -111,16 +111,11 @@ public sealed partial class RunCoordinatorTests
     }
 
     [Fact]
-    public async Task StartAsync_BothReviewersTheSameWhileAnotherModelCanRun_Refuses()
+    public async Task StartAsync_BothReviewersTheSameWhileAnotherModelCanRun_StartsAndRecordsTheSecondRole()
     {
-        await WithFreshStore(async store =>
-        {
-            using var coordinator = new RunCoordinatorBuilder(store)
-                .WithAgents(BothAgents())
-                .WithAgentModels(new PretendAgentModels(Listed("claude", "sonnet", "sonnet", "opus")))
-                .Build();
-
-            var refused = (await Should.ThrowAsync<ArgumentException>(() => coordinator.StartAsync(Request() with
+        var run = await RunToCompletion(
+            ReviewedByTwo((role, count, fine) => fine),
+            request: Request(ReviewLevels.BalancedName) with
             {
                 Agent = "claude",
                 Model = "sonnet",
@@ -128,17 +123,26 @@ public sealed partial class RunCoordinatorTests
                 ReviewerModel = "sonnet",
                 SecondReviewer = "claude",
                 SecondReviewerModel = "sonnet",
-            }))).ShouldBeOfType<ArgumentException>();
+            },
+            agents: BothAgents(),
+            agentModels: new PretendAgentModels(Listed("claude", "sonnet", "sonnet", "opus")));
 
-            refused.Message.ShouldBe(
-                "The second reviewer must be a different model from the reviewer while another model can run; "
-                + "both are 'claude' with 'sonnet'.");
-            store.All().ShouldBeEmpty();
-        });
+        run.Picks.ShouldNotBeNull();
+
+        var picks = run.Picks!;
+
+        picks.Reviewer.ShouldBe(new AgentPick { Agent = "claude", Model = "sonnet", Effort = "xhigh" });
+        picks.SecondReviewer.ShouldBe(picks.Reviewer);
+
+        var second = run.Steps[5];
+
+        (second.ReviewerRole, second.Agent, second.Model).ShouldBe(
+            (ReviewerRole.Second, "claude", "sonnet"));
+        run.State.ShouldBe(RunState.Finished);
     }
 
     [Fact]
-    public async Task StartAsync_BothReviewersDefaultToTheSameWhileAnotherModelCanRun_Refuses()
+    public async Task StartAsync_BothReviewersDefaultToTheSameWhileAnotherModelCanRun_Starts()
     {
         await WithFreshStore(async store =>
         {
@@ -147,15 +151,20 @@ public sealed partial class RunCoordinatorTests
                 .WithAgentModels(new PretendAgentModels(Listed("claude", "sonnet", "sonnet", "opus")))
                 .Build();
 
-            var refused = (await Should.ThrowAsync<ArgumentException>(() => coordinator.StartAsync(Request() with
+            var started = await coordinator.StartAsync(Request() with
             {
                 Agent = "claude",
                 Reviewer = "claude",
                 SecondReviewer = "claude",
-            }))).ShouldBeOfType<ArgumentException>();
+            });
 
-            refused.Message.ShouldContain("both are 'claude' with 'sonnet'.", Case.Sensitive);
-            store.All().ShouldBeEmpty();
+            started.Picks.ShouldNotBeNull();
+            started.Picks!.Reviewer.ShouldBe(
+                new AgentPick { Agent = "claude", Model = "sonnet", Effort = "xhigh" });
+            started.Picks.SecondReviewer.ShouldBe(started.Picks.Reviewer);
+
+            await WaitForEnd(store, started.Id);
+            await Cleared(coordinator, started.Id);
         });
     }
 
@@ -356,7 +365,7 @@ public sealed partial class RunCoordinatorTests
     }
 
     [Fact]
-    public async Task StartAsync_BothReviewersTheSameModelSpelledInOtherCase_Refuses()
+    public async Task StartAsync_BothReviewersTheSameModelSpelledInOtherCase_Starts()
     {
         await WithFreshStore(async store =>
         {
@@ -365,17 +374,21 @@ public sealed partial class RunCoordinatorTests
                 .WithAgentModels(new PretendAgentModels(Listed("claude", "sonnet", "sonnet", "opus")))
                 .Build();
 
-            var refused = (await Should.ThrowAsync<ArgumentException>(() => coordinator.StartAsync(Request() with
+            var started = await coordinator.StartAsync(Request() with
             {
                 Agent = "claude",
                 Reviewer = "claude",
                 ReviewerModel = "sonnet",
                 SecondReviewer = "claude",
                 SecondReviewerModel = "SONNET",
-            }))).ShouldBeOfType<ArgumentException>();
+            });
 
-            refused.Message.ShouldContain("both are 'claude' with 'sonnet'.", Case.Sensitive);
-            store.All().ShouldBeEmpty();
+            started.Picks.ShouldNotBeNull();
+            started.Picks!.Reviewer.Model.ShouldBe("sonnet");
+            started.Picks.SecondReviewer.ShouldBe(started.Picks.Reviewer);
+
+            await WaitForEnd(store, started.Id);
+            await Cleared(coordinator, started.Id);
         });
     }
 

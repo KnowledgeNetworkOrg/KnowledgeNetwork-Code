@@ -142,32 +142,9 @@ public static class AgentAndModelChoice
         return reviewing;
     }
 
-    /// <summary>
-    /// Refuses a start whose two reviewers are the same agent and model while a different model can
-    /// run, since a fresh session of one reviewer is not the second reviewer ADR-013 asks for.
-    /// </summary>
-    /// <exception cref="ArgumentException">They are the same, and another model can run.</exception>
-    internal static void RefuseSameReviewers(
-        AgentChoice reviewing, AgentChoice secondReviewer, IReadOnlyList<AgentEntry> listed)
-    {
-        if (!SameChoice(reviewing.Agent, reviewing.Model, secondReviewer.Agent, secondReviewer.Model)
-            || !AnotherModelCanRun(reviewing, listed))
-        {
-            return;
-        }
-
-        throw new ArgumentException(
-            "The second reviewer must be a different model from the reviewer while another model can run; "
-            + $"both are '{reviewing.Agent}' with '{reviewing.Model}'.");
-    }
-
     private static bool SameChoice(string agent, string? model, string otherAgent, string? otherModel) =>
         string.Equals(agent, otherAgent, StringComparison.OrdinalIgnoreCase)
         && string.Equals(model, otherModel, StringComparison.OrdinalIgnoreCase);
-
-    private static bool AnotherModelCanRun(AgentChoice reviewing, IReadOnlyList<AgentEntry> listed) =>
-        listed.Any(entry => entry.Available
-            && entry.Models.Any(model => !SameChoice(entry.Name, model, reviewing.Agent, reviewing.Model)));
 
     private static string ModelsOf(AgentEntry entry) =>
         entry.Models.Count <= ModelsNamed

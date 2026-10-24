@@ -16,7 +16,9 @@ Today a run's change is reviewed by one agent per round, and each repair loop st
 number of tries. This record decides how that changes:
 
 - **A review goes on until two reviewers agree**, the second on a different model, the way the
-  owner reviews by hand today. Only the lowest level, Minimal, ends with one.
+  owner reviews by hand today. Only the lowest level, Minimal, ends with one. *(Narrowed
+  2026-10-23 by #609: the second is preselected on a different model, and a person may pick the
+  same one; see §4.)*
 - **A person picks how hard the review is,** from five named levels. A level says which findings
   get fixed and how patient the loop is.
 - **Review and test are one sealed block,** which a person places but never takes apart. Inside,
@@ -291,6 +293,11 @@ has; then the block's Check must pass on the code signed off (§1). The verdict 
   ("a separate session counts as another agent"; KnowledgeNetworkThesisDemo's `AGENTS.md`).
   *(Changed 2026-10-14 by PR #445: this repository's own `AGENTS.md` now holds those rules.)* Two
   reviewers are never two copies of one reviewer while another model can run.
+
+  *(Narrowed 2026-10-23 by #609: the second reviewer is preselected on a different model. A person may
+  choose the same agent and model as the journey reviewer, which `AGENTS.md` rule 1 counts as another
+  reviewer, since a separate session is another agent. The Review step's recorded role, not the
+  model, tells the two apart.)*
 - **Each Review step records which of the two it is, and takes its agent, model and effort from the
   run's pick for that role,** never from the step before it, so the journey reviewer never inherits
   the second reviewer's model.

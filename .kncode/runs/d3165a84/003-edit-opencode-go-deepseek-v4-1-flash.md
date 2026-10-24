@@ -1,0 +1,6 @@
+1. Removed the same-reviewer refusal: `AgentAndModelChoice.RefuseSameReviewers`, its helper `AnotherModelCanRun`, and the call in `RunCoordinator.StartAsync`. The second-reviewer preselection is unchanged.
+2. Rewrote `StartAsync_BothReviewersTheSameWhileAnotherModelCanRun_Refuses` as an accepted Balanced run that stores both picks the same and records `ReviewerRole.Second` with that model on the second review step. Reworked the two other refusal tests into accepted-start tests, leaving the default-preselection tests untouched.
+3. Added a dated 2026-10-23 addendum beneath ADR-013 §4's second-reviewer bullet, and changed `IMPLEMENTATION_ORDER.md` to say the second reviewer is "preselected on a different model".
+4. Ran the narrow filtered backend tests (`dotnet test ... --filter "FullyQualifiedName~BothReviewers"`), all 27 passed.
+
+Assumptions: the second-review prompt itself is proven through the existing role-to-prompt tests (`AgentPrompts.For` and the second-reviewer step-runner tests), since coordinator tests use a pretend step runner; the ADR addendum is a dated mark directly beneath the passage rather than a new section at the end.

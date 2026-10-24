@@ -54,7 +54,7 @@ tool repeating a fix until something passes: the review loop, which also fixes w
 tests (the **Check**) find, and the loop at **Land**, the last step, which resolves merge conflicts and answers a failing Check
 there. A **pause** stops a run between two steps and asks a person to choose: continue with
 feedback, continue without resolution, or pause the run. The **second reviewer** joins the review
-to sign it off, on a different model whenever one can run; a **strictness level** is one of five
+to sign it off, preselected on a different model; a **strictness level** is one of five
 named rows for how hard the review loop is; a **cost ceiling** is a spending limit for one run. The
 **run engine** is the backend part that takes a card through its steps
 (`src/backend/KnowledgeNetwork.Orchestration/Runs/`), and the **coordinator** is its central class,

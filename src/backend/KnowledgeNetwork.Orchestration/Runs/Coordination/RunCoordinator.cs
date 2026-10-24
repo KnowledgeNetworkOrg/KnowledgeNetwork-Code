@@ -341,8 +341,6 @@ public sealed class RunCoordinator(
                 AgentAndModelChoice.Named(request.SecondReviewerEffort),
                 listed);
 
-        AgentAndModelChoice.RefuseSameReviewers(reviewing, second, listed);
-
         // A step that names its own agent keeps its model unchecked: that is the workflow's
         // configuration, and #162 does not second-guess a configured one. Its agent still has to be
         // able to run at all.

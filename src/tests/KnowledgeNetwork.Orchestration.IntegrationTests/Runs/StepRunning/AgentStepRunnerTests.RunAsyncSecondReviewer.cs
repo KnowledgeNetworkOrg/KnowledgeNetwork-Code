@@ -280,6 +280,32 @@ public sealed partial class AgentStepRunnerTests
     }
 
     [NeedsGitFact]
+    public async Task RunAsync_SecondReviewerSharingItsPartnersAgentAndModel_IsStillAskedWithTheSecondReviewPrompt()
+    {
+        using var repository = await TempRepository.NewAsync();
+
+        var run = await ThroughACleanReviewWithNoFixAsync(repository);
+
+        // The same agent and model for both reviewers, which a person may choose (ADR-013 §4).
+        run = run
+            .WithStep(3, step => step with { Agent = "claude", Model = "sonnet" })
+            .WithStep(4, step => step with { Agent = "claude", Model = "sonnet" });
+
+        var reviewer = ScriptedAgent.Reviewing(AgentStepRunnerBuilder.Buttons, "PASS", "Must fix: none.");
+
+        (await new AgentStepRunnerBuilder(new TestAgentRegistry(reviewer), repository.Commits)
+            .Build()
+            .RunAsync(run, 4, Brief)).Succeeded.ShouldBeTrue();
+
+        var prompt = reviewer.Prompts.ShouldHaveSingleItem();
+
+        prompt.ShouldContain("you are the second reviewer, reading this change with fresh eyes", Case.Sensitive);
+        prompt.ShouldContain("Check every answer against the new code, never against the reply", Case.Sensitive);
+        prompt.ShouldNotContain("If a review thread is above", Case.Sensitive);
+        prompt.ShouldNotContain("<review-thread>", Case.Sensitive);
+    }
+
+    [NeedsGitFact]
     public async Task RunAsync_SecondReviewerInASignOffRound_IsHandedTheLastFixAndNotItsPartnersWords()
     {
         using var repository = await TempRepository.NewAsync();
