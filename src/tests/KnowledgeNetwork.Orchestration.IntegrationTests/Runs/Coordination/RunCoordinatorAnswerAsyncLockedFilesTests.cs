@@ -462,16 +462,20 @@ public sealed class RunCoordinatorAnswerAsyncLockedFilesTests : RunCoordinatorTe
     }
 
     [Fact]
-    public async Task StartAsync_LockedFilesUnreadableAtTheTrialMerge_StopsAtLandAndPublishesNothing()
+    public async Task StartAsync_LockedFilesUnreadableBeforeTheTrialMerge_StopsAtLandWithoutTryingTheMerge()
     {
+        // Land reads the locked files once, before its trial merge, and the trial merge's round end
+        // is handed that read. A branch that would conflict is never tried, so no Resolve is added.
         await WithFreshStore(async store =>
         {
             var landing = new PretendLanding();
+            var baseMerge = new PretendBaseMerge(["README.md"]);
 
             using var coordinator = new RunCoordinatorBuilder(store)
                 .WithAgentSteps(new PretendSteps(PretendSteps.Fine))
                 .WithWorkflows(NoReviewList())
                 .WithLanding(landing)
+                .WithBaseMerge(baseMerge)
                 .WithLockedFiles(new UnreadableLockedFiles(
                     new GitCommandException("git status exited with code 128", GitFailure.NetworkUnreachable)))
                 .Build();
@@ -482,6 +486,71 @@ public sealed class RunCoordinatorAnswerAsyncLockedFilesTests : RunCoordinatorTe
             stopped.State.ShouldBe(RunState.Failed);
             Step(stopped, "Land").Detail.ShouldNotBeNull().ShouldContain(
                 "could not be checked, so nothing was published", Case.Sensitive);
+            baseMerge.Trials.ShouldBe(0);
+            stopped.Steps.ShouldNotContain(step => step.Origin == RunStepOrigin.LandLoop);
+            landing.WasAsked.ShouldBeFalse();
+        });
+    }
+
+    [Fact]
+    public async Task StartAsync_AllowedVersionUnreadableForAGitReason_StillAsksForTheFile()
+    {
+        // A git failure reading one file's allowed version leaves the file held, so it is asked
+        // about with no earlier Allow said to lapse; only a failure of another kind stops Land.
+        await WithFreshStore(async store =>
+        {
+            var landing = new PretendLanding();
+
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(new PretendSteps(PretendSteps.Fine))
+                .WithWorkflows(NoReviewList())
+                .WithLanding(landing)
+                .WithLockedFiles(new UnreadableLockedFiles(
+                    new GitCommandException("git show exited with code 128", GitFailure.NetworkUnreachable),
+                    atTheAllowedVersion: true))
+                .Build();
+
+            var started = await coordinator.StartAsync(Request());
+            var waiting = await WaitForDecide(store, started.Id);
+
+            var decide = waiting.Steps[waiting.CurrentPosition!.Value];
+
+            decide.Origin.ShouldBe(RunStepOrigin.LockedFiles);
+            decide.Concerns!.ShouldContain(concern =>
+                concern.Kind == PauseConcernKind.LockedFiles
+                && concern.File == "CLAUDE.md"
+                && !concern.EarlierAllowNoLongerApplies);
+            landing.WasAsked.ShouldBeFalse();
+
+            await coordinator.DiscardAsync(started.Id);
+        });
+    }
+
+    [Fact]
+    public async Task StartAsync_AllowedVersionUnreadableForAnotherReason_StopsAtLandWithTheSentence()
+    {
+        // The walk's round end logs the failure and carries on; only Land stops on it.
+        await WithFreshStore(async store =>
+        {
+            var landing = new PretendLanding();
+
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(new PretendSteps(PretendSteps.Fine))
+                .WithWorkflows(NoReviewList())
+                .WithLanding(landing)
+                .WithLockedFiles(new UnreadableLockedFiles(
+                    new IOException("The allowed version went away."), atTheAllowedVersion: true))
+                .Build();
+
+            var started = await coordinator.StartAsync(Request());
+            var stopped = await WaitForEnd(store, started.Id);
+            var detail = Step(stopped, "Land").Detail;
+
+            stopped.State.ShouldBe(RunState.Failed);
+            detail.ShouldNotBeNull();
+            detail.ShouldContain("could not be checked, so nothing was published", Case.Sensitive);
+            detail.ShouldContain("The allowed version went away.", Case.Sensitive);
+            detail.ShouldNotContain("between its steps", Case.Sensitive);
             landing.WasAsked.ShouldBeFalse();
         });
     }
@@ -513,8 +582,11 @@ public sealed class RunCoordinatorAnswerAsyncLockedFilesTests : RunCoordinatorTe
         });
     }
 
-    /// <summary>A guard whose locked-files read always fails.</summary>
-    private sealed class UnreadableLockedFiles(Exception failure) : ILockedFilesGuard
+    /// <summary>
+    /// A guard whose locked-files read always fails, or, at the allowed version, which lists
+    /// <c>CLAUDE.md</c> as unallowed and then fails to read the version the person allowed.
+    /// </summary>
+    private sealed class UnreadableLockedFiles(Exception failure, bool atTheAllowedVersion = false) : ILockedFilesGuard
     {
         public Task<IReadOnlyList<string>> HeldAsync(
             string directory,
@@ -528,14 +600,14 @@ public sealed class RunCoordinatorAnswerAsyncLockedFilesTests : RunCoordinatorTe
             Run run,
             string path,
             CancellationToken cancellationToken = default) =>
-            Task.FromResult(new AllowedVersion(null, false));
+            atTheAllowedVersion ? throw failure : Task.FromResult(new AllowedVersion(null, false));
 
         public Task<IReadOnlyList<string>> UnallowedAsync(
             string directory,
             Run run,
             string card,
             CancellationToken cancellationToken = default) =>
-            throw failure;
+            atTheAllowedVersion ? Task.FromResult<IReadOnlyList<string>>(["CLAUDE.md"]) : throw failure;
 
         public Task RestoreAllowedAsync(
             string directory,

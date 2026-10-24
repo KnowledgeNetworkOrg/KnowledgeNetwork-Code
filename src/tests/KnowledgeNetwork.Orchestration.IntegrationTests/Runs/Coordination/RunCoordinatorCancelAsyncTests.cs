@@ -831,8 +831,46 @@ public sealed class RunCoordinatorCancelAsyncTests : RunCoordinatorTestsBase
             throw new InvalidOperationException("The size could not be measured.");
     }
 
-    /// <summary>A guard that waits inside its read until the run's token cancels it.</summary>
-    private sealed class HeldLockedFilesRead : ILockedFilesGuard
+    [Fact]
+    public async Task CancelAsync_WhileAnAllowedVersionIsReadAtTheEndOfARound_CancelsWithoutCallingItUnreadable()
+    {
+        await WithFreshStore(async store =>
+        {
+            var guard = new HeldLockedFilesRead(atTheAllowedVersion: true);
+            var factory = new RecordingLoggerFactory();
+
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(new PretendSteps(PretendSteps.Fine))
+                .WithWorkflows(NoReviewList())
+                .WithCommits(new UnmeasurableCommits())
+                .WithLockedFiles(guard)
+                .WithLoggerFactory(factory)
+                .Build();
+
+            var started = await coordinator.StartAsync(Request());
+
+            await guard.Started.WaitAsync(TimeSpan.FromSeconds(10));
+
+            (await coordinator.CancelAsync(started.Id))!.Succeeded.ShouldBeTrue();
+
+            var cancelled = await WaitUntil(store, started.Id, run => run.State.IsEnded());
+
+            // A person's cancel is not a failure to read: the read stops rather than reporting the
+            // file's allowed version unreadable or pausing without it.
+            cancelled.State.ShouldBe(RunState.Cancelled);
+            factory.Entries.ShouldNotContain(entry => entry.Level == LogLevel.Error);
+            factory.Entries.ShouldNotContain(entry =>
+                entry.Message.Contains("could not read the allowed version", StringComparison.Ordinal));
+            factory.Entries.ShouldNotContain(entry =>
+                entry.Message.Contains("could not read its locked files", StringComparison.Ordinal));
+        });
+    }
+
+    /// <summary>
+    /// A guard that waits inside its read until the run's token cancels it: the unallowed files'
+    /// read, or, at the allowed version, the read of <c>CLAUDE.md</c>'s allowed version.
+    /// </summary>
+    private sealed class HeldLockedFilesRead(bool atTheAllowedVersion = false) : ILockedFilesGuard
     {
         private readonly TaskCompletionSource _started = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
@@ -845,12 +883,19 @@ public sealed class RunCoordinatorCancelAsyncTests : RunCoordinatorTestsBase
             CancellationToken cancellationToken = default) =>
             Task.FromResult<IReadOnlyList<string>>([]);
 
-        public Task<AllowedVersion> AllowedVersionAsync(
+        public async Task<AllowedVersion> AllowedVersionAsync(
             string directory,
             Run run,
             string path,
-            CancellationToken cancellationToken = default) =>
-            Task.FromResult(new AllowedVersion(null, false));
+            CancellationToken cancellationToken = default)
+        {
+            if (atTheAllowedVersion)
+            {
+                await WaitForTheCancel(cancellationToken);
+            }
+
+            return new AllowedVersion(null, false);
+        }
 
         public async Task<IReadOnlyList<string>> UnallowedAsync(
             string directory,
@@ -858,11 +903,21 @@ public sealed class RunCoordinatorCancelAsyncTests : RunCoordinatorTestsBase
             string card,
             CancellationToken cancellationToken = default)
         {
+            if (atTheAllowedVersion)
+            {
+                return ["CLAUDE.md"];
+            }
+
+            await WaitForTheCancel(cancellationToken);
+
+            return [];
+        }
+
+        private async Task WaitForTheCancel(CancellationToken cancellationToken)
+        {
             _started.TrySetResult();
 
             await Task.Delay(Timeout.Infinite, cancellationToken);
-
-            return [];
         }
 
         public Task RestoreAllowedAsync(

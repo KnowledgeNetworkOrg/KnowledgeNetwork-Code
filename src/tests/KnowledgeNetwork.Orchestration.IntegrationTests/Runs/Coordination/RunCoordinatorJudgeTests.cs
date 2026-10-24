@@ -17,10 +17,15 @@ namespace KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination;
 
 public sealed class RunCoordinatorJudgeTests : RunCoordinatorTestsBase
 {
-    /// <summary>A judge that asks one new question at each round it is asked about.</summary>
+    /// <summary>
+    /// A judge that asks one new question at each round it is asked about, and records the loop
+    /// of each round it asked at.
+    /// </summary>
     private sealed class AskingJudge : IConflictJudge
     {
         private int _asked;
+
+        public ConcurrentQueue<RunStepOrigin?> AskedLoops { get; } = new();
 
         public Task<IReadOnlyList<JudgeQuestion>> RunAsync(
             string runId,
@@ -33,6 +38,8 @@ public sealed class RunCoordinatorJudgeTests : RunCoordinatorTestsBase
             {
                 return Task.FromResult<IReadOnlyList<JudgeQuestion>>([]);
             }
+
+            AskedLoops.Enqueue(round?.Loop);
 
             var number = Interlocked.Increment(ref _asked);
 
@@ -974,12 +981,13 @@ public sealed class RunCoordinatorJudgeTests : RunCoordinatorTestsBase
         await WithFreshStore(async store =>
         {
             var pullRequests = new PretendPullRequests();
+            var judge = new AskingJudge();
 
             using var coordinator = new RunCoordinatorBuilder(store)
                 .WithAgentSteps(new PretendSteps(PretendSteps.Fine))
                 .WithWorkflows(NoReviewList())
                 .WithBaseMerge(new PretendBaseMerge(["README.md"], []))
-                .WithJudge(new AskingJudge())
+                .WithJudge(judge)
                 .WithJudgeSessions(store)
                 .WithJudgeOptions(Judging())
                 .WithPullRequests(pullRequests)
@@ -988,6 +996,9 @@ public sealed class RunCoordinatorJudgeTests : RunCoordinatorTestsBase
             var started = await coordinator.StartAsync(Request());
             var atTheWalk = await WaitForDecide(store, started.Id);
             var walkDecision = atTheWalk.Steps[atTheWalk.CurrentPosition!.Value];
+
+            // The first pause is the walk's: the review block's round ends there, not the Land loop's.
+            judge.AskedLoops.ShouldHaveSingleItem().ShouldBe(RunStepOrigin.ReviewLoop);
 
             // The question reaches the pull request only when the pause is reached, so an update
             // carrying it is the one for this pause.
@@ -1008,6 +1019,10 @@ public sealed class RunCoordinatorJudgeTests : RunCoordinatorTestsBase
 
             var trialDecision = atTheTrial.Steps[atTheTrial.CurrentPosition!.Value];
 
+            // The second pause is the trial merge's: its round is the Land loop's.
+            judge.AskedLoops.Count.ShouldBe(2);
+            judge.AskedLoops.Last().ShouldBe(RunStepOrigin.LandLoop);
+
             pullRequests.Updated.Count.ShouldBeGreaterThan(walkUpdates);
             pullRequests.Updated[^1].Body.ShouldContain(Question().Question);
 
@@ -1027,6 +1042,64 @@ public sealed class RunCoordinatorJudgeTests : RunCoordinatorTestsBase
 
             await Cleared(coordinator, started.Id);
         });
+    }
+
+    [Fact]
+    public async Task StartAsync_RoundEndingAtTheWalkAndAtTheTrialMerge_WriteTheSameHeldFileConcern()
+    {
+        // The walk reads its held files at the round's end, and the trial merge is handed Land's
+        // read. A run whose file is still held after an Allow is asked again at the walk, so each
+        // path is reached by its own run: one with a round in the walk, one with none before Land.
+        var (walkDecision, walkLoop) = await FirstPause(NoReviewList(), new PretendBaseMerge());
+        var (trialDecision, trialLoop) = await FirstPause(NoBlockList(), new PretendBaseMerge(["README.md"], []));
+
+        walkLoop.ShouldBe(RunStepOrigin.ReviewLoop);
+        trialLoop.ShouldBe(RunStepOrigin.LandLoop);
+        trialDecision.Origin.ShouldBe(walkDecision.Origin);
+
+        walkDecision.Concerns!.Select(concern => concern.Kind).ShouldBe(
+            [PauseConcernKind.JudgeQuestion, PauseConcernKind.LockedFiles], ignoreOrder: true);
+        trialDecision.Concerns!.Select(concern => concern.Kind).ShouldBe(
+            walkDecision.Concerns.Select(concern => concern.Kind));
+
+        var walkHeld = walkDecision.Concerns.Single(concern => concern.Kind == PauseConcernKind.LockedFiles);
+        var trialHeld = trialDecision.Concerns.Single(concern => concern.Kind == PauseConcernKind.LockedFiles);
+
+        walkHeld.File.ShouldBe("CLAUDE.md");
+        walkHeld.EarlierAllowNoLongerApplies.ShouldBeTrue();
+        walkHeld.Answer.ShouldBeNull();
+
+        // Only the Id names the decision the concern sits in; every other field is the file's own.
+        (trialHeld with { Id = walkHeld.Id }).ShouldBe(walkHeld);
+
+        static async Task<(RunStep Decision, RunStepOrigin? Loop)> FirstPause(ListSource list, PretendBaseMerge baseMerge)
+        {
+            (RunStep Decision, RunStepOrigin? Loop) paused = default;
+
+            await WithFreshStore(async store =>
+            {
+                var judge = new AskingJudge();
+
+                using var coordinator = new RunCoordinatorBuilder(store)
+                    .WithAgentSteps(new PretendSteps(PretendSteps.Fine))
+                    .WithWorkflows(list)
+                    .WithBaseMerge(baseMerge)
+                    .WithLockedFiles(new UnallowedFiles(["CLAUDE.md"]) { Lapsed = true })
+                    .WithJudge(judge)
+                    .WithJudgeSessions(store)
+                    .WithJudgeOptions(Judging())
+                    .Build();
+
+                var started = await coordinator.StartAsync(Request());
+                var waiting = await WaitForDecide(store, started.Id);
+
+                paused = (waiting.Steps[waiting.CurrentPosition!.Value], judge.AskedLoops.ShouldHaveSingleItem());
+
+                await coordinator.DiscardAsync(started.Id);
+            });
+
+            return paused;
+        }
     }
 
     private static RunCoordinatorBuilder JourneyBuilder(
