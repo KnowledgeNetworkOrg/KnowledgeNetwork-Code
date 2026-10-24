@@ -777,7 +777,7 @@ public sealed partial class RunCoordinatorTests
     /// </summary>
     /// <returns>The run as stored after the cancel, and what the cancel said.</returns>
     private static async Task<(Run Run, PersonActionResult? Result)> CancelDuringEdit(
-        SqliteRunStore store,
+        WatchedRunStore store,
         RunCoordinator coordinator,
         WaitingSteps steps)
     {

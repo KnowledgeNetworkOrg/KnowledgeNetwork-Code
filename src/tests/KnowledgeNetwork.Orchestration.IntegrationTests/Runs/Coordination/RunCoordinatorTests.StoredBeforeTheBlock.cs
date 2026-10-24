@@ -183,7 +183,7 @@ public sealed partial class RunCoordinatorTests
     /// can be answered (#194).
     /// </summary>
     private static async Task<RunCoordinator> ReachedAsync(
-        SqliteRunStore store,
+        WatchedRunStore store,
         Run run,
         PretendSteps steps,
         PretendLanding landing,

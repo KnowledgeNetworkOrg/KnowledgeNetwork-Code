@@ -7,7 +7,8 @@ namespace KnowledgeNetwork.Orchestration.TestSupport.Fakes;
 /// <summary>An <see cref="IRunStore"/> that hands every member to another store, so a stand-in over it changes only what it must.</summary>
 internal abstract class DelegatingRunStore(IRunStore inner) : IRunStore
 {
-    protected IRunStore Inner { get; } = inner;
+    /// <summary>The store this one hands its members to, which a builder looks through to find the one under every stand-in.</summary>
+    public IRunStore Inner { get; } = inner;
 
     public virtual Run Add(Run run, bool start = true) => Inner.Add(run, start);
 

@@ -1315,7 +1315,7 @@ public sealed partial class RunCoordinatorTests
     /// A stored run walked to a review loop's decision at position 2, reached and unanswered, so a
     /// test can answer it through the coordinator.
     /// </summary>
-    private static Run AtADecisionByHand(SqliteRunStore store, string name)
+    private static Run AtADecisionByHand(WatchedRunStore store, string name)
     {
         var steps = Workflow.NewSteps(
         [
@@ -1378,8 +1378,6 @@ public sealed partial class RunCoordinatorTests
             // The answer is a step that wrote a commit, so the draft's account is rebuilt from it,
             // then from each step the run carried on with — the edit, the check and the review — and
             // once more after landing, from the finished run.
-            await Eventually(() => pullRequests.Updated.Count >= 5);
-
             pullRequests.Updated.Count.ShouldBe(5);
 
             pullRequests.Updated[0].Body.ShouldContain("The person answered", Case.Sensitive);

@@ -16,6 +16,7 @@ using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using Microsoft.Extensions.Time.Testing;
 
 namespace KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination;
 
@@ -74,7 +75,7 @@ public sealed partial class RunCoordinatorTests
     /// the stored row said while it was still unwinding, whether it had come to rest by the time it
     /// was asked to record the cancel, and what the stored row said at that moment.
     /// </remarks>
-    private sealed class WaitingSteps(SqliteRunStore store, string waitAt) : IAgentStepRunner
+    private sealed class WaitingSteps(IRunStore store, string waitAt) : IAgentStepRunner
     {
         /// <summary>The commit a recorded cancel says it wrote.</summary>
         public const string CancelCommit = "cancel1234567890";
@@ -217,10 +218,19 @@ public sealed partial class RunCoordinatorTests
         /// <summary>Run while a cancel is being recorded, so a test can hold a cancel open.</summary>
         public Func<Task>? WhenRecordingCancel { get; init; }
 
+        /// <summary>One signal per run, made by whichever comes first: its first step or the wait for it.</summary>
+        private readonly ConcurrentDictionary<string, TaskCompletionSource> _ranFor = new(StringComparer.OrdinalIgnoreCase);
+
         /// <summary>The id of the run every step was run for, in order.</summary>
         public ConcurrentQueue<string> RanFor { get; } = new();
 
+        /// <summary>Finishes once a step has been run for this run: its background work really began.</summary>
+        public Task RanForRun(string runId) => Signal(runId).Task;
+
         public void Release() => _released.TrySetResult();
+
+        private TaskCompletionSource Signal(string runId) =>
+            _ranFor.GetOrAdd(runId, _ => new(TaskCreationOptions.RunContinuationsAsynchronously));
 
         public async Task<AgentStepResult> RunAsync(
             Run run,
@@ -232,6 +242,7 @@ public sealed partial class RunCoordinatorTests
             var step = run.Steps[position].Name;
 
             RanFor.Enqueue(run.Id);
+            Signal(run.Id).TrySetResult();
 
             if (step != holdAt)
             {
@@ -330,23 +341,22 @@ public sealed partial class RunCoordinatorTests
     {
         private readonly TaskCompletionSource _released = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
+        /// <summary>One signal per arrival, by how many have arrived, made by whichever comes first: the arrival or the wait.</summary>
+        private readonly ConcurrentDictionary<int, TaskCompletionSource> _reached = new();
+
         private int _arrivals;
 
         public void Release() => _released.TrySetResult();
 
-        /// <summary>
-        /// Waits until this many runs are holding, then a moment longer, so a run that should not have
-        /// started has the time to arrive and be counted.
-        /// </summary>
-        public async Task Arrived(int count)
-        {
-            for (var attempt = 0; attempt < 100 && Volatile.Read(ref _arrivals) < count; attempt++)
-            {
-                await Task.Delay(50);
-            }
+        /// <summary>Finishes once this many runs are holding at the step.</summary>
+        /// <remarks>
+        /// Nothing more is waited for. A run is started or queued inside its own start, so once every
+        /// start has returned, one that should not have started already reads as working.
+        /// </remarks>
+        public Task Arrived(int count) => Reached(count).Task;
 
-            await Task.Delay(200);
-        }
+        private TaskCompletionSource Reached(int count) =>
+            _reached.GetOrAdd(count, _ => new(TaskCreationOptions.RunContinuationsAsynchronously));
 
         public async Task<AgentStepResult> RunAsync(
             Run run,
@@ -359,7 +369,7 @@ public sealed partial class RunCoordinatorTests
 
             if (step == holdAt)
             {
-                Interlocked.Increment(ref _arrivals);
+                Reached(Interlocked.Increment(ref _arrivals)).TrySetResult();
 
                 await _released.Task.WaitAsync(cancellationToken);
             }
@@ -995,6 +1005,27 @@ public sealed partial class RunCoordinatorTests
             Asked.Add((commit, path));
 
             return Task.FromResult(words(commit, path));
+        }
+    }
+
+    /// <summary>
+    /// A fake clock that says each time something starts waiting on it, so a test moves it on only
+    /// when the silence watch is there to see the move, rather than on a timer of its own.
+    /// </summary>
+    private sealed class WaitedOnClock : FakeTimeProvider
+    {
+        private TaskCompletionSource _waited = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        /// <summary>Finishes at the first wait on this clock after it was read.</summary>
+        public Task NextWait => Volatile.Read(ref _waited).Task;
+
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+        {
+            var timer = base.CreateTimer(callback, state, dueTime, period);
+
+            Interlocked.Exchange(ref _waited, new(TaskCreationOptions.RunContinuationsAsynchronously)).TrySetResult();
+
+            return timer;
         }
     }
 }

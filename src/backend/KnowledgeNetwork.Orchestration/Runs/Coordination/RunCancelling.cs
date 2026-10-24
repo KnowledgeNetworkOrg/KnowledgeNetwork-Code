@@ -40,6 +40,10 @@ public sealed class RunCancelling(
     {
         LiveAttempt attempt;
 
+        // The cancel's own background work, counted as under way from the moment it is accepted, so
+        // nothing reads the run as at rest between the agent stopping and the cancel being recorded.
+        var cancelling = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
         // The request's own part holds the slot, so every ending before the task takes it over — a
         // refusal, or a store read that throws — gives it back here. The task releases it once it
         // owns the slot.
@@ -71,6 +75,7 @@ public sealed class RunCancelling(
                 if (refusal is null)
                 {
                     attempt.Cancelling = true;
+                    live.Track(id, cancelling.Task);
                 }
                 else if (!attempt.Settled && attempt.Work.IsCompleted && (current is null || current.State.IsEnded()))
                 {
@@ -100,11 +105,13 @@ public sealed class RunCancelling(
                     live.Settle(id, attempt);
                 }
 
+                cancelling.TrySetResult();
+
                 throw;
             }
 
             // Never faults, and holds the writer guard in its finally until it is done.
-            var finishing = FinishAsync(id, attempt, offerRoom, stopping);
+            var finishing = FinishAsync(id, attempt, offerRoom, cancelling, stopping);
 
             // The task owns the slot from here, so this request must not give it back.
             handedOff = true;
@@ -149,8 +156,9 @@ public sealed class RunCancelling(
     /// so an unobserved task cannot crash anything.
     /// </para>
     /// </remarks>
+    /// <param name="cancelling">Finished last, once the queue has been offered its room.</param>
     private async Task<PersonActionResult?> FinishAsync(
-        string id, LiveAttempt attempt, Action offerRoom, CancellationToken stopping)
+        string id, LiveAttempt attempt, Action offerRoom, TaskCompletionSource cancelling, CancellationToken stopping)
     {
         try
         {
@@ -176,6 +184,8 @@ public sealed class RunCancelling(
             // an answer, a retry or a discard of the run is refused with the busy sentence, and the
             // queue does not start the run. The queue is offered once the guard is free.
             ReleaseWriter(id, offerRoom);
+
+            cancelling.TrySetResult();
         }
     }
 

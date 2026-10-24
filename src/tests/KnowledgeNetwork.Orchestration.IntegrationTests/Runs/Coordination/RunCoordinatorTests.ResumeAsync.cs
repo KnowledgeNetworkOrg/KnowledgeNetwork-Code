@@ -86,7 +86,7 @@ public sealed partial class RunCoordinatorTests
     }
 
     /// <summary>Checks that Resume is refused for a run that is not paused, and writes nothing.</summary>
-    private static async Task AssertResumeRefusedAsync(RunCoordinator coordinator, SqliteRunStore store, string id)
+    private static async Task AssertResumeRefusedAsync(RunCoordinator coordinator, WatchedRunStore store, string id)
     {
         var before = store.Moves(id).Count;
         var result = await coordinator.ResumeAsync(id);

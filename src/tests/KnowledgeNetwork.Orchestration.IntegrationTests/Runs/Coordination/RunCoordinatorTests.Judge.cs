@@ -225,7 +225,7 @@ public sealed partial class RunCoordinatorTests
     /// The real judge, on the coordinator's own store, so its never-twice check reads the sessions
     /// the run actually wrote. Its agent presses done and nothing else.
     /// </summary>
-    private static ConflictJudge RealJudge(SqliteRunStore store, TempFolder folder, IStepCommits? commits = null)
+    private static ConflictJudge RealJudge(WatchedRunStore store, TempFolder folder, IStepCommits? commits = null)
     {
         var server = new ButtonServer(NullLogger<ButtonServer>.Instance) { EngineAddress = "http://127.0.0.1:9" };
 
@@ -1042,7 +1042,7 @@ public sealed partial class RunCoordinatorTests
         await WithFreshStore(async store =>
         {
             var events = new PretendEventHub();
-            var clock = new Microsoft.Extensions.Time.Testing.FakeTimeProvider();
+            var clock = new WaitedOnClock();
             var power = new PretendMachinePower();
             var steps = new SilentSteps(events, silent: "Edit");
             var judge = new RecordingJudge();

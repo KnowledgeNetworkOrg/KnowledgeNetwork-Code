@@ -99,7 +99,9 @@ The coordinator already takes a `TimeProvider`. A test that waits on a timer giv
 depends on the machine's speed. `HurriedTime` goes.
 
 A short real wait that gives a background task time to act is not waiting on a timer, so the fake
-clock cannot replace it. Those stay until a card of their own deals with them.
+clock cannot replace it. Those stay until a card of their own deals with them. *(Changed 2026-10-23
+by the addendum of that date: the coordinator's tests wait on the run's own writes and background
+work, and never time a run.)*
 
 ### 6. What does not change
 
@@ -146,8 +148,9 @@ clock cannot replace it. Those stay until a card of their own deals with them.
 - **The short real waits** that give a background task time to act (in the coordinator's tests,
   `RunEventHubTests` and `StreamingProcessRunnerTests`). They wait on threads, not timers. A card of
   their own if they prove flaky. *(2026-10-23: the coordinator's did, under a full suite on a busy
-  machine; #620 replaces them with a wait on the run's own background work. They are integration
-  tests now, by the addendum of that date.)*
+  machine. They are integration tests now, and wait on the run's own writes and background work
+  instead, by the two addenda of that date. `RunEventHubTests` and `StreamingProcessRunnerTests`
+  keep theirs: never seen to flake.)*
 - **The front-end tests** are not covered by this record.
 
 ## The cards, in order
@@ -264,3 +267,57 @@ and 207 inside a run's working copy, 53 under Windows' 260. Past it, `dotnet tes
 the test program ("The filename or extension is too long"), and run any other way the tests that
 hand node a path from `AppContext.BaseDirectory` fail, because that path then starts `\\?\`, which
 node cannot open. A checkout in a longer folder has to be moved somewhere shorter.
+
+## Addendum, 2026-10-23 — a run in the background is waited on, never timed
+
+Decided 2026-10-23 by the owner, who rejected a longer time limit on the coordinator's waits
+("timed tests are bad design") and asked for them to be rethought (#620), done by hand rather than
+by a run.
+
+**What happened.** A coordinator test starts a run, which walks its steps on a background task, and
+then waits for it to get somewhere. The shared waits read the run's stored row every 50 ms and gave
+up after 100 tries, about five seconds ("The run never settled."). On a machine kept busy, four of
+them failed every time, and they had stopped the Checks of #583, #589, #609 and #612. Raising the
+limit to 30 seconds made them pass, but a longer guess is still a guess.
+
+**The decision.**
+
+- **The coordinator says when a run's work is at rest.** `RunCoordinator.WorkUnderWay(id)` is the
+  run's background work under way, its pass and the rest of a cancel that answered before the pass
+  came to rest, as a task that finishes once all of it has, down to offering the queue its room; a
+  finished task when there is none. The coordinator keeps that work by run until it has finished,
+  apart from the run's attempt, which a cancel forgets a moment before its own last steps. Nothing
+  in the coordinator reads it. `RunCoordinator.AllWorkUnderWay()` is every run's work as one count,
+  which rises for a run the queue starts before it falls for the pass that started it, so a look
+  run by run cannot read that handover as nothing under way. Together they replace
+  `PassesUnderWay`, a count only the tests read, and are the one change outside the tests.
+- **The tests' store says when it is written.** The coordinator's tests hand their SQLite store to
+  the coordinator inside a `WatchedRunStore`, which only listens: it wakes a waiting test at each
+  write, and knows the coordinators built over it.
+- **A wait looks again only when something happened**: a write, or the work under way coming to
+  rest. It returns as soon as the run is where the test waits for it. Once no pass of any run is
+  under way, nothing but the test can move a run, so a run that is not there, and not waiting in
+  the queue, fails the test at once with its state and the step it rests on. `WaitForEnd`,
+  `WaitForDecide` and `WaitForApprove` also wait for that pass to come to rest, so what the test
+  does next does not meet its end. `Cleared` discards a run, and when the discard is refused because
+  the run has not ended, cancels it, waits for its work and discards it again.
+- **A step a test holds open says so itself,** through a signal on its stand-in, and the fake
+  clock of the silence watch says each time the watch waits on it, so a test moves it on one look
+  at a time.
+- **One hang limit.** The integration project's `hang-limit.runsettings` gives every test ten
+  minutes: past that it is stopped, named, and a dump of the test process shows where it was
+  stuck. It is the only limit on a run, and the plain `dotnet test` carries it. Waits on a
+  stand-in's own signal (a step held open, a working copy being made) keep their limit of a few
+  seconds, as before: they wait on the stand-in, not on the run.
+
+**Considered, and not taken.**
+
+- **A longer limit on the same loop** (30 seconds, tried 2026-10-23): passes on a busy machine
+  today, fails on a busier one tomorrow, and makes every truly stuck test slower to report.
+- **Waiting only for the work to come to rest.** Simpler, but a test that holds a step open, or a
+  pass that ends only after the test acts, would never see it rest; the writes cover those.
+
+**What stays.** Eight short real waits that show something did *not* happen (a held merge is still
+held, a queued run still waits, the silence watch did not stop a step) keep their 200 ms. On a slow
+machine they prove less, but none can fail a change that is right, so none is the problem this
+addendum names.

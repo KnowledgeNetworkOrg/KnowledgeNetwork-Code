@@ -25,7 +25,7 @@ public sealed partial class RunCoordinatorTests
         {
             var events = new PretendEventHub();
             var power = new PretendMachinePower();
-            var clock = new FakeTimeProvider();
+            var clock = new WaitedOnClock();
             var steps = new SilentSteps(events);
 
             using var coordinator = new RunCoordinatorBuilder(store)
@@ -60,7 +60,7 @@ public sealed partial class RunCoordinatorTests
         {
             var events = new PretendEventHub();
             var power = new PretendMachinePower();
-            var clock = new FakeTimeProvider();
+            var clock = new WaitedOnClock();
             var steps = new SilentSteps(events);
 
             using var coordinator = new RunCoordinatorBuilder(store)
@@ -96,7 +96,7 @@ public sealed partial class RunCoordinatorTests
             var reporter = new PretendReporter();
             var events = new PretendEventHub();
             var power = new PretendMachinePower();
-            var clock = new FakeTimeProvider();
+            var clock = new WaitedOnClock();
             var pullRequests = new PretendPullRequests();
             var steps = new SilentSteps(events, silent: "Edit");
 
@@ -147,7 +147,7 @@ public sealed partial class RunCoordinatorTests
         {
             var events = new PretendEventHub();
             var power = new PretendMachinePower();
-            var clock = new FakeTimeProvider();
+            var clock = new WaitedOnClock();
             var steps = new SilentSteps(events);
             var telling = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             var told = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -200,7 +200,7 @@ public sealed partial class RunCoordinatorTests
         {
             var events = new PretendEventHub();
             var power = new PretendMachinePower();
-            var clock = new FakeTimeProvider();
+            var clock = new WaitedOnClock();
             var steps = new SilentSteps(events);
 
             using var coordinator = new RunCoordinatorBuilder(store)
@@ -233,7 +233,7 @@ public sealed partial class RunCoordinatorTests
         {
             var events = new PretendEventHub();
             var power = new PretendMachinePower();
-            var clock = new FakeTimeProvider();
+            var clock = new WaitedOnClock();
             var steps = new SilentSteps(events);
 
             using var coordinator = new RunCoordinatorBuilder(store)

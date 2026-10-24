@@ -178,7 +178,7 @@ public sealed partial class RunCoordinatorTests
             (await coordinator.RetryAsync(run.Id))!.Succeeded.ShouldBeTrue();
 
             // Its background work really began, not just its stored state: the retry resumes at Edit.
-            await Eventually(() => steps.RanFor.Contains(run.Id));
+            await steps.RanForRun(run.Id);
 
             coordinator.Queue().Working.ShouldBe(2);
 

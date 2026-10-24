@@ -111,7 +111,7 @@ public sealed partial class RunCoordinatorTests
     /// Starts a run on <see cref="FlaggingOnce"/>'s steps, waits for its Decide, and answers it with
     /// Pause, so the run rests there. The coordinator must be built with those steps.
     /// </summary>
-    private static async Task<Run> PausedAtADecide(RunCoordinator coordinator, SqliteRunStore store)
+    private static async Task<Run> PausedAtADecide(RunCoordinator coordinator, WatchedRunStore store)
     {
         var started = await coordinator.StartAsync(Request());
         await WaitForDecide(store, started.Id);
@@ -126,7 +126,7 @@ public sealed partial class RunCoordinatorTests
     /// decision again. Built with <see cref="FlaggingOnce"/>'s steps, like <see cref="PausedAtADecide"/>.
     /// </summary>
     private static async Task<(string Id, int DecideAt)> PausedCancelledAndRetried(
-        RunCoordinator coordinator, SqliteRunStore store)
+        RunCoordinator coordinator, WatchedRunStore store)
     {
         var paused = await PausedAtADecide(coordinator, store);
         var decideAt = paused.Steps.ToList().FindIndex(step => step.Name == "Decide");
@@ -244,8 +244,9 @@ public sealed partial class RunCoordinatorTests
 
             // The run happens on its own task, because a first clone takes minutes and nothing
             // should wait on that to draw a card. So this waits for it rather than assuming it is
-            // done.
-            var current = await WaitUntil(store, started.Id, run => run.State is RunState.Failed or RunState.Finished);
+            // done, and waits past the end for the rest of the pass: the description rebuilt after
+            // landing follows the move that finishes the run.
+            var current = await AtRest(store, started.Id, run => run.State is RunState.Failed or RunState.Finished);
 
             // Normally also the only place the pretend working copy gets cleaned up, which exercises
             // discarding a run at the same time. A test that reads what the run published before any
@@ -263,9 +264,10 @@ public sealed partial class RunCoordinatorTests
 
     /// <summary>
     /// A fresh <see cref="SqliteRunStore"/> on its own temporary file, per the rule that tests
-    /// never touch this machine's own <c>%LocalAppData%\KnowledgeNetwork-Code</c>.
+    /// never touch this machine's own <c>%LocalAppData%\KnowledgeNetwork-Code</c>, watched so the
+    /// waits below wake on its writes.
     /// </summary>
-    private static Task WithFreshStore(Func<SqliteRunStore, Task> body) =>
+    private static Task WithFreshStore(Func<WatchedRunStore, Task> body) =>
         WithFreshStore(async store =>
         {
             await body(store);
@@ -273,14 +275,14 @@ public sealed partial class RunCoordinatorTests
             return true;
         });
 
-    private static async Task<T> WithFreshStore<T>(Func<SqliteRunStore, Task<T>> body)
+    private static async Task<T> WithFreshStore<T>(Func<WatchedRunStore, Task<T>> body)
     {
         var folder = new TempFolder("kn-coordinator-");
 
         try
         {
-            var store = new SqliteRunStore(
-                Path.Combine(folder.Path, "runs.db"), NullLogger<SqliteRunStore>.Instance, TimeProvider.System);
+            var store = new WatchedRunStore(new SqliteRunStore(
+                Path.Combine(folder.Path, "runs.db"), NullLogger<SqliteRunStore>.Instance, TimeProvider.System));
 
             return await body(store);
         }
@@ -432,62 +434,91 @@ public sealed partial class RunCoordinatorTests
 
     /// <summary>
     /// Waits for a run to reach a state the test is waiting on, rather than assuming a background
-    /// task finished. Throws on timeout, so a run that never settles fails loudly.
+    /// task finished. It looks again each time the store is written and each time the work under
+    /// way comes to rest, never on a timer, so a slow machine only makes it wait longer.
     /// </summary>
+    /// <remarks>
+    /// Once no work is under way, nothing but the test can move the run, so a run that is not there
+    /// and not waiting in the queue fails the test at once, saying where it stands. A run that never
+    /// comes to rest is caught by the hang limit on the whole test command instead.
+    /// </remarks>
     /// <param name="clock">
     /// The fake clock the coordinator was given, when the state waited on comes of its silence watch:
-    /// a fake clock fires nothing by itself, so each wait moves it on by one poll.
+    /// a fake clock fires nothing by itself, so each look moves it on by one poll, and the next look
+    /// comes when the watch waits on the clock again.
     /// </param>
     private static async Task<Run> WaitUntil(
-        SqliteRunStore store, string id, Func<Run, bool> ready, FakeTimeProvider? clock = null)
+        WatchedRunStore store, string id, Func<Run, bool> ready, WaitedOnClock? clock = null)
     {
-        for (var attempt = 0; attempt < 100; attempt++)
+        while (true)
         {
-            var current = store.Find(id)!;
+            // Taken before the look, so a write or a wait made while it reads still wakes it.
+            var written = store.NextWrite;
+            var waitedOn = clock?.NextWait;
+            var underWay = store.AllWorkUnderWay();
+
+            // Read once, before the look: work that comes to rest while the run is read is seen on
+            // the next look, so a run read mid-pass is never taken for one at rest, and the work is
+            // never left out of the wait below after this look found it under way.
+            var rested = underWay.IsCompleted;
+
+            var current = store.Find(id) ?? throw new ShouldAssertException($"Run {id} is gone.");
 
             if (ready(current))
             {
                 return current;
             }
 
-            clock?.Advance(SilencePoll);
-
-            await Task.Delay(50);
-        }
-
-        throw new TimeoutException("The run never settled.");
-    }
-
-    /// <summary>Waits for a run to reach its Decide step.</summary>
-    private static Task<Run> WaitForDecide(SqliteRunStore store, string id) =>
-        WaitUntil(store, id, run => run.Steps.Any(step => step.Name == "Decide" && step.StartedAt is not null));
-
-    /// <summary>Waits for a run to reach its Approve step.</summary>
-    private static Task<Run> WaitForApprove(SqliteRunStore store, string id) =>
-        WaitUntil(store, id, run => Step(run, "Approve").StartedAt is not null);
-
-    /// <summary>Waits for a run to end.</summary>
-    private static Task<Run> WaitForEnd(SqliteRunStore store, string id) =>
-        WaitUntil(store, id, run => run.State.IsEnded());
-
-    /// <summary>
-    /// Waits for what a run does after it reads as ended: the description rebuilt after landing
-    /// follows the move that finishes the run.
-    /// </summary>
-    private static async Task Eventually(Func<bool> done)
-    {
-        for (var attempt = 0; attempt < 100; attempt++)
-        {
-            if (done())
+            if (rested && current.State != RunState.Queued)
             {
-                return;
+                throw new ShouldAssertException(
+                    $"Run {id} came to rest without getting where the test waits for it: {WhereItStands(current)}.");
             }
 
-            await Task.Delay(50);
-        }
+            clock?.Advance(SilencePoll);
 
-        throw new TimeoutException("The run never got there.");
+            // A queued run's pass is not under way yet, so only a write, the one that starts it, can
+            // move it on.
+            await Task.WhenAny(new[] { written, rested ? null : underWay, waitedOn }.OfType<Task>());
+        }
     }
+
+    /// <summary>
+    /// Waits for a run to reach a state, then for the work that took it there to come to rest, so
+    /// whatever the test does next does not meet the end of that work.
+    /// </summary>
+    private static async Task<Run> AtRest(WatchedRunStore store, string id, Func<Run, bool> ready)
+    {
+        await WaitUntil(store, id, ready);
+        await store.WorkUnderWay(id);
+
+        var settled = store.Find(id) ?? throw new ShouldAssertException($"Run {id} is gone.");
+
+        ready(settled).ShouldBeTrue($"Run {id} moved on before its work came to rest: {WhereItStands(settled)}.");
+
+        return settled;
+    }
+
+    /// <summary>A run's state and the step it rests on, for a test that failed waiting for it.</summary>
+    private static string WhereItStands(Run run) =>
+        run.CurrentPosition is { } at
+            ? $"{run.State}, at {run.Steps[at].Name} ({run.Steps[at].State}): {run.Steps[at].Detail}"
+            : $"{run.State}";
+
+    /// <summary>Waits for a run to reach its Decide step.</summary>
+    private static Task<Run> WaitForDecide(WatchedRunStore store, string id) =>
+        AtRest(store, id, run => run.Steps.Any(step => step.Name == "Decide" && step.StartedAt is not null));
+
+    /// <summary>Waits for a run to reach its Approve step.</summary>
+    private static Task<Run> WaitForApprove(WatchedRunStore store, string id) =>
+        AtRest(store, id, run => Step(run, "Approve").StartedAt is not null);
+
+    /// <summary>
+    /// Waits for a run to end, and for what it does after it reads as ended: the description rebuilt
+    /// after landing follows the move that finishes the run.
+    /// </summary>
+    private static Task<Run> WaitForEnd(WatchedRunStore store, string id) =>
+        AtRest(store, id, run => run.State.IsEnded());
 
     /// <summary>The setting a test changes, standing in for the settings file.</summary>
     private static FixedOptions<RunOptions> Limit(int runsAtOnce) =>
@@ -514,7 +545,7 @@ public sealed partial class RunCoordinatorTests
     /// </summary>
     private static async Task EndedAndDiscarded(
         RunCoordinator coordinator,
-        SqliteRunStore store,
+        WatchedRunStore store,
         params string[] ids)
     {
         foreach (var id in ids)
@@ -525,59 +556,50 @@ public sealed partial class RunCoordinatorTests
     }
 
     /// <summary>
-    /// Discards a run, retrying while the pass that ended it is still unwinding, when Discard
-    /// refuses for a moment. With <paramref name="cancel"/>, a run not yet ended is cancelled first.
+    /// Discards a run once the pass that ended it has come to rest, when Discard no longer refuses
+    /// it as still stopping. With <paramref name="cancel"/>, a run the discard refuses because it
+    /// has not ended is cancelled first, and its pass waited for again.
     /// </summary>
     private static async Task Discarded(RunCoordinator coordinator, string id, bool cancel = false)
     {
-        for (var attempt = 0; attempt < 100; attempt++)
+        // A run being cleared may still be held mid-step by a stand-in, whose pass would never come
+        // to rest by itself: that one is waited for only once a cancel has reached it.
+        if (!cancel || coordinator.Find(id) is not { } run || run.State.IsEnded())
         {
-            if (await coordinator.DiscardAsync(id) is null or { Succeeded: true })
-            {
-                return;
-            }
-
-            if (cancel)
-            {
-                await coordinator.CancelAsync(id);
-            }
-
-            await Task.Delay(50);
+            await coordinator.WorkUnderWay(id);
         }
 
-        throw new ShouldAssertException($"Run {id} was never discarded.");
+        var result = await coordinator.DiscardAsync(id);
+
+        if (cancel && result is { Succeeded: false })
+        {
+            await coordinator.CancelAsync(id);
+            await coordinator.WorkUnderWay(id);
+
+            result = await coordinator.DiscardAsync(id);
+        }
+
+        if (result is { Succeeded: false })
+        {
+            throw new ShouldAssertException($"Run {id} was not discarded: {result.Detail}");
+        }
     }
 
     /// <summary>Clears away a run a test is done with, cancelling it first if it has not ended.</summary>
     private static Task Cleared(RunCoordinator coordinator, string id) => Discarded(coordinator, id, cancel: true);
 
     /// <summary>
-    /// Waits until no pass is under way, then a moment longer: a pass only then offers its room to
-    /// the runs waiting, so a test that expects nothing to start has to let that offer be made
-    /// before it looks.
+    /// Waits until no run has a pass under way. A pass offers its room to the runs waiting before it
+    /// finishes, and the coordinator counts a run that offer starts before the pass that started it
+    /// stops counting, so a test that expects nothing to start can look the moment this returns.
     /// </summary>
-    private static async Task WaitUntilNoPassUnderWay(RunCoordinator coordinator)
-    {
-        for (var attempt = 0; attempt < 100; attempt++)
-        {
-            if (coordinator.PassesUnderWay == 0)
-            {
-                await Task.Delay(200);
-
-                return;
-            }
-
-            await Task.Delay(50);
-        }
-
-        throw new TimeoutException("A run kept a pass under way.");
-    }
+    private static Task WaitUntilNoPassUnderWay(RunCoordinator coordinator) => coordinator.AllWorkUnderWay();
 
     /// <summary>
     /// A run stored as the coordinator leaves one whose Plan ran out of the account's allowance: the
     /// step is interrupted by that event, which is what holds the queue.
     /// </summary>
-    private static Run HoldingRun(SqliteRunStore store, string id = "aaaaaaaa")
+    private static Run HoldingRun(WatchedRunStore store, string id = "aaaaaaaa")
     {
         StoredRuns.AddWithMoves(store, RunBuilder.Usual().Identified(id).Build().Succeeded(0, "Copied the repository and cut a branch.").Starting(1));
 

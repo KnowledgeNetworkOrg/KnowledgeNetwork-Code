@@ -142,7 +142,10 @@ analysers stay untested and stay parked.
 project became `KnowledgeNetwork.Orchestration.UnitTests` (about 1,500 tests, a second) and
 `KnowledgeNetwork.Orchestration.IntegrationTests` (real git, SQLite, programs and runs), with
 their shared helpers in `KnowledgeNetwork.Orchestration.TestSupport`. ADR-015's addendum of that
-date says why.
+date says why. The same day (#620) the coordinator's tests stopped timing their runs: four of them
+had been giving up after five seconds on a busy machine, so they now wait on the run's own writes
+and background work, with one ten-minute hang limit over every test. ADR-015's second addendum of
+that date says why.
 
 ## The supersession of "no local storage"
 

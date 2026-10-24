@@ -10,6 +10,8 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <IsPackable>false</IsPackable>
+    <!-- The one hang limit on these tests; the file says why there is no other. -->
+    <RunSettingsFilePath>$(MSBuildProjectDirectory)\hang-limit.runsettings</RunSettingsFilePath>
   </PropertyGroup>
 
   <!-- xunit.v3.mtp-off, not xunit.v3: xunit.v3 4.x is the Microsoft Testing Platform build, which the

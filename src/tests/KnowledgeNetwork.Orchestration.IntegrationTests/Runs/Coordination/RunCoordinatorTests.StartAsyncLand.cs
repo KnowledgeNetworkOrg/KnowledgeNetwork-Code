@@ -228,26 +228,21 @@ public sealed partial class RunCoordinatorTests
 
         run.State.ShouldBe(RunState.Finished);
 
-        // The rebuild follows the move that finishes the run, so a run already shown as finished
-        // is waited past until the block it rebuilt carries the landing step done.
-        var landing = await LandedBlockAsync(pullRequests);
+        // The rebuild follows the move that finishes the run, and the run was waited past until its
+        // pass came to rest, so the last block it rebuilt carries the landing step done.
+        var landing = LandedBlock(pullRequests);
 
         landing.Name.ShouldBe("land");
         landing.State.ShouldBe("done");
         landing.Sentence.ShouldBe(Step(run, "Land").Detail);
     }
 
-    /// <summary>The landing step of the last rebuilt run block, once it has been rebuilt.</summary>
-    private static async Task<RunBlockStep> LandedBlockAsync(PretendPullRequests pullRequests)
+    /// <summary>The landing step of the last rebuilt run block.</summary>
+    private static RunBlockStep LandedBlock(PretendPullRequests pullRequests)
     {
-        RunBlockStep? landing = null;
+        pullRequests.Updated.ShouldNotBeEmpty();
 
-        await Eventually(() =>
-            pullRequests.Updated.Count > 0
-            && RunBlockReader.Read(pullRequests.Updated[^1].Body) is { Steps.Count: > 0 } block
-            && (landing = block.Steps[^1]).State == "done");
-
-        return landing!;
+        return RunBlockReader.Read(pullRequests.Updated[^1].Body).ShouldNotBeNull().Steps[^1];
     }
 
     [Fact]

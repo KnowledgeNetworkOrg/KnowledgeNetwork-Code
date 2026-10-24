@@ -36,11 +36,6 @@ public sealed class RunWalking(
     JudgePauses judgePauses,
     RoundEnding roundEnding)
 {
-    /// <summary>Read through <see cref="PassesUnderWay"/>.</summary>
-    private int _passes;
-
-    internal int PassesUnderWay => Volatile.Read(ref _passes);
-
     /// <summary>
     /// Starts a run's background work under its attempt, and settles the attempt once that work is
     /// at rest and the run has ended.
@@ -59,8 +54,6 @@ public sealed class RunWalking(
     internal void Launch(
         string runId, LiveAttempt attempt, Func<Task> work, Action offerRoom, CancellationToken stopping)
     {
-        Interlocked.Increment(ref _passes);
-
         attempt.Work = Task.Run(async () =>
         {
             try
@@ -79,13 +72,13 @@ public sealed class RunWalking(
             }
             finally
             {
-                Interlocked.Decrement(ref _passes);
-
                 live.SettleIfEnded(runId, attempt);
 
                 offerRoom();
             }
         });
+
+        live.Track(runId, attempt.Work);
     }
 
     /// <summary>

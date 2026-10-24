@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The one time limit on a run in the integration tests (#620). No test here waits on a clock
+     to decide a run is done: each waits on the run's own writes and background work. A test that
+     never comes back is caught here instead: past ten minutes it is stopped, named, and a dump of
+     the test process is written under TestResults/ to show where it was stuck. It is the limit the
+     blame-hang-timeout option of `dotnet test` sets, kept here so the plain command carries it. -->
+<RunSettings>
+  <DataCollectionRunSettings>
+    <DataCollectors>
+      <DataCollector friendlyName="blame" enabled="True">
+        <Configuration>
+          <CollectDumpOnTestSessionHang TestTimeout="10m" HangDumpType="mini" />
+        </Configuration>
+      </DataCollector>
+    </DataCollectors>
+  </DataCollectionRunSettings>
+</RunSettings>

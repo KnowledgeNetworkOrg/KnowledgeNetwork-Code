@@ -26,6 +26,27 @@ public sealed class LiveAttempts(IRunStore runs, TimeProvider time)
         new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>
+    /// Each run's background work while it lasts: its pass, and the rest of a cancel that answers
+    /// before the work has come to rest.
+    /// </summary>
+    /// <remarks>
+    /// Kept apart from the attempts, because an attempt is forgotten while its last work is still
+    /// finishing — a cancel settles it before giving back the writer slot and offering the queue
+    /// its room. An entry here goes only once all of its work has finished.
+    /// </remarks>
+    private readonly ConcurrentDictionary<string, Task> _underWay =
+        new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Guards <see cref="_working"/> and <see cref="_idle"/>, which change together.</summary>
+    private readonly Lock _counting = new();
+
+    /// <summary>How many pieces of background work, of every run, are under way.</summary>
+    private int _working;
+
+    /// <summary>Finished whenever <see cref="_working"/> is nought.</summary>
+    private TaskCompletionSource _idle = Finished();
+
+    /// <summary>
     /// How long a merge or a discard waits for an ended run's pass to finish unwinding. A pass
     /// rebuilding its description and telling the board takes a few seconds; one stuck for longer
     /// is refused rather than held.
@@ -35,6 +56,73 @@ public sealed class LiveAttempts(IRunStore runs, TimeProvider time)
     /// <summary>Makes the run's attempt and records it.</summary>
     internal LiveAttempt Begin(string runId, CancellationToken token) =>
         _attempts[runId] = new LiveAttempt(token);
+
+    /// <summary>Counts a piece of the run's background work as under way until it has finished.</summary>
+    internal void Track(string runId, Task work)
+    {
+        // Counted before anything can finish: work starts inside work that is still under way, so
+        // the count rises for the new piece before it falls for the one that started it.
+        lock (_counting)
+        {
+            if (_working++ == 0)
+            {
+                _idle = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            }
+        }
+
+        _ = work.ContinueWith(
+            _ =>
+            {
+                TaskCompletionSource? idle = null;
+
+                lock (_counting)
+                {
+                    if (--_working == 0)
+                    {
+                        idle = _idle;
+                    }
+                }
+
+                idle?.TrySetResult();
+            },
+            CancellationToken.None,
+            TaskContinuationOptions.ExecuteSynchronously,
+            TaskScheduler.Default);
+
+        var underWay = _underWay.AddOrUpdate(
+            runId, work, (_, before) => before.IsCompleted ? work : Task.WhenAll(before, work));
+
+        // Only once it has finished, and only when no later work has joined it in the meantime.
+        _ = underWay.ContinueWith(
+            done => _underWay.TryRemove(new KeyValuePair<string, Task>(runId, done)),
+            CancellationToken.None,
+            TaskContinuationOptions.ExecuteSynchronously,
+            TaskScheduler.Default);
+    }
+
+    /// <summary>The run's background work under way, or a finished task when it has none.</summary>
+    internal Task UnderWay(string runId) =>
+        _underWay.TryGetValue(runId, out var work) ? work : Task.CompletedTask;
+
+    /// <summary>
+    /// Every run's background work under way, as one task that finishes once none is: never in the
+    /// moment one run's pass hands its place to a queued run, which a look run by run could miss.
+    /// </summary>
+    internal Task AllUnderWay()
+    {
+        lock (_counting)
+        {
+            return _idle.Task;
+        }
+    }
+
+    private static TaskCompletionSource Finished()
+    {
+        var finished = new TaskCompletionSource();
+        finished.SetResult();
+
+        return finished;
+    }
 
     internal bool TryGet(string runId, [MaybeNullWhen(false)] out LiveAttempt attempt) =>
         _attempts.TryGetValue(runId, out attempt);

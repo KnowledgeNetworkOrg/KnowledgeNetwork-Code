@@ -173,7 +173,8 @@ public sealed partial class RunCoordinatorTests
                 Options.Create(new WorkspaceOptions { Root = Path.Combine(folder.Path, "workspaces") }),
                 NullLogger<WorkspaceProvider>.Instance);
 
-            var first = new SqliteRunStore(database, NullLogger<SqliteRunStore>.Instance, TimeProvider.System);
+            var first = new WatchedRunStore(
+                new SqliteRunStore(database, NullLogger<SqliteRunStore>.Instance, TimeProvider.System));
 
             Run failed;
 

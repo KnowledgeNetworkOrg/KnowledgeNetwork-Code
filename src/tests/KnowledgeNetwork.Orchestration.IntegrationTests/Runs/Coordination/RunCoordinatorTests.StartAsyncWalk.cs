@@ -168,7 +168,7 @@ public sealed partial class RunCoordinatorTests
     /// test can answer it through the coordinator. The Check keeps its Succeeded state because
     /// only its verdict is read.
     /// </summary>
-    private static Run AtALandDecision(SqliteRunStore store, bool forACheck, CheckVerdict? check)
+    private static Run AtALandDecision(WatchedRunStore store, bool forACheck, CheckVerdict? check)
     {
         var run = RunBuilder.WithSteps(
                 StepBuilder.Prepare(),

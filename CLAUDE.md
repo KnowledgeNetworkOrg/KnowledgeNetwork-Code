@@ -97,6 +97,8 @@ dotnet test src/tests/KnowledgeNetwork.Orchestration.UnitTests          # unit t
 dotnet test src/tests/KnowledgeNetwork.Orchestration.IntegrationTests   # real git, SQLite, programs, runs
 KN_RUN_AGENT_TESTS=1 dotnet test src/tests/KnowledgeNetwork.Orchestration.IntegrationTests   # + a real agent
 # A change is checked by both: the unit tests first, then the integration tests on their own.
+# No integration test times a run: each waits on its writes and work. One hang limit, 10 minutes a
+# test (hang-limit.runsettings), stops and names a test that never comes back.
 
 cd src/frontend; npm ci; npm run dev        # Vite; also build (tsc -b && vite build) and lint
 

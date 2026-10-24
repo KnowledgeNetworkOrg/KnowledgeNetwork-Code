@@ -169,8 +169,19 @@ suite to it, so every test, old or new, is written this way.
   request shows is what the reviewer reads.
   A fragment check stays where it says why a part matters.
 - **Time is the fake clock** wherever a test waits on a timer: give the code a `FakeTimeProvider`
-  and move time on with `Advance`. A short real wait that gives a background task time to act is
-  not a timer, and may stay.
+  and move time on with `Advance`.
+- **A run in the background is waited on, never timed.** A coordinator test that waits for a run
+  to get somewhere uses the shared waits (`WaitUntil`, `WaitForEnd`, `WaitForDecide`, `Cleared`
+  and the rest). They look again each time the store is written and each time a run's work comes
+  to rest (`RunCoordinator.WorkUnderWay` and `AllWorkUnderWay`), never on a timer, and fail at once, saying where
+  the run stands, once nothing is under way and the run is not there. A step a test holds open
+  says so itself, through a signal on its stand-in. No test counts tries or elapsed time to decide
+  that a run is done; a test that never comes back is stopped by the one limit on a run, ten
+  minutes, which the integration project's `hang-limit.runsettings` sets. A wait on a stand-in's
+  own signal (a step held open) keeps its limit of a few seconds.
+- **A short real wait may stay only to show something did not happen** (a held action is still
+  held, a queued run still waits): on a slow machine it proves less, but it cannot fail a change
+  that is right.
 - **Real git, real SQLite and real processes stay** where a test is about what they do, and
   that test is an integration test.
 

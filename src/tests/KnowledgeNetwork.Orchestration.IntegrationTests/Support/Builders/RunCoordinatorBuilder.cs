@@ -250,7 +250,7 @@ internal sealed class RunCoordinatorBuilder(IRunStore store)
         var givenSessions = judgeSessions;
         var givenLockedFiles = lockedFiles;
 
-        return new(
+        var coordinator = new RunCoordinator(
             store,
             workspaces ?? new PretendWorkspaces(),
             briefs ?? new PretendBriefs(),
@@ -281,5 +281,18 @@ internal sealed class RunCoordinatorBuilder(IRunStore store)
             judge ?? new PretendJudge(),
             judgeSessions ?? new PretendJudgeSessions(),
             lockedFiles ?? new PretendLockedFiles());
+
+        // A test's wait wakes when this coordinator's work comes to rest, so the watched store under
+        // any stand-ins the test wrapped around it has to know the coordinator.
+        var under = store;
+
+        while (under is DelegatingRunStore stand and not WatchedRunStore)
+        {
+            under = stand.Inner;
+        }
+
+        (under as WatchedRunStore)?.BuiltOver(coordinator);
+
+        return coordinator;
     }
 }

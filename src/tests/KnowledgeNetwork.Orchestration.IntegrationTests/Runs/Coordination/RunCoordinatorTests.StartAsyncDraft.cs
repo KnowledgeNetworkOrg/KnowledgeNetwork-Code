@@ -237,8 +237,6 @@ public sealed partial class RunCoordinatorTests
         // pull request landing reported.
         run.State.ShouldBe(RunState.Finished);
 
-        await Eventually(() => pullRequests.Calls.Count >= 5);
-
         pullRequests.Calls.ShouldBe(["find", "open", "find", "open", "update"]);
     }
 

@@ -462,11 +462,27 @@ public sealed class RunCoordinator(
     private void StartWaitingRuns() => _parts.Queueing.StartWaitingRuns(TryStartQueued, _stopping.Token);
 
     /// <summary>
-    /// How many runs have background work under way in this process. Nothing in the coordinator
-    /// reads it to decide anything; it is for tests, to know when the background work has come to
-    /// rest.
+    /// The run's background work under way in this process — its pass, and the rest of a cancel
+    /// that answered before that pass came to rest — as a task that completes once all of it has
+    /// finished, down to offering the queue its room; a finished task when there is none.
     /// </summary>
-    public int PassesUnderWay => _parts.Walking.PassesUnderWay;
+    /// <remarks>
+    /// Nothing in the coordinator reads it to decide anything. It is for tests, which await it to
+    /// know the moment a run's background work has come to rest, rather than reading the run on a
+    /// timer and guessing how long the work takes on a busy machine (#620).
+    /// </remarks>
+    public Task WorkUnderWay(string id) => _parts.Live.UnderWay(id);
+
+    /// <summary>
+    /// Every run's background work under way in this process, as a task that completes once none
+    /// is; a finished task when there is none.
+    /// </summary>
+    /// <remarks>
+    /// For tests, as <see cref="WorkUnderWay"/> is. One count across all runs, rather than a look at
+    /// each run in turn, which could see none under way in the moment a run that is finishing
+    /// starts the next one from the queue (#620).
+    /// </remarks>
+    public Task AllWorkUnderWay() => _parts.Live.AllUnderWay();
 
     public RunQueue Queue() => _parts.Queueing.Queue();
 

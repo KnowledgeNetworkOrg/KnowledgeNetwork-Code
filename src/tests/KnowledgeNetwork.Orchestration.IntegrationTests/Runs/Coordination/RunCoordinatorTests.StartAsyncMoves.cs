@@ -382,7 +382,7 @@ public sealed partial class RunCoordinatorTests
     }
 
     private static async Task<Run> RunAndKeep(
-        SqliteRunStore store,
+        WatchedRunStore store,
         IAgentStepRunner steps,
         IWorkflowSource workflows,
         ILandingStep? landing = null,

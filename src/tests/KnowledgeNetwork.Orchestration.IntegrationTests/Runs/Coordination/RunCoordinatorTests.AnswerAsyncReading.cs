@@ -12,7 +12,7 @@ public sealed partial class RunCoordinatorTests
     /// A reading that finds the first question of the pause it reads open, for its first
     /// <paramref name="times"/> readings, and nothing open after that.
     /// </summary>
-    private static Func<string, int, AnswerReading> LeavingOpen(SqliteRunStore store, int times)
+    private static Func<string, int, AnswerReading> LeavingOpen(WatchedRunStore store, int times)
     {
         var read = 0;
 
@@ -50,7 +50,7 @@ public sealed partial class RunCoordinatorTests
             reading: reading);
 
     /// <summary>Begins the judge's session for the answer at <paramref name="at"/>, as a reading does, and leaves it open.</summary>
-    private static int BeginReading(SqliteRunStore store, string id, int at)
+    private static int BeginReading(WatchedRunStore store, string id, int at)
     {
         var decision = store.Find(id)!.Steps[at];
 
@@ -66,7 +66,7 @@ public sealed partial class RunCoordinatorTests
     }
 
     /// <summary>A reading whose session ends as <paramref name="outcome"/> and read nothing.</summary>
-    private static Func<string, int, AnswerReading> EndedAs(SqliteRunStore store, JudgeSessionOutcome outcome) =>
+    private static Func<string, int, AnswerReading> EndedAs(WatchedRunStore store, JudgeSessionOutcome outcome) =>
         (id, at) =>
         {
             var number = BeginReading(store, id, at);
