@@ -2,7 +2,9 @@ using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Text.Json.Serialization.Metadata;
 using Dapper;
+using KnowledgeNetwork.Orchestration.Agents;
 using KnowledgeNetwork.Orchestration.Runs.RunModel;
 using KnowledgeNetwork.Orchestration.Runs.StepMoves;
 using Microsoft.Data.Sqlite;
@@ -45,6 +47,37 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts, IJudgeSessions
     {
         Converters = { new JsonStringEnumConverter() },
     };
+
+    /// <summary>Writing is <see cref="JsonOptions"/>; only reading asks a step for its identity and stage.</summary>
+    private static readonly JsonSerializerOptions ReadOptions = new(JsonSerializerDefaults.Web)
+    {
+        Converters = { new JsonStringEnumConverter() },
+        TypeInfoResolver = new DefaultJsonTypeInfoResolver
+        {
+            Modifiers = { RequireStepIdentityAndStage },
+        },
+    };
+
+    private static readonly string IdentityName = JsonNamingPolicy.CamelCase.ConvertName(nameof(RunStep.Id));
+
+    private static readonly string StageName = JsonNamingPolicy.CamelCase.ConvertName(nameof(RunStep.Stage));
+
+    private static void RequireStepIdentityAndStage(JsonTypeInfo typeInfo)
+    {
+        // A concern has an identity of its own; only a step's absence makes a row damaged.
+        if (typeInfo.Type != typeof(RunStep))
+        {
+            return;
+        }
+
+        foreach (var property in typeInfo.Properties)
+        {
+            if (property.Name == IdentityName || property.Name == StageName)
+            {
+                property.IsRequired = true;
+            }
+        }
+    }
 
     /// <summary>The layout this code reads and writes: <c>RUN_STORE_DESIGN.md</c> §11 and §14.</summary>
     private const long Version = RunsDatabaseLayout.Version;
@@ -314,13 +347,13 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts, IJudgeSessions
                 FilesPutBack = JsonSerializer.Serialize(end.FilesPutBack, JsonOptions),
                 end.Turns,
                 end.DurationMs,
-                end.ModelMs,
+                ModelMs = end.Usage?.ModelTime is { } modelTime ? (long)modelTime.TotalMilliseconds : (long?)null,
                 SizeInDollars = (double?)end.SizeInDollars,
-                end.InputTokens,
-                end.OutputTokens,
-                end.CacheReadTokens,
-                end.CacheWriteTokens,
-                end.ReasoningTokens,
+                InputTokens = end.Usage?.InputTokens,
+                OutputTokens = end.Usage?.OutputTokens,
+                CacheReadTokens = end.Usage?.CacheReadTokens,
+                CacheWriteTokens = end.Usage?.CacheWriteTokens,
+                ReasoningTokens = end.Usage?.ReasoningTokens,
             },
             transaction);
 
@@ -1282,231 +1315,16 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts, IJudgeSessions
         }
     }
 
-    /// <summary>A step list as the store wrote it, read back through <see cref="StoredStep"/>.</summary>
+    /// <summary>A step list as the store wrote it: the step itself, read by the serializer that wrote it.</summary>
+    /// <remarks>
+    /// A field a later card adds reads as the step's own default, with no version change
+    /// (<c>RUN_STORE_DESIGN.md</c> §11), and a key the step no longer has is skipped. An identity and
+    /// a stage are required through <see cref="ReadOptions"/>, so a row without one is damaged and
+    /// skipped rather than read as identity 0 or stage Plan, their zero values.
+    /// </remarks>
     /// <exception cref="JsonException">The list will not parse, or a step lacks a required field.</exception>
     private static List<RunStep> ToSteps(string json) =>
-        (JsonSerializer.Deserialize<List<StoredStep>>(json, JsonOptions) ?? [])
-            .Select(step => new RunStep
-            {
-                Id = step.Id,
-                Name = step.Name,
-                Kind = step.Kind,
-                Performer = step.Performer,
-                Stage = step.Stage,
-                State = step.State,
-                Attempt = step.Attempt,
-                StartCommit = step.StartCommit,
-                StartedAt = step.StartedAt,
-                FinishedAt = step.FinishedAt,
-                Detail = step.Detail,
-                AskedWhenCancelled = step.AskedWhenCancelled,
-                Commit = step.Commit,
-                SessionId = step.SessionId,
-                Agent = step.Agent,
-                Model = step.Model,
-                Effort = step.Effort,
-                MaxFixes = step.MaxFixes,
-                Origin = step.Origin,
-                Round = step.Round,
-                BlockPart = step.BlockPart,
-                ReviewerRole = step.ReviewerRole,
-                CheckVerdict = step.CheckVerdict,
-                ReviewVerdict = step.ReviewVerdict,
-                Flag = step.Flag,
-                HadNoProgress = step.HadNoProgress,
-                Findings = step.Findings,
-                RanWith = step.RanWith,
-                Decision = step.Decision,
-                ForACheck = step.ForACheck,
-                ConflictedFiles = step.ConflictedFiles,
-                Concerns = step.Concerns,
-                EndedLoop = step.EndedLoop,
-                ReviewerQuestion = step.ReviewerQuestion,
-                QueueReleasedAt = step.QueueReleasedAt,
-                FilesCommittedApart = step.FilesCommittedApart is { Length: > 0 } apart
-                    ? apart
-                    : Array.Empty<string>(),
-            })
-            .ToList();
-
-    /// <summary>
-    /// A step exactly as it is stored, read before it becomes a <see cref="RunStep"/>.
-    /// </summary>
-    /// <remarks>
-    /// A field a later card adds reads here as its default, with no version change
-    /// (<c>RUN_STORE_DESIGN.md</c> §11). A stage and an identity are required: every row since the
-    /// fresh start has both, and a row without one is damaged, and skipped, rather than read as stage
-    /// Plan or identity 0, their zero values.
-    /// </remarks>
-    private sealed record StoredStep
-    {
-        public required int Id { get; init; }
-
-        public required string Name { get; init; }
-
-        public required RunStepKind Kind { get; init; }
-
-        public required RunPerformer Performer { get; init; }
-
-        public required RunStage Stage { get; init; }
-
-        /// <summary>
-        /// The step's own agent, or null for the run's default. Null in every row written before a
-        /// step could name one; no database upgrade is needed, because the step list is one JSON
-        /// column and a list grows a field.
-        /// </summary>
-        public string? Agent { get; init; }
-
-        /// <summary>The step's own model, or null for the configured one.</summary>
-        public string? Model { get; init; }
-
-        /// <summary>
-        /// The step's own effort, or null for the configured one, in every row written before a step
-        /// could name one, by the same no-upgrade reasoning as <see cref="Agent"/>.
-        /// </summary>
-        public string? Effort { get; init; }
-
-        /// <summary>
-        /// A Review's bound on its loop, or null — in every row written before the loop existed, by
-        /// the same no-upgrade reasoning as <see cref="Agent"/>.
-        /// </summary>
-        public int? MaxFixes { get; init; }
-
-        /// <summary>
-        /// Where the step came from, or <see cref="RunStepOrigin.Workflow"/> in a list written before
-        /// an origin was recorded — the same no-upgrade reasoning as <see cref="Agent"/>.
-        /// </summary>
-        public RunStepOrigin Origin { get; init; } = RunStepOrigin.Workflow;
-
-        /// <summary>
-        /// The round of the loop that inserted this step, or null — in every row written before a
-        /// round was recorded, and on every workflow step.
-        /// </summary>
-        public int? Round { get; init; }
-
-        /// <summary>
-        /// The part of the review block the step belongs to, or null — in every row written before
-        /// the block existed, and on every step outside it, by the same no-upgrade reasoning as
-        /// <see cref="Agent"/>.
-        /// </summary>
-        public RunStepBlockPart? BlockPart { get; init; }
-
-        /// <summary>
-        /// Which reviewer a Review step is, or null for the journey reviewer, in every row written
-        /// before roles existed, by the same no-upgrade reasoning as <see cref="Agent"/>.
-        /// </summary>
-        public ReviewerRole? ReviewerRole { get; init; }
-
-        /// <summary>
-        /// What a Check said, or null — in every row written before a Check could be blocked, by the
-        /// same no-upgrade reasoning as <see cref="Agent"/>.
-        /// </summary>
-        public CheckVerdict? CheckVerdict { get; init; }
-
-        /// <summary>
-        /// What a Review's reviewer pressed, or null — in every row written before it was recorded,
-        /// and on every step that is not a Review, by the same no-upgrade reasoning as
-        /// <see cref="Agent"/>.
-        /// </summary>
-        public ReviewVerdict? ReviewVerdict { get; init; }
-
-        /// <summary>
-        /// The question a Review raised, or null — in every row written before it was recorded, by
-        /// the same no-upgrade reasoning as <see cref="Agent"/>.
-        /// </summary>
-        public Flag? Flag { get; init; }
-
-        /// <summary>
-        /// Whether a Review marked a finding <c>(again)</c>, false in every row written before it was
-        /// recorded, by the same no-upgrade reasoning as <see cref="Agent"/>.
-        /// </summary>
-        public bool HadNoProgress { get; init; }
-
-        /// <summary>
-        /// The findings and answers the step pressed, or null — in every row written before findings
-        /// were recorded, by the same no-upgrade reasoning as <see cref="Agent"/>.
-        /// </summary>
-        public StepFindings? Findings { get; init; }
-
-        /// <summary>
-        /// The files a Review or a Check left behind, which were committed apart from it, or null —
-        /// in every row written before this fact existed, by the same no-upgrade reasoning as
-        /// <see cref="Agent"/>.
-        /// </summary>
-        public string[]? FilesCommittedApart { get; init; }
-
-        public RunStepState State { get; init; } = RunStepState.Waiting;
-
-        /// <summary>
-        /// How many times the step has been started. A step list written without it reads as 1, by
-        /// the same no-upgrade reasoning as <see cref="Agent"/>.
-        /// </summary>
-        public int Attempt { get; init; } = 1;
-
-        /// <summary>The current attempt's starting point, or null — in a list written without it too.</summary>
-        public string? StartCommit { get; init; }
-
-        public DateTimeOffset? StartedAt { get; init; }
-
-        public DateTimeOffset? FinishedAt { get; init; }
-
-        public string? Detail { get; init; }
-
-        /// <summary>What a cancelled person's step was asking, or null — the same no-upgrade reasoning as <see cref="Agent"/>.</summary>
-        public string? AskedWhenCancelled { get; init; }
-
-        public string? Commit { get; init; }
-
-        public string? SessionId { get; init; }
-
-        /// <summary>
-        /// What the agent ran with, or null in every row written before it was recorded — the same
-        /// no-upgrade reasoning as <see cref="Agent"/>.
-        /// </summary>
-        public StepRanWith? RanWith { get; init; }
-
-        /// <summary>
-        /// The answer a person gave at a decision, or null — in every row written before it was
-        /// recorded, by the same no-upgrade reasoning as <see cref="Agent"/>.
-        /// </summary>
-        public DecideAnswer? Decision { get; init; }
-
-        /// <summary>
-        /// Whether a Land-loop Fix or decision answers a Check, or null — in every row written before
-        /// it was recorded, and on every other step, by the same no-upgrade reasoning as <see cref="Agent"/>.
-        /// </summary>
-        public bool? ForACheck { get; init; }
-
-        /// <summary>
-        /// The files the trial merge named on a Land-loop Resolve or conflict decision, or null — in
-        /// every row written before they were recorded, by the same no-upgrade reasoning as <see cref="Agent"/>.
-        /// </summary>
-        public string[]? ConflictedFiles { get; init; }
-
-        /// <summary>
-        /// The concerns a decision carries, or null — in every row written before they were kept,
-        /// by the same no-upgrade reasoning as <see cref="Agent"/>.
-        /// </summary>
-        public PauseConcern[]? Concerns { get; init; }
-
-        /// <summary>
-        /// The loop a Continue without resolution at this decision ended, or null — in every row
-        /// written before it was recorded, by the same no-upgrade reasoning as <see cref="Agent"/>.
-        /// </summary>
-        public RunStepOrigin? EndedLoop { get; init; }
-
-        /// <summary>
-        /// Whether this is a review-loop decision a reviewer's flag raised, false in every row
-        /// written before it was recorded, by the same no-upgrade reasoning as <see cref="Agent"/>.
-        /// </summary>
-        public bool ReviewerQuestion { get; init; }
-
-        /// <summary>
-        /// When a person released the queue this step's allowance interruption held, or null in every
-        /// row written before a queue could be held — the same no-upgrade reasoning as <see cref="Agent"/>.
-        /// </summary>
-        public DateTimeOffset? QueueReleasedAt { get; init; }
-    }
+        JsonSerializer.Deserialize<List<RunStep>>(json, ReadOptions) ?? [];
 
     /// <summary>
     /// The plain strings and numbers one row of the <c>StepMoves</c> table holds, and the one place a
@@ -1638,13 +1456,21 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts, IJudgeSessions
             FilesPutBack = JsonSerializer.Deserialize<List<string>>(FilesPutBack, JsonOptions) ?? [],
             Turns = Turns,
             DurationMs = DurationMs,
-            ModelMs = ModelMs,
             SizeInDollars = (decimal?)SizeInDollars,
-            InputTokens = InputTokens,
-            OutputTokens = OutputTokens,
-            CacheReadTokens = CacheReadTokens,
-            CacheWriteTokens = CacheWriteTokens,
-            ReasoningTokens = ReasoningTokens,
+            Usage = ModelMs is null
+                && InputTokens is null
+                && OutputTokens is null
+                && CacheReadTokens is null
+                && CacheWriteTokens is null
+                && ReasoningTokens is null
+                ? null
+                : new AgentUsage(
+                    InputTokens,
+                    OutputTokens,
+                    CacheReadTokens,
+                    CacheWriteTokens,
+                    ReasoningTokens,
+                    ModelMs is { } modelMs ? TimeSpan.FromMilliseconds(modelMs) : null),
         };
     }
 

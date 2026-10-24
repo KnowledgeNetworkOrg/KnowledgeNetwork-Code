@@ -402,13 +402,15 @@ export const manyJudgeSessions = (): JudgeSession[] =>
     filesPutBack: [],
     turns: 1,
     durationMs: 1000,
-    modelMs: 1000,
     sizeInDollars: null,
-    inputTokens: null,
-    outputTokens: null,
-    cacheReadTokens: null,
-    cacheWriteTokens: null,
-    reasoningTokens: null,
+    usage: {
+      inputTokens: null,
+      outputTokens: null,
+      cacheReadTokens: null,
+      cacheWriteTokens: null,
+      reasoningTokens: null,
+      modelTime: '00:00:01',
+    },
   }) satisfies JudgeSession)
 
 /** A run waiting at a pause carrying one locked file, with an Allow or Drop to choose beside it. */

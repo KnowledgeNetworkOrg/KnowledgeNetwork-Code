@@ -55,13 +55,8 @@ internal sealed class PretendJudgeSessions : IJudgeSessions
                 FilesPutBack = end.FilesPutBack,
                 Turns = end.Turns,
                 DurationMs = end.DurationMs,
-                ModelMs = end.ModelMs,
                 SizeInDollars = end.SizeInDollars,
-                InputTokens = end.InputTokens,
-                OutputTokens = end.OutputTokens,
-                CacheReadTokens = end.CacheReadTokens,
-                CacheWriteTokens = end.CacheWriteTokens,
-                ReasoningTokens = end.ReasoningTokens,
+                Usage = end.Usage,
             };
         }
     }

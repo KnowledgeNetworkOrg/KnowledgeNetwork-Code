@@ -485,6 +485,17 @@ export interface JudgeSituation {
   stillOpen: string | null
 }
 
+/** What an agent reported spending, as a judge session records it. */
+export interface AgentUsage {
+  inputTokens: number | null
+  outputTokens: number | null
+  cacheReadTokens: number | null
+  cacheWriteTokens: number | null
+  reasoningTokens: number | null
+  /** A .NET `TimeSpan`, served as text such as `"00:00:01.5000000"`. */
+  modelTime: string | null
+}
+
 /** One conflict judge session, as the run page reads it. */
 export interface JudgeSession {
   runId: string
@@ -506,13 +517,8 @@ export interface JudgeSession {
   filesPutBack: string[]
   turns: number | null
   durationMs: number | null
-  modelMs: number | null
   sizeInDollars: number | null
-  inputTokens: number | null
-  outputTokens: number | null
-  cacheReadTokens: number | null
-  cacheWriteTokens: number | null
-  reasoningTokens: number | null
+  usage: AgentUsage | null
 }
 
 /** The run's conflict judge sessions, oldest first. */

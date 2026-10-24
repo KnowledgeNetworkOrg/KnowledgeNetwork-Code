@@ -1,3 +1,4 @@
+using KnowledgeNetwork.Orchestration.Agents;
 using KnowledgeNetwork.Orchestration.Runs.RunModel;
 
 namespace KnowledgeNetwork.Orchestration.Runs.Storage;
@@ -46,19 +47,9 @@ public sealed record JudgeSessionEnd
 
     public long? DurationMs { get; init; }
 
-    public long? ModelMs { get; init; }
-
     public decimal? SizeInDollars { get; init; }
 
-    public long? InputTokens { get; init; }
-
-    public long? OutputTokens { get; init; }
-
-    public long? CacheReadTokens { get; init; }
-
-    public long? CacheWriteTokens { get; init; }
-
-    public long? ReasoningTokens { get; init; }
+    public AgentUsage? Usage { get; init; }
 }
 
 /// <summary>One judge session as the store holds it.</summary>
@@ -100,19 +91,9 @@ public sealed record JudgeSession
 
     public long? DurationMs { get; init; }
 
-    public long? ModelMs { get; init; }
-
     public decimal? SizeInDollars { get; init; }
 
-    public long? InputTokens { get; init; }
-
-    public long? OutputTokens { get; init; }
-
-    public long? CacheReadTokens { get; init; }
-
-    public long? CacheWriteTokens { get; init; }
-
-    public long? ReasoningTokens { get; init; }
+    public AgentUsage? Usage { get; init; }
 }
 
 /// <summary>The rows of the <c>JudgeSessions</c> table (<c>RUN_STORE_DESIGN.md</c> §19).</summary>

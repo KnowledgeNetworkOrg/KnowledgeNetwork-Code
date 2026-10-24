@@ -93,13 +93,8 @@ const session = (over: Partial<JudgeSession> = {}): JudgeSession => ({
   filesPutBack: [],
   turns: null,
   durationMs: null,
-  modelMs: null,
   sizeInDollars: null,
-  inputTokens: null,
-  outputTokens: null,
-  cacheReadTokens: null,
-  cacheWriteTokens: null,
-  reasoningTokens: null,
+  usage: null,
   ...over,
 })
 

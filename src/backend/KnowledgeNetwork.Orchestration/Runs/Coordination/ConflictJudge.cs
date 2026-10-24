@@ -461,15 +461,8 @@ public sealed class ConflictJudge(
                     FilesPutBack = filesPutBack,
                     Turns = finished?.Turns,
                     DurationMs = finished is null ? null : (long)finished.Duration.TotalMilliseconds,
-                    ModelMs = finished?.Usage?.ModelTime is { } modelTime
-                        ? (long)modelTime.TotalMilliseconds
-                        : null,
                     SizeInDollars = finished?.SizeInDollars,
-                    InputTokens = finished?.Usage?.InputTokens,
-                    OutputTokens = finished?.Usage?.OutputTokens,
-                    CacheReadTokens = finished?.Usage?.CacheReadTokens,
-                    CacheWriteTokens = finished?.Usage?.CacheWriteTokens,
-                    ReasoningTokens = finished?.Usage?.ReasoningTokens,
+                    Usage = finished?.Usage,
                 });
             }
             catch (Exception ex)

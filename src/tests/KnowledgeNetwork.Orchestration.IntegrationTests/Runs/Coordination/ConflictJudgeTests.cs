@@ -66,7 +66,7 @@ public sealed class ConflictJudgeTests : IDisposable
         row.Turns.ShouldBe(3);
         row.DurationMs.ShouldBe(2_000);
         row.SizeInDollars.ShouldBe(0.1m);
-        row.InputTokens.ShouldBeNull();
+        row.Usage.ShouldBeNull();
     }
 
     [Fact]
@@ -400,13 +400,8 @@ public sealed class ConflictJudgeTests : IDisposable
         situation.Seen.ShouldBe("The session failed: The agent broke.");
         row.Turns.ShouldBeNull();
         row.DurationMs.ShouldBeNull();
-        row.ModelMs.ShouldBeNull();
         row.SizeInDollars.ShouldBeNull();
-        row.InputTokens.ShouldBeNull();
-        row.OutputTokens.ShouldBeNull();
-        row.CacheReadTokens.ShouldBeNull();
-        row.CacheWriteTokens.ShouldBeNull();
-        row.ReasoningTokens.ShouldBeNull();
+        row.Usage.ShouldBeNull();
     }
 
     [Fact]
@@ -672,13 +667,8 @@ public sealed class ConflictJudgeTests : IDisposable
 
         row.Turns.ShouldBe(4);
         row.DurationMs.ShouldBe(2_000);
-        row.ModelMs.ShouldBe(1_500);
         row.SizeInDollars.ShouldBe(0.25m);
-        row.InputTokens.ShouldBe(11);
-        row.OutputTokens.ShouldBe(12);
-        row.CacheReadTokens.ShouldBe(13);
-        row.CacheWriteTokens.ShouldBe(14);
-        row.ReasoningTokens.ShouldBe(15);
+        row.Usage.ShouldBe(new AgentUsage(11, 12, 13, 14, 15, TimeSpan.FromMilliseconds(1_500)));
     }
 
     [Fact]

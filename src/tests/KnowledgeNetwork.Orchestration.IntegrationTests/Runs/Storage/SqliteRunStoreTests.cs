@@ -1,3 +1,4 @@
+using System.Reflection;
 using System.Text.Json.Nodes;
 using Dapper;
 using KnowledgeNetwork.Orchestration.Agents;
@@ -79,6 +80,44 @@ public sealed class SqliteRunStoreTests : IDisposable
 
         found.ShouldNotBeNull();
         AssertSameRun(stored, found!);
+    }
+
+    [Fact]
+    public void Find_EveryStepFieldSet_ReadsEachBack()
+    {
+        // A step field the store forgets is lost on every read, so each one is filled and read back.
+        var store = NewStore();
+        var run = NewRun();
+        var steps = run.Steps.ToList();
+
+        var identity = steps[1].Id;
+
+        var filled = EveryFieldSet.Filled(steps[1], NamesOf(StepExemptions));
+        steps[1] = filled with { Id = identity };
+
+        var added = store.Add(run with { Steps = steps, NextStepId = steps.Count + 1 }, start: false);
+
+        var found = NewStore().Find(added.Id);
+
+        found.ShouldNotBeNull();
+        EveryFieldSet.ReadsBackTheSame(added, found!);
+    }
+
+    [Fact]
+    public void Find_EveryRunFieldSet_ReadsEachBack()
+    {
+        // The run's own fields are columns, and their map is the one copy this test guards.
+        var store = NewStore();
+        var run = EveryFieldSet.Filled(NewRun(), NamesOf(RunExemptions));
+
+        run = run with { NextStepId = run.Steps.Count + 1 };
+
+        var added = store.Add(run, start: false);
+
+        var found = NewStore().Find(added.Id);
+
+        found.ShouldNotBeNull();
+        EveryFieldSet.ReadsBackTheSame(added, found!);
     }
 
     [Fact]
@@ -607,6 +646,210 @@ public sealed class SqliteRunStoreTests : IDisposable
         RemoveFromStoredSteps(run.Id, "stage");
 
         store.Find(run.Id).ShouldBeNull();
+    }
+
+    [Fact]
+    public void Find_StepsWithoutAnIdentity_SkipsTheRow()
+    {
+        // A row without a step identity is damaged, and never read as identity 0.
+        var store = NewStore();
+        var run = NewRun();
+
+        store.Add(run);
+        RemoveFromStoredSteps(run.Id, "id");
+
+        store.Find(run.Id).ShouldBeNull();
+    }
+
+    [Fact]
+    public void Find_StepsAsVersion11WroteThem_ReadBackTheSame()
+    {
+        // What layout 11 wrote still means the same step, including a key #591 removed and the
+        // duration the store works out itself.
+        const string version11 = """
+            [
+              {
+                "id": 3,
+                "name": "Filled",
+                "kind": "Edit",
+                "performer": "Agent",
+                "stage": "Implementation",
+                "agent": "claude",
+                "model": "claude-sonnet-5",
+                "effort": "high",
+                "maxFixes": 4,
+                "origin": "ReviewLoop",
+                "round": 2,
+                "blockPart": "Reviews",
+                "reviewerRole": "Second",
+                "checkVerdict": "Fail",
+                "reviewVerdict": "Revise",
+                "flag": { "category": "scope", "question": "Is this in scope?" },
+                "hadNoProgress": true,
+                "findings": {
+                  "reports": [
+                    {
+                      "id": "C0-1",
+                      "raisedAgain": true,
+                      "bucket": "MustFix",
+                      "what": "The reader buffers.",
+                      "file": "src/reader.cs",
+                      "line": 12,
+                      "breaks": "The card says unbuffered.",
+                      "failure": "ReaderTests.Buffers"
+                    }
+                  ],
+                  "answers": [
+                    {
+                      "id": "C0-1",
+                      "answer": "Fixed",
+                      "because": "Now unbuffered.",
+                      "duplicateOf": null
+                    }
+                  ]
+                },
+                "state": "Succeeded",
+                "attempt": 2,
+                "startCommit": "c0ffee1",
+                "startedAt": "2026-09-30T12:00:00+00:00",
+                "finishedAt": "2026-09-30T12:00:02.5+00:00",
+                "detail": "Did the work.",
+                "askedWhenCancelled": "What now?",
+                "commit": "abc1234",
+                "filesCommittedApart": ["docs/note.md"],
+                "decision": "ContinueWithFeedback",
+                "forACheck": true,
+                "conflictedFiles": ["src/conflict.cs"],
+                "concerns": [
+                  {
+                    "id": "3.1",
+                    "kind": "JudgeQuestion",
+                    "sentence": "Is this allowed?",
+                    "seen": "The change ignores the card.",
+                    "reason": "rule-gap",
+                    "session": 1,
+                    "place": 0,
+                    "file": "CLAUDE.md",
+                    "earlierAllowNoLongerApplies": true,
+                    "answer": "Allow",
+                    "missing": "Say whether it stays."
+                  }
+                ],
+                "endedLoop": "LandLoop",
+                "reviewerQuestion": true,
+                "sessionId": "session-1",
+                "ranWith": {
+                  "program": "claude-code 2.1.269",
+                  "model": "claude-sonnet-5",
+                  "effort": "high"
+                },
+                "queueReleasedAt": "2026-09-30T12:00:03+00:00",
+                "durationSeconds": 2.5,
+                "heldFiles": ["CLAUDE.md"]
+              }
+            ]
+            """;
+
+        var store = NewStore();
+        var run = store.Add(NewRun());
+
+        using (var connection = Open())
+        {
+            connection.Execute(
+                "UPDATE Runs SET Steps = @Steps WHERE Id = @Id",
+                new { Steps = version11, Id = run.Id });
+        }
+
+        var step = NewStore().Find(run.Id)!.Steps.ShouldHaveSingleItem();
+
+        EveryFieldSet.ReadsBackTheSame(
+            new RunStep
+            {
+                Id = 3,
+                Name = "Filled",
+                Kind = RunStepKind.Edit,
+                Performer = RunPerformer.Agent,
+                Stage = RunStage.Implementation,
+                Agent = "claude",
+                Model = "claude-sonnet-5",
+                Effort = "high",
+                MaxFixes = 4,
+                Origin = RunStepOrigin.ReviewLoop,
+                Round = 2,
+                BlockPart = RunStepBlockPart.Reviews,
+                ReviewerRole = ReviewerRole.Second,
+                CheckVerdict = CheckVerdict.Fail,
+                ReviewVerdict = ReviewVerdict.Revise,
+                Flag = new Flag { Category = "scope", Question = "Is this in scope?" },
+                HadNoProgress = true,
+                Findings = new StepFindings
+                {
+                    Reports =
+                    [
+                        new FindingReport
+                        {
+                            Id = "C0-1",
+                            RaisedAgain = true,
+                            Bucket = FindingBucket.MustFix,
+                            What = "The reader buffers.",
+                            File = "src/reader.cs",
+                            Line = 12,
+                            Breaks = "The card says unbuffered.",
+                            Failure = "ReaderTests.Buffers",
+                        },
+                    ],
+                    Answers =
+                    [
+                        new FindingAnswer
+                        {
+                            Id = "C0-1",
+                            Answer = FindingAnswerKind.Fixed,
+                            Because = "Now unbuffered.",
+                            DuplicateOf = null,
+                        },
+                    ],
+                },
+                State = RunStepState.Succeeded,
+                Attempt = 2,
+                StartCommit = "c0ffee1",
+                StartedAt = new DateTimeOffset(2026, 9, 30, 12, 0, 0, TimeSpan.Zero),
+                FinishedAt = new DateTimeOffset(2026, 9, 30, 12, 0, 2, 500, TimeSpan.Zero),
+                Detail = "Did the work.",
+                AskedWhenCancelled = "What now?",
+                Commit = "abc1234",
+                FilesCommittedApart = ["docs/note.md"],
+                Decision = DecideAnswer.ContinueWithFeedback,
+                ForACheck = true,
+                ConflictedFiles = ["src/conflict.cs"],
+                Concerns =
+                [
+                    new PauseConcern
+                    {
+                        Id = "3.1",
+                        Kind = PauseConcernKind.JudgeQuestion,
+                        Sentence = "Is this allowed?",
+                        Seen = "The change ignores the card.",
+                        Reason = "rule-gap",
+                        Session = 1,
+                        Place = 0,
+                        File = "CLAUDE.md",
+                        EarlierAllowNoLongerApplies = true,
+                        Answer = DecideAnswer.Allow,
+                        Missing = "Say whether it stays.",
+                    },
+                ],
+                EndedLoop = RunStepOrigin.LandLoop,
+                ReviewerQuestion = true,
+                SessionId = "session-1",
+                RanWith = new StepRanWith
+                {
+                    Program = "claude-code 2.1.269",
+                    Model = "claude-sonnet-5",
+                    Effort = "high",
+                },
+                QueueReleasedAt = new DateTimeOffset(2026, 9, 30, 12, 0, 3, TimeSpan.Zero),
+            },
+            step);
     }
 
     [Fact]
@@ -1920,7 +2163,7 @@ public sealed class SqliteRunStoreTests : IDisposable
             }))).ShouldBeOfType<InvalidOperationException>();
 
         exception.Message.ShouldContain("before the next one starts", Case.Sensitive);
-        store.Find(run.Id)!.Steps[4].ShouldBe(before);
+        EveryFieldSet.ReadsBackTheSame(before, store.Find(run.Id)!.Steps[4]);
     }
 
     [Fact]
@@ -1946,7 +2189,7 @@ public sealed class SqliteRunStoreTests : IDisposable
         var exception = Should.Throw<InvalidOperationException>(() => store.Update(run.Id, current => current.WithStep(2, step => step with { Name = "Wait here" }))).ShouldBeOfType<InvalidOperationException>();
 
         exception.Message.ShouldContain("before the next one starts", Case.Sensitive);
-        store.Find(run.Id)!.Steps[2].ShouldBe(before);
+        EveryFieldSet.ReadsBackTheSame(before, store.Find(run.Id)!.Steps[2]);
     }
 
     [Fact]
@@ -3148,6 +3391,37 @@ public sealed class SqliteRunStoreTests : IDisposable
     }
 
     [Fact]
+    public void Of_EverySessionFieldSet_ReadsEachBack()
+    {
+        // A session's spending now travels as one usage, so its own fields are filled and read back too.
+        var store = NewStore();
+        var run = store.Add(NewRun());
+
+        var start = EveryFieldSet.Filled(new JudgeSessionStart
+        {
+            RunId = run.Id,
+            Moment = JudgeMoment.AfterRound,
+            StepId = 0,
+            StepAttempt = 0,
+            StartedAt = DateTimeOffset.UnixEpoch,
+            Agent = "unused",
+        }) with { RunId = run.Id };
+
+        var end = EveryFieldSet.Filled(new JudgeSessionEnd
+        {
+            FinishedAt = DateTimeOffset.UnixEpoch,
+            Outcome = JudgeSessionOutcome.Done,
+        });
+
+        var number = store.Begin(start);
+        store.Complete(run.Id, number, end);
+
+        var session = NewStore().Of(run.Id).ShouldHaveSingleItem();
+
+        EveryFieldSet.ReadsBackTheSame(SessionFrom(start, end, number), session);
+    }
+
+    [Fact]
     public void Has_SessionInAnyOutcome_FindsIt()
     {
         var store = NewStore();
@@ -3196,6 +3470,41 @@ public sealed class SqliteRunStoreTests : IDisposable
             "SELECT COUNT(*) FROM JudgeSessions WHERE RunId = @Id", new { run.Id }).ShouldBe(0);
     }
 
+    private static JudgeSession SessionFrom(JudgeSessionStart start, JudgeSessionEnd end, int number)
+    {
+        var session = new JudgeSession
+        {
+            RunId = start.RunId,
+            Number = number,
+            Moment = start.Moment,
+            StepId = start.StepId,
+            StepAttempt = start.StepAttempt,
+            StartedAt = start.StartedAt,
+            Agent = start.Agent,
+        };
+
+        foreach (var property in typeof(JudgeSession).GetProperties(BindingFlags.Public | BindingFlags.Instance))
+        {
+            if (property.Name == nameof(JudgeSession.Number))
+            {
+                continue;
+            }
+
+            var fromStart = typeof(JudgeSessionStart).GetProperty(property.Name);
+            var fromEnd = typeof(JudgeSessionEnd).GetProperty(property.Name);
+
+            if (fromStart is null && fromEnd is null)
+            {
+                throw new InvalidOperationException(
+                    $"The expected session has no {property.Name} to read it from.");
+            }
+
+            property.SetValue(session, fromStart?.GetValue(start) ?? fromEnd?.GetValue(end));
+        }
+
+        return session;
+    }
+
     private static JudgeSessionStart Start(Run run, JudgeMoment moment, RunStep? step = null) => new()
     {
         RunId = run.Id,
@@ -3212,6 +3521,17 @@ public sealed class SqliteRunStoreTests : IDisposable
         Outcome = outcome,
     };
 
+    private static readonly (string Property, string Reason)[] StepExemptions =
+    [
+        (nameof(RunStep.State), "A new run's steps are all Waiting; the Move_* tests cover every other state."),
+    ];
+
+    private static readonly (string Property, string Reason)[] RunExemptions =
+    [
+        (nameof(Run.Steps), "The step test covers step fields."),
+        (nameof(Run.DroppedSteps), "A new run has none; Update_DropsAStepThatHasRecordedHistory_KeepsItAndItsRows covers dropped steps."),
+    ];
+
     private static Run NewRun(string id = "a3f21b9c") =>
         RunBuilder.Usual()
             .Identified(id)
@@ -3223,23 +3543,9 @@ public sealed class SqliteRunStoreTests : IDisposable
             .OpeningPullRequest(42, "https://github.com/someone/some-repo/pull/42")
             .Build();
 
-    private static void AssertSameRun(Run expected, Run actual)
-    {
-        actual.Id.ShouldBe(expected.Id);
-        actual.Repository.ShouldBe(expected.Repository);
-        actual.Agent.ShouldBe(expected.Agent);
-        actual.CardNumber.ShouldBe(expected.CardNumber);
-        actual.CardTitle.ShouldBe(expected.CardTitle);
-        actual.CardUrl.ShouldBe(expected.CardUrl);
-        actual.ItemId.ShouldBe(expected.ItemId);
-        actual.StartedAt.ShouldBe(expected.StartedAt);
-        actual.Branch.ShouldBe(expected.Branch);
-        actual.Directory.ShouldBe(expected.Directory);
-        actual.BaseBranch.ShouldBe(expected.BaseBranch);
-        actual.BaseCommit.ShouldBe(expected.BaseCommit);
-        actual.PullRequestNumber.ShouldBe(expected.PullRequestNumber);
-        actual.PullRequestUrl.ShouldBe(expected.PullRequestUrl);
-        actual.Picks.ShouldBe(expected.Picks);
-        actual.Steps.ShouldBe(expected.Steps);
-    }
+    private static string[] NamesOf((string Property, string Reason)[] exemptions) =>
+        [.. exemptions.Select(exemption => exemption.Property)];
+
+    private static void AssertSameRun(Run expected, Run actual) =>
+        EveryFieldSet.ReadsBackTheSame(expected, actual);
 }

@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using KnowledgeNetwork.Orchestration.Agents;
 using KnowledgeNetwork.Orchestration.Git;
 using KnowledgeNetwork.Orchestration.GitHub;
+using KnowledgeNetwork.Orchestration.IntegrationTests.Support.Builders;
 using KnowledgeNetwork.Orchestration.Power;
 using KnowledgeNetwork.Orchestration.Processes;
 using KnowledgeNetwork.Orchestration.Runs.Coordination;
@@ -266,7 +267,7 @@ public sealed class RunCoordinatorAnswerAsyncTests : RunCoordinatorTestsBase
 
             store.Moves(started.Id).Take(moves.Count).ShouldBe(moves);
             finished.Steps.ShouldNotContain(step => step.Id == review.Id);
-            finished.DroppedSteps.ShouldHaveSingleItem().ShouldBe(review);
+            EveryFieldSet.ReadsBackTheSame(review, finished.DroppedSteps.ShouldHaveSingleItem());
 
             await coordinator.DiscardAsync(started.Id);
         });
