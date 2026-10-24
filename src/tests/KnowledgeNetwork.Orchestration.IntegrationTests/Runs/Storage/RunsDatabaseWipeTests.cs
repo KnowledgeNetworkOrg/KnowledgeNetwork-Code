@@ -16,7 +16,7 @@ namespace KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Storage;
 /// The wipe of a runs database this version will not read, on a temporary folder rather than any
 /// real data folder: it releases the runs' working copies and deletes three files, and nothing else.
 /// </summary>
-[Collection(TestsUsingARealSqliteFile.Name)]
+[Collection(TestsThatEmptyEverySqlitePool.Name)]
 public sealed class RunsDatabaseWipeTests : IDisposable
 {
     private readonly TempFolder _folder = new("kn-wipe-");

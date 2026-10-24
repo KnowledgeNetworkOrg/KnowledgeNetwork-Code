@@ -27,6 +27,9 @@ public abstract partial class TestRules
     /// <summary>The word a test uses for the member under test when that member is a constructor.</summary>
     private const string Constructor = "Constructor";
 
+    /// <summary>How the base of a class's tests split into several classes ends its name.</summary>
+    private const string SplitBase = "TestsBase";
+
     /// <summary>The namespace of the tool, which the test projects' namespaces mirror.</summary>
     protected const string ToolNamespace = "KnowledgeNetwork.Orchestration";
 
@@ -283,6 +286,11 @@ public abstract partial class TestRules
     /// The classes in the tool with the name a test class is named for — usually one, but two
     /// namespaces may share a name — or none when the test class is misnamed.
     /// </summary>
+    /// <remarks>
+    /// A class's tests split into several classes, so they run side by side, are each built on a
+    /// base named <c>&lt;Class&gt;TestsBase</c> and named <c>&lt;Class&gt;&lt;Subject&gt;Tests</c>:
+    /// such a class tests the class its base names.
+    /// </remarks>
     private static IReadOnlyList<Type> ClassesUnderTest(Type testClass)
     {
         if (!testClass.Name.EndsWith("Tests", StringComparison.Ordinal))
@@ -291,6 +299,16 @@ public abstract partial class TestRules
         }
 
         var name = testClass.Name[..^"Tests".Length];
+
+        if (testClass.BaseType is { } split
+            && split.Assembly == testClass.Assembly
+            && split.Name.EndsWith(SplitBase, StringComparison.Ordinal)
+            && split.Name[..^SplitBase.Length] is { Length: > 0 } splitClass
+            && name.Length > splitClass.Length
+            && name.StartsWith(splitClass, StringComparison.Ordinal))
+        {
+            name = splitClass;
+        }
 
         return ToolAssemblies
             .SelectMany(assembly => assembly.GetTypes())

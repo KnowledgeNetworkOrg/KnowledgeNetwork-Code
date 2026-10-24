@@ -10,8 +10,8 @@ namespace KnowledgeNetwork.Orchestration.UnitTests.Runs.LiveUpdates;
 /// forever, and a slow one is dropped rather than allowed to stall everyone else.
 /// </summary>
 /// <remarks>
-/// What actually publishes into a real hub while an agent runs is <c>AgentStepRunnerTests</c>'s
-/// business. This file's subject is the hub alone, the same way <c>StreamingProcessRunnerTests</c>
+/// What actually publishes into a real hub while an agent runs is the agent step
+/// runner's tests' business. This file's subject is the hub alone, the same way <c>StreamingProcessRunnerTests</c>
 /// tests the process runner without a real program behind it.
 /// </remarks>
 public sealed class RunEventHubTests
@@ -65,8 +65,7 @@ public sealed class RunEventHubTests
         });
 
         // Gives the background task a moment to reach its subscription before there is anything
-        // for it to see — the same style of wait RunCoordinatorTests already uses for its own
-        // background task.
+        // for it to see.
         await Task.Delay(100);
 
         hub.Publish(runId, 2, "Edit", new AgentSaid("live one"));

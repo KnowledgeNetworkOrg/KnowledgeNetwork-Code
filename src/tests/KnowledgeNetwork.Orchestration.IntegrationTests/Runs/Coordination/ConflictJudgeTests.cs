@@ -8,14 +8,30 @@ using KnowledgeNetwork.Orchestration.Runs.RunModel;
 using KnowledgeNetwork.Orchestration.Runs.Storage;
 using KnowledgeNetwork.Orchestration.Settings;
 using KnowledgeNetwork.Orchestration.Startup;
-using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Logging.Abstractions;
 using Shouldly;
 
 namespace KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination;
 
-public sealed class ConflictJudgeTests
+public sealed class ConflictJudgeTests : IDisposable
 {
+    /// <summary>The folder this test's store is in, let go of and deleted once the test is done.</summary>
+    private TempFolder? _storeFolder;
+
+    /// <summary>
+    /// The test's own <c>using</c> deleted its folder before the store's pooled connection let go
+    /// of it, which Windows refuses, so it is deleted again here once that connection is gone.
+    /// </summary>
+    public void Dispose()
+    {
+        if (_storeFolder is { } folder)
+        {
+            SqliteFiles.LetGoOfDatabasesIn(folder.Path);
+
+            folder.Dispose();
+        }
+    }
+
     [Fact]
     public async Task RunAsync_ASessionDone_WritesAReportFileAndCompletesItsRow()
     {
@@ -1438,7 +1454,7 @@ public sealed class ConflictJudgeTests
     private static string SingleReport(TempFolder folder) =>
         Directory.EnumerateFiles(Path.Combine(folder.Path, "conflict-reports"), "*.json").ShouldHaveSingleItem();
 
-    private static (ConflictJudge Judge, SqliteRunStore Store, ButtonServer Server, RecordingJudge Unused) Make(
+    private (ConflictJudge Judge, SqliteRunStore Store, ButtonServer Server, RecordingJudge Unused) Make(
         TempFolder folder,
         Func<ButtonServer, IAgentHarness> harness,
         IStepCommits? commits = null,
@@ -1446,7 +1462,7 @@ public sealed class ConflictJudgeTests
         IAgentModels? agentModels = null,
         IGitRunner? git = null)
     {
-        SqliteConnection.ClearAllPools();
+        _storeFolder = folder;
 
         var store = new SqliteRunStore(
             Path.Combine(folder.Path, "runs.db"),

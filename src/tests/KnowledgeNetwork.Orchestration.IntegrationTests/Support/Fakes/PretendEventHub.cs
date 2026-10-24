@@ -7,7 +7,7 @@ namespace KnowledgeNetwork.Orchestration.IntegrationTests.Support.Fakes;
 /// care whether the coordinator closes a run's transcript out at the right moments.</summary>
 /// <remarks>
 /// What actually flows through a real hub while a step runs is <c>RunEventHubTests</c> and
-/// <c>AgentStepRunnerTests</c>'s business. This file's own subject is sequencing, so PretendSteps
+/// the agent step runner's tests' business. This file's own subject is sequencing, so PretendSteps
 /// stands in for the agent entirely and never calls <see cref="Publish"/> for real — only whether
 /// the coordinator remembers to close and forget is worth asserting here.
 /// </remarks>

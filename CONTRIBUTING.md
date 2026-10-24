@@ -43,7 +43,7 @@ Member_Context_ExpectedResult
 ```
 
 - **Member**: the method or property under test, spelled exactly as it is in the code. The class
-  is already named by the test class (`AgentStepRunnerTests` tests `AgentStepRunner`), so do not
+  is already named by the test class (`SqliteRunStoreTests` tests `SqliteRunStore`), so do not
   repeat it. Write `Constructor` for a constructor. A test checks one member: when several
   members share a behaviour, write one test for each.
 - **Context**: the input or state that makes this case different. Use `Always` when the
@@ -103,6 +103,13 @@ both kinds keeps its name in both projects, each holding its own kind.
 - **A test class too long to read in one file is a `partial` class split by subject into
   `<Type>.<Subject>.cs` files.** The file name up to its first dot names the type, and every such
   file holds a part of that `partial` type.
+- **A class whose tests are slow is several classes instead.** xUnit runs one class's tests one
+  after another and only separate classes side by side, so a slow class is the whole suite's
+  longest wait. Its shared helpers go in an `abstract partial` base named `<Class>TestsBase`, in
+  `Support/Builders/` (members `private protected`), and each subject is a `sealed` class built on
+  it, named `<Class><Subject>Tests` in its own file (`RunCoordinatorCancelAsyncTests :
+  RunCoordinatorTestsBase`); such a class tests the class its base names. The run coordinator's
+  and the agent step runner's integration tests are split this way.
 
 ## How tests are written
 
@@ -124,17 +131,19 @@ suite to it, so every test, old or new, is written this way.
     workflow's steps; and, in the integration project, the step runner and the coordinator;
   - `Fakes/` stands in for a part of the tool, and holds the "no other calls" helper that checks
     an NSubstitute fake;
-  - `Files/` makes throwaway folders; and, in the integration project, throwaway repositories;
+  - `Files/` makes throwaway folders; and, in the integration project, throwaway repositories and
+    the SQLite files' release before a folder is deleted;
   - `Conditions/`, in the integration project only, sets what a test needs from the machine it
     runs on: whether it may run there (the `Needs…Fact` attributes), the local addresses it may
-    use, and which tests run one after another because they open a real SQLite file;
+    use, and which tests run alone because they empty every SQLite connection pool;
   - `Rules/`, in `TestSupport` only, holds the test rules each project runs against itself.
 
   A helper's name says what it does, in as many words as that takes. A helper has no tests of
-  its own: the tests that use it fail when it breaks. The one exception is `DelegatingRunStore`
+  its own: the tests that use it fail when it breaks. The exceptions are `DelegatingRunStore`
   and `DelegatingStepCommits`, which pass each call on to what they wrap: a call one of them
   drops may break no other test, so `Runs/Storage/IRunStoreTests` and `Runs/BranchRecord/IStepCommitsTests`, named
-  after the interface each wraps, check every member (#404). `StandIns/` (the integration
+  after the interface each wraps, check every member (#404). And `SqliteFiles`: a test
+  folder it fails to let go of is only left undeleted, so `SqliteRunStoreTests` checks it. `StandIns/` (the integration
   project's) and `Recordings/` (the unit project's) stay where they are: they hold files the tests
   run or read, not C# types.
 - **Builders first.** A run, a step, the step runner and the coordinator are made by the shared
@@ -215,7 +224,8 @@ itself through a `TestRulesTests` built on them, so each fails its own run and l
 offender, for each of these:
 
 - a test not named `Member_Context_ExpectedResult`;
-- a test class not named after a class in the tool, plus `Tests`;
+- a test class not named after a class in the tool, plus `Tests` (or, built on `<Class>TestsBase`,
+  `<Class><Subject>Tests`);
 - a test whose first part is not a member of the class it tests;
 - a file that does not hold exactly one type named after the file;
 - a test class whose namespace does not mirror the class it tests;

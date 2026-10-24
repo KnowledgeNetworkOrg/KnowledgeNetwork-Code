@@ -23,7 +23,6 @@ namespace KnowledgeNetwork.Orchestration.IntegrationTests.Workspaces;
 /// machine's own <c>%LocalAppData%\KnowledgeNetwork-Code</c>, which holds the working copy of
 /// whatever tool launched these tests.
 /// </remarks>
-[Collection(TestsUsingARealSqliteFile.Name)]
 public sealed class WorkspaceProviderTests
 {
     [Fact]
@@ -497,7 +496,7 @@ public sealed class WorkspaceProviderTests
         public void Dispose()
         {
             // The pool otherwise keeps a runs database open and the delete fails.
-            SqliteConnection.ClearAllPools();
+            SqliteFiles.LetGoOfDatabasesIn(_folder.Path);
 
             _lock.Dispose();
             _folder.Dispose();

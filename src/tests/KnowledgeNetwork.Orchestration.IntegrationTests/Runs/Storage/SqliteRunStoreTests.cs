@@ -19,10 +19,9 @@ namespace KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Storage;
 /// Every test gets its own fresh folder under the system temp folder, per the rule that tests
 /// never touch this machine's own <c>%LocalAppData%\KnowledgeNetwork-Code</c>. Never
 /// <c>:memory:</c> — an in-memory database vanishes with its connection, and this store opens a
-/// new one per operation. <see cref="Dispose"/> clears the connection pool before deleting the
-/// folder, because the pool otherwise keeps the file open and the delete fails.
+/// new one per operation. <see cref="Dispose"/> lets go of the folder's pooled connections before
+/// deleting it, because the pool otherwise keeps the file open and the delete fails.
 /// </remarks>
-[Collection(TestsUsingARealSqliteFile.Name)]
 public sealed class SqliteRunStoreTests : IDisposable
 {
     /// <summary>The smallest <c>Runs</c> table this tool's wipe will accept as its own: the columns every layout has had.</summary>
@@ -39,9 +38,32 @@ public sealed class SqliteRunStoreTests : IDisposable
 
     public void Dispose()
     {
-        SqliteConnection.ClearAllPools();
+        SqliteFiles.LetGoOfDatabasesIn(_folder.Path);
 
         _folder.Dispose();
+    }
+
+    /// <summary>
+    /// Letting go of one folder's connections reaches the store's pool and a test's own
+    /// connection to the same file, so a test can delete its folder without emptying every pool
+    /// in the process — which is what lets the SQLite tests run side by side. On Windows the delete
+    /// fails while a pooled connection still holds the file.
+    /// </summary>
+    [Fact]
+    public void Constructor_ConnectionsLetGoByFolder_FileCanBeDeleted()
+    {
+        NewStore().Add(NewRun());
+
+        using (var connection = new SqliteConnection($"Data Source={_path}"))
+        {
+            connection.Open();
+        }
+
+        SqliteFiles.LetGoOfDatabasesIn(_folder.Path);
+
+        File.Delete(_path);
+
+        File.Exists(_path).ShouldBeFalse();
     }
 
     [Fact]
