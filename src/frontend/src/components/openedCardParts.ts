@@ -274,7 +274,6 @@ export const numbered = (runs: Run[]) =>
  * A choice is kept by its concern's id, so one made at another pause never rides along.
  */
 export function heldAnswers(
-  run: Run,
   pause: Run['pauses'][number] | undefined,
   choices: Record<string, 'Allow' | 'Drop'>,
 ): HeldFileAnswer[] {

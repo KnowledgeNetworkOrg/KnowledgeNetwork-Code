@@ -83,11 +83,12 @@ const attemptsOf = (run: Run) => run.steps.reduce((sum, step) => sum + step.atte
 const PR_RUN = 'pull-request'
 
 /** What a refused button at a decision says went wrong, by the choice it sent. */
-const DECIDE_REFUSED: Record<Exclude<DecideAnswer, 'ContinueWithFeedback'>, string> = {
+const DECIDE_REFUSED: Record<
+  Extract<DecideAnswer, 'Pause' | 'ContinueWithoutResolution'>,
+  string
+> = {
   Pause: 'Could not pause the run',
   ContinueWithoutResolution: 'Could not continue without resolution',
-  Allow: 'Could not allow the change',
-  Drop: 'Could not drop the change',
 }
 
 // The board sits inside the shell's sliding pair, whose transform would make a fixed box fixed to
@@ -322,7 +323,6 @@ export function OpenedCard({
     const gate = gateOf(run)
 
     return heldAnswers(
-      run,
       gate === null ? undefined : run.pauses.find((one) => one.position === gate),
       heldChoices,
     )
@@ -497,7 +497,10 @@ export function OpenedCard({
       }
     }, reasonOf)
 
-  const decide = (run: Run, answer: Exclude<DecideAnswer, 'ContinueWithFeedback'>) =>
+  const decide = (
+    run: Run,
+    answer: Extract<DecideAnswer, 'Pause' | 'ContinueWithoutResolution'>,
+  ) =>
     act(DECIDE_REFUSED[answer], async () => {
       await answerRun(run.id, '', answer, heldAnswersAtGate(run))
       setHeldChoices({})

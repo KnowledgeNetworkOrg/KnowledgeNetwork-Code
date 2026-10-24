@@ -92,7 +92,7 @@ export function StepStop({
         run.id,
         text,
         decision ? 'ContinueWithFeedback' : undefined,
-        decision ? heldAnswers(run, pause, heldChoices) : undefined,
+        decision ? heldAnswers(pause, heldChoices) : undefined,
       )
       onAnswered()
     } catch (caught) {
