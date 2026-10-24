@@ -6,7 +6,8 @@ using Shouldly;
 namespace KnowledgeNetwork.Orchestration.UnitTests.Agents;
 
 /// <summary>
-/// Reading an issue's text, and the facts beside it, for a person opening its card.
+/// Reading an issue's text, and the facts beside it, for a person opening its card and for a run's
+/// brief.
 /// </summary>
 /// <remarks>
 /// Unlike a run's read, which carries on without the text, this one is said to the person, so a
@@ -150,6 +151,199 @@ public sealed class GitHubIssueReaderTests
         thrown.ShouldBeOfType<GitHubCliException>();
     }
 
+    [Fact]
+    public async Task ReadAsync_CommentsFromEachAssociation_ReadsAllWithWhetherEachWriterIsTrusted()
+    {
+        // The agent may only act on a comment from someone on the repository, so the read carries
+        // GitHub's standing for each writer rather than a login to judge later.
+        var gh = new PretendGh(
+            """
+            {"data":{"repository":{"issueOrPullRequest":{
+              "number":31,
+              "title":"The agent steps",
+              "body":"Make it real.",
+              "url":"https://github.com/someone/some-repo/issues/31",
+              "author":{"login":"writer"},
+              "authorAssociation":"OWNER",
+              "comments":{"nodes":[
+                {"author":{"login":"owner"},"authorAssociation":"OWNER","createdAt":"2026-09-07T10:00:00Z","body":"from the owner"},
+                {"author":{"login":"helper"},"authorAssociation":"COLLABORATOR","createdAt":"2026-09-07T11:00:00Z","body":"from a collaborator"},
+                {"author":{"login":"stranger"},"authorAssociation":"NONE","createdAt":"2026-09-07T12:00:00Z","body":"from outside"}
+              ]}
+            }}}}
+            """);
+
+        var issue = await Reader(gh).ReadAsync("someone/some-repo", 31);
+
+        issue.ShouldNotBeNull();
+        issue.Number.ShouldBe(31);
+        issue.Title.ShouldBe("The agent steps");
+        issue.Body.ShouldBe("Make it real.");
+        issue.Url.ShouldBe("https://github.com/someone/some-repo/issues/31");
+        issue.WrittenByTrustedWriter.ShouldBeTrue();
+
+        issue.Comments.Select(comment => (comment.Author, comment.IsTrusted))
+            .ShouldBe([("owner", true), ("helper", true), ("stranger", false)]);
+
+        gh.Args.Take(2).ShouldBe(new[] { "api", "graphql" });
+        gh.Args[9].ShouldContain("issueOrPullRequest", Case.Sensitive);
+        gh.Args[9].ShouldContain("authorAssociation", Case.Sensitive);
+        gh.Args[9].ShouldContain("comments(last: 100)", Case.Sensitive);
+    }
+
+    [Theory]
+    [InlineData("OWNER", true)]
+    [InlineData("MEMBER", true)]
+    [InlineData("COLLABORATOR", true)]
+    [InlineData("CONTRIBUTOR", false)]
+    [InlineData("FIRST_TIME_CONTRIBUTOR", false)]
+    [InlineData("FIRST_TIMER", false)]
+    [InlineData("NONE", false)]
+    public async Task ReadAsync_CardWriter_IsTrustedOnlyForGitHubsRepositoryStanding(
+        string association, bool trusted)
+    {
+        // A card's own writer matters as much as a commenter's: an outside writer can edit the card
+        // after the owner put it on the board.
+        var gh = new PretendGh(
+            """
+            {"data":{"repository":{"issueOrPullRequest":{
+              "number":31,
+              "title":"The agent steps",
+              "body":"Make it real.",
+              "url":"https://github.com/someone/some-repo/issues/31",
+              "author":{"login":"writer"},
+              "authorAssociation":"ASSOCIATION",
+              "comments":{"nodes":[]}
+            }}}}
+            """.Replace("ASSOCIATION", association));
+
+        var issue = await Reader(gh).ReadAsync("someone/some-repo", 31);
+
+        issue.ShouldNotBeNull();
+        issue.WrittenByTrustedWriter.ShouldBe(trusted);
+    }
+
+    [Fact]
+    public async Task ReadAsync_GhFails_ReturnsNull()
+    {
+        var reader = Reader(new RefusingGh("gh: To get started with GitHub CLI, please run: gh auth login"));
+
+        (await reader.ReadAsync("someone/some-repo", 31)).ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task ReadAsync_DeletedAccounts_AreOutsideWritersWhateverTheirStanding()
+    {
+        // GitHub leaves no author for a deleted account, so nothing says who wrote its words.
+        var gh = new PretendGh(
+            """
+            {"data":{"repository":{"issueOrPullRequest":{
+              "number":31,
+              "title":"The agent steps",
+              "body":"Make it real.",
+              "url":"https://github.com/someone/some-repo/issues/31",
+              "author":null,
+              "authorAssociation":"MEMBER",
+              "comments":{"nodes":[
+                {"author":null,"authorAssociation":"MEMBER","createdAt":"2026-09-07T10:00:00Z","body":"from a deleted account"}
+              ]}
+            }}}}
+            """);
+
+        var issue = await Reader(gh).ReadAsync("someone/some-repo", 31);
+
+        issue.ShouldNotBeNull();
+        issue.WrittenByTrustedWriter.ShouldBeFalse();
+        issue.Comments.Select(comment => (comment.Author, comment.IsTrusted)).ShouldBe([("someone", false)]);
+    }
+
+    [Fact]
+    public async Task ReadAsync_OutsideWritersCardWithEarlierPages_ReadsNoFurther()
+    {
+        // The run stops on the card's writer alone, and an older page that failed to read would
+        // otherwise leave the run on the card's title, which runs as trusted.
+        var gh = new ReplyingGh(
+            """
+            {"data":{"repository":{"issueOrPullRequest":{
+              "number":31,
+              "title":"The agent steps",
+              "body":"Make it real.",
+              "url":"https://github.com/someone/some-repo/issues/31",
+              "author":{"login":"stranger"},
+              "authorAssociation":"NONE",
+              "comments":{
+                "pageInfo":{"hasPreviousPage":true,"startCursor":"c2"},
+                "nodes":[]
+              }
+            }}}}
+            """);
+
+        var issue = await Reader(gh).ReadAsync("someone/some-repo", 31);
+
+        issue.ShouldNotBeNull();
+        issue.WrittenByTrustedWriter.ShouldBeFalse();
+        gh.Calls.ShouldBe(1);
+    }
+
+    [Fact]
+    public async Task ReadAsync_EarlierPage_HasItsTrustedCommentsKeptInOrder()
+    {
+        // A hundred outside comments must not hide the trusted ones before them: the read walks
+        // back through the thread until GitHub says there is no older page.
+        var gh = new ReplyingGh(
+            """
+            {"data":{"repository":{"issueOrPullRequest":{
+              "number":31,
+              "title":"The agent steps",
+              "body":"Make it real.",
+              "url":"https://github.com/someone/some-repo/issues/31",
+              "author":{"login":"writer"},
+              "authorAssociation":"OWNER",
+              "comments":{
+                "pageInfo":{"hasPreviousPage":true,"startCursor":"c2"},
+                "nodes":[
+                  {"author":{"login":"stranger"},"authorAssociation":"NONE","createdAt":"2026-09-07T12:00:00Z","body":"newest outside"}
+                ]
+              }
+            }}}}
+            """,
+            """
+            {"data":{"repository":{"issueOrPullRequest":{
+              "comments":{
+                "pageInfo":{"hasPreviousPage":false,"startCursor":"c0"},
+                "nodes":[
+                  {"author":{"login":"owner"},"authorAssociation":"OWNER","createdAt":"2026-09-07T09:00:00Z","body":"oldest trusted"}
+                ]
+              }
+            }}}}
+            """);
+
+        var issue = await Reader(gh).ReadAsync("someone/some-repo", 31);
+
+        issue.ShouldNotBeNull();
+        issue.Comments.Select(comment => (comment.Author, comment.IsTrusted))
+            .ShouldBe([("owner", true), ("stranger", false)]);
+
+        gh.Calls.ShouldBe(2);
+        gh.Args.ShouldContain("before=c2");
+    }
+
     private static GitHubIssueReader Reader(IGhCliRunner gh) =>
         new(gh, NullLogger<GitHubIssueReader>.Instance);
+
+    /// <summary>Answers each call with the next reply, the last one again after they run out.</summary>
+    private sealed class ReplyingGh(params string[] replies) : IGhCliRunner
+    {
+        public int Calls { get; private set; }
+
+        public IReadOnlyList<string> Args { get; private set; } = [];
+
+        public Task<string> RunAsync(
+            IReadOnlyList<string> args, CancellationToken cancellationToken = default)
+        {
+            Args = args;
+
+            return Task.FromResult(replies[Math.Min(Calls++, replies.Length - 1)]);
+        }
+    }
 }

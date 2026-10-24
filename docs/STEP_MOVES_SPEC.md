@@ -169,7 +169,7 @@ Everything else is refused.
 Each row was first traced to `main` at `0c4f40a`; a row added or changed since says so with its date
 and card. "Today" is what the code wrote before #190; the moves
 are what it writes after. **2026-09-27:** #190 built the moves, so they are what the code writes
-now, and "Today" is kept as the history of what they replaced. There are 24 endings with a move *(23 until #251 added B8)*
+now, and "Today" is kept as the history of what they replaced. There are 25 endings with a move *(23 until #251 added B8; 24 until #608 added B9)*
 (A4, B7 and D4 no longer reached), one
 stop found and ended at the next start (C4, closed by #194), and two cancels that are refused.
 
@@ -208,6 +208,7 @@ was started, or reached, and what it left is committed with `Outcome: failed` �
 | B6 | Anything else the tool did not expect while running the step, or no working copy to run in | Waiting `Start` Running `Fail` Failed | "The *step* step could not be run: …", or "There is no working copy to run in." |
 | B7 | A Fix had nothing to answer: the Review or Check before it left no words — **no longer reached since #196 (2026-10-08):** the Review or Check that loses its words fails as A3. The guard stays in the code | Waiting `Start` Running `Fail` Failed | "The review this step answers left no words, so there was nothing to fix. This step did not run." (or "check") |
 | B8 | A Review's verdict button could not be offered: the step runner has no button server, or the engine's address is not known yet *(2026-10-19, #251)* | Waiting `Start` Running `Fail` Failed | "The review's verdict button could not be offered, so the review did not run." |
+| B9 | The card was written by someone outside the repository *(2026-10-23, #608)* | Waiting `Fail` Failed (Running `Fail` Failed on a retry of a tool's or an agent's step) — charged to the step the run was about to take; no agent starts, and the conflict judge is not asked | "This card was written by someone outside the repository. Copy its text into a card of your own to run it." |
 
 - **B2 is not a GitHub error.** When GitHub cannot be reached or answers with something unreadable,
   the card reader logs it and the run carries on with the card's title alone. Nothing retries the
@@ -348,6 +349,7 @@ remedy is outside anything the tool can do.
 | B6 | Retry, when the cause was passing | can recover | no |
 | B7 | Not reached since #196. A3's Retry re-runs the Review or Check that lost its words | no longer reached *(2026-10-08, #196)* | no |
 | B8 | Retry: the address is known once the engine's web server has started *(2026-10-19, #251)* | can recover | perhaps: a retry |
+| B9 | Run again on a card written by a trusted writer: a retry reads the same card and stops the same way *(2026-10-23, #608)* | does not recover, by design: only a new card does | no: the card is not the owner's to run |
 | C1, C2 on Prepare | Run again: the working copy is recorded only when Prepare succeeds, so there is none to retry | can recover | perhaps: a new run at the next start |
 | C1, C2 on any other step; C3 on a tool's or an agent's step | Retry | can recover | **the first candidate:** nothing was wrong with the work, so retrying at the next start is always right |
 | C3 on a person's step | Not an ending: the step is marked reached, and the person answers it | — | — |

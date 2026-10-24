@@ -260,6 +260,43 @@ public sealed class RunCoordinatorStartAsyncMovesTests : RunCoordinatorTestsBase
     }
 
     [Fact]
+    public async Task StartAsync_CardWrittenByAnOutsideWriter_StopsBeforeTheFirstStepWithTheReason()
+    {
+        // An outside writer can edit the card after the owner puts it on the board, so the owner's
+        // choice to add it is not enough: no agent is started on its words.
+        await WithFreshStore(async store =>
+        {
+            var events = new PretendEventHub();
+            var steps = new PretendSteps(PretendSteps.Fine);
+            var judge = new RecordingJudge();
+
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(steps)
+                .WithWorkflows(NoReviewList())
+                .WithEvents(events)
+                .WithBriefs(new PretendBriefs(writtenByTrustedWriter: false))
+                .WithJudge(judge)
+                .WithJudgeOptions(Judging())
+                .Build();
+
+            var started = await coordinator.StartAsync(Request());
+            var finished = await WaitUntil(store, started.Id, run => events.Closed.Contains(run.Id));
+
+            steps.Ran.ShouldBeEmpty();
+            Step(finished, "Plan").State.ShouldBe(RunStepState.Failed);
+            Step(finished, "Plan").Detail.ShouldBe(
+                "This card was written by someone outside the repository. Copy its text into a card of your own to run it.");
+            Tuples(store.Moves(started.Id)).Where(move => move.PositionWhenWritten == 1).ShouldBe([(1, RunStepState.Waiting, StepEvent.Fail, RunStepState.Failed)]);
+            store.Moves(started.Id).ShouldNotContain(move => move.PositionWhenWritten > 1);
+
+            // The judge would be asked after the board is told, so it is checked only once the
+            // run's pass has unwound, which a discard waits for.
+            (await coordinator.DiscardAsync(started.Id))!.Succeeded.ShouldBeTrue();
+            judge.Calls.ShouldBeEmpty();
+        });
+    }
+
+    [Fact]
     public async Task StartAsync_CheckFailsWithRoundsLeft_RecordsRequestFix()
     {
         // E1: not an ending. The Check asked for a fix, and a Fix and a new Check follow it.

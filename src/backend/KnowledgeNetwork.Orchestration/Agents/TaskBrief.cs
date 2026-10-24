@@ -31,6 +31,13 @@ public sealed record TaskBrief
     /// <summary>The issue's text. Empty for a card with no issue behind it.</summary>
     public string Body { get; init; } = "";
 
+    /// <summary>Whether GitHub reports the card's writer as trusted on the repository. A draft has
+    /// no writer but the owner, so it is trusted.</summary>
+    public bool WrittenByTrustedWriter { get; init; } = true;
+
+    /// <summary>How many comments were left out because their writer is outside the repository.</summary>
+    public int OutsideCommentsNotShown { get; init; }
+
     public IReadOnlyList<IssueComment> Comments { get; init; } = [];
 }
 
@@ -68,7 +75,9 @@ public sealed class TaskBriefBuilder(IGitHubIssueReader issues) : ITaskBriefBuil
                 Title = issue.Title.Length > 0 ? issue.Title : brief.Title,
                 Url = issue.Url.Length > 0 ? issue.Url : brief.Url,
                 Body = issue.Body,
-                Comments = issue.Comments,
+                WrittenByTrustedWriter = issue.WrittenByTrustedWriter,
+                OutsideCommentsNotShown = issue.Comments.Count(comment => !comment.IsTrusted),
+                Comments = [.. issue.Comments.Where(comment => comment.IsTrusted)],
             };
     }
 }

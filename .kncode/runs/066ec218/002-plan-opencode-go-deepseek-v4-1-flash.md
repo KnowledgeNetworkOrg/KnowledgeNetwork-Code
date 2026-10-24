@@ -1,0 +1,21 @@
+1. In `GitHubIssueReader.cs`, replace `ReadAsync`'s `gh issue view` call with one GraphQL read (`issueOrPullRequest`, like `CardQuery`) returning number/title/body/url, the card's `authorAssociation`, and the newest 100 comments with each `authorAssociation`; add `IsTrusted` to `IssueComment` and `WrittenByTrustedWriter` to `IssueDetail`, trusting only `OWNER`, `MEMBER`, `COLLABORATOR`, and keep returning null on GitHub/unreadable failure.
+2. In `TaskBrief.cs`, add the card writer's trust (default true for drafts) and the count of outside comments; have `TaskBriefBuilder` keep only trusted comments, count the dropped ones, and pass the card writer's trust through.
+3. In `RunWalking.ContinueAsync`, after the brief is built and before any step runs, stop the run with the card's exact outside-writer sentence when the card writer is not trusted.
+4. In `AgentPrompts.CardAndComments`, add the one-line section framing sentence, escape the title and comment authors in attributes (`&`, `"`, `<`, `>`), neutralise `</card`/`</comment` case-insensitively in the body and comments, and print the outside-comments count line beside the existing earlier-comments line.
+5. Add `ReadAsync` tests in `GitHubIssueReaderTests.cs` for an `OWNER`/`COLLABORATOR`/`NONE` thread, the issue's own association, and null on GitHub failure.
+6. Add `TaskBriefBuilderTests.cs` covering dropped/counted outside comments and two trusted comments surviving twelve later outside comments.
+7. Add the outside-written-card run test in `RunCoordinatorTests.StartAsyncMoves.cs`, extending `PretendBriefs` to carry the card-writer trust.
+8. Add `AgentPromptsTests` coverage for escaped titles, one well-formed `<card` line, neutralised closing tags, outside-count present/absent, and the opening sentence in step/reviewer/judge prompts; update existing `IssueComment` constructions.
+9. Regenerate the changed `AgentPromptsTests.*.approved.txt` snapshots, then build and run the suite.
+
+Files: `src/backend/KnowledgeNetwork.Orchestration/Agents/GitHubIssueReader.cs`, `src/backend/KnowledgeNetwork.Orchestration/Agents/TaskBrief.cs`, `src/backend/KnowledgeNetwork.Orchestration/Agents/AgentPrompts.cs` (locked; named by the card), `src/backend/KnowledgeNetwork.Orchestration/Runs/Coordination/RunWalking.cs`, `src/tests/KnowledgeNetwork.Orchestration.Tests/Agents/GitHubIssueReaderTests.cs`, `src/tests/KnowledgeNetwork.Orchestration.Tests/Agents/TaskBriefBuilderTests.cs` (new), `src/tests/KnowledgeNetwork.Orchestration.Tests/Agents/AgentPromptsTests.cs`, `src/tests/KnowledgeNetwork.Orchestration.Tests/Agents/AgentPromptsTests.*.approved.txt` (regenerated), `src/tests/KnowledgeNetwork.Orchestration.Tests/Runs/Coordination/RunCoordinatorTests.StartAsyncMoves.cs`, `src/tests/KnowledgeNetwork.Orchestration.Tests/Support/Fakes/PretendBriefs.cs`.
+
+Out of scope: the popup's `ReadCardAsync`, draft cards, locked-file rules (`CardText`), what happens when a card cannot be read at all; also agents reaching the tool's buttons on the local API, and a card that cannot be read running on its title alone.
+
+Verify: start a run on a card with a comment from an outside account and observe the step prompt carries only trusted comments plus the left-out count; start a run on a card opened by an outside account and observe it stops before its first agent step with the sentence and no agent process; render a hostile title/body and observe a single well-formed `<card …>` line and only the real `</card>`/`</comment>` closings.
+```
+dotnet build src/KnowledgeNetwork.sln
+dotnet test src/tests/KnowledgeNetwork.Orchestration.Tests
+```
+
+Assumptions: the GraphQL read uses `issueOrPullRequest` and the newest 100 comments, matching `CardQuery`, with trust filtering before the ten-comment window and no pagination beyond that page; the framing sentence sits on its own line immediately before `<card>`; the singular outside-count wording is "(1 comment by someone outside the repository is not shown.)"; "before its first step" means after Prepare but before the first agent step, which is where the brief is read.

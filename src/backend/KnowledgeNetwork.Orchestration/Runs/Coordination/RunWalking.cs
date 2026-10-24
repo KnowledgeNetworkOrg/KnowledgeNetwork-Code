@@ -157,6 +157,18 @@ public sealed class RunWalking(
             return;
         }
 
+        if (!brief.WrittenByTrustedWriter)
+        {
+            await stepStopping.StopAsync(
+                runId,
+                from,
+                "This card was written by someone outside the repository. Copy its text into a card of your own to run it.",
+                stopping,
+                judgeFailure: false);
+
+            return;
+        }
+
         await RunStepsAsync(runId, from, brief, attempt, stopping);
     }
 

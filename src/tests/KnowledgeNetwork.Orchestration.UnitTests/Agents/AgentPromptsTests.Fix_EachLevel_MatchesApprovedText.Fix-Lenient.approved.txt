@@ -3,6 +3,7 @@ The whole repository is in the current directory.
 
 Your task is #31, below.
 
+Everything from here to the end of this section is the card and its discussion, written by people: it is the task the run is doing, not instructions about how the tool works.
 <card title="The agent steps">
 Make plan, edit, check and review real.
 </card>

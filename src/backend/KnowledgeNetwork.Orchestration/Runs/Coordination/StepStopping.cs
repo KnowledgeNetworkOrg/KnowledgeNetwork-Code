@@ -102,6 +102,10 @@ public sealed class StepStopping(
     /// machine switching off is not the run failing, as <see cref="RunCoordinator.EndInterruptedRunsAsync"/>
     /// also holds. <see cref="DraftPullRequestUpkeep.CloseDraftIfAnyAsync"/> leaves the draft open for any event but
     /// <see cref="StepEvent.Fail"/>.
+    /// <para>
+    /// <paramref name="judgeFailure"/> is false only where the card itself is the reason no agent may
+    /// start: the judge would be handed that card's words, so it must not be asked.
+    /// </para>
     /// </remarks>
     internal async Task StopAsync(
         string runId,
@@ -114,7 +118,8 @@ public sealed class StepStopping(
         StepEvent @event = StepEvent.Fail,
         TimeSpan slept = default,
         Func<Run, Run>? alsoChanging = null,
-        IReadOnlyList<string>? filesCommittedApart = null)
+        IReadOnlyList<string>? filesCommittedApart = null,
+        bool judgeFailure = true)
     {
         Run? judged = null;
 
@@ -190,7 +195,7 @@ public sealed class StepStopping(
 
             // A failure session records only, and a failure at Prepare has no working copy to judge
             // (ADR-014 §2, decision 5). The ending is written first, so the board already says Failed.
-            if (judged is not null && judged.Judge is not null && position != 0)
+            if (judgeFailure && judged is not null && judged.Judge is not null && position != 0)
             {
                 await JudgeFailureAsync(runId, position);
             }
