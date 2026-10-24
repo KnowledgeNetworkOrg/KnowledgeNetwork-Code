@@ -85,7 +85,7 @@ public static class FindingsLedger
         {
             // A Fix after a Check answers only failures a Check raised. A Review's findings belong to
             // the review loop, and showing them here would let a step no review sees claim one fixed.
-            var byCheck = AnsweredBy(run, position)?.Kind == RunStepKind.Check;
+            var byCheck = StepAssignment.Of(run, position).Role == StepRole.FixCheck;
             var visible = byCheck ? open.Where(IsCheckFailure).ToList() : open;
             var fixes = ReviewLevels.Of(run).Fixes;
             var toAnswer = visible.Where(finding => finding.Status == FindingStatus.Open).ToList();
@@ -135,40 +135,8 @@ public static class FindingsLedger
     /// <summary>Whether a finding is a Check's failure: it carries a failure name.</summary>
     private static bool IsCheckFailure(LedgerFinding finding) => !string.IsNullOrWhiteSpace(finding.Failure);
 
-    private static bool IsFix(Run run, int position)
-    {
-        // A Resolve is an Edit too but answers a merge, never a review or a check.
-        if (run.Steps[position].Kind != RunStepKind.Edit || LoopRules.IsResolve(run.Steps[position]))
-        {
-            return false;
-        }
-
-        return AnsweredBy(run, position)?.Kind is RunStepKind.Review or RunStepKind.Check;
-    }
-
-    private static RunStep? AnsweredBy(Run run, int position)
-    {
-        var answers = run.Steps[position].Kind == RunStepKind.Edit;
-
-        for (var at = position - 1; at >= 0; at--)
-        {
-            var earlier = run.Steps[at];
-
-            if (earlier.Performer != RunPerformer.Agent)
-            {
-                continue;
-            }
-
-            if (answers && earlier is { Kind: RunStepKind.Edit, Origin: not RunStepOrigin.Workflow })
-            {
-                continue;
-            }
-
-            return earlier;
-        }
-
-        return null;
-    }
+    private static bool IsFix(Run run, int position) =>
+        StepAssignment.TryOf(run, position)?.Role is StepRole.FixReview or StepRole.FixCheck;
 
     private static State Apply(Run run, int count, int? skipped = null)
     {
@@ -226,7 +194,7 @@ public static class FindingsLedger
                 {
                     // A Fix after a Check is held only to the Check's failures; a Review's findings
                     // stay open for the next Review, and it is not recorded as having missed them.
-                    var byCheck = AnsweredBy(run, position)?.Kind == RunStepKind.Check;
+                    var byCheck = StepAssignment.Of(run, position).Role == StepRole.FixCheck;
                     var fixes = ReviewLevels.Of(run).Fixes;
                     var mustAnswer = state.Values
                         .Where(finding => finding.Status == FindingStatus.Open

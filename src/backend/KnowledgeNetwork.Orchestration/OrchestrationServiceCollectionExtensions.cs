@@ -157,6 +157,10 @@ public static class OrchestrationServiceCollectionExtensions
         // Resolve step. Git's own work, never the agent's.
         services.AddSingleton<IBaseMerge, BaseMerge>();
 
+        // A Resolve step: the step runner reaches the base merge only through it, so a new exit from
+        // a Resolve cannot forget the close.
+        services.AddSingleton<ResolveStep>();
+
         // The judge watches a run beside its steps and records what it saw (ADR-014). One instance,
         // because its sessions and the run's store must see the same rows.
         services.AddSingleton<IConflictJudge, ConflictJudge>();

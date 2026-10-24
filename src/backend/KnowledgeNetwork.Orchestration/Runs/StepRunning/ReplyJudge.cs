@@ -11,17 +11,16 @@ public static class ReplyJudge
     /// Whether the step did its job, which is not the same question as whether the agent finished.
     /// </summary>
     /// <remarks>
-    /// Each step has a different test. A plan is a plan if the agent wrote one. A change is a
-    /// change only if the working copy actually differs — unless it is a fix answering a review or
-    /// a check, which may correctly find nothing to fix. A check is a pass only if the agent pressed
-    /// that answer. A review is a review if the reviewer pressed one of its three verdicts — and
-    /// whichever it pressed, the review succeeded.
+    /// Each job has a different test. A plan is a plan if the agent wrote one. A change is a change
+    /// only if the working copy actually differs — unless it is a fix answering a review or a check,
+    /// which may correctly find nothing to fix. A check is a pass only if the agent pressed that
+    /// answer. A review is a review if the reviewer pressed one of its three verdicts — and whichever
+    /// it pressed, the review succeeded.
     /// </remarks>
-    internal static StepJudgement Judge(
-        RunStepKind kind,
+    public static StepJudgement Judge(
+        StepRole role,
         WatchedAgent watched,
         bool touchedFiles,
-        bool mayChangeNothing,
         ReviewVerdict? pressed,
         CheckVerdict? checkVerdict = null,
         string? blockedLine = null,
@@ -32,29 +31,31 @@ public static class ReplyJudge
             // A failed run still commits, so the failure can be examined rather than guessed at.
             // A plan, a review or a check stages nothing even then: all were told not to edit, and
             // sweeping up files they were not supposed to create would hide the fact that they did.
-            return new StepJudgement(false, kind is not (RunStepKind.Plan or RunStepKind.Review or RunStepKind.Check), null);
+            return new StepJudgement(
+                false,
+                role is not (StepRole.Plan or StepRole.Review or StepRole.SecondReview or StepRole.Check),
+                null);
         }
 
-        return kind switch
+#pragma warning disable CS8524 // An unnamed role cannot reach here, but a new named one must be a warning.
+        return role switch
         {
-            RunStepKind.Plan => new StepJudgement(
+            StepRole.Plan => new StepJudgement(
                 watched.Message.Length > 0,
                 false,
                 watched.Message.Length > 0 ? null : "the agent produced no plan"),
 
-            RunStepKind.Edit when touchedFiles => new StepJudgement(true, true, null),
+            StepRole.Change => ChangeJudged(watched, touchedFiles),
 
-            // A fix may correctly find nothing to fix, but only an agent that said something can
-            // claim it: one that exits succeeded with no closing words at all did not answer the
-            // review or the check, and reading that as "nothing to fix" is how a finding reaches a
-            // pull request unaddressed. Plan guards its own empty result the same way.
-            RunStepKind.Edit when mayChangeNothing && watched.Message.Length > 0 => new StepJudgement(true, true, null),
+            StepRole.FixReview => FixJudged(watched, touchedFiles),
 
-            RunStepKind.Edit when mayChangeNothing => new StepJudgement(false, true, "the agent said nothing"),
+            StepRole.FixCheck => FixJudged(watched, touchedFiles),
 
-            RunStepKind.Edit => new StepJudgement(false, true, "the agent finished but changed no files"),
+            StepRole.Resolve => touchedFiles
+                ? new StepJudgement(true, true, null)
+                : new StepJudgement(false, true, "the agent finished but changed no files"),
 
-            RunStepKind.Check => checkVerdict switch
+            StepRole.Check => checkVerdict switch
             {
                 CheckVerdict.Pass => new StepJudgement(true, false, null),
                 CheckVerdict.Fail => new StepJudgement(false, false, FailBecause(failures)),
@@ -62,16 +63,33 @@ public static class ReplyJudge
                 _ => new StepJudgement(false, false, "the check finished without pressing its answer"),
             },
 
-            RunStepKind.Review when pressed is not null => new StepJudgement(true, false, null),
+            StepRole.Review => ReviewJudged(pressed),
 
-            RunStepKind.Review => new StepJudgement(
-                false,
-                false,
-                "the reviewer finished without giving a verdict"),
-
-            _ => new StepJudgement(false, false, "this step is not the agent's to run"),
+            StepRole.SecondReview => ReviewJudged(pressed),
         };
+#pragma warning restore CS8524
     }
+
+    private static StepJudgement ChangeJudged(WatchedAgent watched, bool touchedFiles) =>
+        touchedFiles
+            ? new StepJudgement(true, true, null)
+            : new StepJudgement(false, true, "the agent finished but changed no files");
+
+    /// <summary>
+    /// A fix may correctly find nothing to fix, but only an agent that said something can claim it:
+    /// one that exits succeeded with no closing words at all did not answer the review or the check,
+    /// and reading that as "nothing to fix" is how a finding reaches a pull request unaddressed.
+    /// Plan guards its own empty result the same way.
+    /// </summary>
+    private static StepJudgement FixJudged(WatchedAgent watched, bool touchedFiles) =>
+        touchedFiles || watched.Message.Length > 0
+            ? new StepJudgement(true, true, null)
+            : new StepJudgement(false, true, "the agent said nothing");
+
+    private static StepJudgement ReviewJudged(ReviewVerdict? pressed) =>
+        pressed is not null
+            ? new StepJudgement(true, false, null)
+            : new StepJudgement(false, false, "the reviewer finished without giving a verdict");
 
     /// <summary>
     /// The reason a check's BLOCKED press gave, or <c>it gave no reason</c> when the line names

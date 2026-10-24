@@ -15,10 +15,12 @@ public static class StepSentence
         CheckVerdict? checkVerdict,
         DiffSize size,
         string? commit,
-        bool changedNothing,
-        bool answersReview,
+        StepRole role,
+        bool touchedFiles,
         ReviewVerdict? reviewVerdict)
     {
+        var changedNothing = role is StepRole.FixReview or StepRole.FixCheck && !touchedFiles;
+        var answersReview = role == StepRole.FixReview;
         var recorded = commit is null ? "" : $" Recorded as {commit[..7]}.";
 
         if (watched.Outcome == AgentOutcome.OutOfAllowance)

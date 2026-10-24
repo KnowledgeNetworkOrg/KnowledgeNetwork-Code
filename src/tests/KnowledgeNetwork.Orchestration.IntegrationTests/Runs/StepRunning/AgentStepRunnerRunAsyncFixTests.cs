@@ -871,4 +871,71 @@ public sealed class AgentStepRunnerRunAsyncFixTests : AgentStepRunnerTestsBase
         prompt.ShouldContain("<finding id=\"R0-1\"", Case.Sensitive);
         prompt.ShouldContain("1. src/Reader.cs:2 does not buffer.", Case.Sensitive);
     }
+
+    [NeedsGitFact]
+    public async Task RunAsync_FixWhoseWordsCannotBeWritten_StillHandsItsAnswersToTheStore()
+    {
+        // The Fix's answers are what the next Review reads as claimed fixed. A lost words file costs
+        // the branch its copy, not the ledger its answers.
+        using var repository = await TempRepository.NewAsync();
+        var run = RunBuilder.WithSteps(
+                StepBuilder.Prepare(),
+                StepBuilder.Plan(),
+                StepBuilder.Edit(),
+                StepBuilder.Review(),
+                StepBuilder.Edit(),
+                StepBuilder.Check(),
+                StepBuilder.Land())
+            .InDirectory(repository.Path)
+            .OnBranch(RunBranch)
+            .Build();
+
+        var planned = await new AgentStepRunnerBuilder(
+                new TestAgentRegistry(ScriptedAgent.Saying("1. Buffer the reads.\nAssumptions: none")),
+                repository.Commits)
+            .Build()
+            .RunAsync(run, 1, Brief);
+
+        var edited = await new AgentStepRunnerBuilder(
+                new TestAgentRegistry(ScriptedAgent.Editing("src/Reader.cs", "one\n", "Done.")),
+                repository.Commits)
+            .Build()
+            .RunAsync(After(run, (1, planned)), 2, Brief);
+
+        var reviewer = ScriptedAgent.Pressing(
+            AgentStepRunnerBuilder.Buttons,
+            [
+                (ReportFindingButton.Name, new
+                {
+                    bucket = "MUST_FIX",
+                    what = "the reader does not buffer",
+                    file = "src/Reader.cs",
+                    line = 2,
+                    breaks = "the card asks for buffering",
+                }),
+                (VerdictButton.Name, new { verdict = "REVISE" }),
+            ],
+            "Must fix:\n1. src/Reader.cs:2 does not buffer.");
+        var reviewed = await new AgentStepRunnerBuilder(new TestAgentRegistry(reviewer), repository.Commits)
+            .Build()
+            .RunAsync(After(run, (1, planned), (2, edited)), 3, Brief);
+
+        Directory.CreateDirectory(Path.Combine(
+            repository.Path, ".kncode", "runs", "a3f21b9c", "005-edit-claude.md"));
+
+        var fixer = ScriptedAgent.Pressing(
+            AgentStepRunnerBuilder.Buttons,
+            [(AnswerFindingButton.Name, new { id = "R0-1", answer = "FIXED", because = "it buffers now" })],
+            "1. fixed");
+
+        var fixedResult = await new AgentStepRunnerBuilder(new TestAgentRegistry(fixer), repository.Commits)
+            .Build()
+            .RunAsync(After(run, (1, planned), (2, edited), (3, reviewed)), 4, Brief);
+
+        fixedResult.Succeeded.ShouldBeTrue(fixedResult.Detail);
+        fixedResult.Commit.ShouldNotBeNull();
+        fixedResult.Detail.ShouldContain("Its words could not be written to its file.", Case.Sensitive);
+        fixedResult.Findings.ShouldNotBeNull();
+        fixedResult.Findings!.Answers.ShouldHaveSingleItem().Id.ShouldBe("R0-1");
+    }
 }

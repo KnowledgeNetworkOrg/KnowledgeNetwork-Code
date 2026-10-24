@@ -11,9 +11,9 @@ namespace KnowledgeNetwork.Orchestration.Agents;
 /// What each agent step is told to do.
 /// </summary>
 /// <remarks>
-/// Seven prompts, one per agent step and one for each thing a fix answers, sharing a header that
-/// states the card. The rules repeated in each are not belt-and-braces: an agent told what it may
-/// not do produces a cleaner refusal than one that discovers it by being denied halfway through.
+/// Eight prompts, one per job an agent step does, sharing a header that states the card. The rules
+/// repeated in each are not belt-and-braces: an agent told what it may not do produces a cleaner
+/// refusal than one that discovers it by being denied halfway through.
 /// <para>
 /// Every step but Check ends by asking for an <c>Assumptions:</c> line. That is the cheapest answer this
 /// project has to its own worst failure mode — an agent that cannot ask a question guesses
@@ -89,11 +89,6 @@ public static class AgentPrompts
     /// <summary>
     /// Everything a prompt is built from beyond the card itself, gathered by whoever runs the step.
     /// </summary>
-    /// <param name="AfterAgentStep">
-    /// The kind of the nearest agent step before this one, or null when there is none. It is what
-    /// tells an Edit step that it is answering a Review or a Check rather than making the first
-    /// change.
-    /// </param>
     /// <param name="Thread">
     /// The earlier steps of the review loop, oldest first, handed to a Review or a Fix so it reads
     /// what was raised, answered and decided before it (#212). Null or empty for the loop's first
@@ -119,10 +114,6 @@ public static class AgentPrompts
     /// Whether a review of the review block will read the fix a Check asked for, which only a test
     /// Fix before the reviews have ended is told. Every other fix after a Check is not reviewed.
     /// </param>
-    /// <param name="SecondReviewer">
-    /// Whether a Review is the second reviewer's, which is handed a summary of the history instead
-    /// of the thread (ADR-013 §4). Ignored by every other step.
-    /// </param>
     /// <param name="BothReviewers">
     /// The two reviews a Fix after a round with two reviewers answers, the reviewer's first, each
     /// labelled with its role. Null for a Fix that answers one review.
@@ -131,14 +122,12 @@ public static class AgentPrompts
         string Previous,
         string Plan = "",
         string Change = "",
-        RunStepKind? AfterAgentStep = null,
         IReadOnlyList<ThreadEntry>? Thread = null,
         string Answer = "",
         IReadOnlyList<string>? Conflicted = null,
         FindingsHanded? Findings = null,
         ReviewLevelForm? Level = null,
         bool ReviewFollows = false,
-        bool SecondReviewer = false,
         IReadOnlyList<ThreadEntry>? BothReviewers = null);
 
     /// <summary>One earlier step of a review loop, as a later Review or Fix is handed it.</summary>
@@ -230,33 +219,30 @@ public static class AgentPrompts
         Press `{JudgeButtons.Done}` once at the end, whether or not you pressed anything. Nothing you write in your reply is read; only your presses count.
         """;
 
-    /// <summary>The prompt for a step, chosen by its kind.</summary>
+    /// <summary>The prompt for a step, chosen by its job.</summary>
     /// <remarks>
-    /// The one place the mapping from <see cref="RunStepKind"/> to prompt lives, so the engine and
-    /// its tests cannot disagree about what a step is told. A kind with no prompt — prepare, approve
-    /// and land are performed by the tool or a person, never the agent — is a programming error.
+    /// The one place the mapping from <see cref="StepRole"/> to prompt lives, so the engine and its
+    /// tests cannot disagree about what a step is told. A role with no arm is a compile-time warning,
+    /// and the test over every role fails.
     /// </remarks>
-    public static string For(RunStepKind kind, TaskBrief brief, PromptInput input) => kind switch
+#pragma warning disable CS8524 // An unnamed role cannot reach here, but a new named one must be a warning.
+    public static string For(StepRole role, TaskBrief brief, PromptInput input) => role switch
     {
-        RunStepKind.Plan => Plan(brief, input.Answer),
-        RunStepKind.Edit when input.Conflicted is not null => Resolve(brief, input.Conflicted, input.Answer),
-        RunStepKind.Edit => input.AfterAgentStep switch
-        {
-            RunStepKind.Review => Fix(
-                brief, input.Plan, input.Previous, input.Answer, input.Thread, input.Findings, input.Level,
-                input.BothReviewers),
-            RunStepKind.Check => FixAfterCheck(
-                brief, input.Previous, input.Answer, input.Findings, input.ReviewFollows),
-            _ => Edit(brief, input.Previous, input.Answer),
-        },
-        RunStepKind.Check => Check(brief, input.Plan, input.Previous, input.Answer),
-        RunStepKind.Review when input.SecondReviewer => SecondReview(
-            brief, input.Plan, input.Previous, input.Change, input.Answer, input.Findings),
-        RunStepKind.Review => Review(
+        StepRole.Plan => Plan(brief, input.Answer),
+        StepRole.Change => Edit(brief, input.Previous, input.Answer),
+        StepRole.FixReview => Fix(
+            brief, input.Plan, input.Previous, input.Answer, input.Thread, input.Findings, input.Level,
+            input.BothReviewers),
+        StepRole.FixCheck => FixAfterCheck(
+            brief, input.Previous, input.Answer, input.Findings, input.ReviewFollows),
+        StepRole.Resolve => Resolve(brief, input.Conflicted ?? [], input.Answer),
+        StepRole.Check => Check(brief, input.Plan, input.Previous, input.Answer),
+        StepRole.Review => Review(
             brief, input.Plan, input.Previous, input.Change, input.Thread, input.Answer, input.Findings),
-        _ => throw new ArgumentOutOfRangeException(
-            nameof(kind), kind, "Only plan, edit, check and review steps run here."),
+        StepRole.SecondReview => SecondReview(
+            brief, input.Plan, input.Previous, input.Change, input.Answer, input.Findings),
     };
+#pragma warning restore CS8524
 
     public static string Plan(TaskBrief brief, string answer = "") =>
         $"""

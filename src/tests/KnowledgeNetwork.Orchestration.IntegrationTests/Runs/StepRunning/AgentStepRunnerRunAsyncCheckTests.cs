@@ -547,6 +547,30 @@ public sealed class AgentStepRunnerRunAsyncCheckTests : AgentStepRunnerTestsBase
     }
 
     [NeedsGitFact]
+    public async Task RunAsync_CheckWhoseCommitFails_HandsNoFindingsAndItsFileCarriesThem()
+    {
+        // The file carries the presses before the commit is tried, so a lost commit leaves the
+        // branch copy but not the step's result, which no later step can reach without the commit.
+        using var repository = await TempRepository.NewAsync();
+
+        var checker = ScriptedAgent.Checking(
+            AgentStepRunnerBuilder.Buttons, "FAIL", "FAIL\nReaderTests fails.", failures: ["ReaderTests fails."]);
+        var result = await new AgentStepRunnerBuilder(
+                new TestAgentRegistry(checker),
+                new CommitsThatCannotWrite(repository.Commits))
+            .Build()
+            .RunAsync(RunBuilder.Usual().InDirectory(repository.Path).OnBranch(RunBranch).Build(), 4, Brief);
+
+        result.Findings.ShouldBeNull();
+
+        var words = await File.ReadAllTextAsync(Path.Combine(
+            repository.Path, ".kncode", "runs", "a3f21b9c", "005-check-claude.md"));
+
+        words.ShouldContain(StepFiles.FindingsStart, Case.Sensitive);
+        words.ShouldContain("ReaderTests fails", Case.Sensitive);
+    }
+
+    [NeedsGitFact]
     public async Task RunAsync_CheckPressesFailAndCommitCannotBeWritten_ReturnsNoCheckVerdict()
     {
         // The Check loop goes round on a FAIL answer, but a Check that lost its words has no

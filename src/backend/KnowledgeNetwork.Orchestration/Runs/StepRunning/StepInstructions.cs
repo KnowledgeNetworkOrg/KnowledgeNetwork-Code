@@ -40,17 +40,16 @@ public sealed class StepInstructions(IStepCommits commits, ILogger<StepInstructi
         int position,
         TaskBrief brief,
         string directory,
-        RunStepKind? afterAgentStep,
+        StepAssignment assignment,
         CancellationToken cancellationToken,
         IReadOnlyList<string>? conflicted = null)
     {
         var step = run.Steps[position];
 
-        // The nearest earlier agent step, except that a Fix answering a review skips an added Fix
-        // between them (see <see cref="AnsweredBy"/>). A person's step is not searched for here on
-        // purpose; it has its own lookup below. A plan step is handed no agent step's words, so it
-        // does not even ask.
-        var handed = AnsweredBy(run, position);
+        // The step this one answers, except that a Fix answering a review skips an added Fix
+        // between them (see <see cref="StepAssignment.AnsweredBy"/>). A person's step is not
+        // searched for here on purpose; it has its own lookup below.
+        var handed = assignment.Answered;
 
         // #99's lookup, one performer over: the nearest earlier step a person performed whose answer
         // is still their latest word. Only that gate's answer is handed on as the person's answer,
@@ -58,21 +57,6 @@ public sealed class StepInstructions(IStepCommits commits, ILogger<StepInstructi
         // asked again. An older decision in the review loop is still in the thread, labelled as
         // what was said then.
         var (gate, answer, askings) = await LatestPersonWordAsync(run, position, directory, cancellationToken);
-
-        // A Resolve is handed the files the base merge conflicted in and nothing else: it resolves
-        // conflicts, it does not answer a review or fix a check.
-        if (conflicted is not null)
-        {
-            return (
-                AgentPrompts.For(step.Kind, brief, new AgentPrompts.PromptInput(
-                    "",
-                    AfterAgentStep: afterAgentStep,
-                    Answer: answer,
-                    Conflicted: conflicted)),
-                false);
-        }
-
-        var previous = "";
 
         // A Review of the review block is handed every Fix since the block's reviews last ran, not
         // only the last (ADR-013 §5); without one it is handed the last Fix or the Edit, as `handed`.
@@ -86,156 +70,180 @@ public sealed class StepInstructions(IStepCommits commits, ILogger<StepInstructi
 
         handedAt.UnionWith(askings);
 
-        if (step.Kind != RunStepKind.Plan && fixes.Count > 0)
+        async Task<string> WordsBeforeAsync()
         {
-            previous = await FixWordsAsync(run, fixes, directory, cancellationToken);
-        }
-        else if (step.Kind != RunStepKind.Plan && handed is { } previousStep)
-        {
-            previous = previousStep.Step.Commit is { Length: > 0 }
-                ? await WordsOfAsync(run, previousStep.Step, directory, cancellationToken)
+            if (fixes.Count > 0)
+            {
+                return await FixWordsAsync(run, fixes, directory, cancellationToken);
+            }
+
+            return handed is { } previousStep
+                ? previousStep.Step.Commit is { Length: > 0 }
+                    ? await WordsOfAsync(run, previousStep.Step, directory, cancellationToken)
+                    : ""
                 : "";
         }
 
         // An ordinary step takes the words as they are. A fix never sees the placeholder: when the
         // review it answers left nothing behind, the caller stops the run rather than sending it.
-        var handedOver = previous.Length > 0 ? previous : "(No words from the step before this one.)";
+        static string HandedOver(string previous) =>
+            previous.Length > 0 ? previous : "(No words from the step before this one.)";
 
-        var answeringReview = step.Kind == RunStepKind.Edit && afterAgentStep == RunStepKind.Review;
-
-        if (step.Kind == RunStepKind.Edit && afterAgentStep == RunStepKind.Check)
+        switch (assignment.Role)
         {
-            return (
-                AgentPrompts.For(
-                    step.Kind,
-                    brief,
-                    new AgentPrompts.PromptInput(
-                        handedOver,
-                        AfterAgentStep: afterAgentStep,
-                        Answer: answer,
-                        Findings: FindingsLedger.ForStep(run, position),
-                        ReviewFollows: LoopRules.ReviewFollows(run, step))),
-                previous.Length == 0);
-        }
+            case StepRole.Plan:
+                return (
+                    AgentPrompts.For(StepRole.Plan, brief, new AgentPrompts.PromptInput("", Answer: answer)),
+                    false);
 
-        // A Check is handed the plan so it can run the plan's own proof, not only the build and
-        // suite (#219). It is still an ordinary lookup, so a run restarted before it reads the same
-        // words.
-        if (step.Kind == RunStepKind.Check)
-        {
-            var checkPlan = await PlanAsync(run, position, directory, cancellationToken);
+            case StepRole.Change:
+                return (
+                    AgentPrompts.For(
+                        StepRole.Change,
+                        brief,
+                        new AgentPrompts.PromptInput(await WordsBeforeAsync(), Answer: answer)),
+                    false);
 
-            return (
-                AgentPrompts.For(
-                    step.Kind,
-                    brief,
-                    new AgentPrompts.PromptInput(
-                        previous,
-                        checkPlan.Length > 0 ? checkPlan : "(No plan was recorded for this run.)",
-                        AfterAgentStep: afterAgentStep,
-                        Answer: answer)),
-                false);
-        }
+            case StepRole.FixCheck:
+            {
+                var previous = await WordsBeforeAsync();
 
-        if (step.Kind != RunStepKind.Review && !answeringReview)
-        {
-            return (
-                AgentPrompts.For(
-                    step.Kind,
-                    brief,
-                    new AgentPrompts.PromptInput(previous, AfterAgentStep: afterAgentStep, Answer: answer)),
-                false);
-        }
+                return (
+                    AgentPrompts.For(
+                        StepRole.FixCheck,
+                        brief,
+                        new AgentPrompts.PromptInput(
+                            HandedOver(previous),
+                            Answer: answer,
+                            Findings: FindingsLedger.ForStep(run, position),
+                            ReviewFollows: LoopRules.ReviewFollows(run, step))),
+                    previous.Length == 0);
+            }
 
-        var plan = await PlanAsync(run, position, directory, cancellationToken);
+            case StepRole.FixReview:
+            {
+                var previous = await WordsBeforeAsync();
+                var plan = await PlanAsync(run, position, directory, cancellationToken);
 
-        // A Fix after a round with two reviewers answers both, so it is handed the partner's words
-        // beside the review's, and the thread repeats neither.
-        IReadOnlyList<AgentPrompts.ThreadEntry>? bothReviewers = null;
-        var partnerWords = "";
+                // A Fix after a round with two reviewers answers both, so it is handed the partner's
+                // words beside the review's, and the thread repeats neither.
+                IReadOnlyList<AgentPrompts.ThreadEntry>? bothReviewers = null;
+                var partnerWords = "";
 
-        if (answeringReview
-            && handed is { } answered
-            && answered.Step.Kind == RunStepKind.Review
-            && LoopRules.PartnerOf(run, answered.Position) is { } answeredPartner)
-        {
-            var partner = run.Steps[answeredPartner];
-
-            partnerWords = partner.Commit is { Length: > 0 }
-                ? await WordsOfAsync(run, partner, directory, cancellationToken)
-                : "";
-            bothReviewers = ReviewersInOrder(answered.Step, previous, partner, partnerWords);
-            handedAt.Add(answeredPartner);
-        }
-
-        // A reviewer is never handed its partner's words, whichever of the two ran first in the list.
-        if (step.Kind == RunStepKind.Review && LoopRules.PartnerOf(run, position) is { } reviewPartner)
-        {
-            handedAt.Add(reviewPartner);
-        }
-
-        // The second reviewer is handed a summary of the history, never the thread (ADR-013 §4).
-        var secondReviewer = step is { Kind: RunStepKind.Review, ReviewerRole: ReviewerRole.Second };
-
-        // The loop's earlier rounds. The steps handed over as the previous step's words, and the
-        // gate's answer, already travel under headings of their own, and carrying the same text
-        // twice would pay for it twice and describe it two contradictory ways.
-        IReadOnlyList<AgentPrompts.ThreadEntry> thread = [];
-
-        if (!secondReviewer)
-        {
-            thread = await ThreadAsync(
-                run,
-                position,
-                handedAt,
-                answer.Length > 0 ? gate?.Position : null,
-                directory,
-                cancellationToken);
-        }
-
-        if (answeringReview)
-        {
-            var reviewOwned = handed is { Step: { Kind: RunStepKind.Review } review }
-                && LoopRules.OwnerOf(review)?.Name == RunStepOrigin.ReviewLoop;
-
-            return (
-                AgentPrompts.For(step.Kind, brief, new AgentPrompts.PromptInput(
-                    handedOver,
-                    plan.Length > 0 ? plan : "(No plan was recorded for this run.)",
-                    AfterAgentStep: afterAgentStep,
-                    Thread: thread,
-                    Answer: answer,
-                    Findings: reviewOwned ? FindingsLedger.ForStep(run, position) : null,
-                    Level: ReviewLevels.Of(run),
-                    BothReviewers: bothReviewers)),
-                previous.Length == 0 && partnerWords.Length == 0);
-        }
-
-        var change = run.BaseCommit is { } started
-            ? await commits.DiffAsync(directory, started, cancellationToken)
-            : null;
-
-        var reviewFindings = LoopRules.OwnerOf(step)?.Name == RunStepOrigin.ReviewLoop
-            ? FindingsLedger.ForStep(run, position)
-            : null;
-
-        return (
-            AgentPrompts.For(step.Kind, brief, new AgentPrompts.PromptInput(
-                handedOver,
-                plan.Length > 0 ? plan : "(No plan was recorded for this run.)",
-                change switch
+                if (handed is { } answered
+                    && answered.Step.Kind == RunStepKind.Review
+                    && LoopRules.PartnerOf(run, answered.Position) is { } answeredPartner)
                 {
-                    null => "(The commit this run started from is unknown, so the change could not be"
-                        + " listed — read the working copy directly.)",
-                    "" => "(Nothing has changed since this run started.)",
-                    _ => change,
-                },
-                afterAgentStep,
-                thread,
-                answer,
-                Findings: reviewFindings,
-                SecondReviewer: secondReviewer)),
-            false);
+                    var partner = run.Steps[answeredPartner];
+
+                    partnerWords = partner.Commit is { Length: > 0 }
+                        ? await WordsOfAsync(run, partner, directory, cancellationToken)
+                        : "";
+                    bothReviewers = ReviewersInOrder(answered.Step, previous, partner, partnerWords);
+                    handedAt.Add(answeredPartner);
+                }
+
+                // The loop's earlier rounds. The steps handed over as the previous step's words, and
+                // the gate's answer, already travel under headings of their own, and carrying the
+                // same text twice would pay for it twice and describe it two contradictory ways.
+                var thread = await ThreadAsync(
+                    run,
+                    position,
+                    handedAt,
+                    answer.Length > 0 ? gate?.Position : null,
+                    directory,
+                    cancellationToken);
+
+                return (
+                    AgentPrompts.For(StepRole.FixReview, brief, new AgentPrompts.PromptInput(
+                        HandedOver(previous),
+                        plan.Length > 0 ? plan : "(No plan was recorded for this run.)",
+                        Thread: thread,
+                        Answer: answer,
+                        Findings: assignment.OwnedByReviewLoop
+                            ? FindingsLedger.ForStep(run, position)
+                            : null,
+                        Level: ReviewLevels.Of(run),
+                        BothReviewers: bothReviewers)),
+                    previous.Length == 0 && partnerWords.Length == 0);
+            }
+
+            case StepRole.Resolve:
+                return (
+                    AgentPrompts.For(StepRole.Resolve, brief, new AgentPrompts.PromptInput(
+                        "",
+                        Answer: answer,
+                        Conflicted: conflicted ?? [])),
+                    false);
+
+            case StepRole.Check:
+            {
+                var previous = await WordsBeforeAsync();
+                var plan = await PlanAsync(run, position, directory, cancellationToken);
+
+                return (
+                    AgentPrompts.For(StepRole.Check, brief, new AgentPrompts.PromptInput(
+                        previous,
+                        plan.Length > 0 ? plan : "(No plan was recorded for this run.)",
+                        Answer: answer)),
+                    false);
+            }
+
+            case StepRole.Review:
+            case StepRole.SecondReview:
+            {
+                var previous = await WordsBeforeAsync();
+                var plan = await PlanAsync(run, position, directory, cancellationToken);
+                var change = run.BaseCommit is { } started
+                    ? await commits.DiffAsync(directory, started, cancellationToken)
+                    : null;
+
+                // A reviewer is never handed its partner's words, whichever of the two ran first.
+                if (LoopRules.PartnerOf(run, position) is { } reviewPartner)
+                {
+                    handedAt.Add(reviewPartner);
+                }
+
+                // The second reviewer is handed a summary of the history, never the thread
+                // (ADR-013 §4).
+                IReadOnlyList<AgentPrompts.ThreadEntry> thread = [];
+
+                if (assignment.Role == StepRole.Review)
+                {
+                    thread = await ThreadAsync(
+                        run,
+                        position,
+                        handedAt,
+                        answer.Length > 0 ? gate?.Position : null,
+                        directory,
+                        cancellationToken);
+                }
+
+                var reviewFindings = assignment.OwnedByReviewLoop
+                    ? FindingsLedger.ForStep(run, position)
+                    : null;
+
+                return (
+                    AgentPrompts.For(assignment.Role, brief, new AgentPrompts.PromptInput(
+                        HandedOver(previous),
+                        plan.Length > 0 ? plan : "(No plan was recorded for this run.)",
+                        change switch
+                        {
+                            null => "(The commit this run started from is unknown, so the change could not be"
+                                + " listed — read the working copy directly.)",
+                            "" => "(Nothing has changed since this run started.)",
+                            _ => change,
+                        },
+                        Thread: thread,
+                        Answer: answer,
+                        Findings: reviewFindings)),
+                    false);
+            }
+
+            default:
+                throw new ArgumentOutOfRangeException(
+                    nameof(assignment), assignment.Role, "Only an agent step has a prompt.");
+        }
     }
 
     /// <summary>
@@ -471,41 +479,6 @@ public sealed class StepInstructions(IStepCommits commits, ILogger<StepInstructi
     }
 
     /// <summary>
-    /// The earlier agent step an Edit step answers, and the one whose words it is handed. For every
-    /// other kind this is simply the nearest earlier agent step.
-    /// </summary>
-    /// <remarks>
-    /// Normally a fix sits directly after the Review it answers, so the nearest earlier agent step
-    /// <em>is</em> the Review. A Fix that raised a flag and was continued from breaks that:
-    /// the new Fix is inserted after the flagging Fix, so the nearest earlier agent step is that
-    /// Fix — itself a Fix, an Edit the review loop added — while the Review the new Fix must still
-    /// answer, and whose Must fix findings it must still be handed, sits one step further back. Only
-    /// an added Fix is skipped for that reason: a workflow Edit is never skipped, so a workflow Edit
-    /// directly after a Review still answers that Review.
-    /// <para>
-    /// A Review of the review block answers the change and not the Check before it, so it passes over
-    /// the block's Checks to the nearest Fix or Edit: its first review covers the whole change,
-    /// every test Fix included. It passes over the block's Reviews too: a second reviewer sits just
-    /// after its partner, whose words it is never handed (ADR-013 §5). A test Fix still answers its
-    /// Check.
-    /// </para>
-    /// </remarks>
-    internal static (int Position, RunStep Step)? AnsweredBy(Run run, int position)
-    {
-        var step = run.Steps[position];
-        var answers = step.Kind == RunStepKind.Edit;
-        var reviewsTheChange = step is { Kind: RunStepKind.Review, BlockPart: not null };
-
-        return LastBefore(
-            run,
-            position,
-            earlier => earlier.Performer == RunPerformer.Agent
-                && !(answers && earlier is { Kind: RunStepKind.Edit, Origin: not RunStepOrigin.Workflow })
-                && !(reviewsTheChange
-                    && earlier is { Kind: RunStepKind.Check or RunStepKind.Review, BlockPart: not null }));
-    }
-
-    /// <summary>
     /// Every Fix since the review block's reviews last ran, oldest first with their positions: test
     /// Fixes included, and before the block's first review every Fix since the run's Edit. Empty for
     /// any step but a Review of the block, and for one with no Fix before it at all.
@@ -513,7 +486,7 @@ public sealed class StepInstructions(IStepCommits commits, ILogger<StepInstructi
     /// <remarks>
     /// The walk stops at the block's last Review that is not the step's partner, and at the Edit the
     /// workflow wrote, which a Review with no Fix before it is handed instead (see
-    /// <see cref="AnsweredBy"/>). The partner is stepped over, so the two reviewers of a round are
+    /// <see cref="StepAssignment.AnsweredBy"/>). The partner is stepped over, so the two reviewers of a round are
     /// handed the same Fixes whichever of them ran first, and a sign-off round's second reviewer is
     /// handed the Fixes its partner was. A Resolve is no Fix.
     /// </remarks>

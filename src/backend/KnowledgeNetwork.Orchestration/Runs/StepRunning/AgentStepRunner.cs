@@ -15,7 +15,7 @@ public interface IAgentStepRunner
 {
     /// <param name="position">
     /// Where the step sits in the run, counted from 0. The step is read from there, and its
-    /// <em>kind</em> chooses the prompt; its events and commit are labelled with the position,
+    /// <em>job</em> chooses the prompt; its events and commit are labelled with the position,
     /// because two steps can share a name.
     /// </param>
     /// <param name="cancellationToken">Ends the agent: a person's cancel or the application stopping.</param>
@@ -64,9 +64,9 @@ public sealed class AgentStepRunner(
     IRunEventHub events,
     ILogger<AgentStepRunner> logger,
     ILoggerFactory loggerFactory,
+    ResolveStep resolveStep,
     IStepCosts? costs = null,
     IOptions<DiagnosticsOptions>? diagnostics = null,
-    IBaseMerge? baseMerge = null,
     ILockedFilesGuard? lockedFiles = null,
     IOptionsMonitor<RunOptions>? runOptions = null,
     TimeProvider? time = null,
@@ -93,10 +93,7 @@ public sealed class AgentStepRunner(
         ArgumentOutOfRangeException.ThrowIfNegative(position);
         ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(position, run.Steps.Count);
 
-        var step = run.Steps[position];
-        var agent = agents.Get(step.Agent ?? run.Agent);
-
-        if (run.Directory is not { } directory)
+        if (run.Directory is null)
         {
             return new AgentStepResult
             {
@@ -106,45 +103,42 @@ public sealed class AgentStepRunner(
             };
         }
 
-        var stepBase = await commits.HeadAsync(directory, cancellationToken);
+        var assignment = StepAssignment.Of(run, position);
 
-        // The nearest earlier agent step decides which prompt an Edit step gets: directly after a
-        // Review it answers the review, directly after a Check it fixes what the check found, and
-        // anywhere else it is an ordinary change. The same value decides the judgement below, so
-        // the prompt and the rule that judges it cannot disagree. Only a fix answering a review
-        // raises a flag. Either fix may change nothing if it says why (#477): a review's finding
-        // may need no change, and a check may fail on a flaky test or on a failure the card may not
-        // touch. The review block puts a Check after every test fix it adds, and a real failure
-        // fails that Check again. A Resolve is an Edit too but answers a merge, never a review or a
-        // check. See <see cref="AnsweredBy"/> for why a fix that raised a flag and was continued from
-        // is still read as answering its review rather than the flagging fix that now sits before it.
-        var answeredStep = StepInstructions.AnsweredBy(run, position);
-        var afterAgentStep = answeredStep?.Step.Kind;
-        var usesFix = step.Kind == RunStepKind.Edit && afterAgentStep == RunStepKind.Review;
-        var mayChangeNothing = step.Kind == RunStepKind.Edit
-            && !LoopRules.IsResolve(step)
-            && afterAgentStep is RunStepKind.Review or RunStepKind.Check;
+        if (assignment.Role == StepRole.Resolve)
+        {
+            return await resolveStep.RunAsync(
+                run,
+                position,
+                (conflicted, beforeCommit) => RunOrdinaryAsync(
+                    run, position, brief, assignment, conflicted, beforeCommit, cancellationToken, stoppingToken),
+                cancellationToken,
+                stoppingToken);
+        }
+
+        return await RunOrdinaryAsync(
+            run, position, brief, assignment, null, null, cancellationToken, stoppingToken);
+    }
+
+    private async Task<AgentStepResult> RunOrdinaryAsync(
+        Run run,
+        int position,
+        TaskBrief brief,
+        StepAssignment assignment,
+        IReadOnlyList<string>? conflicted,
+        ResolveStep.BeforeCommitAsync? beforeCommit,
+        CancellationToken cancellationToken,
+        CancellationToken stoppingToken)
+    {
+        var step = run.Steps[position];
+        var agent = agents.Get(step.Agent ?? run.Agent);
+        var directory = run.Directory!;
+        var stepBase = await commits.HeadAsync(directory, cancellationToken);
 
         // A repeat review is one the review loop inserted, so it has an earlier review in its own
         // thread to repeat. A workflow Review starts a thread of its own (ADR-008, addendum of
         // 2026-09-30), so whatever it marks with (again) has nothing before it in that thread.
         var reviewBefore = step.Origin == RunStepOrigin.ReviewLoop;
-
-        // A Resolve is an Edit the Land loop inserted for a conflict, not for a Check: the base
-        // branch is merged in here, and the agent is handed the files it conflicted in. A base that
-        // now merges cleanly needs no agent at all, and its merge is still committed.
-        var isResolve = LoopRules.IsResolve(step);
-        IReadOnlyList<string>? conflicted = null;
-
-        if (isResolve && baseMerge is null)
-        {
-            return new AgentStepResult
-            {
-                Succeeded = false,
-                Detail = "This step needs the base merge, which was not available.",
-                Outcome = AgentOutcome.CouldNotRun,
-            };
-        }
 
         WatchedAgent watched;
 
@@ -158,148 +152,118 @@ public sealed class AgentStepRunner(
         string? checkLine = null;
         StepFindings? findingsPressed = null;
 
+        // Released on every way out of this block, before FinishAsync writes the step's record
+        // and commit, so neither commit sees the partner's words file as removed.
+        ReviewerIsolation? isolation;
+
         try
         {
-            if (isResolve)
-            {
-                conflicted = await baseMerge!.StartAsync(run, cancellationToken);
+            isolation = await ReviewerIsolation.BeginAsync(
+                run, position, directory, record, logger, cancellationToken, commits);
+        }
+        catch (Exception ex) when (DiskErrors.Includes(ex))
+        {
+            logger.LogWarning(ex, "Run {RunId} could not set its {Step} step apart from its partner's words", run.Id, step.Name);
 
-                if (conflicted.Count == 0)
+            return new AgentStepResult
+            {
+                Succeeded = false,
+                Detail = "The other reviewer's words could not be moved out of the working copy, so the review did not run.",
+                Outcome = AgentOutcome.CouldNotRun,
+            };
+        }
+
+        try
+        {
+            await using (isolation)
+            {
+                var (prompt, nothingToAnswer) = await instructions.PromptAsync(
+                    run, position, brief, directory, assignment, cancellationToken, conflicted);
+
+                // A fix exists to answer a review or a check, so one that left no words leaves it nothing
+                // to do. Sending the agent anyway would make a step that cannot be judged: it has nothing
+                // to fix, and "changed nothing" would read as success while every finding stands. The run
+                // stops here instead, with a sentence saying why, and a person decides what happens next.
+                // Since #196 a Review or Check that loses its words fails itself, so this is only a guard.
+                if (nothingToAnswer)
                 {
-                    return await CommitCleanMergeAsync(run, position, step, stepBase, directory, stoppingToken);
-                }
-            }
+                    var answered = assignment.Role == StepRole.FixCheck ? "check" : "review";
 
-            // Released on every way out of this block, before FinishAsync writes the step's record
-            // and commit, so neither commit sees the partner's words file as removed.
-            ReviewerIsolation? isolation;
-
-            try
-            {
-                isolation = await ReviewerIsolation.BeginAsync(
-                    run, position, directory, record, logger, cancellationToken, commits);
-            }
-            catch (Exception ex) when (DiskErrors.Includes(ex))
-            {
-                logger.LogWarning(ex, "Run {RunId} could not set its {Step} step apart from its partner's words", run.Id, step.Name);
-
-                return new AgentStepResult
-                {
-                    Succeeded = false,
-                    Detail = "The other reviewer's words could not be moved out of the working copy, so the review did not run.",
-                    Outcome = AgentOutcome.CouldNotRun,
-                };
-            }
-
-            await using var apart = isolation;
-
-            var (prompt, nothingToAnswer) = await instructions.PromptAsync(
-                run, position, brief, directory, afterAgentStep, cancellationToken, conflicted);
-
-            // A fix exists to answer a review or a check, so one that left no words leaves it nothing
-            // to do. Sending the agent anyway would make a step that cannot be judged: it has nothing
-            // to fix, and "changed nothing" would read as success while every finding stands. The run
-            // stops here instead, with a sentence saying why, and a person decides what happens next.
-            // Since #196 a Review or Check that loses its words fails itself, so this is only a guard.
-            if (nothingToAnswer)
-            {
-                var answered = afterAgentStep == RunStepKind.Check ? "check" : "review";
-
-                return new AgentStepResult
-                {
-                    Succeeded = false,
-                    Detail = $"The {answered} this step answers left no words, so there was nothing to fix."
-                        + " This step did not run.",
-                    Outcome = AgentOutcome.CouldNotRun,
-                };
-            }
-
-            // A Review has the verdict button, a loop's Review the finding buttons too, a Fix
-            // answering a loop's Review the answer button (#213), a Check its answer and failure
-            // buttons (#420), and a Fix answering a Check the answer button too. Each only once its
-            // address is known: a step whose buttons could not be offered would be told to press
-            // ones whose presses nobody reads, so it does not run at all.
-            var reviewOwned = step.Kind == RunStepKind.Review
-                && LoopRules.OwnerOf(step)?.Name == RunStepOrigin.ReviewLoop;
-            var fixOwned = usesFix
-                && !isResolve
-                && answeredStep is { Step: { Kind: RunStepKind.Review } reviewStep }
-                && LoopRules.OwnerOf(reviewStep)?.Name == RunStepOrigin.ReviewLoop;
-            var fixesCheck = step.Kind == RunStepKind.Edit
-                && !isResolve
-                && afterAgentStep == RunStepKind.Check;
-
-            var buttonSet = reviewOwned ? ButtonSet.Review
-                : step.Kind == RunStepKind.Review ? ButtonSet.Verdict
-                : step.Kind == RunStepKind.Check ? ButtonSet.Check
-                : fixOwned || fixesCheck ? ButtonSet.Fix
-                : (ButtonSet?)null;
-
-            if (buttonSet is { } set)
-            {
-                if (buttons?.EngineAddress is null)
-                {
                     return new AgentStepResult
                     {
                         Succeeded = false,
-                        Detail = set switch
-                        {
-                            ButtonSet.Fix => "The fix's finding buttons could not be offered, so the fix did not run.",
-                            ButtonSet.Check => "The check's buttons could not be offered, so the check did not run.",
-                            _ => "The review's verdict button could not be offered, so the review did not run.",
-                        },
+                        Detail = $"The {answered} this step answers left no words, so there was nothing to fix."
+                            + " This step did not run.",
                         Outcome = AgentOutcome.CouldNotRun,
                     };
                 }
 
-                var handed = set is ButtonSet.Review or ButtonSet.Fix or ButtonSet.Check
-                    ? FindingsLedger.ForStep(run, position)
-                    : null;
+                var buttonSet = ButtonsFor(assignment);
 
-                opened = buttons.Open(run.Id, step.Id, set, handed);
-                buttonsAddress = opened.Address;
-            }
-
-            // The extra ask for a missing answer runs here too, so the same buttons stay open and a
-            // reviewer's partner stays set apart until both runs are over.
-            try
-            {
-                watched = await WatchAndAskAgainAsync(
-                    agent, run, position, step, directory, prompt, opened, buttonsAddress, cancellationToken);
-            }
-            finally
-            {
-                if (opened is not null)
+                if (buttonSet is { } set)
                 {
-                    logger.LogInformation(
-                        "Run {RunId} step {StepId}: {Presses} presses, verdict {Verdict}, check {Check}",
-                        run.Id, step.Id, opened.Presses, opened.Verdict, opened.CheckVerdict);
-                    pressed = opened.Verdict;
-                    checkPressed = opened.CheckVerdict;
-                    checkLine = opened.CheckLine;
-                    findingsPressed = opened.Set == ButtonSet.Verdict
-                        ? null
-                        : new StepFindings
-                        {
-                            Reports = opened.Reports,
-                            Answers = opened.Answers,
-                        };
-                    opened.Dispose();
-
-                    // A FAIL that named no failure is one unnamed failure, added here as a press of
-                    // its own before anything reads the presses, so it is numbered and stored too.
-                    if (step.Kind == RunStepKind.Check && findingsPressed is not null)
+                    if (buttons?.EngineAddress is null)
                     {
-                        findingsPressed = ReplyJudge.WithUnnamedFailure(findingsPressed, checkPressed);
+                        return new AgentStepResult
+                        {
+                            Succeeded = false,
+                            Detail = set switch
+                            {
+                                ButtonSet.Fix => "The fix's finding buttons could not be offered, so the fix did not run.",
+                                ButtonSet.Check => "The check's buttons could not be offered, so the check did not run.",
+                                _ => "The review's verdict button could not be offered, so the review did not run.",
+                            },
+                            Outcome = AgentOutcome.CouldNotRun,
+                        };
+                    }
+
+                    var handed = set is ButtonSet.Review or ButtonSet.Fix or ButtonSet.Check
+                        ? FindingsLedger.ForStep(run, position)
+                        : null;
+
+                    opened = buttons.Open(run.Id, step.Id, set, handed);
+                    buttonsAddress = opened.Address;
+                }
+
+                // The extra ask for a missing answer runs here too, so the same buttons stay open and a
+                // reviewer's partner stays set apart until both runs are over.
+                try
+                {
+                    watched = await WatchAndAskAgainAsync(
+                        agent, run, position, step, directory, prompt, opened, buttonsAddress, cancellationToken);
+                }
+                finally
+                {
+                    if (opened is not null)
+                    {
+                        logger.LogInformation(
+                            "Run {RunId} step {StepId}: {Presses} presses, verdict {Verdict}, check {Check}",
+                            run.Id, step.Id, opened.Presses, opened.Verdict, opened.CheckVerdict);
+                        pressed = opened.Verdict;
+                        checkPressed = opened.CheckVerdict;
+                        checkLine = opened.CheckLine;
+                        findingsPressed = opened.Set == ButtonSet.Verdict
+                            ? null
+                            : new StepFindings
+                            {
+                                Reports = opened.Reports,
+                                Answers = opened.Answers,
+                            };
+                        opened.Dispose();
+
+                        // A FAIL that named no failure is one unnamed failure, added here as a press of
+                        // its own before anything reads the presses, so it is numbered and stored too.
+                        if (step.Kind == RunStepKind.Check && findingsPressed is not null)
+                        {
+                            findingsPressed = ReplyJudge.WithUnnamedFailure(findingsPressed, checkPressed);
+                        }
                     }
                 }
             }
         }
-        catch (GitCommandException ex) when (isResolve)
+        catch (GitCommandException ex) when (assignment.Role == StepRole.Resolve)
         {
             logger.LogWarning(ex, "Run {RunId} could not merge the base into its Resolve step", run.Id);
-
-            await baseMerge!.AbortAsync(directory, CancellationToken.None);
 
             return new AgentStepResult
             {
@@ -307,18 +271,6 @@ public sealed class AgentStepRunner(
                 Detail = ex.Explanation,
                 Outcome = AgentOutcome.CouldNotRun,
             };
-        }
-        catch
-        {
-            // A merge left open would be swept into the next commit of any step and become a merge
-            // of its own, so whatever is still open is closed first. A token that is not cancelled
-            // is used, so a person's cancel cannot leave a half-merge behind either.
-            if (isResolve)
-            {
-                await baseMerge!.AbortAsync(directory, CancellationToken.None);
-            }
-
-            throw;
         }
 
         var limit = (runOptions?.CurrentValue ?? new RunOptions()).AfterStepLimit;
@@ -337,13 +289,6 @@ public sealed class AgentStepRunner(
         catch (OperationCanceledException) when (timed.IsCancellationRequested && !stoppingToken.IsCancellationRequested)
         {
             logger.LogWarning("Run {RunId} ran out of time after its {Step} step", run.Id, step.Name);
-
-            // A merge left open would be swept into the next commit of any step and become a merge
-            // of its own, exactly as for a failure while the agent ran.
-            if (isResolve)
-            {
-                await baseMerge!.AbortAsync(directory, CancellationToken.None);
-            }
 
             return new AgentStepResult
             {
@@ -390,36 +335,19 @@ public sealed class AgentStepRunner(
             var wordsFile = StepFiles.PathOf(run, step.Id, step with { RanWith = ranWith });
 
             var judged = ReplyJudge.Judge(
-                step.Kind,
+                assignment.Role,
                 watched,
                 touchedFiles,
-                mayChangeNothing,
                 pressed,
                 checkPressed,
                 checkLine,
                 findingsPressed?.Reports);
 
-            // A Resolve that finished with a marker left fails, as an ordinary Edit that changed
-            // nothing fails, and its merge is undone so no half-resolved merge is ever committed. Every
-            // other way the agent can stop leaves the merge open too, so it is undone before the step
-            // ends — a retry then runs the Resolve again from a fresh merge.
-            if (isResolve)
+            // A Resolve's own check, asked where the merge is still in reach: it may fail the step,
+            // and it must run before the words file and the record are written.
+            if (beforeCommit is not null)
             {
-                if (watched.Outcome == AgentOutcome.Succeeded)
-                {
-                    var left = baseMerge!.MarkersIn(directory, conflicted!);
-
-                    if (left.Count > 0)
-                    {
-                        await baseMerge.AbortAsync(directory, afterToken);
-
-                        judged = new StepJudgement(false, true, $"the agent left conflict markers in {FileListText.FilesNamed(left)}");
-                    }
-                }
-                else
-                {
-                    await baseMerge!.AbortAsync(directory, afterToken);
-                }
+                judged = await beforeCommit(watched, judged);
             }
 
             // The file carries the presses too, so the branch keeps the findings once the run's row
@@ -430,18 +358,16 @@ public sealed class AgentStepRunner(
             // judgement, which reads the agent's reply, its presses and the question above, never this
             // file.
             var findingsCount = findingsPressed is not null
-                && watched.Outcome == AgentOutcome.Succeeded
-                && (step.Kind == RunStepKind.Check
-                    ? checkPressed is CheckVerdict.Pass or CheckVerdict.Fail
-                    : judged.Succeeded);
+                && PressesCount(assignment.Role, watched, checkPressed, judged);
 
-            var wroteWords = await WriteWordsAsync(
-                run,
+            var wroteWords = await StepFiles.WriteWordsAsync(
+                directory,
                 wordsFile,
                 watched.Message,
-                directory,
-                afterToken,
-                findingsCount ? RunEdits.NumberedFindings(run, position, step, findingsPressed!) : null);
+                findingsCount ? RunEdits.NumberedFindings(run, position, step, findingsPressed!) : null,
+                logger,
+                run.Id,
+                afterToken);
 
             // A Review or a Check hands its words to the next step, so losing the file fails it: the
             // failure is charged to the step that lost them, and an ordinary retry re-runs that step.
@@ -470,7 +396,9 @@ public sealed class AgentStepRunner(
             // is not optional: written any earlier, the file would be a change in the working copy, and
             // the tool would believe the agent had edited something when it had not.
             var recordDetail = outcome is not (RunStepState.Succeeded or RunStepState.FixRequested)
-                ? StepSentence.Explain(step, watched, judged, checkVerdict, DiffSize.Nothing, commit: null, changedNothing: false, answersReview: false, reviewVerdict: pressed)
+                ? StepSentence.Explain(
+                    step, watched, judged, checkVerdict, DiffSize.Nothing, commit: null,
+                    assignment.Role, touchedFiles, pressed)
                     + (wordsLost
                         ? " Its words could not be written to its file, so no later step could read them."
                         : "")
@@ -520,7 +448,7 @@ public sealed class AgentStepRunner(
                 : await commits.MeasureAsync(directory, stepBase, commit, afterToken);
 
             var detail = StepSentence.Explain(
-                step, watched, judged, checkVerdict, size, commit, mayChangeNothing && !touchedFiles, usesFix, pressed);
+                step, watched, judged, checkVerdict, size, commit, assignment.Role, touchedFiles, pressed);
 
             // The words file is the handover, so losing it is part of what happened rather than only a
             // log line: the board's sentence is the one place a person looks mid-run.
@@ -554,15 +482,15 @@ public sealed class AgentStepRunner(
                 Outcome = watched.Outcome,
                 Verdict = step.Kind == RunStepKind.Review && succeeded ? pressed : null,
                 CheckVerdict = unsealed ? null : checkVerdict,
-                Findings = findingsPressed is not null
-                    && watched.Outcome == AgentOutcome.Succeeded
+                // The words file is written and the commit made by now, so these are the two facts
+                // the findings rule could not know when it decided what the file carries.
+                Findings = PressesCount(assignment.Role, watched, checkPressed, judged)
+                    && !wordsLost
                     && commit is not null
-                    && (step.Kind == RunStepKind.Check
-                        ? checkVerdict is CheckVerdict.Pass or CheckVerdict.Fail
-                        : succeeded)
                     ? findingsPressed
                     : null,
-                Flag = (step.Kind == RunStepKind.Review || usesFix) && succeeded
+                Flag = assignment.Role is StepRole.Review or StepRole.SecondReview or StepRole.FixReview
+                    && succeeded
                     ? ReplyJudge.FlagOf(watched.Message)
                     : null,
                 HadNoProgress = step.Kind == RunStepKind.Review && succeeded && reviewBefore
@@ -674,106 +602,36 @@ public sealed class AgentStepRunner(
         });
 
     /// <summary>
-    /// Writes the step's words to its file, so the commit about to be written can seal them.
+    /// The buttons a job offers while the agent works. A step whose buttons could not be offered
+    /// does not run, so a job with none is never told to press one.
     /// </summary>
-    /// <remarks>
-    /// <b>Never throws</b>, the same rule <see cref="IStepCommits.PushAsync"/> follows: what a lost
-    /// file costs depends on the step, so the caller decides. It says whether the file was written,
-    /// because a lost handover fails a Review or Check (#196) and goes in any other step's own
-    /// sentence: a log line is not where anyone looks mid-run.
-    /// </remarks>
-    /// <returns>Whether the file is on disk.</returns>
-    private async Task<bool> WriteWordsAsync(
-        Run run,
-        string relative,
-        string message,
-        string directory,
-        CancellationToken cancellationToken,
-        StepFindings? findings = null)
+#pragma warning disable CS8524 // An unnamed role cannot reach here, but a new named one must be a warning.
+    private static ButtonSet? ButtonsFor(StepAssignment assignment) => assignment.Role switch
     {
-        try
-        {
-            await StepFiles.WriteAsync(
-                directory,
-                relative,
-                StepFiles.WithFindings(
-                    message.Length > 0 ? message : "The agent said nothing.", findings),
-                cancellationToken);
-
-            return true;
-        }
-        catch (Exception ex) when (DiskErrors.Includes(ex))
-        {
-            logger.LogWarning(
-                ex, "Run {RunId} could not write the step's words to {Path}", run.Id, relative);
-
-            return false;
-        }
-    }
+        StepRole.Plan => null,
+        StepRole.Change => null,
+        StepRole.FixReview => assignment.OwnedByReviewLoop ? ButtonSet.Fix : null,
+        StepRole.FixCheck => ButtonSet.Fix,
+        StepRole.Resolve => null,
+        StepRole.Check => ButtonSet.Check,
+        StepRole.Review => assignment.OwnedByReviewLoop ? ButtonSet.Review : ButtonSet.Verdict,
+        StepRole.SecondReview => assignment.OwnedByReviewLoop ? ButtonSet.Review : ButtonSet.Verdict,
+    };
+#pragma warning restore CS8524
 
     /// <summary>
-    /// A Resolve whose base merge is clean now: no agent runs, and the merge is committed as it
-    /// stands, so the branch carries what the base added.
+    /// Whether a step's finding presses count: it finished, and a Check pressed PASS or FAIL while
+    /// any other job's judgement passed.
     /// </summary>
-    private async Task<AgentStepResult> CommitCleanMergeAsync(
-        Run run,
-        int position,
-        RunStep step,
-        string stepBase,
-        string directory,
-        CancellationToken stoppingToken)
-    {
-        var detail = $"The base branch {run.BaseBranch} merged without a conflict this time.";
-
-        var wordsFile = StepFiles.PathOf(run, step.Id, step);
-        var wroteWords = await WriteWordsAsync(run, wordsFile, detail, directory, stoppingToken);
-
-        string? commit = null;
-
-        try
-        {
-            commit = await commits.WriteAsync(
-                new StepCommitRequest
-                {
-                    Directory = directory,
-                    Subject = $"Merge {run.BaseBranch} {Card(run)}",
-                    StageEverything = true,
-                    AlsoStage = [record.PathOf(run), wordsFile],
-                    Trailers = StepTrailers.For(
-                        run,
-                        step.Name.ToLowerInvariant(),
-                        step.Id,
-                        position,
-                        stepBase,
-                        StepOutcome.Succeeded,
-                        attempt: step.Attempt,
-                        cause: StepTrailers.CauseOf(step.Attempt)),
-                },
-                stoppingToken);
-        }
-        catch (GitCommandException ex)
-        {
-            logger.LogWarning(ex, "Run {RunId} could not commit its {Step} step", run.Id, step.Name);
-        }
-
-        if (commit is not null && run.Branch is { Length: > 0 } branch)
-        {
-            await commits.PushAsync(directory, branch, stoppingToken);
-        }
-
-        if (!wroteWords)
-        {
-            detail += " Its words could not be written to its file.";
-        }
-
-        return new AgentStepResult
-        {
-            Succeeded = true,
-            Detail = detail,
-            Commit = commit,
-            Outcome = AgentOutcome.Succeeded,
-        };
-    }
+    private static bool PressesCount(
+        StepRole role,
+        WatchedAgent watched,
+        CheckVerdict? checkPressed,
+        StepJudgement judged) =>
+        watched.Outcome == AgentOutcome.Succeeded
+        && (role == StepRole.Check
+            ? checkPressed is CheckVerdict.Pass or CheckVerdict.Fail
+            : judged.Succeeded);
 
     /// <summary>
     /// The locked files about to be committed, or none when the repository locks nothing.
@@ -967,10 +825,7 @@ public sealed class AgentStepRunner(
         {
             // A cancel can land while a Resolve's merge is open. Closing it first keeps the cancel
             // commit from concluding that merge, whatever the agent had done to the files.
-            if (baseMerge is not null)
-            {
-                await baseMerge.CloseAnyAsync(directory, cancellationToken);
-            }
+            await resolveStep.CloseAsync(directory);
 
             var stepBase = await commits.HeadAsync(directory, cancellationToken);
             var description = await agents.Get(step.Agent ?? run.Agent).DescribeAsync(cancellationToken);

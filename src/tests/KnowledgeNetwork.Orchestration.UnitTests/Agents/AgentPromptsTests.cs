@@ -38,13 +38,13 @@ public sealed class AgentPromptsTests
     {
         // One entry point, so the mapping from a step's kind to its prompt lives in one place and
         // the engine cannot send a prompt its own tests do not know about.
-        AgentPrompts.For(RunStepKind.Plan, Brief, new AgentPrompts.PromptInput("")).ShouldBe(AgentPrompts.Plan(Brief));
+        AgentPrompts.For(StepRole.Plan, Brief, new AgentPrompts.PromptInput("")).ShouldBe(AgentPrompts.Plan(Brief));
     }
 
     [Fact]
     public void For_Edit_ReturnsEditPrompt()
     {
-        AgentPrompts.For(RunStepKind.Edit, Brief, new AgentPrompts.PromptInput("the plan"))
+        AgentPrompts.For(StepRole.Change, Brief, new AgentPrompts.PromptInput("the plan"))
             .ShouldBe(AgentPrompts.Edit(Brief, "the plan"));
     }
 
@@ -54,9 +54,9 @@ public sealed class AgentPromptsTests
         // An Edit directly after a Review answers it, so it is sent the fix prompt rather than the
         // ordinary one. What ran before decides; the step's name never does.
         AgentPrompts.For(
-                RunStepKind.Edit,
+                StepRole.FixReview,
                 Brief,
-                new AgentPrompts.PromptInput("the review", "the plan", AfterAgentStep: RunStepKind.Review))
+                new AgentPrompts.PromptInput("the review", "the plan"))
             .ShouldBe(AgentPrompts.Fix(Brief, "the plan", "the review"));
     }
 
@@ -64,9 +64,9 @@ public sealed class AgentPromptsTests
     public void For_EditAfterPlan_ReturnsEditPrompt()
     {
         AgentPrompts.For(
-                RunStepKind.Edit,
+                StepRole.Change,
                 Brief,
-                new AgentPrompts.PromptInput("the plan", "the plan", AfterAgentStep: RunStepKind.Plan))
+                new AgentPrompts.PromptInput("the plan", "the plan"))
             .ShouldBe(AgentPrompts.Edit(Brief, "the plan"));
     }
 
@@ -76,16 +76,16 @@ public sealed class AgentPromptsTests
         // An Edit directly after a Check fixes what the check found (ADR-008 §3). The nearest agent
         // step decides, so a Review further back does not make it a fix of that review.
         AgentPrompts.For(
-                RunStepKind.Edit,
+                StepRole.FixCheck,
                 Brief,
-                new AgentPrompts.PromptInput("the check", "the plan", AfterAgentStep: RunStepKind.Check))
+                new AgentPrompts.PromptInput("the check", "the plan"))
             .ShouldBe(AgentPrompts.FixAfterCheck(Brief, "the check"));
     }
 
     [Fact]
     public void For_EditWithNoAgentStepBefore_ReturnsEditPrompt()
     {
-        AgentPrompts.For(RunStepKind.Edit, Brief, new AgentPrompts.PromptInput(""))
+        AgentPrompts.For(StepRole.Change, Brief, new AgentPrompts.PromptInput(""))
             .ShouldBe(AgentPrompts.Edit(Brief, ""));
     }
 
@@ -95,7 +95,7 @@ public sealed class AgentPromptsTests
         // A Check is handed the plan as well as the change's summary, so it can run the plan's own
         // proof rather than only the build and the suite (#219).
         AgentPrompts.For(
-                RunStepKind.Check,
+                StepRole.Check,
                 Brief,
                 new AgentPrompts.PromptInput("the summary", "the plan"))
             .ShouldBe(AgentPrompts.Check(Brief, "the plan", "the summary"));
@@ -105,7 +105,7 @@ public sealed class AgentPromptsTests
     public void For_Review_ReturnsReviewPrompt()
     {
         AgentPrompts.For(
-                RunStepKind.Review,
+                StepRole.Review,
                 Brief,
                 new AgentPrompts.PromptInput("the previous", "the plan", "the change"))
             .ShouldBe(AgentPrompts.Review(Brief, "the plan", "the previous", "the change"));
@@ -115,7 +115,7 @@ public sealed class AgentPromptsTests
     public void For_PlanWithAnAnswer_ReturnsPlanPromptWithIt()
     {
         // The answer reaches every later agent step (ADR-008 §4), so each kind's entry passes it on.
-        AgentPrompts.For(RunStepKind.Plan, Brief, new AgentPrompts.PromptInput("", Answer: "the answer"))
+        AgentPrompts.For(StepRole.Plan, Brief, new AgentPrompts.PromptInput("", Answer: "the answer"))
             .ShouldBe(AgentPrompts.Plan(Brief, "the answer"));
     }
 
@@ -123,7 +123,7 @@ public sealed class AgentPromptsTests
     public void For_EditWithAnAnswer_ReturnsEditPromptWithIt()
     {
         AgentPrompts.For(
-                RunStepKind.Edit, Brief, new AgentPrompts.PromptInput("the plan", Answer: "the answer"))
+                StepRole.Change, Brief, new AgentPrompts.PromptInput("the plan", Answer: "the answer"))
             .ShouldBe(AgentPrompts.Edit(Brief, "the plan", "the answer"));
     }
 
@@ -133,10 +133,9 @@ public sealed class AgentPromptsTests
         // A decision in the review loop sits between a Review and its Fix, and the Fix still answers
         // the review: the gate is a person's step, so the nearest agent step is still the Review.
         AgentPrompts.For(
-                RunStepKind.Edit,
+                StepRole.FixReview,
                 Brief,
-                new AgentPrompts.PromptInput(
-                    "the review", "the plan", AfterAgentStep: RunStepKind.Review, Answer: "the answer"))
+                new AgentPrompts.PromptInput("the review", "the plan", Answer: "the answer"))
             .ShouldBe(AgentPrompts.Fix(Brief, "the plan", "the review", "the answer"));
     }
 
@@ -144,9 +143,9 @@ public sealed class AgentPromptsTests
     public void For_EditAfterCheckWithAnAnswer_ReturnsFixAfterCheckPromptWithIt()
     {
         AgentPrompts.For(
-                RunStepKind.Edit,
+                StepRole.FixCheck,
                 Brief,
-                new AgentPrompts.PromptInput("the check", AfterAgentStep: RunStepKind.Check, Answer: "the answer"))
+                new AgentPrompts.PromptInput("the check", Answer: "the answer"))
             .ShouldBe(AgentPrompts.FixAfterCheck(Brief, "the check", "the answer"));
     }
 
@@ -154,7 +153,7 @@ public sealed class AgentPromptsTests
     public void For_CheckWithAnAnswer_ReturnsCheckPromptWithIt()
     {
         AgentPrompts.For(
-                RunStepKind.Check,
+                StepRole.Check,
                 Brief,
                 new AgentPrompts.PromptInput("the summary", "the plan", Answer: "the answer"))
             .ShouldBe(AgentPrompts.Check(Brief, "the plan", "the summary", "the answer"));
@@ -164,36 +163,39 @@ public sealed class AgentPromptsTests
     public void For_ReviewWithAnAnswer_ReturnsReviewPromptWithIt()
     {
         AgentPrompts.For(
-                RunStepKind.Review,
+                StepRole.Review,
                 Brief,
                 new AgentPrompts.PromptInput("the previous", "the plan", "the change", Answer: "the answer"))
             .ShouldBe(AgentPrompts.Review(Brief, "the plan", "the previous", "the change", null, "the answer"));
     }
 
-    [Fact]
-    public void For_Prepare_Throws()
-    {
-        // Prepare is the tool's step, not the agent's. Asking for a prompt for it is a programming
-        // error, not something to send anywhere.
-        Should.Throw<ArgumentOutOfRangeException>(
-                () => AgentPrompts.For(RunStepKind.Prepare, Brief, new AgentPrompts.PromptInput("")))
-            .ShouldBeOfType<ArgumentOutOfRangeException>();
-    }
-
     [Theory]
-    [InlineData("Plan")]
-    [InlineData("Edit")]
-    [InlineData("Fix")]
-    [InlineData("FixAfterCheck")]
-    [InlineData("FixAfterCheckWithAFailure")]
-    [InlineData("Resolve")]
-    [InlineData("Check")]
-    [InlineData("Review")]
-    public void For_EachPrompt_MatchesApprovedText(string name)
+    [InlineData(StepRole.Plan, "Plan")]
+    [InlineData(StepRole.Change, "Edit")]
+    [InlineData(StepRole.FixReview, "Fix")]
+    [InlineData(StepRole.FixCheck, "FixAfterCheck")]
+    [InlineData(StepRole.FixCheck, "FixAfterCheckWithAFailure")]
+    [InlineData(StepRole.Resolve, "Resolve")]
+    [InlineData(StepRole.Check, "Check")]
+    [InlineData(StepRole.Review, "Review")]
+    [InlineData(StepRole.SecondReview, "SecondReview")]
+    public void For_EachPrompt_MatchesApprovedText(StepRole role, string name)
     {
         // The fragment checks below pin what must stay true under any wording. This one shows every
         // change to the wording, so a pull request carries it as a difference a person can read.
-        PromptNamed(name).ShouldMatchApproved(b => b.NoDiff().WithDiscriminator(name));
+        PromptNamed(role, name == "FixAfterCheckWithAFailure")
+            .ShouldMatchApproved(b => b.NoDiff().WithDiscriminator(name));
+    }
+
+    [Fact]
+    public void For_EveryRole_HasAnApprovedPrompt()
+    {
+        // A ninth job added to the enum without a prompt here fails rather than quietly sending an
+        // older prompt.
+        foreach (var role in Enum.GetValues<StepRole>())
+        {
+            PromptNamed(role).ShouldNotBeNullOrEmpty();
+        }
     }
 
     [Theory]
@@ -225,10 +227,9 @@ public sealed class AgentPromptsTests
         foreach (var level in ReviewLevels.All)
         {
             AgentPrompts.For(
-                    RunStepKind.Edit,
+                    StepRole.FixCheck,
                     Brief,
-                    new AgentPrompts.PromptInput(
-                        "the check", "the plan", AfterAgentStep: RunStepKind.Check, Level: level))
+                    new AgentPrompts.PromptInput("the check", "the plan", Level: level))
                 .ShouldBe(expected);
         }
     }
@@ -926,10 +927,9 @@ public sealed class AgentPromptsTests
     public void For_EditAfterCheckThatAReviewFollows_ReturnsFixAfterCheckPromptTellingSo()
     {
         AgentPrompts.For(
-                RunStepKind.Edit,
+                StepRole.FixCheck,
                 Brief,
-                new AgentPrompts.PromptInput(
-                    "the check", AfterAgentStep: RunStepKind.Check, ReviewFollows: true))
+                new AgentPrompts.PromptInput("the check", ReviewFollows: true))
             .ShouldBe(AgentPrompts.FixAfterCheck(Brief, "the check", reviewFollows: true));
     }
 
@@ -1013,20 +1013,21 @@ public sealed class AgentPromptsTests
     }
 
     [Theory]
-    [InlineData(RunStepKind.Plan, null)]
-    [InlineData(RunStepKind.Edit, null)]
-    [InlineData(RunStepKind.Edit, RunStepKind.Review)]
-    [InlineData(RunStepKind.Edit, RunStepKind.Check)]
-    [InlineData(RunStepKind.Review, null)]
-    public void For_AnyStepButTheCheck_LeavesOutBlocked(RunStepKind kind, RunStepKind? afterAgentStep)
+    [InlineData(StepRole.Plan)]
+    [InlineData(StepRole.Change)]
+    [InlineData(StepRole.FixReview)]
+    [InlineData(StepRole.FixCheck)]
+    [InlineData(StepRole.Resolve)]
+    [InlineData(StepRole.Review)]
+    [InlineData(StepRole.SecondReview)]
+    public void For_AnyStepButTheCheck_LeavesOutBlocked(StepRole role)
     {
         // Only the Check step answers BLOCKED; the Fix that may follow it fixes a code failure, and
         // no other step ever hears of a machine block.
         var prompt = AgentPrompts.For(
-            kind,
+            role,
             Brief,
-            new AgentPrompts.PromptInput(
-                "FAIL\nReaderTests fails.", Plan: "A plan.", Change: "A diff.", AfterAgentStep: afterAgentStep));
+            new AgentPrompts.PromptInput("FAIL\nReaderTests fails.", Plan: "A plan.", Change: "A diff."));
 
         prompt.ShouldNotContain("BLOCKED", Case.Sensitive);
     }
@@ -1482,7 +1483,7 @@ public sealed class AgentPromptsTests
         var conflicted = new[] { "src/Reader.cs" };
 
         AgentPrompts.For(
-                RunStepKind.Edit,
+                StepRole.Resolve,
                 Brief,
                 new AgentPrompts.PromptInput("the step before", Conflicted: conflicted))
             .ShouldBe(AgentPrompts.Resolve(Brief, conflicted));
@@ -1617,10 +1618,9 @@ public sealed class AgentPromptsTests
         var handed = Handed(Finding());
 
         AgentPrompts.For(
-                RunStepKind.Review,
+                StepRole.SecondReview,
                 Brief,
-                new AgentPrompts.PromptInput(
-                    "the previous", "the plan", "the change", Findings: handed, SecondReviewer: true))
+                new AgentPrompts.PromptInput("the previous", "the plan", "the change", Findings: handed))
             .ShouldBe(AgentPrompts.SecondReview(Brief, "the plan", "the previous", "the change", "", handed));
     }
 
@@ -1699,15 +1699,14 @@ public sealed class AgentPromptsTests
     public void SecondReview_Always_HoldsNoThreadAndNoAgainInstruction()
     {
         var prompt = AgentPrompts.For(
-            RunStepKind.Review,
+            StepRole.SecondReview,
             Brief,
             new AgentPrompts.PromptInput(
                 "the previous",
                 "the plan",
                 "the change",
                 Thread: [new AgentPrompts.ThreadEntry("Review, round 1", "the earlier replies")],
-                Findings: Handed(Finding()),
-                SecondReviewer: true));
+                Findings: Handed(Finding())));
 
         prompt.ShouldNotContain("<review-thread>", Case.Sensitive);
         prompt.ShouldNotContain("the earlier replies", Case.Sensitive);
@@ -1719,14 +1718,13 @@ public sealed class AgentPromptsTests
     public void SecondReview_WithFindings_RaisesAgainByIdOnlyWhatTheButtonTakesBack()
     {
         var prompt = AgentPrompts.For(
-            RunStepKind.Review,
+            StepRole.SecondReview,
             Brief,
             new AgentPrompts.PromptInput(
                 "the previous",
                 "the plan",
                 "the change",
-                Findings: Handed(Finding()),
-                SecondReviewer: true));
+                Findings: Handed(Finding())));
 
         prompt.ShouldContain("and a duplicate's by the id it duplicates", Case.Sensitive);
         prompt.ShouldContain("A problem in a left finding or in a check's failure is reported without an id", Case.Sensitive);
@@ -1824,10 +1822,10 @@ public sealed class AgentPromptsTests
         ];
 
         AgentPrompts.For(
-                RunStepKind.Edit,
+                StepRole.FixReview,
                 Brief,
                 new AgentPrompts.PromptInput(
-                    "the second words", "the plan", AfterAgentStep: RunStepKind.Review, BothReviewers: reviews))
+                    "the second words", "the plan", BothReviewers: reviews))
             .ShouldBe(AgentPrompts.Fix(Brief, "the plan", "the second words", reviews: reviews));
     }
 
@@ -1915,28 +1913,24 @@ public sealed class AgentPromptsTests
     }
 
     /// <summary>
-    /// One of the seven prompts <see cref="AgentPrompts.For"/> can send, built from the inputs of the
-    /// <c>For_</c> test that checks it. An Edit is one of four prompts, by what came before it.
+    /// One of the eight prompts <see cref="AgentPrompts.For"/> can send, built from the inputs of the
+    /// <c>For_</c> test that checks it. The Fix-after-Check prompt also has a variant with a failure
+    /// pressed.
     /// </summary>
-    private static string PromptNamed(string name) => name switch
+    private static string PromptNamed(StepRole role, bool withAFailure = false) => role switch
     {
-        "Plan" => AgentPrompts.For(RunStepKind.Plan, Brief, new AgentPrompts.PromptInput("")),
-        "Edit" => AgentPrompts.For(RunStepKind.Edit, Brief, new AgentPrompts.PromptInput("the plan")),
-        "Fix" => AgentPrompts.For(
-            RunStepKind.Edit,
+        StepRole.Plan => AgentPrompts.For(StepRole.Plan, Brief, new AgentPrompts.PromptInput("")),
+        StepRole.Change => AgentPrompts.For(StepRole.Change, Brief, new AgentPrompts.PromptInput("the plan")),
+        StepRole.FixReview => AgentPrompts.For(
+            StepRole.FixReview,
             Brief,
-            new AgentPrompts.PromptInput("the review", "the plan", AfterAgentStep: RunStepKind.Review)),
-        "FixAfterCheck" => AgentPrompts.For(
-            RunStepKind.Edit,
-            Brief,
-            new AgentPrompts.PromptInput("the check", "the plan", AfterAgentStep: RunStepKind.Check)),
-        "FixAfterCheckWithAFailure" => AgentPrompts.For(
-            RunStepKind.Edit,
+            new AgentPrompts.PromptInput("the review", "the plan")),
+        StepRole.FixCheck when withAFailure => AgentPrompts.For(
+            StepRole.FixCheck,
             Brief,
             new AgentPrompts.PromptInput(
                 "the check",
                 "the plan",
-                AfterAgentStep: RunStepKind.Check,
                 Findings: Handed(Finding() with
                 {
                     Id = "C5-1",
@@ -1947,15 +1941,22 @@ public sealed class AgentPromptsTests
                     Breaks = null,
                     Failure = "ReaderTests.Buffers",
                 }))),
-        "Resolve" => AgentPrompts.For(
-            RunStepKind.Edit,
+        StepRole.FixCheck => AgentPrompts.For(
+            StepRole.FixCheck,
+            Brief,
+            new AgentPrompts.PromptInput("the check", "the plan")),
+        StepRole.Resolve => AgentPrompts.For(
+            StepRole.Resolve,
             Brief,
             new AgentPrompts.PromptInput("the step before", Conflicted: ["src/Reader.cs"])),
-        "Check" => AgentPrompts.For(
-            RunStepKind.Check, Brief, new AgentPrompts.PromptInput("the summary", "the plan")),
-        "Review" => AgentPrompts.For(
-            RunStepKind.Review, Brief, new AgentPrompts.PromptInput("the previous", "the plan", "the change")),
-        _ => throw new ArgumentOutOfRangeException(nameof(name), name, "Not one of the seven prompts."),
+        StepRole.Check => AgentPrompts.For(
+            StepRole.Check, Brief, new AgentPrompts.PromptInput("the summary", "the plan")),
+        StepRole.Review => AgentPrompts.For(
+            StepRole.Review, Brief, new AgentPrompts.PromptInput("the previous", "the plan", "the change")),
+        StepRole.SecondReview => AgentPrompts.For(
+            StepRole.SecondReview, Brief,
+            new AgentPrompts.PromptInput("the previous", "the plan", "the change")),
+        _ => throw new ArgumentOutOfRangeException(nameof(role), role, "Not one of the eight prompts."),
     };
 
     private static void AssertCarriesCard(string prompt)

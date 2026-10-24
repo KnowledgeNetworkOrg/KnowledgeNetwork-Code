@@ -4,6 +4,7 @@ using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 using KnowledgeNetwork.Orchestration.Git;
 using KnowledgeNetwork.Orchestration.Runs.RunModel;
+using Microsoft.Extensions.Logging;
 
 namespace KnowledgeNetwork.Orchestration.Runs.BranchRecord;
 
@@ -140,6 +141,44 @@ public static class StepFiles
         Directory.CreateDirectory(Path.GetDirectoryName(full)!);
 
         await File.WriteAllTextAsync(full, text, cancellationToken);
+    }
+
+    /// <summary>
+    /// Writes a step's words to its file, so the commit about to be written can seal them.
+    /// </summary>
+    /// <remarks>
+    /// <b>Never throws</b>, the same rule <see cref="IStepCommits.PushAsync"/> follows: what a lost
+    /// file costs depends on the step, so the caller decides. It says whether the file was written,
+    /// because a lost handover fails a Review or Check (#196) and goes in any other step's own
+    /// sentence: a log line is not where anyone looks mid-run.
+    /// </remarks>
+    /// <returns>Whether the file is on disk.</returns>
+    internal static async Task<bool> WriteWordsAsync(
+        string directory,
+        string relative,
+        string message,
+        StepFindings? findings,
+        ILogger logger,
+        string runId,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            await WriteAsync(
+                directory,
+                relative,
+                WithFindings(message.Length > 0 ? message : "The agent said nothing.", findings),
+                cancellationToken);
+
+            return true;
+        }
+        catch (Exception ex) when (DiskErrors.Includes(ex))
+        {
+            logger.LogWarning(
+                ex, "Run {RunId} could not write the step's words to {Path}", runId, relative);
+
+            return false;
+        }
     }
 
     /// <summary>

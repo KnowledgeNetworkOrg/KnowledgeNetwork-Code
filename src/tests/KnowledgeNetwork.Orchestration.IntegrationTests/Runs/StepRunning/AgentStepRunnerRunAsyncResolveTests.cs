@@ -8,6 +8,7 @@ using KnowledgeNetwork.Orchestration.Workspaces;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using Microsoft.Extensions.Time.Testing;
 using Shouldly;
 
 namespace KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning;
@@ -162,8 +163,8 @@ public sealed class AgentStepRunnerRunAsyncResolveTests : AgentStepRunnerTestsBa
     [NeedsGitFact]
     public async Task RunAsync_LandFixAfterACheck_RunsAsAFixWithoutOpeningTheBaseMerge()
     {
-        // A Land-loop Fix answers a Check, not a merge: with no base merge available it still runs,
-        // and it is handed the Check's failures with the Fix-after-Check prompt.
+        // A Land-loop Fix answers a Check, not a merge: the builder's stand-in is never opened, and
+        // it is handed the Check's failures with the Fix-after-Check prompt.
         using var repository = await TempRepository.NewAsync();
         var run = RunBuilder.WithSteps(
                 StepBuilder.Prepare(),
@@ -244,6 +245,130 @@ public sealed class AgentStepRunnerRunAsyncResolveTests : AgentStepRunnerTestsBa
         result.Detail.ShouldContain("Changed nothing in", Case.Sensitive);
         result.Findings!.Answers.ShouldHaveSingleItem().Answer.ShouldBe(FindingAnswerKind.NotFixed);
     }
+
+    [NeedsGitFact]
+    public async Task RunAsync_ResolveAgentFails_ClosesTheMergeBeforeItsCommit()
+    {
+        // A Resolve whose agent failed must not leave its merge open for the failed step's commit to
+        // sweep in as a merge of its own.
+        using var repository = await ConflictingAsync("ours\n", "theirs\n");
+
+        var agent = ScriptedAgent.Editing("README.md", "both\n", "Could not finish.", AgentOutcome.Failed);
+        var result = await new AgentStepRunnerBuilder(new TestAgentRegistry(agent), repository.Commits)
+            .WithBaseMerge(new BaseMerge(
+                    repository.Git, Options.Create(new WorkspaceOptions()), NullLogger<BaseMerge>.Instance))
+            .Build()
+            .RunAsync(
+                RunBuilder.WithSteps(
+                        StepBuilder.Prepare(),
+                        StepBuilder.Edit().InsertedBy(RunStepOrigin.LandLoop, 1),
+                        StepBuilder.Land())
+                    .InDirectory(repository.Directory)
+                    .OnBranch(repository.Branch)
+                    .CutFrom("main", repository.BaseCommit)
+                    .Build(),
+                1,
+                Brief);
+
+        result.Succeeded.ShouldBeFalse();
+        result.Commit.ShouldNotBeNull();
+
+        var merge = await repository.Git.TryRunAsync(
+            repository.Directory, ["rev-parse", "-q", "--verify", "MERGE_HEAD"]);
+
+        merge.Succeeded.ShouldBeFalse("a merge was left open");
+
+        var parents = await repository.Git.RunAsync(
+            repository.Directory, ["rev-list", "--parents", "-n", "1", "HEAD"]);
+
+        parents.StandardOutput.Trim().Split(' ').Length.ShouldBe(2);
+    }
+
+    [NeedsGitFact]
+    public async Task RunAsync_ResolveAgentThrows_ClosesTheMergeAndRethrows()
+    {
+        using var repository = await TempRepository.NewAsync();
+        var merge = new PretendBaseMerge { StartConflicts = ["README.md"] };
+
+        var agent = new ScriptedAgent(_ => throw new InvalidOperationException("boom"));
+        var runner = new AgentStepRunnerBuilder(new TestAgentRegistry(agent), repository.Commits)
+            .WithBaseMerge(merge)
+            .Build();
+
+        await Should.ThrowAsync<InvalidOperationException>(
+            () => runner.RunAsync(ResolveRun(repository), 1, Brief));
+
+        merge.Closes.ShouldBe(1);
+    }
+
+    [NeedsGitFact]
+    public async Task RunAsync_ResolveRunsOutOfTimeAfterTheAgent_ClosesTheMerge()
+    {
+        using var repository = await TempRepository.NewAsync();
+        var merge = new PretendBaseMerge { StartConflicts = ["README.md"] };
+        var holding = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var clock = new FakeTimeProvider();
+
+        var agent = ScriptedAgent.Editing("README.md", "both\n", "Resolved.");
+        var runner = new AgentStepRunnerBuilder(
+                new TestAgentRegistry(agent),
+                new HoldingCommits(repository.Commits, holding))
+            .WithBaseMerge(merge)
+            .WithTime(clock)
+            .Build();
+
+        var running = runner.RunAsync(ResolveRun(repository), 1, Brief);
+
+        await holding.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        clock.Advance(TimeSpan.FromMinutes(30));
+
+        var result = await running.WaitAsync(TimeSpan.FromSeconds(10));
+
+        result.Succeeded.ShouldBeFalse();
+        result.Detail.ShouldContain("ran out of time", Case.Sensitive);
+        merge.Closes.ShouldBeGreaterThan(0);
+    }
+
+    [NeedsGitFact]
+    public async Task RunAsync_ResolveAfterAReviewWritesAFlagLine_RaisesNoFlag()
+    {
+        // A Resolve directly after a Review is still a Resolve, not a Fix: its reply is never read
+        // for a flag, because its prompt never asks for one.
+        using var repository = await TempRepository.NewAsync();
+        var merge = new PretendBaseMerge { StartConflicts = ["README.md"] };
+
+        var run = RunBuilder.WithSteps(
+                StepBuilder.Prepare(),
+                StepBuilder.Plan(),
+                StepBuilder.Edit(),
+                StepBuilder.Review(),
+                StepBuilder.Edit().InsertedBy(RunStepOrigin.LandLoop, 1),
+                StepBuilder.Land())
+            .InDirectory(repository.Path)
+            .OnBranch(RunBranch)
+            .CutFrom("main")
+            .Build();
+
+        var agent = ScriptedAgent.Editing(
+            "README.md", "both\n", "Resolved.\n\nFLAG: scope: Should the other branch's rename stay?");
+        var result = await new AgentStepRunnerBuilder(new TestAgentRegistry(agent), repository.Commits)
+            .WithBaseMerge(merge)
+            .Build()
+            .RunAsync(run, 4, Brief);
+
+        result.Succeeded.ShouldBeTrue(result.Detail);
+        result.Flag.ShouldBeNull();
+    }
+
+    private static Run ResolveRun(TempRepository repository) =>
+        RunBuilder.WithSteps(
+                StepBuilder.Prepare(),
+                StepBuilder.Edit().InsertedBy(RunStepOrigin.LandLoop, 1),
+                StepBuilder.Land())
+            .InDirectory(repository.Path)
+            .OnBranch(RunBranch)
+            .CutFrom("main")
+            .Build();
 
     private static async Task<TempOriginRepository> ConflictingAsync(string ours, string theirs)
     {

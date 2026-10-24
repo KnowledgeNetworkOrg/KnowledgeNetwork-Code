@@ -21,6 +21,18 @@ internal sealed class PretendBaseMerge(params IReadOnlyList<string>[] trials) : 
     /// <summary>How many times the trial was asked, so a test can see it was not skipped.</summary>
     public int Trials { get; private set; }
 
+    /// <summary>How many times a merge was started, so a test can see it was not skipped.</summary>
+    public int Starts { get; private set; }
+
+    /// <summary>How many times an open merge was closed, so a test can see it was.</summary>
+    public int Closes { get; private set; }
+
+    /// <summary>
+    /// The files a started merge reports as conflicted. Null keeps the last trial's answer, which is
+    /// what a run whose Land loop trials and then starts the merge expects.
+    /// </summary>
+    public IReadOnlyList<string>? StartConflicts { get; set; }
+
     /// <summary>Set to make the trial throw the way a failed fetch does.</summary>
     public bool RefuseFetch { get; set; }
 
@@ -42,14 +54,22 @@ internal sealed class PretendBaseMerge(params IReadOnlyList<string>[] trials) : 
         return Task.FromResult(_last);
     }
 
-    public Task<IReadOnlyList<string>> StartAsync(Run run, CancellationToken cancellationToken = default) =>
-        Task.FromResult(_last);
+    public Task<IReadOnlyList<string>> StartAsync(Run run, CancellationToken cancellationToken = default)
+    {
+        Starts++;
+
+        return Task.FromResult(StartConflicts ?? _last);
+    }
 
     public Task AbortAsync(string directory, CancellationToken cancellationToken = default) =>
         Task.CompletedTask;
 
-    public Task CloseAnyAsync(string directory, CancellationToken cancellationToken = default) =>
-        Task.CompletedTask;
+    public Task CloseAnyAsync(string directory, CancellationToken cancellationToken = default)
+    {
+        Closes++;
+
+        return Task.CompletedTask;
+    }
 
     public IReadOnlyList<string> MarkersIn(string directory, IReadOnlyList<string> files) => [];
 }
