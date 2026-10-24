@@ -18,6 +18,7 @@ using KnowledgeNetwork.Orchestration.Workspaces;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 
 namespace KnowledgeNetwork.Orchestration;
 
@@ -27,24 +28,41 @@ public static class OrchestrationServiceCollectionExtensions
     public static IServiceCollection AddOrchestration(
         this IServiceCollection services,
         IConfiguration configuration,
-        DataFolder dataFolder)
+        DataFolder dataFolder,
+        UserFolder userFolder,
+        BoardOptions shippedBoard,
+        string? toolFolder = null)
     {
-        // Board and StatusMapping stay bound for a settings file from before the list of boards;
-        // ListedBoards is the only reader that decides what they mean.
-        services.Configure<BoardOptions>(configuration.GetSection(BoardOptions.SectionName));
-        services.Configure<BoardListOptions>(configuration);
         services.Configure<WorkspaceOptions>(configuration.GetSection(WorkspaceOptions.SectionName));
-        services.Configure<StatusMappingOptions>(configuration.GetSection(StatusMappingOptions.SectionName));
         services.Configure<AgentOptions>(configuration.GetSection(AgentOptions.SectionName));
         services.Configure<OpencodeOptions>(configuration.GetSection(OpencodeOptions.SectionName));
         services.Configure<StartupOptions>(configuration.GetSection(StartupOptions.SectionName));
         services.Configure<DiagnosticsOptions>(configuration.GetSection(DiagnosticsOptions.SectionName));
         services.Configure<RunOptions>(configuration.GetSection(RunOptions.SectionName));
+        services.Configure<ComputerOptions>(configuration.GetSection(ComputerOptions.SectionName));
+        services.Configure<HomeRepositoryOptions>(configuration);
         services.Configure<JudgeOptions>(configuration.GetSection(JudgeOptions.SectionName));
+        services.AddSingleton<IPostConfigureOptions<JudgeOptions>, JudgeOffReading>();
 
         // Every place this tool keeps something comes from the one data folder, never from a
         // setting of its own (#538).
         services.AddSingleton(dataFolder);
+        services.AddSingleton(userFolder);
+
+        // Read from configuration before the user and computer files are layered over it, so a
+        // Board in either of those cannot reach it.
+        services.AddSingleton(shippedBoard);
+
+        // Which projects this computer serves, and the board each one's shared file names.
+        services.AddSingleton<ListedProjects>(provider => new ListedProjects(
+            provider.GetRequiredService<IOptionsMonitor<ComputerOptions>>(),
+            provider.GetRequiredService<IOptionsMonitor<HomeRepositoryOptions>>(),
+            userFolder,
+            provider.GetRequiredService<IGitRunner>(),
+            toolFolder ?? AppContext.BaseDirectory));
+        services.AddSingleton<IListedProjects>(provider => provider.GetRequiredService<ListedProjects>());
+        services.AddSingleton<FirstStartMove>();
+        services.AddSingleton<PersonalFileExclusion>();
         services.PostConfigure<WorkspaceOptions>(options => options.Root = dataFolder.Workspaces);
         services.PostConfigure<OpencodeOptions>(options => options.HomeFolder = dataFolder.OpencodeHome);
 

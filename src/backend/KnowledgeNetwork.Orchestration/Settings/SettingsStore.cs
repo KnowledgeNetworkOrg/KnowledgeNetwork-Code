@@ -1,5 +1,5 @@
 using System.Text.Json;
-using KnowledgeNetwork.Orchestration.Board;
+using System.Text.Json.Nodes;
 using KnowledgeNetwork.Orchestration.Runs.RunModel;
 using KnowledgeNetwork.Orchestration.Startup;
 using Microsoft.Extensions.Logging;
@@ -7,15 +7,25 @@ using Microsoft.Extensions.Options;
 
 namespace KnowledgeNetwork.Orchestration.Settings;
 
+/// <summary>Raised when a settings file could not be written, naming the file that failed.</summary>
+public sealed class SettingsWriteException(string path, Exception inner)
+    : Exception(inner.Message, inner)
+{
+    public string FilePath { get; } = path;
+}
+
 /// <summary>Reads and writes the settings a person can change while the tool is running.</summary>
 public interface ISettingsStore
 {
-    /// <summary>Where the settings file is, whether or not it exists yet. Shown on the settings page.</summary>
-    string FilePath { get; }
+    /// <summary>Where the user file is, whether or not it exists yet. Shown on the settings page.</summary>
+    string UserFilePath { get; }
+
+    /// <summary>Where the computer file is, whether or not it exists yet. Shown on the settings page.</summary>
+    string ComputerFilePath { get; }
 
     /// <summary>
-    /// The settings actually in force — the shipped defaults with the user's file layered over
-    /// them, which is not the same as the contents of the file.
+    /// The settings actually in force — the shipped defaults with the user and computer files
+    /// layered over them, which is not the same as the contents of either file.
     /// </summary>
     ToolSettings Read();
 
@@ -24,23 +34,23 @@ public interface ISettingsStore
 }
 
 /// <summary>
-/// Keeps the settings file, which is also one of the application's configuration sources.
+/// Keeps the user file and the computer file, which are also two of the application's configuration
+/// sources.
 /// </summary>
 /// <remarks>
-/// Writing the file is how a setting takes effect: the file is registered with
-/// <c>reloadOnChange</c>, so the options the rest of the application reads are updated by the
-/// same act that persists them. There is no second copy in memory to keep in step.
+/// Writing a file is how a setting takes effect: both are registered with <c>reloadOnChange</c>,
+/// so the options the rest of the application reads are updated by the same act that persists them.
+/// There is no second copy in memory to keep in step.
 /// <para>
-/// The reload is not instant — the framework watches the file and rebinds shortly after the write
-/// lands — so a caller that needs to show the new values immediately should use what it just sent
-/// rather than reading back straight away.
+/// The computer file owns <c>Computer</c> and <c>Runs:RunsAtOnce</c>; the user file owns the rest.
+/// Each is merged into what is already there, so keys this store does not know survive a save.
 /// </para>
 /// </remarks>
 public sealed class SettingsStore(
-    ListedBoards boards,
     IOptionsMonitor<RunOptions> runs,
     IOptionsMonitor<JudgeOptions> judge,
-    DataFolder data,
+    IOptionsMonitor<ComputerOptions> computer,
+    UserFolder folder,
     ILogger<SettingsStore> logger) : ISettingsStore
 {
     private static readonly JsonSerializerOptions Format = new()
@@ -48,21 +58,23 @@ public sealed class SettingsStore(
         WriteIndented = true,
     };
 
-    public string FilePath => data.SettingsFile;
+    private static readonly JsonDocumentOptions ParseOptions = new()
+    {
+        AllowTrailingCommas = true,
+        CommentHandling = JsonCommentHandling.Skip,
+    };
+
+    public string UserFilePath => folder.SettingsFile;
+
+    public string ComputerFilePath => folder.ComputerFile;
 
     public ToolSettings Read() => new()
     {
-        Boards = boards.All
-            .Select(entry => new BoardEntry
-            {
-                Board = new BoardOptions
-                {
-                    Owner = entry.Board.Owner,
-                    ProjectNumber = entry.Board.ProjectNumber,
-                },
-                StatusMapping = entry.StatusMapping.Clean(),
-            })
-            .ToList(),
+        Computer = new ComputerOptions
+        {
+            Name = computer.CurrentValue.Name,
+            HomeRepositories = [.. computer.CurrentValue.HomeRepositories],
+        },
         Runs = new RunOptions
         {
             RunsAtOnce = runs.CurrentValue.RunsAtOnce,
@@ -91,46 +103,127 @@ public sealed class SettingsStore(
     public async Task<ToolSettings> SaveAsync(ToolSettings settings, CancellationToken cancellationToken = default)
     {
         var stored = Normalise(settings);
-        var path = FilePath;
-        var folder = Path.GetDirectoryName(path);
 
-        if (!string.IsNullOrEmpty(folder))
+        var computerJson = ReadObject(folder.ComputerFile);
+        var userJson = ReadObject(folder.SettingsFile);
+
+        WriteComputer(computerJson, stored);
+        WriteUser(userJson, stored);
+
+        await WriteAsync(folder.ComputerFile, computerJson, cancellationToken);
+        await WriteAsync(folder.SettingsFile, userJson, cancellationToken);
+
+        // Handed back rather than re-read: the configuration reload that makes this the effective
+        // value is a file watcher and lands a moment later.
+        return stored;
+    }
+
+    private static void WriteComputer(JsonObject root, ToolSettings settings)
+    {
+        var section = Nested(root, ComputerOptions.SectionName);
+        Set(section, nameof(ComputerOptions.Name), settings.Computer.Name);
+        Set(
+            section,
+            nameof(ComputerOptions.HomeRepositories),
+            new JsonArray([.. settings.Computer.HomeRepositories.Select(path => JsonValue.Create(path))]));
+
+        var runSection = Nested(root, RunOptions.SectionName);
+        Set(runSection, nameof(RunOptions.RunsAtOnce), settings.Runs.RunsAtOnce);
+    }
+
+    private static void WriteUser(JsonObject root, ToolSettings settings)
+    {
+        var defaultRuns = new RunOptions();
+        var runSection = Nested(root, RunOptions.SectionName);
+
+        Set(runSection, nameof(RunOptions.SilenceNoteMinutes), settings.Runs.SilenceNoteMinutes);
+        Set(runSection, nameof(RunOptions.SilenceStopMinutes), settings.Runs.SilenceStopMinutes);
+        Set(runSection, nameof(RunOptions.PrepareLimitMinutes), settings.Runs.PrepareLimitMinutes);
+        Set(runSection, nameof(RunOptions.LandLimitMinutes), settings.Runs.LandLimitMinutes);
+        Set(runSection, nameof(RunOptions.AfterStepLimitMinutes), settings.Runs.AfterStepLimitMinutes);
+        Set(runSection, nameof(RunOptions.StartupSweepLimitMinutes), settings.Runs.StartupSweepLimitMinutes);
+        Set(runSection, nameof(RunOptions.CancelWaitSeconds), settings.Runs.CancelWaitSeconds);
+        Set(runSection, nameof(RunOptions.CancelRecordLimitMinutes), settings.Runs.CancelRecordLimitMinutes);
+
+        Held(runSection, nameof(RunOptions.Level), settings.Runs.Level, defaultRuns.Level);
+        Held(runSection, nameof(RunOptions.ReviewRounds), settings.Runs.ReviewRounds, defaultRuns.ReviewRounds);
+        Held(runSection, nameof(RunOptions.CheckFixes), settings.Runs.CheckFixes, defaultRuns.CheckFixes);
+        Held(runSection, nameof(RunOptions.ConflictRounds), settings.Runs.ConflictRounds, defaultRuns.ConflictRounds);
+
+        var defaultJudge = new JudgeOptions();
+        var judgeSection = Nested(root, JudgeOptions.SectionName);
+
+        Set(judgeSection, nameof(JudgeOptions.TimeLimitMinutes), settings.Judge.TimeLimitMinutes);
+
+        var agent = settings.Judge.Agent?.Trim() ?? "";
+        var model = settings.Judge.Model?.Trim() ?? "";
+        var effort = settings.Judge.Effort?.Trim() ?? "";
+
+        var unchanged = string.Equals(agent, defaultJudge.Agent, StringComparison.Ordinal)
+            && string.Equals(model, defaultJudge.Model, StringComparison.Ordinal)
+            && string.Equals(effort, defaultJudge.Effort, StringComparison.Ordinal);
+
+        if (unchanged)
         {
-            Directory.CreateDirectory(folder);
+            Remove(judgeSection, nameof(JudgeOptions.Agent));
+            Remove(judgeSection, nameof(JudgeOptions.Model));
+            Remove(judgeSection, nameof(JudgeOptions.Effort));
+
+            return;
         }
 
-        // Written beside the real file and moved into place, so a failure halfway through leaves
-        // the previous settings intact rather than a truncated file the tool cannot start from.
-        var temporary = path + ".writing";
+        Set(judgeSection, nameof(JudgeOptions.Agent), agent.Length == 0 ? "off" : agent);
+        Set(judgeSection, nameof(JudgeOptions.Model), model);
+        Set(judgeSection, nameof(JudgeOptions.Effort), effort);
+    }
 
-        await File.WriteAllTextAsync(
-            temporary,
-            JsonSerializer.Serialize(stored, Format),
-            cancellationToken);
+    private static void Held<T>(JsonObject section, string name, T value, T shipped)
+    {
+        if (EqualityComparer<T>.Default.Equals(value, shipped))
+        {
+            Remove(section, name);
+        }
+        else
+        {
+            Set(section, name, value);
+        }
+    }
 
-        File.Move(temporary, path, overwrite: true);
+    private async Task WriteAsync(string path, JsonObject json, CancellationToken cancellationToken)
+    {
+        var folder = Path.GetDirectoryName(path);
 
-        logger.LogInformation("Settings saved to {Path}.", path);
+        try
+        {
+            if (!string.IsNullOrEmpty(folder))
+            {
+                Directory.CreateDirectory(folder);
+            }
 
-        // Handed back rather than re-read: the configuration reload that makes this the
-        // effective value is a file watcher and lands a moment later, so reading now would
-        // show the caller what they just replaced.
-        return stored;
+            // Written beside the real file and moved into place, so a failure halfway through
+            // leaves the previous settings intact rather than a truncated file.
+            var temporary = path + ".writing";
+
+            await File.WriteAllTextAsync(temporary, json.ToJsonString(Format), cancellationToken);
+            File.Move(temporary, path, overwrite: true);
+
+            logger.LogInformation("Settings saved to {Path}.", path);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            throw new SettingsWriteException(path, ex);
+        }
     }
 
     private static ToolSettings Normalise(ToolSettings settings) => new()
     {
-        Boards = settings.Boards
-            .Select(entry => new BoardEntry
-            {
-                Board = new BoardOptions
-                {
-                    Owner = entry.Board.Owner.Trim(),
-                    ProjectNumber = entry.Board.ProjectNumber,
-                },
-                StatusMapping = entry.StatusMapping.Clean(),
-            })
-            .ToList(),
+        Computer = new ComputerOptions
+        {
+            Name = string.IsNullOrWhiteSpace(settings.Computer.Name)
+                ? Environment.MachineName
+                : settings.Computer.Name.Trim(),
+            HomeRepositories = [.. settings.Computer.HomeRepositories.Select(path => path.Trim())],
+        },
         Runs = new RunOptions
         {
             RunsAtOnce = settings.Runs.RunsAtOnce,
@@ -155,4 +248,80 @@ public sealed class SettingsStore(
             TimeLimitMinutes = settings.Judge.TimeLimitMinutes,
         },
     };
+
+    private static JsonObject ReadObject(string path)
+    {
+        if (!File.Exists(path))
+        {
+            return new JsonObject();
+        }
+
+        try
+        {
+            return JsonNode.Parse(File.ReadAllText(path), documentOptions: ParseOptions) as JsonObject
+                ?? new JsonObject();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        {
+            return new JsonObject();
+        }
+    }
+
+    private static JsonObject Nested(JsonObject root, string name)
+    {
+        if (Find(root, name) is JsonObject existing)
+        {
+            return existing;
+        }
+
+        root[name] = new JsonObject();
+
+        return (JsonObject)root[name]!;
+    }
+
+    private static void Set(JsonObject section, string name, object? value)
+    {
+        Remove(section, name);
+
+        // Typed, so the node carries its own value rather than an object the serializer has to
+        // resolve again on every later write.
+        section[name] = value switch
+        {
+            null => null,
+            string text => JsonValue.Create(text),
+            int number => JsonValue.Create(number),
+            bool flag => JsonValue.Create(flag),
+            _ => JsonValue.Create(value.ToString()),
+        };
+    }
+
+    private static void Set(JsonObject section, string name, JsonNode value)
+    {
+        Remove(section, name);
+        section[name] = value;
+    }
+
+    private static void Remove(JsonObject section, string name)
+    {
+        foreach (var key in section.Select(property => property.Key).ToList())
+        {
+            if (key.Equals(name, StringComparison.OrdinalIgnoreCase))
+            {
+                section.Remove(key);
+            }
+        }
+    }
+
+    private static JsonNode? Find(JsonObject root, string name)
+    {
+        foreach (var property in root)
+        {
+            if (property.Key.Equals(name, StringComparison.OrdinalIgnoreCase))
+            {
+                return property.Value;
+            }
+        }
+
+        return null;
+    }
 }

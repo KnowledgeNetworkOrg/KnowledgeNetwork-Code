@@ -200,12 +200,12 @@ test('A board other than the one in Settings offers no run, and says why', async
   await openPopup(page)
   await expect(dialog(page).getByRole('button', { name: /start/i })).toHaveCount(0)
   await expect(dialog(page).getByRole('button', { name: 'change…' })).toHaveCount(0)
-  await expect(dialog(page).getByText('Runs start from the boards listed in Settings.')).toBeVisible()
+  await expect(dialog(page).getByText('Runs start from the boards that the projects listed in Settings name.')).toBeVisible()
 
   await page.keyboard.press('Escape')
   await expect(dialog(page)).toHaveCount(0)
   await expect(grown(page).getByRole('button', { name: /run/ })).toHaveCount(0)
-  await expect(grown(page).getByText('Runs start from the boards listed in Settings.')).toBeVisible()
+  await expect(grown(page).getByText('Runs start from the boards that the projects listed in Settings name.')).toBeVisible()
 })
 
 test('Off the board in Settings a card whose run ended offers no run again, and keeps its retry', async ({
@@ -219,7 +219,7 @@ test('Off the board in Settings a card whose run ended offers no run again, and 
 
   await openPopup(page)
   await expect(dialog(page).getByRole('button', { name: /run again/ })).toHaveCount(0)
-  await expect(dialog(page).getByText('Runs start from the boards listed in Settings.')).toBeVisible()
+  await expect(dialog(page).getByText('Runs start from the boards that the projects listed in Settings name.')).toBeVisible()
   await page.keyboard.press('Escape')
   await expect(dialog(page)).toHaveCount(0)
 

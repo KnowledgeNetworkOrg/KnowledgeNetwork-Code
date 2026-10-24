@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 using KnowledgeNetwork.Orchestration.Runs.RunModel;
 
 namespace KnowledgeNetwork.Orchestration.Settings;
@@ -95,23 +96,25 @@ public sealed class JudgeOptions
 }
 
 /// <summary>
-/// Everything a person can change about how this tool behaves, in the shape it is stored in.
+/// Everything a person can change about how this tool behaves, in the shape the settings page
+/// edits it.
 /// </summary>
 /// <remarks>
-/// Serialising this produces exactly the settings file's contents, and the settings file is
-/// layered over the shipped defaults as an ordinary configuration source. That is why there is no
-/// second set of types here: the thing the page edits, the thing written to disk, and the thing
-/// the rest of the application binds its options from are all the same shape.
+/// The values are written to two files: the computer file (<see cref="Computer"/> and
+/// <c>Runs:RunsAtOnce</c>) and the user file (everything else). A board and its mapping are not
+/// here at all: they are read from each project's committed <c>.kncode/settings.json</c>.
 /// <para>
-/// A file written while review rounds were a setting still carries <c>Review:Rounds</c>. Nothing
-/// binds it any more, so it is read without complaint and ignored, and the next save drops it.
-/// The loops' limits are settings again, under <c>Runs</c>, and a run copies them onto its own
-/// steps when it starts (ADR-013, addendum of 2026-10-13 on loop limits).
+/// <see cref="Boards"/> is kept only so that a request carrying one can be refused. It is never
+/// stored and never served, hence its null default and its omission from the wire.
 /// </para>
 /// </remarks>
 public sealed class ToolSettings
 {
-    public List<BoardEntry> Boards { get; set; } = [];
+    /// <summary>A list of boards from a request, read only so it can be refused.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<BoardEntry>? Boards { get; set; }
+
+    public ComputerOptions Computer { get; set; } = new();
 
     public RunOptions Runs { get; set; } = new();
 
@@ -126,11 +129,13 @@ public sealed class ToolSettings
     /// </remarks>
     public string? WhyRefused() => this switch
     {
-        { Boards: null } => "The boards section is missing.",
-        { Boards.Count: 0 } => "At least one board is needed.",
-        _ when WhyBoardsRefused() is { } why => why,
+        { Boards: not null } =>
+            "The board and its column mapping are read from each project's .kncode/settings.json, "
+            + "and are changed there by pull request.",
         { Runs: null } => "The runs section is missing.",
         { Judge: null } => "The judge section is missing.",
+        { Computer: null } => "The computer section is missing.",
+        _ when WhyProjectsRefused() is { } why => why,
         _ when Runs.RunsAtOnce < 1 => "Runs at once must be 1 or more.",
         _ when Runs.ReviewRounds < 1 || Runs.CheckFixes < 1 || Runs.ConflictRounds < 1 =>
             "Each loop's rounds must be 1 or more.",
@@ -149,57 +154,26 @@ public sealed class ToolSettings
         _ => null,
     };
 
-    /// <summary>
-    /// Why the list of boards cannot be saved, for a list that is neither missing nor empty. Each
-    /// rule is checked across the whole list before the next, so the same mistake is always
-    /// named first.
-    /// </summary>
-    private string? WhyBoardsRefused()
+    /// <summary>Why the list of checkouts cannot be saved, checked across the whole list.</summary>
+    private string? WhyProjectsRefused()
     {
-        for (var i = 0; i < Boards.Count; i++)
+        var paths = new List<string>();
+
+        foreach (var path in Computer.HomeRepositories)
         {
-            if (Boards[i]?.Board is null)
+            if (string.IsNullOrWhiteSpace(path))
             {
-                return $"The board section of board {i + 1} is missing.";
-            }
-        }
-
-        for (var i = 0; i < Boards.Count; i++)
-        {
-            if (Boards[i].StatusMapping is null)
-            {
-                return $"The status mapping section of board {i + 1} is missing.";
-            }
-        }
-
-        for (var i = 0; i < Boards.Count; i++)
-        {
-            var board = Boards[i].Board;
-            var which = Boards.Count > 1 ? $"Board {i + 1}: " : "";
-
-            if (string.IsNullOrWhiteSpace(board.Owner))
-            {
-                return which + "A board owner is needed — the GitHub user or organisation that owns the project.";
+                return "A project's checkout path is blank.";
             }
 
-            if (board.ProjectNumber <= 0)
-            {
-                return which + "A project number is needed. It is the number in the project's own URL, not its id.";
-            }
-        }
+            var full = Path.GetFullPath(path.Trim());
 
-        for (var i = 0; i < Boards.Count; i++)
-        {
-            var first = Boards[i].Board;
-
-            for (var j = i + 1; j < Boards.Count; j++)
+            if (paths.Contains(full, StringComparer.OrdinalIgnoreCase))
             {
-                if (Boards[j].Board.IsSameBoard(first.Owner, first.ProjectNumber))
-                {
-                    return $"{first.Owner.Trim()} #{first.ProjectNumber} is listed twice. "
-                        + "Each board can be listed once, because each has one column mapping.";
-                }
+                return $"{full} is listed twice. Each project needs its own checkout.";
             }
+
+            paths.Add(full);
         }
 
         return null;

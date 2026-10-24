@@ -329,11 +329,14 @@ change function is pure today and must stay so.
 **One connection per operation**, pooled by the driver. **Write-ahead logging** turned on once at
 creation; its two side files beside `runs.db` are the database, not rubbish.
 
-**Where the file is.** `%LocalAppData%\KnowledgeNetwork-Code\runs.db`, beside `settings.json`,
-`workspaces\` and `logs\`; overridable by a root configuration key, `RunsDatabase`, the way
-`SettingsFile` overrides the settings file's location, so tests point at a temporary folder.
+**Where the file is.** `%LocalAppData%\KnowledgeNetwork-Code\runs.db`, beside `workspaces\` and
+`logs\`; overridable by a root configuration key, `RunsDatabase`, the way `SettingsFile` used to
+override the settings file's location, so tests point at a temporary folder.
 *(**Changed 2026-10-19, #538:** `RunsDatabase` and `SettingsFile` are no longer settings. The
 file is `runs.db` in the one data folder, and only the whole folder moves (§18).)*
+*(**Changed 2026-10-24, #342:** the settings file this paragraph used to name is no longer in the
+data folder. It is `~/.kncode/settings.json` and `~/.kncode/computer.json`, and each project's
+board is in its own `.kncode/settings.json`; the runs database and working copies stay (§23).)*
 
 **`IRunStore` does not change.** Same five members, still synchronous: SQLite is in-process and
 its driver's asynchronous methods run synchronously anyway, so an async signature would be a
@@ -929,14 +932,17 @@ and locked as one:
 | --- | --- |
 | the runs database and its two side files | `runs.db`, `runs.db-wal`, `runs.db-shm` |
 | the lock | `runs.db.lock`, the name older copies used, so an older copy and a newer one on the same folder still refuse each other |
-| the settings a person saves | `settings.json` |
 | the tool's own logs | `logs\` |
 | working copies, and the shared clones they are cut from | `workspaces\runs\`, `workspaces\repos\` |
 | opencode's configuration home | `opencode-home\` |
 
+*(**Changed 2026-10-24, #342:** the settings a person saves are no longer in the data folder. They
+are `~/.kncode/settings.json` and `~/.kncode/computer.json`, and a project's board is in its own
+`.kncode/settings.json` (§23).)*
+
 - **The folder** is `%LocalAppData%\KnowledgeNetwork-Code` unless the `DataFolder` key names another,
-  from the command line, the environment or `appsettings.json`; never from `settings.json`, which
-  lives inside it. Nothing moved on disk for anybody who never changed a setting. The key chooses
+  from the command line, the environment or `appsettings.json`; never from a settings file.
+  Nothing moved on disk for anybody who never changed a setting. The key chooses
   where a tool keeps its data; it does not move a folder that already holds runs (below).
 - **The old part-by-part settings are refused.** A start that finds `RunsDatabase`,
   `SettingsFile`, `Workspaces:Root` or `Opencode:HomeFolder` set says so in a sentence and does
@@ -1035,3 +1041,22 @@ its step and not from a result (ADR-013 §4, §5).
 - **A Retry clears them** with the rest of the step's ending, and so does `RunEdits.Unended`:
   `Recording` reads null as "nothing new", so a retried Review would otherwise keep the last
   attempt's flag.
+
+## 23. Addendum, 2026-10-24 - settings moved out of the data folder (#342)
+
+Settings no longer live beside the runs database. They come in three layers (ADR-012 §5 and its
+addendum of 2026-10-22):
+
+- **A project's board and column mapping** are committed in its repository, in
+  `.kncode/settings.json`. The tool reads them as checked out and never writes them. A run moves
+  only its card on the board it started from, using that project's mapping.
+- **This computer's settings** are in `~/.kncode/computer.json`: its name, the checkouts it
+  serves, and how many runs it takes at once.
+- **The person's settings** are in `~/.kncode/settings.json`: the silence lengths, the time
+  limits, and the values held for profiles.
+
+The runs database, its side files, the logs, the working copies, the shared clones and opencode's
+configuration home stay in the data folder §18 names. The first start after this change moves the
+old `%LocalAppData%\KnowledgeNetwork-Code\settings.json` into the computer and user files once,
+leaves the old file untouched, and shows its boards on the settings page for a person to commit
+into their projects. The layout of the runs database does not change.

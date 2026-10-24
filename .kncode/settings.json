@@ -1,0 +1,9 @@
+{
+  "Board": { "Owner": "KnowledgeNetworkOrg", "ProjectNumber": 5 },
+  "StatusMapping": {
+    "RunStarted": "In progress",
+    "PullRequestOpened": "In review",
+    "PullRequestMerged": "Done",
+    "RunFailed": "Ready"
+  }
+}

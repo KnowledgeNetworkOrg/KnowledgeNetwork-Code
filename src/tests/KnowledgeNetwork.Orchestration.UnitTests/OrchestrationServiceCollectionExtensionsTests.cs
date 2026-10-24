@@ -1,4 +1,7 @@
 using KnowledgeNetwork.Orchestration.Agents;
+using KnowledgeNetwork.Orchestration.Board;
+using KnowledgeNetwork.Orchestration.Runs.RunModel;
+using KnowledgeNetwork.Orchestration.Settings;
 using KnowledgeNetwork.Orchestration.Startup;
 using KnowledgeNetwork.Orchestration.Workspaces;
 using Microsoft.Extensions.Configuration;
@@ -17,9 +20,14 @@ public sealed class OrchestrationServiceCollectionExtensionsTests
         // The two locations that were settings of their own before #538 must follow the data
         // folder whatever their section says, or a copy given another folder would still share them.
         var data = DataFolder.Resolve(Path.Combine(Path.GetTempPath(), "kn-data"));
+        var user = UserFolder.Resolve(Path.Combine(Path.GetTempPath(), "kn-user"));
         var services = new ServiceCollection();
 
-        services.AddOrchestration(Substitute.For<IConfiguration>(), data);
+        services.AddOrchestration(
+            Substitute.For<IConfiguration>(),
+            data,
+            user,
+            new BoardOptions { Owner = "shipped", ProjectNumber = 5 });
 
         var workspaces = new WorkspaceOptions { Root = @"C:\somewhere-else" };
         var opencode = new OpencodeOptions { HomeFolder = @"C:\somewhere-else" };
@@ -36,6 +44,17 @@ public sealed class OrchestrationServiceCollectionExtensionsTests
 
         workspaces.ResolveRoot().ShouldBe(data.Workspaces);
         opencode.ResolveHome().ShouldBe(data.OpencodeHome);
+    }
+
+    [Fact]
+    public void AddOrchestration_JudgeAgentOff_ReadsAsNoJudge()
+    {
+        using var built = new ConfiguredListedBoards("""{ "Judge": { "Agent": "off" } }""");
+
+        var judge = built.Get<IOptions<JudgeOptions>>().Value;
+
+        judge.Agent.ShouldBe("");
+        JudgePick.From(judge).ShouldBeNull();
     }
 
     private static IEnumerable<IPostConfigureOptions<T>> PostConfigures<T>(ServiceCollection services)

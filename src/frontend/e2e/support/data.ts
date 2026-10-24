@@ -20,7 +20,7 @@ import type {
   RunStepState,
   WorkflowStepApi,
 } from '../../src/api/runs'
-import type { BoardRead, SettingsView } from '../../src/api/settings'
+import type { ProjectView, SettingsView } from '../../src/api/settings'
 
 /** Where every test's clock starts. Times in the fixtures are counted back from it. */
 export const NOW = Date.parse('2026-10-05T12:00:00Z')
@@ -504,26 +504,35 @@ export const agents = (): AgentEntry[] => [
   },
 ]
 
-/** What reading a listed board gives when it can be read. */
-export const readBoard = (): BoardRead => ({
-  availableStatuses: ['Ready', 'In progress', 'Done'],
+/** One project as the page reads it, with its board readable unless a test says otherwise. */
+export const readBoard = (over: Partial<ProjectView> = {}): ProjectView => ({
+  path: 'C:/kn/one',
+  sharedFile: 'C:/kn/one/.kncode/settings.json',
+  key: 'acme #1',
+  owner: 'acme',
+  number: 1,
+  title: 'A project',
+  repository: 'acme/one',
+  repositoryProblem: null,
   boardError: null,
+  availableStatuses: ['Ready', 'In progress', 'Done'],
   missingStatuses: [],
+  statusMapping: {
+    runStarted: null,
+    pullRequestOpened: null,
+    pullRequestMerged: null,
+    runFailed: null,
+  },
+  clash: null,
+  ...over,
 })
 
 export const settings = (): SettingsView => ({
   settings: {
-    boards: [
-      {
-        board: { owner: 'acme', projectNumber: 1 },
-        statusMapping: {
-          runStarted: null,
-          pullRequestOpened: null,
-          pullRequestMerged: null,
-          runFailed: null,
-        },
-      },
-    ],
+    computer: {
+      name: 'This computer',
+      homeRepositories: ['C:/kn/one'],
+    },
     runs: {
       runsAtOnce: 2,
       silenceNoteMinutes: 20,
@@ -535,8 +544,11 @@ export const settings = (): SettingsView => ({
     },
     judge: { agent: '', model: '', effort: '', timeLimitMinutes: 15 },
   },
-  filePath: 'C:/kn/settings.json',
-  boards: [readBoard()],
+  userFilePath: 'C:/kn/user/settings.json',
+  computerFilePath: 'C:/kn/user/computer.json',
+  projects: [readBoard()],
+  ignored: [],
+  oldBoards: [],
   levels: [
     {
       name: 'Exhaustive',

@@ -1,105 +1,67 @@
+using KnowledgeNetwork.Orchestration.Board;
 using KnowledgeNetwork.Orchestration.Settings;
 using Shouldly;
 
 namespace KnowledgeNetwork.Orchestration.UnitTests.Settings;
 
-/// <summary>
-/// Which boards the settings list, read the way the tool reads them: a shipped file, the person's
-/// file over it, and a reload when the person saves.
-/// </summary>
-/// <remarks>
-/// Real configuration rather than fixed options, because the rule that matters is what the layers
-/// and the binder do to a list: a file from before the list, an empty array, and an entry removed
-/// on reload are all things only the real binding can get wrong.
-/// </remarks>
+/// <summary>Which projects' boards the tool treats as listed, and in what order.</summary>
 public sealed class ListedBoardsTests
 {
-    private const string TwoBoards = """
-        {
-          "Boards": [
-            { "Board": { "Owner": "a", "ProjectNumber": 2 }, "StatusMapping": { "RunStarted": "A" } },
-            { "Board": { "Owner": "b", "ProjectNumber": 3 }, "StatusMapping": { "RunStarted": "B" } }
-          ]
-        }
-        """;
-
     [Fact]
-    public void All_FileHasOnlyBoardAndStatusMapping_ListsThemAsOneBoard()
+    public void All_TwoProjectsWithBoards_ListsThemInProjectOrder()
     {
-        using var configured = new ConfiguredListedBoards(
-            """{ "Board": { "Owner": "mine", "ProjectNumber": 9 }, "StatusMapping": { "RunStarted": "Doing" } }""");
+        var boards = new ListedBoards(
+            new FixedListedProjects(
+                ListedBoardsBuilder.Project(
+                    ListedBoardsBuilder.Entry("a", 2, new StatusMappingOptions { RunStarted = "A" })),
+                ListedBoardsBuilder.Project(
+                    ListedBoardsBuilder.Entry("b", 3, new StatusMappingOptions { RunStarted = "B" }))),
+            new BoardOptions());
 
-        var only = configured.Boards.All.ShouldHaveSingleItem();
-
-        (only.Board.Owner, only.Board.ProjectNumber, only.StatusMapping.RunStarted).ShouldBe(("mine", 9, "Doing"));
-    }
-
-    [Fact]
-    public void All_FileHasBoards_IgnoresALeftoverBoard()
-    {
-        using var configured = new ConfiguredListedBoards(
-            """
-            {
-              "Board": { "Owner": "old", "ProjectNumber": 1 },
-              "StatusMapping": { "RunStarted": "Old" },
-              "Boards": [
-                { "Board": { "Owner": "a", "ProjectNumber": 2 }, "StatusMapping": { "RunStarted": "A" } },
-                { "Board": { "Owner": "b", "ProjectNumber": 3 }, "StatusMapping": {} }
-              ]
-            }
-            """);
-
-        configured.Boards.All
+        boards.All
             .Select(entry => (entry.Board.Owner, entry.Board.ProjectNumber, entry.StatusMapping.RunStarted))
-            .ShouldBe([("a", 2, "A"), ("b", 3, null)]);
+            .ShouldBe([("a", 2, "A"), ("b", 3, "B")]);
     }
 
     [Fact]
-    public void All_BoardsIsAnEmptyArray_FallsBackToBoard()
+    public void All_ProjectWithoutAKey_IsLeftOut()
     {
-        // An empty array binds the same as a missing one, so emptiness is the only test there is.
-        using var configured = new ConfiguredListedBoards(
-            """{ "Boards": [], "Board": { "Owner": "mine", "ProjectNumber": 9 } }""");
+        var leftOut = ListedBoardsBuilder.Project(ListedBoardsBuilder.Entry("b", 3)) with
+        {
+            Key = null,
+            Clash = "b #3 is named twice.",
+        };
 
-        var only = configured.Boards.All.ShouldHaveSingleItem();
+        var boards = new ListedBoards(
+            new FixedListedProjects(ListedBoardsBuilder.Project(ListedBoardsBuilder.Entry("a", 2)), leftOut),
+            new BoardOptions());
 
-        (only.Board.Owner, only.Board.ProjectNumber).ShouldBe(("mine", 9));
+        boards.All.Select(entry => entry.Board.Owner).ShouldBe(["a"]);
     }
 
     [Fact]
-    public void All_NoSettingsFile_ListsTheShippedBoardWithAnEmptyMapping()
+    public void All_NoProjectGivesABoard_ListsTheShippedBoardWithAnEmptyMapping()
     {
-        using var configured = new ConfiguredListedBoards(null);
+        var boards = new ListedBoards(
+            new FixedListedProjects(),
+            new BoardOptions { Owner = "shipped", ProjectNumber = 5 });
 
-        var only = configured.Boards.All.ShouldHaveSingleItem();
+        var only = boards.All.ShouldHaveSingleItem();
 
         (only.Board.Owner, only.Board.ProjectNumber).ShouldBe(("shipped", 5));
         only.StatusMapping.All().ShouldAllBe(moment => moment.Status == null);
     }
 
     [Fact]
-    public void All_FileRewrittenFromTwoBoardsToOne_ListsOnlyTheOne()
+    public void First_SeveralBoardsListed_IsTheFirstProject()
     {
-        // The reload replaces the file's data, so an entry removed from the file is gone after it
-        // rather than left behind at its index.
-        using var configured = new ConfiguredListedBoards(TwoBoards);
+        var boards = new ListedBoards(
+            new FixedListedProjects(
+                ListedBoardsBuilder.Project(ListedBoardsBuilder.Entry("a", 2)),
+                ListedBoardsBuilder.Project(ListedBoardsBuilder.Entry("b", 3))),
+            new BoardOptions());
 
-        configured.Boards.All.Count.ShouldBe(2);
-
-        configured.Rewrite(
-            """{ "Boards": [ { "Board": { "Owner": "b", "ProjectNumber": 3 }, "StatusMapping": { "RunStarted": "B" } } ] }""");
-
-        var only = configured.Boards.All.ShouldHaveSingleItem();
-
-        (only.Board.Owner, only.Board.ProjectNumber, only.StatusMapping.RunStarted).ShouldBe(("b", 3, "B"));
-    }
-
-    [Fact]
-    public void First_SeveralBoardsListed_IsTheFirstListed()
-    {
-        using var configured = new ConfiguredListedBoards(TwoBoards);
-
-        configured.Boards.First.Board.Owner.ShouldBe("a");
+        boards.First.Board.Owner.ShouldBe("a");
     }
 
     [Theory]
@@ -107,9 +69,14 @@ public sealed class ListedBoardsTests
     [InlineData("  B ", 3)]
     public void Find_SecondBoardWhateverTheCaseAndSpaces_GivesItsEntry(string owner, int number)
     {
-        using var configured = new ConfiguredListedBoards(TwoBoards);
+        var boards = new ListedBoards(
+            new FixedListedProjects(
+                ListedBoardsBuilder.Project(ListedBoardsBuilder.Entry("a", 2)),
+                ListedBoardsBuilder.Project(
+                    ListedBoardsBuilder.Entry("b", 3, new StatusMappingOptions { RunStarted = "B" }))),
+            new BoardOptions());
 
-        configured.Boards.Find(owner, number)!.StatusMapping.RunStarted.ShouldBe("B");
+        boards.Find(owner, number)!.StatusMapping.RunStarted.ShouldBe("B");
     }
 
     [Theory]
@@ -117,8 +84,10 @@ public sealed class ListedBoardsTests
     [InlineData("c", 3)]
     public void Find_BoardNotListed_GivesNull(string owner, int number)
     {
-        using var configured = new ConfiguredListedBoards(TwoBoards);
+        var boards = new ListedBoards(
+            new FixedListedProjects(ListedBoardsBuilder.Project(ListedBoardsBuilder.Entry("a", 2))),
+            new BoardOptions());
 
-        configured.Boards.Find(owner, number).ShouldBeNull();
+        boards.Find(owner, number).ShouldBeNull();
     }
 }

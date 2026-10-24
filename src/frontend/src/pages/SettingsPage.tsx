@@ -10,31 +10,17 @@ import {
   MOMENTS,
   MOMENT_TEXT,
   fetchSettings,
-  newBoardEntry,
-  sameBoard,
+  projectName,
   saveSettings,
   settled,
-  type BoardEntry,
-  type BoardRead,
-  type BoardSettings,
   type JudgeSettings,
-  type Moment,
+  type ProjectView,
   type SettingsView,
   type ToolSettings,
 } from '../api/settings'
 
 const SECONDARY_BUTTON =
   'flex items-center gap-2 rounded-lg border border-rule bg-raised px-3 py-1.5 text-sm text-ink-1 transition-colors hover:bg-sunken'
-
-/**
- * What was read of the saved board that is the same board as this one, or null for a board that
- * has not been saved yet or has had its owner or number edited since. Matched by board, never by
- * position: removing a middle board must not show one board's columns on another.
- */
-const readOf = (view: SettingsView, board: BoardSettings): BoardRead | null => {
-  const at = view.settings.boards.findIndex((saved) => sameBoard(saved.board, board))
-  return view.boards[at] ?? null
-}
 
 /**
  * The settings to edit. A stored default that is no review level at all is shown as Balanced, so it
@@ -55,10 +41,9 @@ const withKnownLevel = (view: SettingsView): ToolSettings => ({
  * angle on that workspace, so it sits off the slider entirely. Keeping it off is what keeps the
  * slide meaning something.
  *
- * What it exists for: the boards a run starts from ship as one specific GitHub project, whose
- * owner and number are inside the repository, and a run writes column names — "In progress",
- * "In review" — that are true of that project and of nobody else's. Both of those are somebody's
- * answer rather than something code can know.
+ * The board and its column mapping belong to the team and live in each project's committed
+ * `.kncode/settings.json`; this page shows them and where they came from. What it writes is this
+ * computer's file and this person's file.
  */
 export function SettingsPage() {
   const [view, setView] = useState<SettingsView | null>(null)
@@ -125,20 +110,57 @@ export function SettingsPage() {
   const isDirty =
     view !== null && draft !== null && JSON.stringify(view.settings) !== JSON.stringify(draft)
 
+  const setPath = (at: number, path: string) => {
+    if (!draft) return
+    setDraft({
+      ...draft,
+      computer: {
+        ...draft.computer,
+        homeRepositories: draft.computer.homeRepositories.map((one, index) =>
+          index === at ? path : one,
+        ),
+      },
+    })
+  }
+
+  const removePath = (at: number) => {
+    if (!draft) return
+    setDraft({
+      ...draft,
+      computer: {
+        ...draft.computer,
+        homeRepositories: draft.computer.homeRepositories.filter((_, index) => index !== at),
+      },
+    })
+  }
+
+  const addPath = () => {
+    if (!draft) return
+    setDraft({
+      ...draft,
+      computer: {
+        ...draft.computer,
+        homeRepositories: [...draft.computer.homeRepositories, ''],
+      },
+    })
+  }
+
   return (
     <div className="mx-auto max-w-3xl p-6">
       <header className="mb-6">
         <h2 className="text-xl font-semibold text-ink-1">Settings</h2>
         <p className="mt-1 text-sm text-ink-2">
-          Which boards this tool runs cards from, and what its own steps mean on each. It ships
-          listing the board it was built against, which is almost certainly not yours.
+          The board and its column mapping belong to each project and are committed in its
+          repository. This page names the checkouts this computer serves, and holds your own
+          settings.
         </p>
       </header>
 
       <Notice style={{ marginBottom: 24 }}>
-        <b>Saving this page changes nothing on GitHub.</b> A run moves its card when it reaches
-        one of the moments below, on the board the card is on, and only to the column you choose
-        for that moment there. A moment with no column chosen moves nothing.
+        <b>The board and its column mapping are changed by pull request.</b> They are read from each
+        project's <span className="font-mono">.kncode/settings.json</span>, so two people with the
+        same board share one mapping. A run moves its card when it reaches one of the moments below,
+        only to the column that file chooses.
       </Notice>
 
       {error && (
@@ -151,41 +173,58 @@ export function SettingsPage() {
 
       {draft && view && (
         <>
-          {draft.boards.map((entry, index) => (
-            <BoardBlock
-              // The list has no other identity, and every field is controlled by the draft.
-              key={index}
-              number={index + 1}
-              entry={entry}
-              read={readOf(view, entry.board)}
-              canRemove={draft.boards.length > 1}
-              onChange={(next) =>
-                setDraft({
-                  ...draft,
-                  boards: draft.boards.map((one, at) => (at === index ? next : one)),
-                })
-              }
-              onRemove={() =>
-                setDraft({ ...draft, boards: draft.boards.filter((_, at) => at !== index) })
+          <Section
+            title="This computer"
+            blurb="What this computer is called, which checkouts it serves, and how many runs it takes at once."
+          >
+            <Field
+              label="Name"
+              hint="The name this computer is known by."
+              value={draft.computer.name}
+              onChange={(name) =>
+                setDraft({ ...draft, computer: { ...draft.computer, name } })
               }
             />
-          ))}
 
-          <div className="mb-6">
-            <button
-              type="button"
-              onClick={() => setDraft({ ...draft, boards: [...draft.boards, newBoardEntry()] })}
-              className={SECONDARY_BUTTON}
-            >
-              <Plus size={16} />
-              Add a board
-            </button>
-          </div>
+            <div>
+              <span className="text-sm font-medium text-ink-1">Projects</span>
+              <p className="mt-1 mb-3 text-xs text-ink-3">
+                One checkout per project. Each one's committed .kncode/settings.json names its
+                board.
+              </p>
 
-          <Section title="Runs" blurb="How the tool shares this machine between runs.">
+              <div className="flex flex-col gap-2">
+                {draft.computer.homeRepositories.map((path, at) => (
+                  <div key={at} className="flex items-center gap-2">
+                    <input
+                      type="text"
+                      aria-label={`Project ${at + 1} checkout`}
+                      value={path}
+                      onChange={(event) => setPath(at, event.target.value)}
+                      className="w-full rounded-lg border border-rule bg-raised px-3 py-2 text-sm text-ink-1 focus:border-primary focus:outline-none"
+                    />
+                    <button
+                      type="button"
+                      aria-label={`Remove project ${at + 1}`}
+                      onClick={() => removePath(at)}
+                      className={SECONDARY_BUTTON}
+                    >
+                      <Trash2 size={16} />
+                      Remove
+                    </button>
+                  </div>
+                ))}
+              </div>
+
+              <button type="button" onClick={addPath} className={clsx(SECONDARY_BUTTON, 'mt-3')}>
+                <Plus size={16} />
+                Add a project
+              </button>
+            </div>
+
             <Field
               label="Runs at once"
-              hint="How many runs may be under way at the same time. The rest wait to start, in the order they were asked for. A run counts from when it starts until it ends, including while it waits for a person or is paused. A retry always starts."
+              hint="How many runs may be under way at the same time, across every project. The rest wait to start, in the order they were asked for. A retry always starts."
               value={draft.runs.runsAtOnce === 0 ? '' : String(draft.runs.runsAtOnce)}
               inputMode="numeric"
               onChange={(text) =>
@@ -195,7 +234,12 @@ export function SettingsPage() {
                 })
               }
             />
+          </Section>
 
+          <Section
+            title="You"
+            blurb="Your own settings on this computer. The level, the loop limits and the judge's pick become your own setting per project once profiles arrive."
+          >
             <Field
               label="Say so after this many silent minutes"
               hint="No word from the agent for this long, and its step says so. Nothing is ended. 0 turns it off."
@@ -211,7 +255,7 @@ export function SettingsPage() {
 
             <Field
               label="Stop the step after this many silent minutes"
-              hint="The step ends interrupted, so it can be retried, and its run frees its place. An agent is silent while a long command runs, the whole test suite included, so keep this long. 0 turns it off."
+              hint="The step ends interrupted, so it can be retried, and its run frees its place. 0 turns it off."
               value={String(draft.runs.silenceStopMinutes)}
               inputMode="numeric"
               onChange={(text) =>
@@ -221,33 +265,26 @@ export function SettingsPage() {
                 })
               }
             />
-          </Section>
 
-          <Section
-            title="Loops"
-            blurb="How far a run goes on its own before it asks you. A run keeps the numbers it started with."
-          >
             <label className="block">
               <span className="text-sm font-medium text-ink-1">Default review level</span>
               <Select
                 size="md"
                 value={settingsLevelChoices(draft.runs.level, view.levels).value}
-                onChange={(level) =>
-                  setDraft({ ...draft, runs: { ...draft.runs, level } })
-                }
+                onChange={(level) => setDraft({ ...draft, runs: { ...draft.runs, level } })}
                 ariaLabel="Default review level"
                 options={settingsLevelChoices(draft.runs.level, view.levels).options}
                 style={{ marginTop: 6 }}
               />
               <span className="mt-1 block text-xs text-ink-3">
-                How hard the review of a new run is. The person starting a run can pick another
-                level beside the agent and model choices.
+                How hard the review of a new run is. This becomes your own setting per project once
+                profiles arrive.
               </span>
             </label>
 
             <Field
               label="Rounds of review"
-              hint="How many times a review may send the change back for a fix before the run stops and asks you. The loop ends sooner at the first clean review. 1 or more."
+              hint="How many times a review may send the change back for a fix before the run stops and asks you. 1 or more."
               value={draft.runs.reviewRounds === 0 ? '' : String(draft.runs.reviewRounds)}
               inputMode="numeric"
               onChange={(text) =>
@@ -283,12 +320,7 @@ export function SettingsPage() {
                 })
               }
             />
-          </Section>
 
-          <Section
-            title="Conflict judge"
-            blurb="An agent that reads each run at fixed moments and records what went wrong into a folder on this machine; each session's cost is recorded with it."
-          >
             <JudgeFields
               judge={draft.judge}
               saved={view.settings.judge}
@@ -297,6 +329,64 @@ export function SettingsPage() {
               onChange={(judge) => setDraft({ ...draft, judge })}
             />
           </Section>
+
+          <Section
+            title="Projects"
+            blurb="Each checkout this computer serves, with the board its committed file names. These are read-only: a team changes them by pull request."
+          >
+            {view.projects.length === 0 && (
+              <p className="text-sm text-ink-3">No projects are listed on this computer.</p>
+            )}
+
+            <div className="flex flex-col gap-4">
+              {view.projects.map((project) => (
+                <ProjectBlock key={project.path} project={project} />
+              ))}
+            </div>
+          </Section>
+
+          {view.ignored.length > 0 && (
+            <Section
+              title="Ignored values"
+              blurb="These sit in a file that has no effect on them. Nothing is deleted; they are only reported."
+            >
+              <ul className="flex flex-col gap-3">
+                {view.ignored.map((ignored, at) => (
+                  <li key={at} className="text-sm">
+                    <span className="font-mono text-ink-1">{ignored.key}</span> in{' '}
+                    <span className="font-mono break-all text-ink-2">{ignored.file}</span>
+                    <span className="mt-0.5 block text-xs text-ink-3">{ignored.why}</span>
+                  </li>
+                ))}
+              </ul>
+            </Section>
+          )}
+
+          {view.oldBoards.length > 0 && (
+            <Section
+              title="Boards from your old settings file"
+              blurb="Each board from the one settings file, ready to commit into a project. This panel goes once a project's shared file names the same board."
+            >
+              <div className="flex flex-col gap-4">
+                {view.oldBoards.map((old, at) => (
+                  <div key={at} className="rounded-lg border border-rule bg-raised p-3">
+                    <h4 className="text-sm font-medium text-ink-1">{old.board}</h4>
+                    <pre className="mt-2 overflow-x-auto rounded bg-sunken p-3 text-xs text-ink-1">
+                      {old.settingsText}
+                    </pre>
+                    {old.projectPath !== null ? (
+                      <p className="mt-2 text-xs text-ink-2">
+                        Commit this file in{' '}
+                        <span className="font-mono break-all">{old.projectPath}</span>.
+                      </p>
+                    ) : (
+                      <p className="mt-2 text-xs text-ink-2">{old.advice}</p>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </Section>
+          )}
 
           <div className="flex flex-wrap items-center gap-4">
             <button
@@ -318,10 +408,9 @@ export function SettingsPage() {
           </div>
 
           <p className="mt-6 border-t border-hair pt-4 text-xs leading-relaxed text-ink-3">
-            Stored in{' '}
-            <span className="font-mono break-all text-ink-3">{view.filePath}</span>. Deliberately
-            not in the repository: that copy ships with the tool, so editing it would fight the next
-            update and risk committing your account name into somebody else's project.
+            This computer is stored in{' '}
+            <span className="font-mono break-all text-ink-3">{view.computerFilePath}</span>, and you
+            in <span className="font-mono break-all text-ink-3">{view.userFilePath}</span>.
           </p>
         </>
       )}
@@ -329,168 +418,87 @@ export function SettingsPage() {
   )
 }
 
-/** One listed board: where it is, whether it can be read, and what a run's moments mean on it. */
-function BoardBlock({
-  number,
-  entry,
-  read,
-  canRemove,
-  onChange,
-  onRemove,
-}: {
-  number: number
-  entry: BoardEntry
-  /** Null until the board, as it stands in the fields, has been saved and read. */
-  read: BoardRead | null
-  canRemove: boolean
-  onChange: (entry: BoardEntry) => void
-  onRemove: () => void
-}) {
-  const columns = read?.availableStatuses ?? []
-  const missing = read?.missingStatuses ?? []
+/** One project: where it is, what its committed file says, and what a run's moments mean on it. */
+function ProjectBlock({ project }: { project: ProjectView }) {
+  const named =
+    project.owner !== null && project.number !== null
+      ? projectName(project.owner, project.number, project.title)
+      : project.path
+
+  const columns = project.availableStatuses
+  const missing = project.missingStatuses
 
   return (
-    <Section
-      title={`Board ${number}`}
-      blurb="A GitHub project this tool runs cards from."
-    >
-      <Field
-        label="Owner"
-        hint="The GitHub user or organisation that owns the project."
-        value={entry.board.owner}
-        onChange={(owner) => onChange({ ...entry, board: { ...entry.board, owner } })}
-      />
+    <div className="rounded-xl border border-rule bg-paper p-5">
+      <h4 className="font-medium text-ink-1">{named}</h4>
 
-      <Field
-        label="Project number"
-        hint="The number in the project's own URL — /projects/2 is project number 2."
-        value={entry.board.projectNumber === 0 ? '' : String(entry.board.projectNumber)}
-        inputMode="numeric"
-        onChange={(text) =>
-          onChange({
-            ...entry,
-            board: { ...entry.board, projectNumber: Number(text.replace(/\D/g, '')) || 0 },
-          })
-        }
-      />
-
-      <BoardStatus read={read} />
-
-      <div>
-        <h4 className="text-sm font-medium text-ink-1">
-          What the tool's moments mean on this board
-        </h4>
-        <p className="mt-1 mb-4 text-sm leading-relaxed text-ink-2">
-          The tool knows a fixed handful of moments in a run. Which of this board's columns each
-          one corresponds to is your answer, not something it can work out.
-        </p>
-
-        {columns.length === 0 && (
-          <p className="mb-4 text-sm text-ink-walk">
-            This board's columns cannot be listed until it can be read, so these are shown as
-            plain text. Once it can be read they become a list to pick from.
-          </p>
+      <dl className="mt-3 grid gap-1 text-sm">
+        <Row label="Checkout" value={project.path} mono />
+        {project.key !== null && <Row label="Project key" value={project.key} />}
+        {project.repository !== null && <Row label="Repository" value={project.repository} mono />}
+        {project.repositoryProblem !== null && (
+          <p className="text-xs text-ink-2">{project.repositoryProblem}</p>
         )}
+      </dl>
 
-        <div className="flex flex-col gap-4">
-          {MOMENTS.map((moment) => (
-            <MomentRow
-              key={moment}
-              moment={moment}
-              value={entry.statusMapping[moment]}
-              options={columns}
-              onChange={(status) =>
-                onChange({ ...entry, statusMapping: { ...entry.statusMapping, [moment]: status } })
-              }
-            />
-          ))}
-        </div>
-
-        {missing.length > 0 && (
-          <Notice tone="caution" size="sm" style={{ marginTop: 16 }}>
-            {missing.length === 1 ? 'One setting points' : 'Some settings point'} at a column this
-            board does not have — {missing.map((one) => `"${one.status}"`).join(', ')}. Probably a
-            renamed or deleted column. Pick again, or leave it and nothing will be written.
-          </Notice>
-        )}
-      </div>
-
-      {canRemove && (
-        <div>
-          <button type="button" onClick={onRemove} className={SECONDARY_BUTTON}>
-            <Trash2 size={16} />
-            Remove this board
-          </button>
-        </div>
+      {project.clash !== null && (
+        <Notice tone="caution" size="sm" style={{ marginTop: 12 }}>
+          {project.clash}
+        </Notice>
       )}
-    </Section>
-  )
-}
 
-/** Whether a board can actually be read, said plainly either way. */
-function BoardStatus({ read }: { read: BoardRead | null }) {
-  if (read === null) {
-    return <p className="mt-1 text-sm text-ink-3">Not read yet. Save to read this board.</p>
-  }
+      <p className="mt-3 text-xs text-ink-3">
+        From <span className="font-mono break-all">{project.sharedFile}</span>
+      </p>
 
-  if (read.boardError) {
-    return (
-      <Notice tone="danger" size="sm" title="This board cannot be read" style={{ marginTop: 4 }}>
-        {read.boardError}
-      </Notice>
-    )
-  }
-
-  return (
-    <p className="mt-1 flex items-center gap-2 text-sm text-ink-accent">
-      <Check size={15} className="shrink-0" />
-      Read this board — {read.availableStatuses.length} column
-      {read.availableStatuses.length === 1 ? '' : 's'}: {read.availableStatuses.join(', ')}
-    </p>
-  )
-}
-
-function MomentRow({
-  moment,
-  value,
-  options,
-  onChange,
-}: {
-  moment: Moment
-  value: string | null
-  options: string[]
-  onChange: (status: string | null) => void
-}) {
-  const text = MOMENT_TEXT[moment]
-  const toValue = (raw: string) => (raw === '' ? null : raw)
-
-  return (
-    <div className="grid gap-3 sm:grid-cols-[1fr_14rem] sm:items-start">
-      <div>
-        <p className="text-sm font-medium text-ink-1">{text.label}</p>
-        <p className="mt-0.5 text-xs leading-relaxed text-ink-3">{text.detail}</p>
-      </div>
-
-      {options.length > 0 ? (
-        <Select
-          size="md"
-          value={value ?? ''}
-          onChange={(raw) => onChange(toValue(raw))}
-          options={[
-            // First and default, so the tool that arrives touches nobody's board.
-            { value: '', label: 'Leave the card alone' },
-            ...options.map((option) => ({ value: option, label: `Move to “${option}”` })),
-          ]}
-        />
+      {project.boardError !== null ? (
+        <Notice tone="danger" size="sm" title="No board" style={{ marginTop: 8 }}>
+          {project.boardError}
+        </Notice>
       ) : (
-        <input
-          type="text"
-          value={value ?? ''}
-          placeholder="Leave the card alone"
-          onChange={(event) => onChange(toValue(event.target.value))}
-          className="w-full rounded-lg border border-rule bg-raised px-3 py-2 text-sm text-ink-1 placeholder:text-ink-3 focus:border-primary focus:outline-none"
-        />
+        <p className="mt-2 flex items-center gap-2 text-sm text-ink-accent">
+          <Check size={15} className="shrink-0" />
+          Read this board — {columns.length} column{columns.length === 1 ? '' : 's'}:{' '}
+          {columns.join(', ')}
+        </p>
       )}
+
+      {project.statusMapping !== null && (
+        <div className="mt-4">
+          <h5 className="text-sm font-medium text-ink-1">
+            What the tool's moments mean on this board
+          </h5>
+          <div className="mt-2 flex flex-col gap-2">
+            {MOMENTS.map((moment) => (
+              <div key={moment} className="grid gap-1 sm:grid-cols-[1fr_14rem] sm:items-start">
+                <span className="text-sm text-ink-2">{MOMENT_TEXT[moment].label}</span>
+                <span className="text-sm text-ink-1">
+                  {project.statusMapping?.[moment] ?? (
+                    <span className="text-ink-3">Leave the card alone</span>
+                  )}
+                </span>
+              </div>
+            ))}
+          </div>
+
+          {missing.length > 0 && (
+            <Notice tone="caution" size="sm" style={{ marginTop: 12 }}>
+              {missing.length === 1 ? 'One setting points' : 'Some settings point'} at a column this
+              board does not have — {missing.map((one) => `"${one.status}"`).join(', ')}. Probably a
+              renamed or deleted column.
+            </Notice>
+          )}
+        </div>
+      )}
+    </div>
+  )
+}
+
+function Row({ label, value, mono }: { label: string; value: string; mono?: boolean }) {
+  return (
+    <div className="flex flex-wrap gap-2">
+      <dt className="text-ink-3">{label}</dt>
+      <dd className={clsx('text-ink-1', mono && 'font-mono break-all')}>{value}</dd>
     </div>
   )
 }
@@ -521,7 +529,7 @@ function JudgeFields({
   const effortOptions = judgeEffortOptions(judge, saved, agents)
 
   const agentOptions: SelectOption[] = [
-    { value: '', label: 'Off' },
+    { value: '', label: 'No judge' },
     ...(agents ?? []).map((entry) => ({
       value: entry.name,
       label: entry.available
@@ -541,9 +549,6 @@ function JudgeFields({
     value: one,
     label: agents === null ? one : `${one} (not listed by ${agent})`,
   })
-  // Until the agents are read, only the picked model and the saved one; after, the agent's own, and
-  // the saved one too while the saved agent is picked. The picked model is always an option, so the
-  // selector never shows one model while it holds another.
   const modelOptions: SelectOption[] =
     agents === null
       ? []
@@ -563,8 +568,8 @@ function JudgeFields({
   return (
     <>
       <SelectField
-        label="Agent"
-        hint="Off means runs started from now have no judge. A run keeps the judge it started with."
+        label="Conflict judge"
+        hint="No judge means runs started from now have no judge. A run keeps the judge it started with."
         ariaLabel="Conflict judge agent"
         value={agent}
         options={agentOptions}

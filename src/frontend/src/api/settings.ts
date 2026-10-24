@@ -39,34 +39,21 @@ export const MOMENT_TEXT: Record<Moment, { label: string; detail: string }> = {
   },
 }
 
-export interface BoardSettings {
-  owner: string
-  projectNumber: number
-}
-
 export type StatusMapping = Record<Moment, string | null>
 
-/** One listed board and the column names a run writes on it. */
-export interface BoardEntry {
-  board: BoardSettings
-  statusMapping: StatusMapping
+/**
+ * How a project is shown: its owner and board title with the number, or its owner and number when
+ * the title cannot be read. The title is only shown, never stored.
+ */
+export const projectName = (owner: string, number: number, title: string | null | undefined) =>
+  title?.trim() ? `${owner} / ${title.trim()} (#${number})` : `${owner} #${number}`
+
+export interface ComputerSettings {
+  /** The computer's name, which is the host name when it sets none. */
+  name: string
+  /** The local checkouts this computer serves, each holding one project. */
+  homeRepositories: string[]
 }
-
-/** A listed board with nothing filled in yet. The keys are in the order the server writes them. */
-export const newBoardEntry = (): BoardEntry => ({
-  board: { owner: '', projectNumber: 0 },
-  statusMapping: {
-    runStarted: null,
-    pullRequestOpened: null,
-    pullRequestMerged: null,
-    runFailed: null,
-  },
-})
-
-/** Whether two boards are the same project, compared as the server compares them. */
-export const sameBoard = (a: BoardSettings, b: BoardSettings) =>
-  a.projectNumber === b.projectNumber &&
-  a.owner.trim().toLowerCase() === b.owner.trim().toLowerCase()
 
 export interface RunSettings {
   /** How many runs may be under way at once; the server refuses anything below 1. */
@@ -97,8 +84,7 @@ export interface JudgeSettings {
 }
 
 export interface ToolSettings {
-  /** The boards runs start from, in the order listed; the first is the one read when none is picked. */
-  boards: BoardEntry[]
+  computer: ComputerSettings
   runs: RunSettings
   judge: JudgeSettings
 }
@@ -135,21 +121,66 @@ export interface ReviewLevel {
   offered: boolean
 }
 
-/** What reading one listed board gave. */
-export interface BoardRead {
+/** One project: its checkout, its committed board, and what reading them gave. */
+export interface ProjectView {
+  path: string
+  /** The committed settings file this project's board comes from. */
+  sharedFile: string
+  /** "owner #number", or null when this project has no key: no board, or left out for a clash. */
+  key: string | null
+  /** The board owner, or null when the shared file names no board. */
+  owner: string | null
+  /** The project number, or null when the shared file names no board. */
+  number: number | null
+  /** The board's title, or null when it could not be read or is blank. */
+  title: string | null
+  /** owner/name from the checkout's origin remote, or null when it has none. */
+  repository: string | null
+  /** Why there is no repository, in words meant for a person. */
+  repositoryProblem: string | null
+  /** Why there is no board, or why it could not be read. Null when it was read. */
+  boardError: string | null
   /** The column names this board offers. Empty when the board could not be read. */
   availableStatuses: string[]
-  /** Why the board could not be read, in words meant for a person. Null when it could. */
-  boardError: string | null
+  /** Mappings pointing at a column this board no longer has. */
   missingStatuses: MissingStatus[]
+  /** The board's mapping, as committed. */
+  statusMapping: StatusMapping | null
+  /** The same-board sentence when this project is left out, otherwise null. */
+  clash: string | null
+}
+
+/** A value in a file that has no effect, with the file it sits in. */
+export interface IgnoredValue {
+  key: string
+  file: string
+  why: string
+}
+
+/** One board from the old settings file, ready to commit into a project's shared file. */
+export interface OldBoardEntry {
+  /** "Owner #Number", for the heading. */
+  board: string
+  /** The text of a .kncode/settings.json holding this board and its mapping. */
+  settingsText: string
+  /** The listed project that should hold it, or null when none can. */
+  projectPath: string | null
+  /** What to do when there is no project to hold it. */
+  advice: string | null
 }
 
 export interface SettingsView {
   settings: ToolSettings
-  /** Where the settings are stored, so the file is findable without documentation. */
-  filePath: string
-  /** What was read of each saved board, in the order of `settings.boards`. */
-  boards: BoardRead[]
+  /** Where this person's settings are stored, so the file is findable without documentation. */
+  userFilePath: string
+  /** Where this computer's settings are stored, for the same reason. */
+  computerFilePath: string
+  /** What was read of each project, in the order the computer lists them. */
+  projects: ProjectView[]
+  /** Values in a file that have no effect, with the file each sits in. */
+  ignored: IgnoredValue[]
+  /** The old file's boards, each waiting to be committed into a project. */
+  oldBoards: OldBoardEntry[]
   /** The review levels, in the order of the table. */
   levels: ReviewLevel[]
 }

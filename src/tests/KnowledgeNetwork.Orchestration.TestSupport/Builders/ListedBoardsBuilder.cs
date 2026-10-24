@@ -13,9 +13,18 @@ internal static class ListedBoardsBuilder
         StatusMapping = mapping ?? new StatusMappingOptions(),
     };
 
-    /// <summary>The boards a person listed in Settings, in order.</summary>
+    /// <summary>One project whose shared file names a board.</summary>
+    public static ListedProject Project(BoardEntry entry, string? path = null) => new()
+    {
+        Path = path ?? $"/projects/{entry.Board.Owner}-{entry.Board.ProjectNumber}",
+        SharedFile = "/projects/.kncode/settings.json",
+        PersonalFile = "/projects/.kncode/settings.local.json",
+        Entry = entry,
+        Key = new ProjectKey(entry.Board.Owner, entry.Board.ProjectNumber),
+    };
+
+    /// <summary>The boards listed projects name, in order.</summary>
     public static ListedBoards Listing(params BoardEntry[] entries) => new(
-        new FixedOptions<BoardListOptions>(new BoardListOptions { Boards = [.. entries] }),
-        new FixedOptions<BoardOptions>(new BoardOptions()),
-        new FixedOptions<StatusMappingOptions>(new StatusMappingOptions()));
+        new FixedListedProjects([.. entries.Select(entry => Project(entry))]),
+        new BoardOptions());
 }

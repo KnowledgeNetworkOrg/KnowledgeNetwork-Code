@@ -5,8 +5,8 @@ namespace KnowledgeNetwork.Orchestration.Startup;
 
 /// <summary>
 /// The one folder that holds everything this copy of the tool keeps on this computer: the runs
-/// database, the settings file, the logs, the working copies and their shared clones, and
-/// opencode's configuration home.
+/// database, the logs, the working copies and their shared clones, and opencode's configuration
+/// home.
 /// </summary>
 /// <remarks>
 /// Set in one place and locked as one (#538). A copy given a separate location for only some of
@@ -18,9 +18,9 @@ public sealed class DataFolder
 {
     /// <summary>The configuration key that names another folder for everything.</summary>
     /// <remarks>
-    /// Read from the command line, the environment or <c>appsettings.json</c>, never from the
-    /// settings file, which lives inside the folder it would name. A folder that holds runs is not
-    /// moved by it: each run names its working copy by full path (<see cref="RunFoldersElsewhere"/>).
+    /// Read from the command line, the environment or <c>appsettings.json</c>, never from a
+    /// settings file a person edits. A folder that holds runs is not moved by it: each run names
+    /// its working copy by full path (<see cref="RunFoldersElsewhere"/>).
     /// </remarks>
     public const string PathKey = "DataFolder";
 
@@ -56,7 +56,10 @@ public sealed class DataFolder
 
     public string RunsDatabase => Inside("runs.db");
 
-    /// <summary>The settings a person saves from the settings page.</summary>
+    /// <summary>
+    /// The settings file from before settings moved to <see cref="UserFolder"/>. Read only by the
+    /// one first start that moves it, and by the panel that shows its boards.
+    /// </summary>
     /// <remarks>
     /// Deliberately not <c>appsettings.json</c>. That file ships with the tool and is
     /// source-controlled, so a user who edits it is fighting the next update and risks committing
@@ -130,7 +133,7 @@ public sealed class DataFolder
         $"{(keys.Count == 1 ? "This setting is" : "These settings are")} no longer read: "
         + $"{string.Join(", ", keys)}. Everything this tool keeps is in one data folder, now {Path}, "
         + $"so that no copy can share half of another's. Remove {(keys.Count == 1 ? "it" : "them")} "
-        + $"from the command line, the environment or the settings file, or set {PathKey} to keep "
+        + $"from the command line, the environment or appsettings.json, or set {PathKey} to keep "
         + "everything in another folder, which starts empty. The tool did not start.";
 
     private bool IsRunFolder(string directory) => new WorkspaceOptions { Root = Workspaces }.IsRunFolder(directory);

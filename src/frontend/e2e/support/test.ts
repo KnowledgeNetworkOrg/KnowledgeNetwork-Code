@@ -164,8 +164,18 @@ function usualReplies(app: App): Array<[method: string, path: RegExp, reply: (ca
       // Echoes what was sent, as the server answers with what it stored, so a save shows its result.
       (call) => {
         const sent = call.body as ToolSettings
+        const projects = sent.computer.homeRepositories.map((path, at) =>
+          readBoard({
+            path,
+            sharedFile: `${path}/.kncode/settings.json`,
+            key: `acme #${at + 1}`,
+            owner: 'acme',
+            number: at + 1,
+            title: 'A project',
+          }),
+        )
         return {
-          json: { ...settings(), settings: sent, boards: sent.boards.map(readBoard) } satisfies SettingsView,
+          json: { ...settings(), settings: sent, projects } satisfies SettingsView,
         }
       },
     ],

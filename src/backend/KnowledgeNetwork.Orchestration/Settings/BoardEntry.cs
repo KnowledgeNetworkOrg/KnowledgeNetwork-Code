@@ -2,7 +2,7 @@ using KnowledgeNetwork.Orchestration.Board;
 
 namespace KnowledgeNetwork.Orchestration.Settings;
 
-/// <summary>One board a person lists in Settings, with the column names a run writes on it.</summary>
+/// <summary>One board and the column names a run writes on it, as a project's shared file holds them.</summary>
 /// <remarks>
 /// The two sections sit together because a mapping names columns, and columns belong to one board.
 /// </remarks>

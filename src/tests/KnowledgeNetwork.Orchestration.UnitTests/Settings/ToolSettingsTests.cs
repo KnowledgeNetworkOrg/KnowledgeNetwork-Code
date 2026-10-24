@@ -1,5 +1,4 @@
 using System.Text.Json;
-using KnowledgeNetwork.Orchestration.Board;
 using KnowledgeNetwork.Orchestration.Runs.RunModel;
 using KnowledgeNetwork.Orchestration.Settings;
 using Shouldly;
@@ -18,12 +17,9 @@ public sealed class ToolSettingsTests
     private static readonly JsonSerializerOptions Web = new(JsonSerializerDefaults.Web);
 
     [Theory]
-    [InlineData("""{"boards":null,"runs":{"runsAtOnce":5}}""", "The boards section is missing.")]
-    [InlineData("""{"boards":[null],"runs":{"runsAtOnce":5}}""", "The board section of board 1 is missing.")]
-    [InlineData("""{"boards":[{"board":{"owner":"someone","projectNumber":7},"statusMapping":{}},{"board":null,"statusMapping":{}}],"runs":{"runsAtOnce":5}}""", "The board section of board 2 is missing.")]
-    [InlineData("""{"boards":[{"board":{"owner":"someone","projectNumber":7},"statusMapping":{}},{"board":{"owner":"other","projectNumber":8},"statusMapping":null}],"runs":{"runsAtOnce":5}}""", "The status mapping section of board 2 is missing.")]
-    [InlineData("""{"boards":[{"board":{"owner":"someone","projectNumber":7},"statusMapping":{}}],"runs":null}""", "The runs section is missing.")]
-    [InlineData("""{"boards":[{"board":{"owner":"someone","projectNumber":7},"statusMapping":{}}],"runs":{"runsAtOnce":5},"judge":null}""", "The judge section is missing.")]
+    [InlineData("""{"runs":null}""", "The runs section is missing.")]
+    [InlineData("""{"runs":{"runsAtOnce":5},"judge":null}""", "The judge section is missing.")]
+    [InlineData("""{"runs":{"runsAtOnce":5},"computer":null}""", "The computer section is missing.")]
     public void WhyRefused_SectionSentAsNull_SaysWhichIsMissing(string body, string expected)
     {
         var settings = JsonSerializer.Deserialize<ToolSettings>(body, Web)!;
@@ -32,12 +28,51 @@ public sealed class ToolSettingsTests
     }
 
     [Fact]
-    public void WhyRefused_NoBoards_Refuses()
+    public void WhyRefused_BoardsSentAsNull_IsNotCarried()
+    {
+        var settings = JsonSerializer.Deserialize<ToolSettings>("""{"boards":null,"runs":{"runsAtOnce":5}}""", Web)!;
+
+        settings.WhyRefused().ShouldBeNull();
+    }
+
+    [Fact]
+    public void WhyRefused_BoardsCarried_Refuses()
+    {
+        var settings = JsonSerializer.Deserialize<ToolSettings>(
+            """{"boards":[{"board":{"owner":"someone","projectNumber":7},"statusMapping":{}}],"runs":{"runsAtOnce":5}}""",
+            Web)!;
+
+        settings.WhyRefused().ShouldBe(
+            "The board and its column mapping are read from each project's .kncode/settings.json, "
+            + "and are changed there by pull request.");
+    }
+
+    [Fact]
+    public void WhyRefused_BlankCheckoutPath_Refuses()
     {
         var settings = Complete();
-        settings.Boards = [];
+        settings.Computer.HomeRepositories = ["C:/one", "  "];
 
-        settings.WhyRefused().ShouldBe("At least one board is needed.");
+        settings.WhyRefused().ShouldBe("A project's checkout path is blank.");
+    }
+
+    [Theory]
+    [InlineData(@"C:\work\one", @"c:/WORK/one")]
+    public void WhyRefused_DuplicateCheckoutPathWhateverTheCase_Refuses(string first, string second)
+    {
+        var settings = Complete();
+        settings.Computer.HomeRepositories = [first, second];
+
+        settings.WhyRefused().ShouldBe($"{Path.GetFullPath(second)} is listed twice. Each project needs its own checkout.");
+    }
+
+    [Fact]
+    public void WhyRefused_TwoDifferentCheckouts_SavesThem()
+    {
+        var settings = Complete();
+        settings.Computer.HomeRepositories = ["C:/one", "C:/two"];
+
+        settings.WhyRefused().ShouldBeNull();
     }
 
     [Fact]
@@ -79,54 +114,6 @@ public sealed class ToolSettingsTests
     {
         var settings = Complete();
         settings.Runs = new RunOptions { RunsAtOnce = 2, SilenceNoteMinutes = note, SilenceStopMinutes = stop };
-
-        settings.WhyRefused().ShouldBeNull();
-    }
-
-    [Fact]
-    public void WhyRefused_NoBoardOwner_Refuses()
-    {
-        var settings = Complete();
-        settings.Boards[0].Board = new BoardOptions { Owner = " ", ProjectNumber = 7 };
-
-        settings.WhyRefused().ShouldStartWith("A board owner is needed", Case.Sensitive);
-    }
-
-    [Fact]
-    public void WhyRefused_NoProjectNumberOnSecondOfTwoBoards_NamesTheBoard()
-    {
-        var settings = Complete();
-        settings.Boards.Add(new BoardEntry { Board = new BoardOptions { Owner = "other", ProjectNumber = 0 } });
-
-        settings.WhyRefused().ShouldBe(
-            "Board 2: A project number is needed. It is the number in the project's own URL, not its id.");
-    }
-
-    [Fact]
-    public void WhyRefused_NoProjectNumberOnOnlyBoard_DoesNotNameTheBoard()
-    {
-        var settings = Complete();
-        settings.Boards[0].Board = new BoardOptions { Owner = "someone", ProjectNumber = 0 };
-
-        settings.WhyRefused().ShouldBe(
-            "A project number is needed. It is the number in the project's own URL, not its id.");
-    }
-
-    [Fact]
-    public void WhyRefused_SameBoardTwiceWhateverTheCaseAndSpaces_Refuses()
-    {
-        var settings = Complete();
-        settings.Boards.Add(new BoardEntry { Board = new BoardOptions { Owner = "  SomeOne ", ProjectNumber = 7 } });
-
-        settings.WhyRefused().ShouldBe(
-            "someone #7 is listed twice. Each board can be listed once, because each has one column mapping.");
-    }
-
-    [Fact]
-    public void WhyRefused_SameOwnerOnTwoProjects_SavesThem()
-    {
-        var settings = Complete();
-        settings.Boards.Add(new BoardEntry { Board = new BoardOptions { Owner = "someone", ProjectNumber = 8 } });
 
         settings.WhyRefused().ShouldBeNull();
     }
@@ -188,7 +175,7 @@ public sealed class ToolSettingsTests
 
     private static ToolSettings Complete() => new()
     {
-        Boards = [new BoardEntry { Board = new BoardOptions { Owner = "someone", ProjectNumber = 7 } }],
+        Computer = new ComputerOptions { Name = "computer" },
         Runs = new RunOptions { RunsAtOnce = 2 },
     };
 }

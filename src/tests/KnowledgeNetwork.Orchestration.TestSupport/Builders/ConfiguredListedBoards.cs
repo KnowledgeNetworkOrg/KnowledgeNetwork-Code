@@ -1,3 +1,4 @@
+using KnowledgeNetwork.Orchestration.Board;
 using KnowledgeNetwork.Orchestration.Settings;
 using KnowledgeNetwork.Orchestration.Startup;
 using Microsoft.Extensions.Configuration;
@@ -6,12 +7,13 @@ using Microsoft.Extensions.DependencyInjection;
 namespace KnowledgeNetwork.Orchestration.TestSupport.Builders;
 
 /// <summary>
-/// The listed boards as the tool reads them: a shipped file holding only <c>Board</c>, the person's
-/// settings file layered over it, both bound through <c>AddOrchestration</c>.
+/// The projects and boards as the tool reads them: a shipped file holding only <c>Board</c>, the
+/// user file, then the computer file, all bound through <c>AddOrchestration</c>.
 /// </summary>
 /// <remarks>
-/// Both are files, not a stream, because a reload runs every source again and a stream source
-/// refuses to be read twice.
+/// Files rather than streams, because a reload runs every source again and a stream source refuses
+/// to be read twice. The folder the tool's own clone is looked for from is a temp folder, so the
+/// checkout this test runs from never becomes a project by accident.
 /// </remarks>
 internal sealed class ConfiguredListedBoards : IDisposable
 {
@@ -19,39 +21,74 @@ internal sealed class ConfiguredListedBoards : IDisposable
 
     private readonly TempFolder folder = new();
     private readonly ServiceProvider provider;
-    private readonly string settingsFile;
+    private readonly string userFile;
+    private readonly string computerFile;
 
-    /// <param name="settingsJson">The person's settings file, or null for a fresh install with none.</param>
-    public ConfiguredListedBoards(string? settingsJson)
+    /// <param name="settingsJson">The user file, or null for a fresh install with none.</param>
+    /// <param name="computerJson">The computer file, or null when it does not exist.</param>
+    public ConfiguredListedBoards(string? settingsJson, string? computerJson = null)
     {
-        var data = DataFolder.Resolve(folder.Path);
+        var data = DataFolder.Resolve(Path.Combine(folder.Path, "data"));
+        var user = UserFolder.Resolve(Path.Combine(folder.Path, "user"));
         var shippedFile = Path.Combine(folder.Path, "shipped.json");
 
-        settingsFile = data.SettingsFile;
+        Directory.CreateDirectory(user.Path);
+
+        userFile = user.SettingsFile;
+        computerFile = user.ComputerFile;
         File.WriteAllText(shippedFile, Shipped);
 
         if (settingsJson is not null)
         {
-            File.WriteAllText(settingsFile, settingsJson);
+            File.WriteAllText(userFile, settingsJson);
         }
+
+        if (computerJson is not null)
+        {
+            File.WriteAllText(computerFile, computerJson);
+        }
+
+        var sources = new ConfigurationBuilder()
+            .AddJsonFile(shippedFile, optional: false, reloadOnChange: false)
+            .Build();
+
+        var shippedBoard = sources.GetSection(BoardOptions.SectionName).Get<BoardOptions>()
+            ?? new BoardOptions();
 
         Configuration = new ConfigurationBuilder()
             .AddJsonFile(shippedFile, optional: false, reloadOnChange: false)
-            .AddJsonFile(settingsFile, optional: true, reloadOnChange: false)
+            .AddJsonFile(userFile, optional: true, reloadOnChange: false)
+            .AddJsonFile(computerFile, optional: true, reloadOnChange: false)
             .Build();
 
-        provider = new ServiceCollection().AddOrchestration(Configuration, data).BuildServiceProvider();
+        provider = new ServiceCollection()
+            .AddLogging()
+            .AddOrchestration(
+                Configuration,
+                data,
+                user,
+                shippedBoard,
+                Path.Combine(folder.Path, "tool"))
+            .BuildServiceProvider();
+
         Boards = provider.GetRequiredService<ListedBoards>();
+        Projects = provider.GetRequiredService<ListedProjects>();
     }
 
     public IConfigurationRoot Configuration { get; }
 
     public ListedBoards Boards { get; }
 
-    /// <summary>Writes the settings file again and reloads the configuration, as saving does.</summary>
+    public ListedProjects Projects { get; }
+
+    /// <summary>Anything else registered by <c>AddOrchestration</c>, to check what a file did.</summary>
+    public T Get<T>()
+        where T : notnull => provider.GetRequiredService<T>();
+
+    /// <summary>Writes the user file again and reloads the configuration, as saving does.</summary>
     public void Rewrite(string settingsJson)
     {
-        File.WriteAllText(settingsFile, settingsJson);
+        File.WriteAllText(userFile, settingsJson);
         Configuration.Reload();
     }
 

@@ -1,5 +1,6 @@
 using System.Text.Json.Serialization;
 using KnowledgeNetwork.Orchestration;
+using KnowledgeNetwork.Orchestration.Board;
 using KnowledgeNetwork.Orchestration.Buttons;
 using KnowledgeNetwork.Orchestration.Runs.Coordination;
 using KnowledgeNetwork.Orchestration.Runs.Storage;
@@ -86,9 +87,14 @@ if (launching)
 
 var builder = WebApplication.CreateBuilder(hostArgs);
 
-// Everything this copy keeps, read once and before the settings file is layered in: that file
-// lives inside the folder, so it cannot say where the folder is (#538).
+// Everything this copy keeps, read once and before the settings files are layered in: those files
+// live inside the folders, so they cannot say where the folders are (#538).
 var dataFolder = DataFolder.Resolve(builder.Configuration[DataFolder.PathKey]);
+var userFolder = UserFolder.Resolve(builder.Configuration[UserFolder.PathKey]);
+
+// Read before the user and computer files are layered over it, so a Board in either has no effect.
+var shippedBoard = builder.Configuration.GetSection(BoardOptions.SectionName).Get<BoardOptions>()
+    ?? new BoardOptions();
 
 if (launching)
 {
@@ -117,12 +123,42 @@ if (launching)
     builder.Logging.AddFilter("Microsoft.Extensions.Hosting.Internal.Host", LogLevel.None);
 }
 
-// The user's own settings, layered over the ones that ship with the tool. Added last so it wins:
-// appsettings.json holds defaults that are right for whoever built this and wrong for everybody
-// else, and the settings page is how anybody else fixes that without editing a file in the repo.
-// Optional, because a fresh install has none, and watched, so saving one takes effect immediately.
+// The old settings file is moved once, before the files below are added, so the first start that
+// reads the new files already finds them. Writing the computer file marks the move done, and a
+// move that cannot be written is tried again at the next start rather than stopping this one.
+try
+{
+    FirstStartMove.RunOnce(dataFolder, userFolder);
+}
+catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+{
+    Console.Out.WriteLine(
+        $"The old settings file could not be moved into {userFolder.Path}, so this start does not use "
+        + $"its values. It will be tried again at the next start. {ex.Message}");
+}
+
+// The folder is made before its files are watched. A watched file whose folder is missing is
+// watched from the nearest folder that exists, the whole home folder for ~/.kncode/, and stays so.
+// An empty folder does not mark the move done: only the computer file does.
+try
+{
+    Directory.CreateDirectory(userFolder.Path);
+}
+catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+{
+    Console.Out.WriteLine($"{userFolder.Path} could not be made, so its files are not read. {ex.Message}");
+}
+
+// The person's settings, then this computer's, layered over the ones that ship with the tool.
+// Added last so they win, and in this order so the computer file does. Optional, because a fresh
+// install has neither, and watched, so saving one takes effect immediately.
 builder.Configuration.AddJsonFile(
-    dataFolder.SettingsFile,
+    userFolder.SettingsFile,
+    optional: true,
+    reloadOnChange: true);
+
+builder.Configuration.AddJsonFile(
+    userFolder.ComputerFile,
     optional: true,
     reloadOnChange: true);
 
@@ -131,7 +167,7 @@ builder.Services.AddControllers().AddJsonOptions(options =>
     // renders them directly, and "Succeeded" survives a change to the enum's order where 2 does not.
     options.JsonSerializerOptions.Converters.Add(new JsonStringEnumConverter()));
 
-builder.Services.AddOrchestration(builder.Configuration, dataFolder);
+builder.Services.AddOrchestration(builder.Configuration, dataFolder, userFolder, shippedBoard);
 
 if (launching)
 {
@@ -184,6 +220,21 @@ else if (instanceLock is null)
 }
 else
 {
+    // Each project's personal settings file is kept out of git, and a same-board clash is said to
+    // the window as well as on the settings page.
+    var listed = app.Services.GetRequiredService<IListedProjects>();
+    var exclusion = app.Services.GetRequiredService<PersonalFileExclusion>();
+
+    foreach (var project in listed.All)
+    {
+        await exclusion.EnsureAsync(project.Path);
+    }
+
+    foreach (var project in listed.All.Where(project => project.Clash is not null))
+    {
+        Console.Out.WriteLine(project.Clash);
+    }
+
     // Ends any run a previous start left mid-step: its agent is gone, so it is interrupted where it
     // stood rather than shown as working forever. Called here, not from a constructor, so it happens
     // once as the tool is actually starting rather than whenever something first asks for the

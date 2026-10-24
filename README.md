@@ -106,19 +106,23 @@ and the agent are reported by the engine instead, once it is able to run.
 
 ## Running it
 
-Which boards it runs cards from, each with the column names it writes back, are set on the
-**Settings** page while the tool is running. Saving writes a file under your user
-profile — `%LOCALAPPDATA%\KnowledgeNetwork-Code\settings.json` on Windows — which
-layers over the defaults in `src/backend/KnowledgeNetwork.Api/appsettings.json` and
-takes effect without a restart.
+Settings come in three layers. **The team's** are one set per project, committed in that
+project's repository: the board and its column mapping live in `.kncode/settings.json`, so
+two people with the same board share one mapping. A team changes them by pull request; the
+tool never writes that file. **This computer's** are in `~/.kncode/computer.json`: its name,
+the checkouts it serves and how many runs it takes at once. **The person's** are in
+`~/.kncode/settings.json`: the silence lengths, the time limits and the person's own values.
+The Settings page writes the last two and takes effect without a restart. `UserFolder` names
+another folder in place of `~/.kncode/`, from the command line, the environment or
+`appsettings.json`.
 
-**That file does not travel with the repository, and neither do the isolated working
+**Those files do not travel with the repository, and neither do the isolated working
 copies runs are given.** On a new machine you need the prerequisites above, a
-logged-in GitHub CLI, and one visit to the Settings page. Nothing else is carried
-outside the tree.
+logged-in GitHub CLI, a checkout of each project, and one visit to the Settings page.
+Nothing else is carried outside the tree.
 
-**Everything the tool keeps on this machine is in one data folder**,
-`%LOCALAPPDATA%\KnowledgeNetwork-Code`: the settings file, the runs database, the logs,
+**Everything else the tool keeps on this machine is in one data folder**,
+`%LOCALAPPDATA%\KnowledgeNetwork-Code`: the runs database, the logs,
 the runs' working copies and the clones they are cut from, and opencode's configuration
 home. One copy of the tool runs per data folder; a second start on the same folder is
 refused. To keep the tool's data somewhere else, or a separate tool for a test, give it
@@ -131,9 +135,15 @@ follows only the plain `DataFolder` environment variable when it tidies the logs
 `RunsDatabase`, `SettingsFile`, `Workspaces:Root` and `Opencode:HomeFolder` settings are
 refused at start (#538).
 
-The shipped defaults name this team's own board. A different team, or a person working
-on their own, changes them, or overrides them from Settings, to point the tool at their
-board (`docs/ADR-012-connectors-not-a-host.md`).
+The first start after this change moves the old
+`%LOCALAPPDATA%\KnowledgeNetwork-Code\settings.json` into the computer and user files once,
+and shows its boards on the Settings page for you to commit into their projects. The old
+file is left untouched.
+
+The shipped defaults name this team's own board, and are used only when no listed project
+gives one. A different team, or a person working on their own, points the tool at their
+board by committing `.kncode/settings.json` in the project's repository
+(`docs/ADR-012-connectors-not-a-host.md`).
 
 Then **double-click `start.cmd`** in the root of the repository.
 

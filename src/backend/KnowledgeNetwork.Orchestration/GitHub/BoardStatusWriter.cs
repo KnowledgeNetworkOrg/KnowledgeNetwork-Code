@@ -148,8 +148,8 @@ public interface IBoardStatusWriter
 public sealed class BoardStatusWriter(
     IGhCliRunner gh,
     IGitHubBoardClient board,
-    // Not a fixed value: the list can be edited from the settings page while the tool is running,
-    // and a card must never be moved on the project somebody just left.
+    // Not a fixed value: a checkout can pull a changed shared file while the tool is running, and
+    // a card must never be moved on the project somebody just left.
     ListedBoards boards,
     ILogger<BoardStatusWriter> logger,
     TimeSpan? gateWait = null) : IBoardStatusWriter
