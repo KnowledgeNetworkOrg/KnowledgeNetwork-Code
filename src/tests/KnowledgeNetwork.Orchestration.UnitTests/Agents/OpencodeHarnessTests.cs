@@ -91,6 +91,60 @@ public sealed class OpencodeHarnessTests
     }
 
     [Fact]
+    public async Task RunAsync_ResumeSessionGiven_ContinuesThatSessionWithTheSameLaunch()
+    {
+        // The one extra ask for a missing answer continues the first run's session, and everything
+        // else about the launch is the first run's: the agent, the folder and the buttons in the
+        // configuration handed over in the environment.
+        using var home = new TempFolder("kn-opencode-");
+        var process = new CapturedStreamingProcessRunner();
+        var harness = new OpencodeHarness(
+            process,
+            new ProcessRunner(),
+            Options.Create(new OpencodeOptions { Variant = "high", HomeFolder = home.Path }),
+            NullLogger<OpencodeHarness>.Instance);
+
+        var first = new AgentRunRequest
+        {
+            WorkingDirectory = ".",
+            Prompt = "hello",
+            ButtonsAddress = "http://127.0.0.1:5000/buttons/abc/mcp",
+        };
+
+        await Drain(harness, first);
+
+        var firstArguments = process.Launched!.Arguments.ToList();
+        var firstConfig = process.Launched.Environment![OpencodeConfig.Variable];
+
+        await Drain(harness, first with { ResumeSessionId = "ses_abc123", Prompt = "press it" });
+
+        var arguments = process.Launched!.Arguments.ToList();
+        var at = arguments.IndexOf("--session");
+
+        at.ShouldBeGreaterThanOrEqualTo(0, "--session was not passed");
+        arguments[at + 1].ShouldBe("ses_abc123");
+        arguments.Where(argument => argument != "--session" && argument != "ses_abc123").ShouldBe(firstArguments);
+        process.Launched.Environment![OpencodeConfig.Variable].ShouldBe(firstConfig);
+        process.Launched.StandardInput.ShouldBe("press it");
+    }
+
+    [Fact]
+    public async Task RunAsync_NoResumeSession_PassesNoSession()
+    {
+        using var home = new TempFolder("kn-opencode-");
+        var process = new CapturedStreamingProcessRunner();
+        var harness = new OpencodeHarness(
+            process,
+            new ProcessRunner(),
+            Options.Create(new OpencodeOptions { HomeFolder = home.Path }),
+            NullLogger<OpencodeHarness>.Instance);
+
+        await Drain(harness, new AgentRunRequest { WorkingDirectory = ".", Prompt = "hello" });
+
+        process.Launched!.Arguments.ShouldNotContain("--session");
+    }
+
+    [Fact]
     public async Task RunAsync_NoVariantConfigured_PassesNoneAndReportsNoEffort()
     {
         // With none set the provider's own default applies, and the tool does not know it, so it

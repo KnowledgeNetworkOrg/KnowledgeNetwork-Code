@@ -55,7 +55,7 @@ public sealed class ClaudeCodeHarness(
         var launch = new StreamingProcessRequest
         {
             FileName = Program,
-            Arguments = Arguments(model, effort, request.ButtonsAddress),
+            Arguments = Arguments(model, effort, request.ButtonsAddress, request.ResumeSessionId),
             WorkingDirectory = request.WorkingDirectory,
             StandardInput = request.Prompt,
             Timeout = request.Timeout ?? _options.StepTimeout,
@@ -103,7 +103,7 @@ public sealed class ClaudeCodeHarness(
             : AgentEntries.Unavailable(name, configured, _options.Effort, trouble);
     }
 
-    private IReadOnlyList<string> Arguments(string model, string effort, string? buttonsAddress)
+    private IReadOnlyList<string> Arguments(string model, string effort, string? buttonsAddress, string? resumeSessionId)
     {
         var args = new List<string>
         {
@@ -111,6 +111,13 @@ public sealed class ClaudeCodeHarness(
             "--output-format", "stream-json",
             "--verbose",
         };
+
+        // The one extra ask continues the session the step already ran; every flag below is the
+        // same as for that first run, so the isolation and the buttons address hold for it too.
+        if (resumeSessionId is { Length: > 0 })
+        {
+            args.AddRange(["--resume", resumeSessionId]);
+        }
 
         if (_options.IncludePartialMessages)
         {

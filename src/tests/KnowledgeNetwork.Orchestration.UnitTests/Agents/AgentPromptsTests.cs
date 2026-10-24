@@ -2031,6 +2031,54 @@ public sealed class AgentPromptsTests
         }
     }
 
+    [Fact]
+    public void AnswerMissing_Check_AsksForTheAnswerAndTheFailuresNotYetPressed()
+    {
+        var prompt = AgentPrompts.AnswerMissing(RunStepKind.Check, findingButtons: true);
+
+        prompt.ShouldContain("You ended without pressing your answer.", Case.Sensitive);
+        prompt.ShouldContain("do not run anything again and do not change any file", Case.Sensitive);
+        prompt.ShouldContain("failures you never pressed with `report_finding`", Case.Sensitive);
+        prompt.ShouldContain("`submit_check` once", Case.Sensitive);
+        prompt.ShouldContain("PASS, FAIL, or BLOCKED, which needs `because`", Case.Sensitive);
+        prompt.ShouldContain("If a press is refused, read why and press again.", Case.Sensitive);
+        prompt.ShouldContain("Do not give the answer in words: only a press counts.", Case.Sensitive);
+        prompt.ShouldNotContain("submit_verdict", Case.Sensitive);
+    }
+
+    [Fact]
+    public void AnswerMissing_ReviewWithFindingButtons_AsksForTheVerdictAndTheFindingsNotYetPressed()
+    {
+        var prompt = AgentPrompts.AnswerMissing(RunStepKind.Review, findingButtons: true);
+
+        prompt.ShouldContain("You ended without pressing your verdict.", Case.Sensitive);
+        prompt.ShouldContain("do not run anything again and do not change any file", Case.Sensitive);
+        prompt.ShouldContain("findings you never pressed with `report_finding`", Case.Sensitive);
+        prompt.ShouldContain("`submit_verdict` once", Case.Sensitive);
+        prompt.ShouldContain("REVISE, MINOR or PASS", Case.Sensitive);
+        prompt.ShouldContain("If a press is refused, read why and press again.", Case.Sensitive);
+        prompt.ShouldContain("Do not give the verdict in words: only a press counts.", Case.Sensitive);
+        prompt.ShouldNotContain("submit_check", Case.Sensitive);
+    }
+
+    [Fact]
+    public void AnswerMissing_ReviewWithOnlyTheVerdict_DoesNotNameAButtonItWasNotOffered()
+    {
+        var prompt = AgentPrompts.AnswerMissing(RunStepKind.Review, findingButtons: false);
+
+        prompt.ShouldContain("Press `submit_verdict` once", Case.Sensitive);
+        prompt.ShouldNotContain("report_finding", Case.Sensitive);
+    }
+
+    [Fact]
+    public void AnswerMissing_AnyOtherKind_IsAProgrammingError()
+    {
+        foreach (var kind in new[] { RunStepKind.Plan, RunStepKind.Edit })
+        {
+            Should.Throw<ArgumentOutOfRangeException>(() => AgentPrompts.AnswerMissing(kind, findingButtons: true));
+        }
+    }
+
     /// <summary>
     /// The card's section opens by saying what the words inside it are, and says it exactly once.
     /// </summary>

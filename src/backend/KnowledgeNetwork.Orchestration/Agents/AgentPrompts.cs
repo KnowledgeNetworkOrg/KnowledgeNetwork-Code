@@ -619,6 +619,45 @@ public static class AgentPrompts
         """;
 
     /// <summary>
+    /// The one message of the extra ask a Check or a Review gets when it ended without pressing its
+    /// answer (ADR-010, addendum of 2026-10-23).
+    /// </summary>
+    /// <remarks>
+    /// Sent into the same conversation, so it repeats nothing of the step. It names the answers but
+    /// does not say how to choose between them, and it never reads a word of the reply as the answer.
+    /// </remarks>
+    /// <param name="findingButtons">
+    /// Whether the step was offered the finding buttons. A Review offered only the verdict is not told
+    /// to press a button it does not have.
+    /// </param>
+    public static string AnswerMissing(RunStepKind kind, bool findingButtons)
+    {
+        if (kind is not (RunStepKind.Check or RunStepKind.Review))
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(kind), kind, "Only a check or a review is asked for its answer again.");
+        }
+
+        var check = kind == RunStepKind.Check;
+        var answer = check ? "answer" : "verdict";
+        var unpressed = check ? "failures" : "findings";
+
+        var report = findingButtons
+            ? $"If you have {unpressed} you never pressed with `{ReportFindingButton.Name}`, press them now, then press "
+            : "Press ";
+
+        var press = check
+            ? $"`{CheckButton.Name}` once with the answer your own work supports: PASS, FAIL, or BLOCKED, which needs `because`."
+            : $"`{VerdictButton.Name}` once with the verdict your own review supports: REVISE, MINOR or PASS.";
+
+        return $"""
+            You ended without pressing your {answer}. Your work is done, so do not run anything again and do not change any file.
+
+            {report}{press} If a press is refused, read why and press again. Do not give the {answer} in words: only a press counts.
+            """;
+    }
+
+    /// <summary>
     /// The prompt for the step that judges the change against the card.
     /// </summary>
     /// <remarks>

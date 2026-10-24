@@ -744,4 +744,41 @@ public sealed class AgentStepRunnerRunAsyncSecondReviewerTests : AgentStepRunner
         CountOf(SecondWords, prompt).ShouldBe(1);
         prompt.ShouldContain("two fresh reviewers have read the change", Case.Sensitive);
     }
+
+    [NeedsGitFact]
+    public async Task RunAsync_SecondReviewerPressesOnTheSecondAsk_EndsWithItsVerdictAndSaysSo()
+    {
+        using var repository = await TempRepository.NewAsync();
+
+        var run = await ThroughACleanReviewWithNoFixAsync(repository);
+        var agent = ScriptedAgent.AskedAgain(AgentStepRunnerBuilder.Buttons, [(VerdictButton.Name, new { verdict = "PASS" })]);
+        var result = await new AgentStepRunnerBuilder(new TestAgentRegistry(agent), repository.Commits)
+            .Build()
+            .RunAsync(run, 4, Brief);
+
+        result.Succeeded.ShouldBeTrue(result.Detail);
+        result.Verdict.ShouldBe(ReviewVerdict.Pass);
+        result.Detail.ShouldContain("The answer came on a second ask.", Case.Sensitive);
+
+        agent.Requests.Count.ShouldBe(2);
+        agent.Requests[1].ResumeSessionId.ShouldBe("session");
+        agent.Requests[1].ButtonsAddress.ShouldBe(agent.Requests[0].ButtonsAddress);
+        agent.Requests[1].Prompt.ShouldBe(AgentPrompts.AnswerMissing(RunStepKind.Review, findingButtons: true));
+    }
+
+    [NeedsGitFact]
+    public async Task RunAsync_SecondReviewerPressesNothingOnTheSecondAskEither_FailsAfterTwoRequests()
+    {
+        using var repository = await TempRepository.NewAsync();
+
+        var run = await ThroughACleanReviewWithNoFixAsync(repository);
+        var agent = ScriptedAgent.AskedAgain(AgentStepRunnerBuilder.Buttons, []);
+        var result = await new AgentStepRunnerBuilder(new TestAgentRegistry(agent), repository.Commits)
+            .Build()
+            .RunAsync(run, 4, Brief);
+
+        result.Succeeded.ShouldBeFalse();
+        result.Detail.ShouldContain("the reviewer finished without giving a verdict", Case.Sensitive);
+        agent.Requests.Count.ShouldBe(2);
+    }
 }

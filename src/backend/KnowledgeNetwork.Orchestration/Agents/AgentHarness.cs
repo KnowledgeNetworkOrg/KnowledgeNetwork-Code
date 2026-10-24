@@ -36,6 +36,12 @@ public sealed record AgentRunRequest
     /// The address of this step's buttons, or null when the step has none (ADR-010).
     /// </summary>
     public string? ButtonsAddress { get; init; }
+
+    /// <summary>
+    /// The agent's own id of a session to continue, or null to start a new one. Set only for the one
+    /// extra ask of a Check or Review that ended without pressing its answer (ADR-010).
+    /// </summary>
+    public string? ResumeSessionId { get; init; }
 }
 
 /// <summary>

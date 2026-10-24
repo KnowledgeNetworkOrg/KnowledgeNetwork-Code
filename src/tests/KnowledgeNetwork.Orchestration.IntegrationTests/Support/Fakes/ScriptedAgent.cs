@@ -219,6 +219,38 @@ internal sealed class ScriptedAgent(Func<AgentRunRequest, Task<IReadOnlyList<Age
                 [new AgentRunFinished(outcome, reply, TimeSpan.FromSeconds(2), 3, 0.1m, "session")]);
         });
 
+    /// <summary>
+    /// An agent that presses <paramref name="firstPresses"/> on its first run and
+    /// <paramref name="secondPresses"/> on the run after it, the way a Check or Review that forgot
+    /// its answer and was asked once more does. The second run reports a session id of its own, and
+    /// numbers that differ from the first's, so a test can tell the two apart.
+    /// </summary>
+    public static ScriptedAgent AskedAgain(
+        ButtonServer buttons,
+        IReadOnlyList<(string Name, object Arguments)> secondPresses,
+        IReadOnlyList<(string Name, object Arguments)>? firstPresses = null,
+        string firstReply = "First words.",
+        string secondReply = "Second words.",
+        AgentOutcome secondOutcome = AgentOutcome.Succeeded,
+        string? sessionId = "session")
+    {
+        var calls = 0;
+
+        return new(request =>
+        {
+            var call = ++calls;
+
+            foreach (var (name, arguments) in call == 1 ? firstPresses ?? [] : secondPresses)
+            {
+                Press(buttons, request, name, arguments);
+            }
+
+            return Task.FromResult<IReadOnlyList<AgentEvent>>(call == 1
+                ? [new AgentRunFinished(AgentOutcome.Succeeded, firstReply, TimeSpan.FromSeconds(2), 3, 0.1m, sessionId)]
+                : [new AgentRunFinished(secondOutcome, secondReply, TimeSpan.FromSeconds(1), 2, 0.05m, "asked-session")]);
+        });
+    }
+
     /// <summary>An agent that edits the working copy, the way a real one would.</summary>
     public static ScriptedAgent Editing(
         string relativePath,

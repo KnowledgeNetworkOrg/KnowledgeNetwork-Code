@@ -72,6 +72,9 @@ public sealed class AgentStepRunner(
     TimeProvider? time = null,
     ButtonServer? buttons = null) : IAgentStepRunner
 {
+    /// <summary>Far shorter than the first run's limit: the work is done, and only a press is missing.</summary>
+    internal static readonly TimeSpan AskAgainLimit = TimeSpan.FromMinutes(10);
+
     private readonly TimeProvider _time = time ?? TimeProvider.System;
 
     private readonly StepInstructions instructions = new(commits, loggerFactory.CreateLogger<StepInstructions>());
@@ -257,10 +260,12 @@ public sealed class AgentStepRunner(
                 buttonsAddress = opened.Address;
             }
 
+            // The extra ask for a missing answer runs here too, so the same buttons stay open and a
+            // reviewer's partner stays set apart until both runs are over.
             try
             {
-                watched = await watch.WatchAsync(
-                    agent, run.Id, position, step.Name, directory, prompt, step.Model, step.Effort, buttonsAddress, cancellationToken);
+                watched = await WatchAndAskAgainAsync(
+                    agent, run, position, step, directory, prompt, opened, buttonsAddress, cancellationToken);
             }
             finally
             {
@@ -565,6 +570,84 @@ public sealed class AgentStepRunner(
             };
         }
     }
+
+    /// <summary>
+    /// Runs the agent, and asks it once more in the same session when a Check or a Review finished
+    /// without pressing its answer (ADR-010, addendum of 2026-10-23).
+    /// </summary>
+    /// <remarks>
+    /// Best effort: the ask only saves a step that did its work and forgot the last press, so any
+    /// other ending, and a second launch that cannot start, leave the first run's result as it was.
+    /// Only a press is read as the answer, never the words of either run.
+    /// </remarks>
+    private async Task<WatchedAgent> WatchAndAskAgainAsync(
+        IAgentHarness agent,
+        Run run,
+        int position,
+        RunStep step,
+        string directory,
+        string prompt,
+        StepButtons? opened,
+        string? buttonsAddress,
+        CancellationToken cancellationToken)
+    {
+        var first = await watch.WatchAsync(
+            agent, run.Id, position, step.Name, directory, prompt, step.Model, step.Effort, buttonsAddress, cancellationToken);
+
+        if (opened is null
+            || step.Kind is not (RunStepKind.Check or RunStepKind.Review)
+            || first.Outcome != AgentOutcome.Succeeded
+            || cancellationToken.IsCancellationRequested
+            || first.SessionId is not { Length: > 0 } session
+            || Answered(step, opened))
+        {
+            return first;
+        }
+
+        var model = first.Model ?? step.Model;
+
+        logger.LogInformation(
+            "Run {RunId} step {StepId} ({Model}) ended without pressing its answer; asking once more in session {Session}",
+            run.Id, step.Id, model, session);
+
+        var ask = await watch.WatchAsync(
+            agent,
+            run.Id,
+            position,
+            step.Name,
+            directory,
+            AgentPrompts.AnswerMissing(step.Kind, opened.Set != ButtonSet.Verdict),
+            step.Model,
+            step.Effort,
+            buttonsAddress,
+            cancellationToken,
+            resumeSessionId: session,
+            timeout: AskAgainLimit);
+
+        if (ask.Outcome == AgentOutcome.CouldNotRun)
+        {
+            logger.LogInformation(
+                "Run {RunId} step {StepId} ({Model}): the second ask could not be started, so the step ends as it would have",
+                run.Id, step.Id, model);
+
+            return first;
+        }
+
+        logger.LogInformation(
+            "Run {RunId} step {StepId} ({Model}): the second ask {Result}",
+            run.Id,
+            step.Id,
+            model,
+            ask.Outcome == AgentOutcome.Succeeded && Answered(step, opened)
+                ? "was answered"
+                : $"was not answered ({ask.Outcome})");
+
+        return first.ThenAsked(ask);
+    }
+
+    /// <summary>Whether the step's own answer has been pressed: findings alone are not the answer.</summary>
+    private static bool Answered(RunStep step, StepButtons opened) =>
+        step.Kind == RunStepKind.Check ? opened.CheckVerdict is not null : opened.Verdict is not null;
 
     /// <summary>
     /// The run as it stands the instant before its commit is written: this step ended, with the

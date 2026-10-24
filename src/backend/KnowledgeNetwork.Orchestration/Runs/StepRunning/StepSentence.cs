@@ -32,24 +32,33 @@ public static class StepSentence
             return $"The agent could not be started: {watched.Message}";
         }
 
+        if (watched.Outcome == AgentOutcome.TimedOut && watched.AskedAgain)
+        {
+            // The duration is both runs added; the limit that stopped it was the second ask's own.
+            return "The agent was asked once more for its answer and was stopped after"
+                + $" {AgentStepRunner.AskAgainLimit.TotalMinutes:0} minutes without finishing.";
+        }
+
         if (watched.Outcome == AgentOutcome.TimedOut)
         {
             return $"The agent was stopped after {watched.Duration.TotalMinutes:0} minutes without finishing.";
         }
+
+        var second = AnsweredOnSecondAsk(step, watched, checkVerdict, reviewVerdict) ? SecondAsk : "";
 
         if (checkVerdict == CheckVerdict.Blocked)
         {
             var why = verdict.Because ?? "it gave no reason";
 
             return "The check was blocked by something outside the change:"
-                + $" {AsSentence(why)}{recorded}";
+                + $" {AsSentence(why)}{second}{recorded}";
         }
 
         if (!verdict.Succeeded)
         {
             var because = verdict.Because ?? ReplyJudge.FirstLine(watched.Message);
 
-            return $"The {step.Name.ToLowerInvariant()} step failed: {AsSentence(because)}{recorded}";
+            return $"The {step.Name.ToLowerInvariant()} step failed: {AsSentence(because)}{second}{recorded}";
         }
 
         return step.Kind switch
@@ -73,16 +82,28 @@ public static class StepSentence
                 $"Changed {size.Describe()} in {watched.Duration.TotalSeconds:0}s.{recorded}",
 
             RunStepKind.Review =>
-                $"Reviewed the change in {watched.Duration.TotalSeconds:0}s: {reviewVerdict?.ToString().ToUpperInvariant()}.{recorded}",
+                $"Reviewed the change in {watched.Duration.TotalSeconds:0}s: {reviewVerdict?.ToString().ToUpperInvariant()}.{second}{recorded}",
 
             // A passing Check carries its own Verify line, so the pull request never reads "passed"
             // over a plan's check that was not run.
             _ => size.IsNothing
-                ? $"The build and tests passed.{VerifyOf(watched.Message)}{recorded}"
+                ? $"The build and tests passed.{second}{VerifyOf(watched.Message)}{recorded}"
                 : $"The build and tests passed, after also changing {size.Describe()}."
-                    + $"{VerifyOf(watched.Message)}{recorded}",
+                    + $"{second}{VerifyOf(watched.Message)}{recorded}",
         };
     }
+
+    private const string SecondAsk = " The answer came on a second ask.";
+
+    /// <summary>
+    /// Whether the step's answer came from the extra ask: it was made, it finished, and a press now
+    /// stands. An ask that failed says nothing, because the step's reason is the news.
+    /// </summary>
+    private static bool AnsweredOnSecondAsk(
+        RunStep step, WatchedAgent watched, CheckVerdict? checkVerdict, ReviewVerdict? reviewVerdict) =>
+        watched.AskedAgain
+        && watched.Outcome == AgentOutcome.Succeeded
+        && (step.Kind == RunStepKind.Check ? checkVerdict is not null : reviewVerdict is not null);
 
     /// <summary>
     /// The Check reply's "Verify:" line as a sentence with a leading space, or " Verify: not

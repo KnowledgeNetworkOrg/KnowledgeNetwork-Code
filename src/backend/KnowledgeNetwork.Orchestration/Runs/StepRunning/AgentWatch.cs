@@ -18,7 +18,9 @@ public sealed class AgentWatch(IRunEventHub events, ILogger<AgentWatch> logger)
         string? model,
         string? effort,
         string? buttonsAddress,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        string? resumeSessionId = null,
+        TimeSpan? timeout = null)
     {
         var outcome = AgentOutcome.Failed;
         var message = "";
@@ -41,6 +43,8 @@ public sealed class AgentWatch(IRunEventHub events, ILogger<AgentWatch> logger)
                     Model = model,
                     Effort = effort,
                     ButtonsAddress = buttonsAddress,
+                    ResumeSessionId = resumeSessionId,
+                    Timeout = timeout,
                 },
                 cancellationToken))
             {

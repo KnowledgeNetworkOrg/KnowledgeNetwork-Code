@@ -73,7 +73,9 @@ Decided by the owner (decision A of #251).
 - A press counts only when the agent finished. One that crashed or timed out after pressing fails
   as it does today, as a Check's verdict already counts only when its agent finished.
 - Asking the agent again is not built now. With buttons, a missed press is rare and easy to count;
-  if the numbers say so, a later card adds it.
+  if the numbers say so, a later card adds it. *(Narrowed 2026-10-23 by #616: a Check or a Review
+  that finished successfully without pressing its answer is asked once more, in the same session.
+  See the addendum of that date.)*
 
 ### 5. No fallback to reading the reply
 
@@ -165,7 +167,9 @@ refused the first press on purpose.
 - **A helper program serving the buttons** over standard input, as most MCP servers are. It is a
   file to ship and a channel back into the engine; the engine's own server is already running.
 - **Asking again when there is no press,** and **reading the reply when there is none.** Decisions
-  A and B (§4, §5).
+  A and B (§4, §5). *(Narrowed 2026-10-23 by #616: the first is built, once and in the same
+  session, for a Check or a Review that finished without its answer. The second is not. See the
+  addendum of that date.)*
 - **Loading the person's whole opencode configuration underneath,** as today. It loads their
   instructions, skills and any MCP server they add later.
 - **`--bare` or `--safe-mode` for Claude Code.** `--bare` never reads the sign-in, so a run could
@@ -377,3 +381,40 @@ came: only a change to a locked file brings it. The person had to make the chang
   finding.
 - **Not changed:** what a Resolve or a Check may change, the guard (`LockedFilesGuard`), the
   conflict judge and the pause.
+
+## Addendum, 2026-10-23 — a missed press by an agent that finished is asked once more
+
+Decided by the owner on 2026-10-23, after run `066ec218` of #608. Its Check, on opencode with
+`opencode-go/deepseek-v4.1-flash`, ran 32 minutes over 11 turns: the build and 2,716 backend and 89
+frontend tests passed, its report said "Failures: none" and its last reasoning said PASS. The
+engine log said `0 presses, verdict (null), check (null)`; the session had ended with the finish
+reason `stop`. The step failed at once, review and land never ran, and nothing on record said
+whether to retry or accept. That is the number §4 said would decide it, and it says a small model on
+a long session can do the whole job and forget the last press. Built by #616.
+
+- **One extra ask.** When a Check or a Review agent finishes successfully, its session id is
+  recorded, and its own answer is still missing (a Check's answer, a Review's verdict; findings
+  pressed without it do not count), the tool starts the agent again on that session and sends one
+  short message. The message says the answer was not pressed, that the work is done so nothing is to
+  be run again and no file changed, that any failure or finding not yet pressed is pressed now, and
+  that the answer is pressed once. It is asked once only and given ten minutes. The same buttons
+  stay open, and the launch is the first one's in everything else. §4's last bullet is narrowed
+  to this; nothing else is asked again, not a Plan, an Edit, a Fix or the conflict judge.
+- **A best effort.** If the ask is not answered, or the second run does not finish, the step fails
+  as §4 says, with the same reason and no third ask. A crash, a cancel, a timeout, an allowance stop
+  and a missing session id are not asked again.
+- **A press still counts only when the agent finished.** One that presses and then crashes or times
+  out on the extra ask fails the step, as in §4's second bullet.
+- **The words are never read.** The extra ask is not a fallback to the reply: §5 stands. Only a
+  press is the answer, and the message tells the agent so. The step keeps the words of its first
+  run, which later steps read; the closing words of the second are dropped. A second ask that does
+  not finish keeps its own words instead, so the step fails with that run's reason, as today.
+- **ADR-008 §6 is untouched.** Each step still starts its own agent process and ends it, and no
+  session is resumed across steps. The extra ask continues the one session of a step that has just
+  ended, inside that step.
+- **ADR-003's continue-the-session is built for this one purpose only.** That ADR left it unbuilt
+  until a real failure showed the retry loses too much. This failure is that, for this one case; a
+  retry of a failed step still begins from its checkpoint and a fresh session.
+- **What shows.** The step's sentence says "The answer came on a second ask.", and the engine log
+  has a line when the ask is made and one when it is answered or not. Nothing new is stored, so a
+  model that keeps needing the ask is found by reading the log and the sentences.

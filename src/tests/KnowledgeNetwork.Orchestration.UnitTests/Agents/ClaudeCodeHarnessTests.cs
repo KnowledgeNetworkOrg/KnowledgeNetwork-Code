@@ -309,6 +309,55 @@ public sealed class ClaudeCodeHarnessTests
     }
 
     [Fact]
+    public async Task RunAsync_ResumeSessionGiven_ContinuesThatSessionWithTheSameLaunch()
+    {
+        // The one extra ask for a missing answer continues the first run's session, and everything
+        // else about the launch is the first run's: the buttons address and the isolation flags.
+        var process = new CapturedStreamingProcessRunner();
+        var harness = new ClaudeCodeHarness(
+            process,
+            new ProcessRunner(),
+            Options.Create(new AgentOptions()),
+            NullLogger<ClaudeCodeHarness>.Instance);
+
+        var first = new AgentRunRequest
+        {
+            WorkingDirectory = ".",
+            Prompt = "hello",
+            ButtonsAddress = "http://127.0.0.1:5000/buttons/abc/mcp",
+        };
+
+        await Drain(harness, first);
+
+        var firstArguments = process.Launched!.Arguments.ToList();
+
+        await Drain(harness, first with { ResumeSessionId = "abc-123", Prompt = "press it" });
+
+        var arguments = process.Launched!.Arguments.ToList();
+        var at = arguments.IndexOf("--resume");
+
+        at.ShouldBeGreaterThanOrEqualTo(0, "--resume was not passed");
+        arguments[at + 1].ShouldBe("abc-123");
+        arguments.Where(argument => argument != "--resume" && argument != "abc-123").ShouldBe(firstArguments);
+        process.Launched.StandardInput.ShouldBe("press it");
+    }
+
+    [Fact]
+    public async Task RunAsync_NoResumeSession_PassesNoResume()
+    {
+        var process = new CapturedStreamingProcessRunner();
+        var harness = new ClaudeCodeHarness(
+            process,
+            new ProcessRunner(),
+            Options.Create(new AgentOptions()),
+            NullLogger<ClaudeCodeHarness>.Instance);
+
+        await Drain(harness, new AgentRunRequest { WorkingDirectory = ".", Prompt = "hello" });
+
+        process.Launched!.Arguments.ShouldNotContain("--resume");
+    }
+
+    [Fact]
     public async Task RunAsync_Always_ListsToolsWithoutSearch()
     {
         // Without this Claude Code lists MCP tools by name only, and the agent has to search for the

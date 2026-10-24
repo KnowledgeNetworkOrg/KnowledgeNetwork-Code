@@ -61,7 +61,7 @@ public sealed class OpencodeHarness(
         var launch = new StreamingProcessRequest
         {
             FileName = Program,
-            Arguments = Arguments(request.WorkingDirectory, effort),
+            Arguments = Arguments(request.WorkingDirectory, effort, request.ResumeSessionId),
             WorkingDirectory = request.WorkingDirectory,
             StandardInput = request.Prompt,
             Timeout = request.Timeout ?? _options.StepTimeout,
@@ -147,7 +147,7 @@ public sealed class OpencodeHarness(
     /// needs neither and is unaffected.
     /// </para>
     /// </remarks>
-    private IReadOnlyList<string> Arguments(string workingDirectory, string? effort)
+    private IReadOnlyList<string> Arguments(string workingDirectory, string? effort, string? resumeSessionId)
     {
         // The deny rules and the model live in the config opencode reads; --agent loads the agent
         // that carries them. --auto approves anything not denied, so an ask can never hang a run
@@ -165,6 +165,13 @@ public sealed class OpencodeHarness(
         if (effort is { } variant)
         {
             args.AddRange(["--variant", variant]);
+        }
+
+        // The one extra ask continues the session the step already ran; the agent, the directory and
+        // the configuration handed over in the environment stay those of the first run.
+        if (resumeSessionId is { Length: > 0 })
+        {
+            args.AddRange(["--session", resumeSessionId]);
         }
 
         return args;
