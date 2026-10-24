@@ -285,6 +285,81 @@ public sealed class AgentStepRunnerRunAsyncResolveTests : AgentStepRunnerTestsBa
     }
 
     [NeedsGitFact]
+    public async Task RunAsync_ResolveWhoseCommitCannotBeWritten_FailsAndClosesTheMerge()
+    {
+        // A Resolve whose own commit git refuses must not leave its merge open for the next step's
+        // commit to conclude.
+        using var repository = await ConflictingAsync("ours\n", "theirs\n");
+
+        var agent = ScriptedAgent.Editing("README.md", "both\n", "Resolved.");
+        var result = await new AgentStepRunnerBuilder(
+                new TestAgentRegistry(agent),
+                new CommitsThatCannotWrite(repository.Commits))
+            .WithBaseMerge(new BaseMerge(
+                    repository.Git, Options.Create(new WorkspaceOptions()), NullLogger<BaseMerge>.Instance))
+            .Build()
+            .RunAsync(
+                RunBuilder.WithSteps(
+                        StepBuilder.Prepare(),
+                        StepBuilder.Edit().InsertedBy(RunStepOrigin.LandLoop, 1),
+                        StepBuilder.Land())
+                    .InDirectory(repository.Directory)
+                    .OnBranch(repository.Branch)
+                    .CutFrom("main", repository.BaseCommit)
+                    .Build(),
+                1,
+                Brief);
+
+        result.Succeeded.ShouldBeFalse();
+        result.Commit.ShouldBeNull();
+        result.Detail.ShouldContain("its merge was closed", Case.Sensitive);
+
+        var merge = await repository.Git.TryRunAsync(
+            repository.Directory, ["rev-parse", "-q", "--verify", "MERGE_HEAD"]);
+
+        merge.Succeeded.ShouldBeFalse("a merge was left open");
+    }
+
+    [NeedsGitFact]
+    public async Task RunAsync_ResolveBaseNowMergesCleanlyButCannotCommit_FailsAndClosesTheMerge()
+    {
+        // A clean merge whose commit git refuses must say so and close the merge, rather than hand a
+        // failed commit to the next step.
+        using var repository = await TempOriginRepository.NewAsync(RunBranch);
+
+        await repository.CommitAsync("Change #31", "ours.txt", "ours\n");
+        await repository.AdvanceBaseAsync("theirs.txt", "theirs\n");
+
+        var agent = ScriptedAgent.Saying("This agent must not run.");
+        var result = await new AgentStepRunnerBuilder(
+                new TestAgentRegistry(agent),
+                new CommitsThatCannotWrite(repository.Commits))
+            .WithBaseMerge(new BaseMerge(
+                    repository.Git, Options.Create(new WorkspaceOptions()), NullLogger<BaseMerge>.Instance))
+            .Build()
+            .RunAsync(
+                RunBuilder.WithSteps(
+                        StepBuilder.Prepare(),
+                        StepBuilder.Edit().InsertedBy(RunStepOrigin.LandLoop, 1),
+                        StepBuilder.Land())
+                    .InDirectory(repository.Directory)
+                    .OnBranch(repository.Branch)
+                    .CutFrom("main", repository.BaseCommit)
+                    .Build(),
+                1,
+                Brief);
+
+        result.Succeeded.ShouldBeFalse();
+        result.Detail.ShouldContain("could not be committed, so it was closed", Case.Sensitive);
+        agent.Prompts.ShouldBeEmpty();
+
+        var merge = await repository.Git.TryRunAsync(
+            repository.Directory, ["rev-parse", "-q", "--verify", "MERGE_HEAD"]);
+
+        merge.Succeeded.ShouldBeFalse("a merge was left open");
+    }
+
+    [NeedsGitFact]
     public async Task RunAsync_ResolveAgentThrows_ClosesTheMergeAndRethrows()
     {
         using var repository = await TempRepository.NewAsync();

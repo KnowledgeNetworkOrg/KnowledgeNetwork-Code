@@ -53,7 +53,12 @@ public sealed class ResolveStep(
 
             if (conflicted.Count == 0)
             {
-                return await CommitCleanMergeAsync(run, position, step, stepBase, directory, stoppingToken);
+                var clean = await CommitCleanMergeAsync(
+                    run, position, step, stepBase, directory, stoppingToken);
+
+                await CloseUnlessResolvedAsync(directory, clean.Succeeded);
+
+                return clean;
             }
         }
         catch (GitCommandException ex)
@@ -102,6 +107,18 @@ public sealed class ResolveStep(
         {
             var result = await runOrdinary(conflicted, beforeCommit);
 
+            // Failing makes the close below run, so a lost commit cannot leave the merge open
+            // for the next step's commit to conclude.
+            if (result.Succeeded && result.Commit is null)
+            {
+                result = result with
+                {
+                    Succeeded = false,
+                    Detail = "The resolve step failed: its commit could not be written, so its "
+                        + "merge was closed and the resolution was not kept. Retry it to resolve again.",
+                };
+            }
+
             await CloseUnlessResolvedAsync(directory, result.Succeeded);
 
             return result;
@@ -131,7 +148,8 @@ public sealed class ResolveStep(
 
     /// <summary>
     /// A Resolve whose base merge is clean now: no agent runs, and the merge is committed as it
-    /// stands, so the branch carries what the base added.
+    /// stands, so the branch carries what the base added. When git refuses the commit the result
+    /// fails instead, and <see cref="RunAsync"/> closes the merge.
     /// </summary>
     private async Task<AgentStepResult> CommitCleanMergeAsync(
         Run run,
@@ -180,6 +198,12 @@ public sealed class ResolveStep(
             await commits.PushAsync(directory, branch, stoppingToken);
         }
 
+        if (commit is null)
+        {
+            detail = $"The base branch {run.BaseBranch} merged without a conflict this time, but the "
+                + "merge could not be committed, so it was closed. Retry it to merge again.";
+        }
+
         if (!wroteWords)
         {
             detail += " Its words could not be written to its file.";
@@ -187,7 +211,7 @@ public sealed class ResolveStep(
 
         return new AgentStepResult
         {
-            Succeeded = true,
+            Succeeded = commit is not null,
             Detail = detail,
             Commit = commit,
             Outcome = AgentOutcome.Succeeded,

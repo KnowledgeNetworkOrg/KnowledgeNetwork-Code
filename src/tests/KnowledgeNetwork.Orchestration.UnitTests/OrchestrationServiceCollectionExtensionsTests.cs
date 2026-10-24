@@ -1,6 +1,7 @@
 using KnowledgeNetwork.Orchestration.Agents;
 using KnowledgeNetwork.Orchestration.Board;
 using KnowledgeNetwork.Orchestration.Runs.RunModel;
+using KnowledgeNetwork.Orchestration.Runs.StepRunning;
 using KnowledgeNetwork.Orchestration.Settings;
 using KnowledgeNetwork.Orchestration.Startup;
 using KnowledgeNetwork.Orchestration.Workspaces;
@@ -55,6 +56,15 @@ public sealed class OrchestrationServiceCollectionExtensionsTests
 
         judge.Agent.ShouldBe("");
         JudgePick.From(judge).ShouldBeNull();
+    }
+
+    [Fact]
+    public void AddOrchestration_Always_ResolvesTheAgentStepRunnerAndItsResolveStep()
+    {
+        using var built = new ConfiguredListedBoards(null);
+
+        built.Get<IAgentStepRunner>().ShouldNotBeNull();
+        built.Get<ResolveStep>().ShouldNotBeNull();
     }
 
     private static IEnumerable<IPostConfigureOptions<T>> PostConfigures<T>(ServiceCollection services)
