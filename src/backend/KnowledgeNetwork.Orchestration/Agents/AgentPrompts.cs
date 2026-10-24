@@ -700,7 +700,7 @@ public static class AgentPrompts
         - Do not run git, the GitHub CLI or docker. They are denied to you.
         - {ReviewLockedFilesRule}
 
-        Before you end, press the `submit_verdict` button once with your verdict: REVISE if there is at least one Must fix finding, MINOR if there is no Must fix finding and at least one Optional finding, PASS if there is no Must fix and no Optional finding; Nits may remain. If a press is refused, read why and press again. Do not write the verdict in your reply.
+        {VerdictPress}
 
         {ReviewFindingPresses(findings)}Reply with:
         {ReviewReply(AgainMarking)}
@@ -753,7 +753,7 @@ public static class AgentPrompts
         - Do not run git, the GitHub CLI or docker. They are denied to you.
         - {ReviewLockedFilesRule}
 
-        Before you end, press the `submit_verdict` button once with your verdict: REVISE if there is at least one Must fix finding, MINOR if there is no Must fix finding and at least one Optional finding, PASS if there is no Must fix and no Optional finding; Nits may remain. If a press is refused, read why and press again. Do not write the verdict in your reply.
+        {VerdictPress}
 
         {ReviewFindingPresses(findings, raiseAgain: SecondReviewRaiseAgain)}Reply with:
         {ReviewReply("")}
@@ -773,6 +773,13 @@ public static class AgentPrompts
         5. {ScopeNoticeInstruction}
         6. A line beginning "{StepReply.AssumptionsHeading}:" naming anything you had to decide for yourself.
         """;
+
+    /// <summary>
+    /// The sentence that tells a reviewer how to press its verdict, shared so the two reviewers
+    /// cannot drift apart from each other or from the heading constants.
+    /// </summary>
+    private static readonly string VerdictPress =
+        $"Before you end, press the `submit_verdict` button once with your verdict: REVISE if there is at least one {StepReply.MustFixHeading} finding, MINOR if there is no {StepReply.MustFixHeading} finding and at least one {StepReply.OptionalHeading} finding, PASS if there is no {StepReply.MustFixHeading} and no {StepReply.OptionalHeading} finding; {StepReply.NitHeading}s may remain. If a press is refused, read why and press again. Do not write the verdict in your reply.";
 
     /// <summary>For a Review with a thread: how it marks a Must fix finding that repeats one.</summary>
     private static readonly string AgainMarking =

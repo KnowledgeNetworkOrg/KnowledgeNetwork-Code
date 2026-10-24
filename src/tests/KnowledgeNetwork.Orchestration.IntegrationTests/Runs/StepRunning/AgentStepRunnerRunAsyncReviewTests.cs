@@ -237,6 +237,7 @@ public sealed class AgentStepRunnerRunAsyncReviewTests : AgentStepRunnerTestsBas
                 5,
                 Brief);
 
+        result.Succeeded.ShouldBeTrue(result.Detail);
         result.HadNoProgress.ShouldBeFalse();
     }
 

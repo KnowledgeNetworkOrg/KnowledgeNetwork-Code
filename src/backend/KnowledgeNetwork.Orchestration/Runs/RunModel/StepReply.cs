@@ -180,6 +180,22 @@ public static class StepReply
     }
 
     /// <summary>
+    /// The words after an Assumptions heading on the heading's own line, empty when the heading
+    /// stands alone, or null when the line is not that heading at all.
+    /// </summary>
+    public static string? AssumptionsWordsOf(string line)
+    {
+        if (SectionOf(line) != Section.Assumptions)
+        {
+            return null;
+        }
+
+        var bare = WithoutListHeadingAndEmphasisMarks(line);
+
+        return bare[AssumptionsHeading.Length..].Trim(' ', '\t', ':', '*', '-');
+    }
+
+    /// <summary>
     /// The assumption lines found in the text of a run's step files.
     /// </summary>
     public static IReadOnlyList<string> AssumptionsIn(IReadOnlyList<string> files)
@@ -188,13 +204,10 @@ public static class StepReply
 
         foreach (var line in files.SelectMany(file => file.Split('\n')))
         {
-            if (SectionOf(line) != Section.Assumptions)
+            if (AssumptionsWordsOf(line) is not { } said)
             {
                 continue;
             }
-
-            var bare = WithoutListHeadingAndEmphasisMarks(line);
-            var said = bare[AssumptionsHeading.Length..].Trim(' ', '\t', ':', '*', '-');
 
             // "Assumptions: none" is the agent answering honestly, and is worth nothing to a
             // reviewer. Only an actual guess is worth carrying to the pull request.

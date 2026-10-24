@@ -1527,8 +1527,9 @@ public sealed class PullRequestWords(
         // Everything before the first Optional or Nit heading is the Must fix part, as written —
         // including any prose the reviewer put before the heading, because this section carries
         // the reviewer's words and dropping some of them would be the one thing it must not do.
-        // The assumptions line is dropped wherever it appears: the assumptions section already
-        // collects it from every step's file.
+        // An assumptions line with words after the heading is dropped: the assumptions section
+        // already collects those. A bare heading is kept, since AssumptionsIn carries nothing from
+        // it, and dropping it would leave its lines reading as findings.
         var mustFix = WithFencesClosed(Block(lines, 0, foldAt >= 0 ? foldAt : lines.Count));
         var optionalAndNits = WithFencesClosed(
             Block(lines, foldAt >= 0 ? foldAt : lines.Count, lines.Count));
@@ -1584,7 +1585,7 @@ public sealed class PullRequestWords(
 
     /// <summary>
     /// One block of the reply: the lines from one heading to the next, less any assumptions line
-    /// and the blank lines around the edges.
+    /// that carries words and the blank lines around the edges.
     /// </summary>
     private static IReadOnlyList<string> Block(IReadOnlyList<string> lines, int from, int to)
     {
@@ -1592,7 +1593,7 @@ public sealed class PullRequestWords(
 
         for (var index = from; index < to; index++)
         {
-            if (StepReply.SectionOf(lines[index]) != StepReply.Section.Assumptions)
+            if (StepReply.AssumptionsWordsOf(lines[index]) is not { Length: > 0 })
             {
                 kept.Add(lines[index]);
             }

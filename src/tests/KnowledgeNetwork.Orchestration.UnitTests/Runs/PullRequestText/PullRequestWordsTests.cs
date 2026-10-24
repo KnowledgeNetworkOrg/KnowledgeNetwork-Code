@@ -286,6 +286,31 @@ public sealed partial class PullRequestWordsTests
     }
 
     [Fact]
+    public void ReviewerSection_ReplyHoldsABareAssumptionsHeadingWithLines_KeepsTheLinesUnderIt()
+    {
+        // AssumptionsIn carries nothing from a bare heading, so dropping it would leave its lines
+        // reading as the last finding above them; keeping both leaves a labelled guess.
+        var run = BareRun(
+                RunStepKind.Prepare,
+                RunStepKind.Plan,
+                RunStepKind.Edit,
+                RunStepKind.Review,
+                RunStepKind.Land)
+            .Succeeded(3, "Reviewed the change in 9s: REVISE.")
+            .Recording(3, "review-commit", null, verdict: ReviewVerdict.Revise);
+
+        var section = PullRequestWords.ReviewerSection(
+            run,
+            "Must fix:\n1. A finding.\n\n## Assumptions\n- The cache is shared.");
+
+        var lines = section.ShouldNotBeNull().ReplaceLineEndings("\n").Split('\n');
+        var heading = Array.IndexOf(lines, "## Assumptions");
+
+        heading.ShouldBeGreaterThanOrEqualTo(0);
+        lines[heading + 1].ShouldBe("- The cache is shared.");
+    }
+
+    [Fact]
     public void ReviewerSection_ReplyOver20k_Truncates()
     {
         // A reply is an agent's prose of unbounded length, and GitHub refuses a body over 65,536
