@@ -20,7 +20,7 @@ public static class RunStartChecks
     /// The review block must sit in the Review stage, and a Check needs an Edit to review the change
     /// of (ADR-013 §1). Anything else about a list is the business of whoever edits it.
     /// </remarks>
-    internal static string? Unrunnable(IReadOnlyList<WorkflowStep> list)
+    public static string? Unrunnable(IReadOnlyList<WorkflowStep> list)
     {
         if (list.Count == 0)
         {

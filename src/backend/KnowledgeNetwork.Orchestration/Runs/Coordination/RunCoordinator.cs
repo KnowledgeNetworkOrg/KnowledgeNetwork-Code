@@ -664,7 +664,6 @@ public sealed class RunCoordinator(
 
         var step = run.Steps[position];
         var deciding = LoopRules.IsDecision(step);
-        var storedLockedFiles = step.Origin == RunStepOrigin.LockedFiles && step.Concerns is null;
         var open = step.Concerns?
             .Where(concern => concern.Kind == PauseConcernKind.LockedFiles
                 && concern.Answer is null
@@ -677,13 +676,11 @@ public sealed class RunCoordinator(
         // neither carried on nor ended.
         if (deciding && answer is null)
         {
-            return PersonActionResult.Refused(storedLockedFiles
-                ? "This run is at a decision: choose allow, drop or pause."
-                : "This run is at a decision: choose continue with feedback, continue without resolution or pause.");
+            return PersonActionResult.Refused(
+                "This run is at a decision: choose continue with feedback, continue without resolution or pause.");
         }
 
-        // Each decision offers its own choices: a loop's carry on, a locked-files decision stored
-        // before concerns its Allow and Drop (ADR-010, addendum of 2026-10-13).
+        // Every decision offers the same choices, each held file's Allow or Drop travelling beside them.
         if (deciding && !LoopRules.ChoicesAt(step).Contains(answer!.Value))
         {
             return PersonActionResult.Refused($"This decision does not offer {answer}.");
@@ -771,8 +768,6 @@ public sealed class RunCoordinator(
         {
             DecideAnswer.ContinueWithFeedback => StepEvent.ContinueWithFeedback,
             DecideAnswer.ContinueWithoutResolution => StepEvent.ContinueWithoutResolution,
-            DecideAnswer.Allow => StepEvent.Allow,
-            DecideAnswer.Drop => StepEvent.Drop,
             _ => StepEvent.Answer,
         };
 
@@ -845,9 +840,9 @@ public sealed class RunCoordinator(
                 : PersonActionResult.Refused("The answer was sealed, but the run had moved on and could not record it.");
         }
 
-        if (decision is { Change: not null } decided && choice is { } logged)
+        if (decision is { Change: not null } decided)
         {
-            _parts.LoopLog.LogAfterAnswer(id, logged, decided, sent);
+            _parts.LoopLog.LogAfterAnswer(id, decided, sent);
         }
 
         // The answer is a step that wrote a commit, so the draft's account is one step stale

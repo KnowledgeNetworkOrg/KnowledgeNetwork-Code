@@ -843,7 +843,7 @@ public sealed class ConflictJudgeTests : IDisposable
     }
 
     [Fact]
-    public async Task RunAsync_WorkflowCheck_RecordsTheCheckLoop()
+    public async Task RunAsync_BlockCheck_RecordsTheReviewLoop()
     {
         using var folder = new TempFolder("kn-judge-");
         var (judge, store, _, _) = Make(folder, buttons => ScriptedAgent.Judging(buttons, []));
@@ -852,8 +852,8 @@ public sealed class ConflictJudgeTests : IDisposable
                 StepBuilder.Of(RunStepKind.Prepare),
                 StepBuilder.Of(RunStepKind.Plan),
                 StepBuilder.Of(RunStepKind.Edit),
-                StepBuilder.Of(RunStepKind.Check),
-                StepBuilder.Of(RunStepKind.Review),
+                StepBuilder.Of(RunStepKind.Check).InTheBlock(RunStepBlockPart.Tests),
+                StepBuilder.Of(RunStepKind.Review).InTheBlock(RunStepBlockPart.Reviews),
                 StepBuilder.Of(RunStepKind.Land))
             .Identified("a3f21b9c")
             .JudgedBy("claude", "haiku")
@@ -863,11 +863,11 @@ public sealed class ConflictJudgeTests : IDisposable
 
         await judge.RunAsync(run.Id, JudgeMoment.AfterRound, 3, null);
 
-        store.Of(run.Id).ShouldHaveSingleItem().Loop.ShouldBe(RunStepOrigin.CheckLoop);
+        store.Of(run.Id).ShouldHaveSingleItem().Loop.ShouldBe(RunStepOrigin.ReviewLoop);
 
         using var json = JsonDocument.Parse(await File.ReadAllTextAsync(SingleReport(folder)));
 
-        json.RootElement.GetProperty("loop").GetString().ShouldBe("check");
+        json.RootElement.GetProperty("loop").GetString().ShouldBe("review");
     }
 
     [Fact]

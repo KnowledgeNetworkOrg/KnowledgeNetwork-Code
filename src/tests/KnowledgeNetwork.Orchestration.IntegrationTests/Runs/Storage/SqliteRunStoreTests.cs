@@ -4,6 +4,7 @@ using KnowledgeNetwork.Orchestration.Agents;
 using KnowledgeNetwork.Orchestration.Runs.RunModel;
 using KnowledgeNetwork.Orchestration.Runs.StepMoves;
 using KnowledgeNetwork.Orchestration.Runs.Storage;
+using KnowledgeNetwork.Orchestration.TestSupport.Fakes;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
@@ -573,6 +574,25 @@ public sealed class SqliteRunStoreTests : IDisposable
         CorruptSteps(damaged.Id);
 
         store.Find(damaged.Id).ShouldBeNull();
+    }
+
+    [Fact]
+    public void Find_RowWithAStepOfARemovedOrigin_SkipsTheRun()
+    {
+        // A hand-written row naming an origin this code no longer knows cannot be walked under any
+        // rules, so it is skipped with the other unreadable rows rather than read as something else.
+        var logger = new RecordingLogger<SqliteRunStore>();
+        var store = new SqliteRunStore(_path, logger, TimeProvider.System);
+        var good = NewRun("11111111");
+        var removed = NewRun("22222222");
+
+        store.Add(good);
+        store.Add(removed);
+        SetStepOrigin(removed.Id, "CheckLoop");
+
+        store.Find(removed.Id).ShouldBeNull();
+        store.All().Select(run => run.Id).ShouldBe([good.Id]);
+        logger.Entries.ShouldContain(entry => entry.Message.Contains("could not be read", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -1896,7 +1916,7 @@ public sealed class SqliteRunStoreTests : IDisposable
             {
                 Kind = RunStepKind.Check,
                 Name = "Another check",
-                Origin = RunStepOrigin.CheckLoop,
+                Origin = RunStepOrigin.LandLoop,
             }))).ShouldBeOfType<InvalidOperationException>();
 
         exception.Message.ShouldContain("before the next one starts", Case.Sensitive);
@@ -2005,9 +2025,9 @@ public sealed class SqliteRunStoreTests : IDisposable
     [Fact]
     public void Move_OtherChangesDropAnotherLoopsStepAfterADecision_ThrowsAndWritesNothing()
     {
-        // A Review loop's decision does not drop a waiting step the Check loop added after it.
+        // A Review loop's decision does not drop a waiting step the Land loop added after it.
         var store = NewStore();
-        var run = AddedAtADecision(store, afterIt: RunStepOrigin.CheckLoop);
+        var run = AddedAtADecision(store, afterIt: RunStepOrigin.LandLoop);
 
         var exception = Should.Throw<InvalidOperationException>(() => store.Move(
             run.Id, 2, StepEvent.Answer, "Go on.",
@@ -2429,7 +2449,7 @@ public sealed class SqliteRunStoreTests : IDisposable
         {
             (RunStepOrigin.Workflow, null),
             (RunStepOrigin.ReviewLoop, 3),
-            (RunStepOrigin.CheckLoop, 2),
+            (RunStepOrigin.LandLoop, 2),
             (RunStepOrigin.ReviewLoop, 0),
         };
 
@@ -2451,7 +2471,7 @@ public sealed class SqliteRunStoreTests : IDisposable
             "SELECT Steps FROM Runs WHERE Id = @Id", new { Id = run.Id });
 
         stepsText.ShouldContain("\"origin\":\"ReviewLoop\"", Case.Sensitive);
-        stepsText.ShouldContain("\"origin\":\"CheckLoop\"", Case.Sensitive);
+        stepsText.ShouldContain("\"origin\":\"LandLoop\"", Case.Sensitive);
     }
 
     [Fact]
@@ -2898,7 +2918,7 @@ public sealed class SqliteRunStoreTests : IDisposable
     }
 
     /// <summary>A waiting step a loop added, told apart from the others by its name.</summary>
-    private static RunStep LoopStep(string name, RunStepOrigin origin = RunStepOrigin.CheckLoop) =>
+    private static RunStep LoopStep(string name, RunStepOrigin origin = RunStepOrigin.LandLoop) =>
         StepBuilder.Edit().Named(name).InStage(RunStage.Plan).InsertedBy(origin, 1).Build();
 
     private Run AddedAtADecision(SqliteRunStore store, RunStepOrigin afterIt = RunStepOrigin.Workflow)
@@ -3030,6 +3050,22 @@ public sealed class SqliteRunStoreTests : IDisposable
         using var connection = new SqliteConnection($"Data Source={_path}");
         connection.Open();
         connection.Execute("UPDATE Runs SET Steps = @Steps WHERE Id = @Id", new { Steps = "not json", Id = id });
+    }
+
+    private void SetStepOrigin(string id, string origin)
+    {
+        using var connection = new SqliteConnection($"Data Source={_path}");
+        connection.Open();
+
+        var stepsText = connection.QuerySingle<string>(
+            "SELECT Steps FROM Runs WHERE Id = @Id", new { Id = id });
+
+        var steps = JsonNode.Parse(stepsText)!.AsArray();
+        steps[0]!.AsObject()["origin"] = origin;
+
+        connection.Execute(
+            "UPDATE Runs SET Steps = @Steps WHERE Id = @Id",
+            new { Steps = steps.ToJsonString(), Id = id });
     }
 
     /// <summary>

@@ -202,7 +202,8 @@ It **keeps**:
   extra Reviews or Checks are dropped. The workflow page shows the result before the next run. **A
   run already started** keeps its stored list (ADR-004, addendum of 2026-09-27): its steps' order
   and its check-loop steps finish under the rules it started with, so that code stays until no
-  stored run needs it. The level (§3) and the count (§6) apply to it as those sections say.
+  stored run needs it. *(Narrowed 2026-10-23 by the addendum of that date: the condition is met and
+  the code is deleted.)* The level (§3) and the count (§6) apply to it as those sections say.
 - **The Land loop is its own loop, apart from the review** (the owner's answer, 2026-10-13). The
   review journey runs wholly in the Review stage (decision 4); a merge conflict can only arise at
   Delivery, so it is handled there, by its own rules. Its Resolve opens the merge and edits the
@@ -468,7 +469,8 @@ decision rather than a setting, as ADR-001 §6 requires.
   then, a repeated finding is an open finding in the count, and the level's patience decides.
 - **Runs already stored when these are built.** A run stored before the count is built starts its
   count afresh at its first review after the upgrade. A run that already holds check-loop steps when
-  the check loop goes finishes them under the old rules.
+  the check loop goes finishes them under the old rules. *(Narrowed 2026-10-23 by the addendum of
+  that date: the condition is met and the code is deleted.)*
 
 ### 7. The cost ceiling pauses between steps, outside any loop
 
@@ -707,7 +709,8 @@ instead (ADR-014), so how often each happens is counted rather than argued.
 - **The ceiling never holds back a conflict judge session** (§7).
 - **A combined decision's mark,** and the order its answer is handed on (§8).
 - **A run that already holds check-loop steps finishes them under the old rules** (§6), so the old
-  check-loop code stays until no stored run has one.
+  check-loop code stays until no stored run has one. *(Narrowed 2026-10-23 by the addendum of that
+  date: the condition is met and the code is deleted.)*
 - **The cost pause** (§7): it sits before the step it held back, never skips a step the workflow
   placed, both Continues grant another ceiling's worth from what was spent at the pause, Continue
   without resolution ends a loop only at a step that loop added, and a Retry is not checked against
@@ -1088,3 +1091,16 @@ Decided by the owner on 2026-10-21, when #416 was split into #416, #568, #569 an
   (§5, "Neither sees the other's words"). A sign-off round's second reviewer is handed the Fixes
   its partner was handed, so "when there are none, as in a sign-off round" there now means a
   round with no Fix before it at all.
+
+## Addendum, 2026-10-23 — the old check loop is deleted
+
+The condition of §1 ("A run already started"), of §6 ("Runs already stored when these are built")
+and of "Settled while writing this record" (each now marked Narrowed) — that the old check-loop
+code stays until no stored run needs it — is met. The store reads only layout 11 (`RUN_STORE_DESIGN.md` §21), which is newer than the review block, and it
+refuses every older database, so no stored run can need the check loop. Its code is deleted, and a
+stored row naming its origin is skipped as unreadable.
+
+The same holding applied to the locked-files decision answered Allow or Drop as a whole, stored
+before it carried concerns (ADR-014's addendum of 2026-10-14 already moves a held file into the
+round's one pause, where a person answers each file). That decision's old code is deleted too, and
+a hand-written row of that shape reads as a pause of one concern made from its sentence.

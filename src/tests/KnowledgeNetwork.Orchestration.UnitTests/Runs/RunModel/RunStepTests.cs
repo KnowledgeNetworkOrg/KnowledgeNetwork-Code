@@ -17,12 +17,12 @@ public sealed class RunStepTests
     [Fact]
     public void RoundIn_StepIsAnotherLoops_ReturnsZero()
     {
-        // A loop reads only its own rounds, so a step the check loop inserted is round 0 to the
+        // A loop reads only its own rounds, so a step the Land loop inserted is round 0 to the
         // review loop.
-        var step = StepBuilder.Of(RunStepKind.Edit).Named("Fix").InsertedBy(RunStepOrigin.CheckLoop, 3).Build();
+        var step = StepBuilder.Of(RunStepKind.Edit).Named("Fix").InsertedBy(RunStepOrigin.LandLoop, 3).Build();
 
         step.RoundIn(RunStepOrigin.ReviewLoop).ShouldBe(0);
-        step.RoundIn(RunStepOrigin.CheckLoop).ShouldBe(3);
+        step.RoundIn(RunStepOrigin.LandLoop).ShouldBe(3);
     }
 
     [Fact]

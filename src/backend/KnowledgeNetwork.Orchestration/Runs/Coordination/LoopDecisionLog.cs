@@ -8,7 +8,6 @@ public sealed class LoopDecisionLog(ILogger<LoopDecisionLog> logger)
 {
     public void LogAfterAnswer(
         string runId,
-        DecideAnswer answer,
         LoopDecision decision,
         IReadOnlyList<HeldFileAnswer>? heldFiles = null)
     {
@@ -53,13 +52,6 @@ public sealed class LoopDecisionLog(ILogger<LoopDecisionLog> logger)
 
             case LoopDecisionKind.ResolveAgain:
                 logger.LogInformation("Run {RunId} resolves its conflict again from the decision.", runId);
-                break;
-
-            case LoopDecisionKind.LockedFilesAnswered:
-                logger.LogInformation(
-                    "Run {RunId} carries on with its change to locked files {Answer}.",
-                    runId,
-                    answer == DecideAnswer.Allow ? "allowed" : "dropped");
                 break;
 
             case LoopDecisionKind.JudgeContinuedWithoutResolution:

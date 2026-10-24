@@ -34,7 +34,7 @@ public sealed class AgentStepRunnerRunAsyncThreadTests : AgentStepRunnerTestsBas
             .OnBranch(RunBranch)
             .CutFrom("main", baseCommit)
             .Build()
-            .WithStep(5, step => step with { Origin = RunStepOrigin.CheckLoop, Round = LoopRules.Check.Limit!.Value });
+            .WithStep(5, step => step with { Origin = RunStepOrigin.LandLoop, Round = LoopRules.DefaultLimit });
 
         run = await RanAsync(repository, run, 1, ScriptedAgent.Saying("1. Buffer the reads.\nAssumptions: none"));
         run = await RanAsync(repository, run, 2, ScriptedAgent.Editing("src/Reader.cs", "one\n", "Done."));

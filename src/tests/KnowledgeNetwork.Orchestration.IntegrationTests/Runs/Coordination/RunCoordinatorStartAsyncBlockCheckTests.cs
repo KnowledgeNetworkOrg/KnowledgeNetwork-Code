@@ -14,7 +14,7 @@ using Shouldly;
 
 namespace KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination;
 
-public sealed class RunCoordinatorStartAsyncCheckLoopTests : RunCoordinatorTestsBase
+public sealed class RunCoordinatorStartAsyncBlockCheckTests : RunCoordinatorTestsBase
 {
     [Fact]
     public async Task StartAsync_CheckFails_NeverAsksLanding()
@@ -52,8 +52,8 @@ public sealed class RunCoordinatorStartAsyncCheckLoopTests : RunCoordinatorTests
     [Fact]
     public async Task StartAsync_CheckSaysBlocked_WaitsAtADecideWithoutAFix()
     {
-        // A Check blocked by the machine runs no Fix: the run goes straight to the check loop's
-        // Decide, whatever the round, because no fix can help.
+        // A Check blocked by the machine runs no Fix: the run goes straight to the review
+        // block's Decide, whatever the round, because no fix can help.
         await WithFreshStore(async store =>
         {
             var landing = new PretendLanding();
@@ -149,7 +149,7 @@ public sealed class RunCoordinatorStartAsyncCheckLoopTests : RunCoordinatorTests
     public async Task StartAsync_CheckNeverPasses_WaitsAtADecideAfterTheThirdFixIsChecked()
     {
         // Three fixes, then the Check after the third stops the run at a Decide rather than failing
-        // it (#195): every Check is fix requested, the Decide carries the check loop's origin and
+        // it (#195): every Check is fix requested, the Decide carries the review loop's origin and
         // round, the run is idle, and the draft and transcript stay open.
         await WithFreshStore(async store =>
         {
@@ -213,7 +213,7 @@ public sealed class RunCoordinatorStartAsyncCheckLoopTests : RunCoordinatorTests
     }
 
     [Fact]
-    public async Task StartAsync_CheckLoop_MarksItsRoundsAsTheReviewLoopsAndNeverAsTheCheckLoops()
+    public async Task StartAsync_CheckFails_MarksItsRoundsAsTheReviewLoops()
     {
         var run = await RunToCompletion(Checking(CheckVerdict.Fail, CheckVerdict.Fail, CheckVerdict.Pass));
 
@@ -225,7 +225,6 @@ public sealed class RunCoordinatorStartAsyncCheckLoopTests : RunCoordinatorTests
                 ("Review", W, null),
                 ("Land", W, null),
             ]);
-        run.Steps.ShouldNotContain(step => step.Origin == CL);
     }
 
     [Fact]

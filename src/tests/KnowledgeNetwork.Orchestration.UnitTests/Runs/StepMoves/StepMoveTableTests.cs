@@ -93,26 +93,6 @@ public sealed class StepMoveTableTests
     }
 
     [Fact]
-    public void To_EveryStateAndEventOnALockedFilesDecision_AllowsExactlyTheTable()
-    {
-        // Answered by Allow or Drop, never by a loop's carry on (ADR-010, addendum of 2026-10-13).
-        AssertExactly(Decision() with { Origin = RunStepOrigin.LockedFiles }, new Dictionary<(RunStepState, StepEvent), RunStepState>
-        {
-            [(RunStepState.Waiting, StepEvent.Answer)] = RunStepState.Succeeded,
-            [(RunStepState.Waiting, StepEvent.Allow)] = RunStepState.Succeeded,
-            [(RunStepState.Waiting, StepEvent.Drop)] = RunStepState.Succeeded,
-            [(RunStepState.Waiting, StepEvent.Pause)] = RunStepState.Paused,
-            [(RunStepState.Waiting, StepEvent.Cancel)] = RunStepState.Cancelled,
-            [(RunStepState.Waiting, StepEvent.Fail)] = RunStepState.Failed,
-            [(RunStepState.Paused, StepEvent.Resume)] = RunStepState.Waiting,
-            [(RunStepState.Paused, StepEvent.Cancel)] = RunStepState.Cancelled,
-            [(RunStepState.Failed, StepEvent.Retry)] = RunStepState.Waiting,
-            [(RunStepState.Interrupted, StepEvent.Retry)] = RunStepState.Waiting,
-            [(RunStepState.Cancelled, StepEvent.Retry)] = RunStepState.Waiting,
-        });
-    }
-
-    [Fact]
     public void To_EveryStateAndEventOnTheLandStep_AllowsExactlyTheTable()
     {
         // The one step that cannot be cancelled once it has started: publishing half of the work is

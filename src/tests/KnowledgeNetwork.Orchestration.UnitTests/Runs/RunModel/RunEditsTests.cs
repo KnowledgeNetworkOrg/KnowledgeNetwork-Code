@@ -139,10 +139,10 @@ public sealed class RunEditsTests
 
         var edited = run.InsertingAfter(3, RunStage.Review,
         [
-            Step("Fix", RunStepKind.Edit, RunStepOrigin.CheckLoop, 2),
+            Step("Fix", RunStepKind.Edit, RunStepOrigin.LandLoop, 2),
         ]);
 
-        edited.Steps[4].Origin.ShouldBe(RunStepOrigin.CheckLoop);
+        edited.Steps[4].Origin.ShouldBe(RunStepOrigin.LandLoop);
         edited.Steps[4].Round.ShouldBe(2);
     }
 
@@ -219,7 +219,7 @@ public sealed class RunEditsTests
     {
         // The answer must be stored even when nothing is added, or a retried run would act as if it
         // were not given.
-        var run = AtADecision(Step("Fix", RunStepKind.Edit, RunStepOrigin.CheckLoop, 1));
+        var run = AtADecision(Step("Fix", RunStepKind.Edit, RunStepOrigin.LandLoop, 1));
 
         var applied = run.Applying(new LoopChange
         {
@@ -316,7 +316,7 @@ public sealed class RunEditsTests
     public void RemovingLoopStepsAfter_StepOfAnotherLoopAfterTheDecision_KeepsIt()
     {
         var run = AtADecision(
-            Step("Fix", RunStepKind.Edit, RunStepOrigin.CheckLoop, 1),
+            Step("Fix", RunStepKind.Edit, RunStepOrigin.LandLoop, 1),
             Step("Review", RunStepKind.Review, RunStepOrigin.ReviewLoop, 2));
 
         var edited = run.RemovingLoopStepsAfter(4);

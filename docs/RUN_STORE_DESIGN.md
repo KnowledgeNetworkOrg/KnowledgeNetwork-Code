@@ -617,7 +617,7 @@ Written while settling #193's names (ADR-009 §6, addendum of 2026-09-28).
 
 | Field | Holds |
 | --- | --- |
-| `origin` | `Workflow`, `ReviewLoop`, `CheckLoop` or `LandLoop`: where the step came from. Never null; a step list written without it reads as `Workflow` |
+| `origin` | `Workflow`, `ReviewLoop` or `LandLoop`: where the step came from. Never null; a step list written without it reads as `Workflow` |
 | `round` | which pass of that loop, counted from 1 and counting on across a Continue. A pause carries the round it paused in, 0 before the loop's first round. Null on a workflow step |
 
 **A step list is cheap to add to and dear to change.** A new field reads as its default from a row
@@ -687,7 +687,7 @@ The table answers the money-and-token half of #182; its per-event timing table i
 | `Attempt` | how many times the step had been started when this attempt ran |
 | `Kind` | the step's kind, a word (§5) |
 | `Name` | the step's name: a label, and a name, never prose |
-| `Origin` | `Workflow`, `ReviewLoop`, `CheckLoop` or `LandLoop`, a word |
+| `Origin` | `Workflow`, `ReviewLoop` or `LandLoop`, a word |
 | `Round` | the loop's round, or null on a workflow step |
 | `Agent` | the agent that ran it |
 | `Program` | the program and version it ran as |

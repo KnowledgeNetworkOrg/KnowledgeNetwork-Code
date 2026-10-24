@@ -1,0 +1,3 @@
+9.1: I ran fact 2 myself on 2026-10-23 against main: git merge-base --is-ancestor 6956dcc 2cc0910 && git merge-base --is-ancestor 708f50c 2cc0910 exits 0. Accept that in place of the run's own; the pull request quotes this line and says the owner ran it because git is denied in the run. Facts 1 and 3 stand as the run ran them.
+▎
+▎ 9.2: Yes — these RunCoordinatorTests.RetryAsync_* timeouts ("The run never settled.") flake on main too; they are tracked in #620. The Fix leaves RunCoordinatorTests.cs alone and says so; do not change WaitUntil timing. If a later Check fails only on these timeouts, treat it as outside this change and carry on.

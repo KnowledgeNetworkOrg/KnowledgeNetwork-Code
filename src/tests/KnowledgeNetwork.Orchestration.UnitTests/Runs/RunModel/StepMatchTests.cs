@@ -11,7 +11,7 @@ public sealed class StepMatchTests
     [Fact]
     public void Matches_NullStageAndNoOrigins_MatchesAnyStageAndOrigin()
     {
-        // The check loop owns every Check wherever it sits, so an empty filter must match them all.
+        // A match with no stage and no origins names every Check wherever it sits, so it must match them all.
         var match = new StepMatch { Kind = RunStepKind.Check };
 
         foreach (var stage in Enum.GetValues<RunStage>())
@@ -46,8 +46,8 @@ public sealed class StepMatchTests
     [Fact]
     public void Matches_SomeOrigins_MatchesOnlyThoseOrigins()
     {
-        // The review loop must not take the check loop's Fix as its own, though it may sit in the
-        // review stage, or one step would have two owners. The Land loop's Resolve is ruled out the same way.
+        // The review loop must not take another loop's Fix as its own, though it may sit in the
+        // review stage, or one step would have two owners.
         var match = new StepMatch
         {
             Kind = RunStepKind.Edit,
@@ -56,7 +56,6 @@ public sealed class StepMatchTests
 
         match.Matches(Step(RunStepKind.Edit, RunStage.Review, RunStepOrigin.Workflow)).ShouldBeTrue();
         match.Matches(Step(RunStepKind.Edit, RunStage.Review, RunStepOrigin.ReviewLoop)).ShouldBeTrue();
-        match.Matches(Step(RunStepKind.Edit, RunStage.Review, RunStepOrigin.CheckLoop)).ShouldBeFalse();
         match.Matches(Step(RunStepKind.Edit, RunStage.Review, RunStepOrigin.LandLoop)).ShouldBeFalse();
     }
 

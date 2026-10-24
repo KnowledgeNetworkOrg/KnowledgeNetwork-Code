@@ -653,25 +653,6 @@ export function OpenedCard({
                     continue without resolution
                   </PillButton>
                 )}
-                {pause.choices.includes('Drop') && (
-                  <PillButton
-                    disabled={busy || offline}
-                    title={offline ? CARD_DROP_REASONS.offline : undefined}
-                    onClick={() => void decide(latest, 'Drop')}
-                  >
-                    drop the change
-                  </PillButton>
-                )}
-                {pause.choices.includes('Allow') && (
-                  <PillButton
-                    tone="primary"
-                    disabled={busy || offline}
-                    title={offline ? CARD_DROP_REASONS.offline : undefined}
-                    onClick={() => void decide(latest, 'Allow')}
-                  >
-                    allow
-                  </PillButton>
-                )}
               </>
             ) : (
               canCancel(latest) && cancelButton(latest)

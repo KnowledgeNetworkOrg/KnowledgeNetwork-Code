@@ -4,14 +4,13 @@ using Shouldly;
 namespace KnowledgeNetwork.Orchestration.UnitTests.Runs.RunModel;
 
 /// <summary>
-/// The three loops decided in one place: who owns a step's ending, what each loop adds or asks after
+/// The two loops decided in one place: who owns a step's ending, what each loop adds or asks after
 /// a result, and what each does with a person's answer (<c>ADR-008</c> §3).
 /// </summary>
 public sealed partial class LoopRulesTests
 {
     private const RunStepOrigin W = RunStepOrigin.Workflow;
     private const RunStepOrigin RL = RunStepOrigin.ReviewLoop;
-    private const RunStepOrigin CL = RunStepOrigin.CheckLoop;
     private const RunStepOrigin LL = RunStepOrigin.LandLoop;
 
     private const string EditAgent = "edit-agent";
@@ -51,26 +50,20 @@ public sealed partial class LoopRulesTests
     }
 
     [Fact]
-    public void Forms_Always_AreReviewCheckAndLandInThatOrder()
+    public void Forms_Always_AreReviewAndLandInThatOrder()
     {
-        // Declared above the three forms, the list would hold nulls, and OwnerOf would throw on every step.
-        LoopRules.Forms.Select(form => form.Name).ShouldBe([RunStepOrigin.ReviewLoop, RunStepOrigin.CheckLoop, RunStepOrigin.LandLoop]);
+        // Declared above the forms, the list would hold nulls, and OwnerOf would throw on every step.
+        LoopRules.Forms.Select(form => form.Name).ShouldBe([RunStepOrigin.ReviewLoop, RunStepOrigin.LandLoop]);
         LoopRules.Forms[0].ShouldBeSameAs(LoopRules.Review);
-        LoopRules.Forms[1].ShouldBeSameAs(LoopRules.Check);
-        LoopRules.Forms[2].ShouldBeSameAs(LoopRules.Land);
+        LoopRules.Forms[1].ShouldBeSameAs(LoopRules.Land);
     }
 
     [Fact]
-    public void Forms_Always_HoldEachLoopsLimitAndTheLoopsInsideIt()
+    public void Forms_Always_HoldEachLoopsLimit()
     {
-        // The bounds decide when a run asks the person (ADR-008 §3), and the Land loop's count walks
-        // over the check loop's steps (#271): a change to either changes the rule.
+        // The bounds decide when a run asks the person (ADR-008 §3): a change to either changes the rule.
         LoopRules.Review.Limit.ShouldBeNull();
-        LoopRules.Check.Limit.ShouldBe(3);
         LoopRules.Land.Limit.ShouldBe(3);
-        LoopRules.Review.LoopsRunningInsideIt.ShouldBeEmpty();
-        LoopRules.Check.LoopsRunningInsideIt.ShouldBeEmpty();
-        LoopRules.Land.LoopsRunningInsideIt.ShouldBe([RunStepOrigin.CheckLoop]);
     }
 
     [Fact]
@@ -79,8 +72,6 @@ public sealed partial class LoopRulesTests
         // A step no loop owns has no one to decide its ending: a FAIL or REVISE goes unanswered.
         LoopRules.Review.Owns.Select(Described).ShouldBe(
             ["Review/Review/any", "Check/Review/Workflow+ReviewLoop/in the block", "Edit/Review/Workflow+ReviewLoop"]);
-        LoopRules.Check.Owns.Select(Described).ShouldBe(
-            ["Check/any/Workflow+CheckLoop/outside the block", "Edit/any/CheckLoop"]);
         LoopRules.Land.Owns.Select(Described).ShouldBe(["Edit/any/LandLoop", "Check/any/LandLoop"]);
     }
 
@@ -114,16 +105,9 @@ public sealed partial class LoopRulesTests
     }
 
     [Fact]
-    public void OwnerOf_CheckInTheReviewStage_IsTheCheckLoop()
-    {
-        // Ownership is by step, not stage: a Check in the review stage is not judged as a review.
-        LoopRules.OwnerOf(CheckStep(W, null, stage: RunStage.Review)).ShouldBeSameAs(LoopRules.Check);
-    }
-
-    [Fact]
     public void OwnerOf_CheckTheLandLoopAdded_IsTheLandLoop()
     {
-        // The Land loop decides its own Check's FAIL or BLOCKED, not the check loop's rule.
+        // The Land loop decides its own Check's FAIL or BLOCKED, not the review block's rule.
         LoopRules.OwnerOf(CheckStep(LL, 1, stage: RunStage.Delivery)).ShouldBeSameAs(LoopRules.Land);
     }
 
@@ -175,13 +159,6 @@ public sealed partial class LoopRulesTests
     }
 
     [Fact]
-    public void OwnerOf_FixTheCheckLoopAdded_IsTheCheckLoop()
-    {
-        // A Fix is owned by its origin, so a check-loop Fix in the review stage is not a review's.
-        LoopRules.OwnerOf(Fix(CL, 1) with { Stage = RunStage.Review }).ShouldBeSameAs(LoopRules.Check);
-    }
-
-    [Fact]
     public void OwnerOf_FixInAnotherStageThanTheReview_IsNotTheReviewLoops()
     {
         // A loop lives only inside its stage (ADR-008), so a Fix outside it is not the loop's.
@@ -208,11 +185,14 @@ public sealed partial class LoopRulesTests
     [Fact]
     public void RoundsSinceLastDecision_OtherLoopsDecision_IsNotCounted()
     {
-        // Only the loop's own decision resets its count: a review-loop decision between two check-loop
-        // checks is not the check loop's, so it is not counted.
-        var run = Run(CheckStep(CL, 0), Decision(RL, 4, RunStage.Review), CheckStep(CL, 2));
+        // Only the loop's own decision resets its count: a review-loop decision between two Land-loop
+        // checks is not the Land loop's, so it is not counted.
+        var run = Run(
+            CheckStep(LL, 0, stage: RunStage.Delivery),
+            Decision(RL, 4, RunStage.Review),
+            CheckStep(LL, 2, stage: RunStage.Delivery));
 
-        LoopRules.RoundsSinceLastDecision(run, 2, CL).ShouldBe(2);
+        LoopRules.RoundsSinceLastDecision(run, 2, LL).ShouldBe(2);
     }
 
     [Fact]
@@ -220,16 +200,9 @@ public sealed partial class LoopRulesTests
     {
         // Counted from the start, every Check after a Continue with feedback would be past the bound,
         // and the person's Continue with feedback would grant no round at all.
-        var run = Run(Decision(CL, 3, RunStage.Review), CheckStep(CL, 4));
+        var run = Run(Decision(LL, 3, RunStage.Delivery), CheckStep(LL, 4, stage: RunStage.Delivery));
 
-        LoopRules.RoundsSinceLastDecision(run, 1, CL).ShouldBe(1);
-    }
-
-    [Fact]
-    public void RoundsSinceLastDecision_WorkflowCheck_ReturnsZero()
-    {
-        // The workflow's own Check carries no round, so its loop starts with the whole bound ahead.
-        LoopRules.RoundsSinceLastDecision(Run(CheckStep(W, null)), 0, CL).ShouldBe(0);
+        LoopRules.RoundsSinceLastDecision(run, 1, LL).ShouldBe(1);
     }
 
     [Fact]
@@ -252,24 +225,6 @@ public sealed partial class LoopRulesTests
         // Continue with feedback grants a fresh three; counted from the start, the loop would ask
         // again at once.
         LastCount(Run(Resolve(1), Resolve(2), Decision(LL, 2, RunStage.Delivery), Resolve(3))).ShouldBe(1);
-    }
-
-    [Fact]
-    public void RoundsSinceLastDecision_CheckLoopStepsBetweenResolves_StillCounts()
-    {
-        // When the Check after a Resolve fails, the check loop's Fix and Check sit between Resolves;
-        // they run inside the Land loop and must not stop its count.
-        LastCount(Run(Resolve(1), CheckStep(CL, 1), Resolve(2))).ShouldBe(2);
-    }
-
-    [Fact]
-    public void RoundsSinceLastDecision_CheckLoopDecisionBetweenTwoResolves_StillCounts()
-    {
-        // A check-loop decision inside the Land loop is not the Land loop's decision, so it does not
-        // reset the Land loop's count.
-        var run = Run(Resolve(1), CheckStep(CL, 1), Decision(CL, 1, RunStage.Delivery), Resolve(2));
-
-        LastCount(run).ShouldBe(2);
     }
 
     [Fact]
@@ -314,199 +269,12 @@ public sealed partial class LoopRulesTests
     }
 
     [Fact]
-    public void AfterStepEnded_WorkflowCheckFails_IsAgain()
-    {
-        // The workflow's own Check is round 0, so it has the whole bound ahead of it.
-        var run = Run(CheckStep(W, null));
-
-        Ended(run, 0, check: CheckVerdict.Fail).Outcome.ShouldBe(LoopOutcome.Again);
-    }
-
-    [Fact]
-    public void AfterStepEnded_CheckLoopCheckBelowItsBound_IsAgain()
-    {
-        // While rounds are left a FAIL is the tool's to fix, and the person is not asked.
-        var run = Run(CheckStep(CL, LoopRules.Check.Limit!.Value - 1));
-
-        Ended(run, 0, check: CheckVerdict.Fail).Outcome.ShouldBe(LoopOutcome.Again);
-    }
-
-    [Fact]
-    public void AfterStepEnded_CheckAfterADecision_CountsFromTheDecision()
-    {
-        // Continue with feedback at a check decision grants a fresh three; counted from the start,
-        // the loop would ask again at once.
-        var run = Run(
-            Decision(CL, LoopRules.Check.Limit!.Value, RunStage.Review),
-            CheckStep(CL, LoopRules.Check.Limit!.Value + 1));
-
-        Ended(run, 1, check: CheckVerdict.Fail).Outcome.ShouldBe(LoopOutcome.Again);
-    }
-
-    [Fact]
-    public void AfterStepEnded_CheckLoopCheckAtItsBound_IsNotAgain()
-    {
-        // Round 3 is the fourth Check: three Fixes have answered, so its FAIL asks the person.
-        var run = Run(CheckStep(CL, LoopRules.Check.Limit!.Value));
-
-        Ended(run, 0, check: CheckVerdict.Fail).Outcome.ShouldNotBe(LoopOutcome.Again);
-    }
-
-    [Fact]
-    public void AfterStepEnded_CheckLoopCheckAtItsBound_AsksThePerson()
-    {
-        // Reaching the bound asks the person rather than failing the run, so the draft stays open (#195).
-        var run = Run(CheckStep(CL, LoopRules.Check.Limit!.Value));
-
-        Ended(run, 0, check: CheckVerdict.Fail).Outcome.ShouldBe(LoopOutcome.AskThePerson);
-    }
-
-    [Fact]
-    public void AfterStepEnded_CheckBelowItsBound_DoesNotAskThePerson()
-    {
-        // A decision before the bound would hold up a run the tool could still fix.
-        var run = Run(CheckStep(CL, LoopRules.Check.Limit!.Value - 1));
-
-        Ended(run, 0, check: CheckVerdict.Fail).Outcome.ShouldNotBe(LoopOutcome.AskThePerson);
-    }
-
-    [Fact]
-    public void AfterStepEnded_CheckCarryingItsOwnLimit_AsksAtThatLimit()
-    {
-        // The limit is the person's setting the run copied onto its Check, not the default of three.
-        var run = Run(CheckStep(CL, 1) with { MaxFixes = 1 });
-
-        Ended(run, 0, check: CheckVerdict.Fail).Outcome.ShouldBe(LoopOutcome.AskThePerson);
-    }
-
-    [Fact]
-    public void AfterStepEnded_CheckLoopAddsACheck_CarriesTheJudgedChecksLimit()
-    {
-        // Each round's Check restates the one it follows, limit included, or the second round would
-        // fall back to the default.
-        var run = Run(CheckStep(W, null) with { MaxFixes = 5 });
-
-        var decision = Ended(run, 0, check: CheckVerdict.Fail);
-
-        decision.Outcome.ShouldBe(LoopOutcome.Again);
-        decision.Change!.Added.Single(step => step.Kind == RunStepKind.Check).MaxFixes.ShouldBe(5);
-    }
-
-    [Fact]
-    public void AfterStepEnded_CheckSaidNothing_Passes()
-    {
-        // Only a FAIL or a BLOCKED is taken: a Check that gave no verdict did not succeed, and the
-        // run stops on it.
-        var decision = Ended(Run(CheckStep(W, null)), 0, succeeded: false, check: null);
-
-        decision.Outcome.ShouldBe(LoopOutcome.Passes);
-        decision.Change.ShouldBeNull();
-        decision.EndsAsFixRequested.ShouldBeFalse();
-    }
-
-    [Fact]
-    public void AfterStepEnded_CheckSaysBlocked_AsksThePersonAtRoundZero()
-    {
-        // Nothing outside the change can be fixed, so a blocked Check asks at once, whatever its
-        // round and however many fixes its loop had left.
-        Ended(Run(CheckStep(W, null)), 0, check: CheckVerdict.Blocked).Outcome.ShouldBe(LoopOutcome.AskThePerson);
-    }
-
-    [Fact]
-    public void AfterStepEnded_CheckSaysBlockedAfterAFix_AsksThePerson()
-    {
-        // A block is the machine's, not the change's, so it asks at once in any round (#173).
-        var decision = Ended(Run(CheckStep(CL, 1)), 0, check: CheckVerdict.Blocked);
-
-        decision.Outcome.ShouldBe(LoopOutcome.AskThePerson);
-    }
-
-    [Fact]
-    public void AfterStepEnded_CheckPasses_Passes()
-    {
-        // A Fix or a decision after a PASS would hold back a change that is ready to land.
-        Ended(Run(CheckStep(W, null)), 0, check: CheckVerdict.Pass).Outcome.ShouldBe(LoopOutcome.Passes);
-    }
-
-    [Fact]
     public void AfterStepEnded_StepIsNotACheck_IsNotAgain()
     {
         // A verdict counts only from a Check; FAIL in another step's words must not start a Fix.
         var run = Run(EditStep());
 
         Ended(run, 0, check: CheckVerdict.Fail).Outcome.ShouldBe(LoopOutcome.Passes);
-    }
-
-    [Fact]
-    public void AfterStepEnded_WorkflowCheckCarryingAnotherLoopsRound_ReadsItAsRoundZero()
-    {
-        // A loop reads only its own rounds: a round another loop gave a step means nothing here.
-        var run = Run(CheckStep(W, 9));
-
-        Ended(run, 0, check: CheckVerdict.Fail).Outcome.ShouldBe(LoopOutcome.Again);
-    }
-
-    [Fact]
-    public void AfterStepEnded_CheckFailsWithRoundsLeft_AddsAFixAndACheck()
-    {
-        // Each added step copies the agent of its kind before it, so the chosen agents keep their
-        // jobs (ADR-006). Positions: Prepare 0, Plan 1, Edit 2, Review 3, Check 4, Land 5.
-        var run = Around(ReviewStep(W, null), CheckStep(W, null, CheckAgent, CheckModel, RunStage.Review));
-
-        var decision = Ended(run, 4, check: CheckVerdict.Fail);
-
-        decision.Loop.ShouldBe(CL);
-        decision.Outcome.ShouldBe(LoopOutcome.Again);
-        decision.EndsAsFixRequested.ShouldBeTrue();
-        decision.SentenceAdded.ShouldBe("A fix and another check follow.");
-        decision.Change!.AddsADecision.ShouldBeFalse();
-        AssertChange(decision.Change, 4, 6, RunStepKind.Check, RunStage.Review, added: 2);
-        AssertStep(decision.Change.Added[0], "Fix", RunStepKind.Edit, RunPerformer.Agent, EditAgent, EditModel, null, CL, 1);
-        AssertStep(decision.Change.Added[1], "Check", RunStepKind.Check, RunPerformer.Agent, CheckAgent, CheckModel, null, CL, 1);
-    }
-
-    [Fact]
-    public void AfterStepEnded_CheckFailsWithNoRoundsLeft_AsksThePerson()
-    {
-        // The decision carries the loop's round, so Continue with feedback counts its fresh three from
-        // it. Three Fixes have answered the Check: Check 4, Fix 5, Check 6, Fix 7, Check 8, Fix 9,
-        // Check 10.
-        var run = Around(
-            ReviewStep(W, null),
-            CheckStep(W, null, CheckAgent, CheckModel, RunStage.Review),
-            Fix(CL, 1), CheckStep(CL, 1, CheckAgent, CheckModel, RunStage.Review),
-            Fix(CL, 2), CheckStep(CL, 2, CheckAgent, CheckModel, RunStage.Review),
-            Fix(CL, 3), CheckStep(CL, 3, CheckAgent, CheckModel, RunStage.Review));
-
-        var decision = Ended(run, 10, check: CheckVerdict.Fail);
-
-        decision.Loop.ShouldBe(CL);
-        decision.Outcome.ShouldBe(LoopOutcome.AskThePerson);
-        decision.EndsAsFixRequested.ShouldBeTrue();
-        decision.SentenceAdded.ShouldBe("A person decides how to go on.");
-        AssertChange(decision.Change, 10, 12, RunStepKind.Check, RunStage.Review, added: 1);
-        decision.Change!.AddsADecision.ShouldBeTrue();
-        AssertDecision(decision.Change.Added[0], CL, 3, "Three rounds of fixes did not make the check pass.");
-    }
-
-    [Fact]
-    public void AfterStepEnded_CheckSaysBlocked_AsksThePersonWithNoFix()
-    {
-        // The agent cannot fix the machine, so a Fix would only spend a round (#173).
-        var run = Around(ReviewStep(W, null), CheckStep(W, null, CheckAgent, CheckModel, RunStage.Review));
-
-        var decision = Ended(run, 4, check: CheckVerdict.Blocked);
-
-        decision.Loop.ShouldBe(CL);
-        decision.Outcome.ShouldBe(LoopOutcome.AskThePerson);
-        decision.EndsAsFixRequested.ShouldBeTrue();
-        decision.SentenceAdded.ShouldBe("A person decides how to go on.");
-        AssertChange(decision.Change, 4, 6, RunStepKind.Check, RunStage.Review, added: 1);
-        AssertDecision(
-            decision.Change!.Added[0],
-            CL,
-            0,
-            "The check was blocked by something outside the change, so no fix was tried.");
     }
 
     [Fact]
@@ -719,15 +487,6 @@ public sealed partial class LoopRulesTests
         var run = Run(StepBuilder.Plan().Build());
 
         Ended(run, 0).ShouldBeSameAs(LoopDecision.NothingToDo);
-    }
-
-    [Fact]
-    public void AfterStepEnded_FixTheCheckLoopAdded_HasNothingToDo()
-    {
-        // The Check after the Fix judges it; deciding at the Fix as well would add a second round.
-        var run = Run(CheckStep(W, null), Fix(CL, 1) with { Stage = RunStage.Review });
-
-        Ended(run, 1).ShouldBeSameAs(LoopDecision.NothingToDo);
     }
 
     [Fact]
@@ -976,7 +735,7 @@ public sealed partial class LoopRulesTests
             CheckStep(LL, 1, stage: RunStage.Delivery) with { CheckVerdict = CheckVerdict.Fail, Findings = Failures(1) },
             Fix(LL, 1) with { ForACheck = true },
             CheckStep(LL, 1, stage: RunStage.Delivery) with { CheckVerdict = CheckVerdict.Pass },
-            LockedFilesDecision(RunStage.Delivery) with { Decision = DecideAnswer.Drop, State = RunStepState.Succeeded },
+            LockedFilesDecision(RunStage.Delivery) with { Decision = DecideAnswer.ContinueWithFeedback, State = RunStepState.Succeeded },
             CheckStep(LL, 1, stage: RunStage.Delivery) with { CheckVerdict = CheckVerdict.Fail, Findings = Failures(2) },
             Fix(LL, 1) with { ForACheck = true },
             CheckStep(LL, 1, stage: RunStage.Delivery));
@@ -1073,19 +832,6 @@ public sealed partial class LoopRulesTests
     // Adding some steps.
 
     [Fact]
-    public void AddSomeSteps_ZeroOnTheCheckLoop_GivesTheCheckAloneInTheSameRound()
-    {
-        // After a block there is nothing to fix, and the round stays so the bound counts from the
-        // decision (#173).
-        var run = Around(ReviewStep(W, null), CheckStep(W, null, CheckAgent, CheckModel, RunStage.Review));
-
-        var added = LoopRules.AddSomeSteps(run, CL, 4, 2, 0);
-
-        var check = added.ShouldHaveSingleItem();
-        AssertStep(check, "Check", RunStepKind.Check, RunPerformer.Agent, CheckAgent, CheckModel, null, CL, 2);
-    }
-
-    [Fact]
     public void AddSomeSteps_ZeroOnTheReviewLoop_Throws()
     {
         // Only a Check is run again without a Fix; a review would go round changing nothing.
@@ -1120,7 +866,7 @@ public sealed partial class LoopRulesTests
         // Rounds are added one at a time; any other k would skip or repeat a counted round.
         var run = Around(ReviewStep(W, null), CheckStep(W, null));
 
-        Should.Throw<ArgumentOutOfRangeException>(() => LoopRules.AddSomeSteps(run, CL, 4, 0, k)).ShouldBeOfType<ArgumentOutOfRangeException>();
+        Should.Throw<ArgumentOutOfRangeException>(() => LoopRules.AddSomeSteps(run, LL, 4, 0, k)).ShouldBeOfType<ArgumentOutOfRangeException>();
     }
 
     [Fact]
@@ -1149,7 +895,7 @@ public sealed partial class LoopRulesTests
         // A Check made up from nothing would have no agent or model to run with.
         var run = Around(ReviewStep(W, null));
 
-        Should.Throw<InvalidOperationException>(() => LoopRules.AddSomeSteps(run, CL, 3, 0, 1)).ShouldBeOfType<InvalidOperationException>();
+        Should.Throw<InvalidOperationException>(() => LoopRules.AddSomeSteps(run, LL, 3, 0, 0)).ShouldBeOfType<InvalidOperationException>();
     }
 
     // Before Land.
@@ -1409,28 +1155,6 @@ public sealed partial class LoopRulesTests
     }
 
     [Fact]
-    public void AfterTrial_RunStoredWithCheckLoopStepsInsideLand_StillCountsTheResolves()
-    {
-        // A run stored before the Land loop owned its Check holds the check loop's steps between
-        // Resolves; they run inside the Land loop, so its count passes over them as before.
-        var run = Around(
-            ReviewStep(W, null),
-            CheckStep(W, null, stage: RunStage.Review),
-            Resolve(1),
-            CheckStep(CL, 1, stage: RunStage.Delivery),
-            Decision(CL, 1, RunStage.Delivery, DecideAnswer.ContinueWithFeedback),
-            Resolve(2),
-            CheckStep(CL, 2, stage: RunStage.Delivery));
-
-        var decision = LoopRules.AfterTrial(run, ["a.cs"]);
-
-        decision.Outcome.ShouldBe(LoopOutcome.Again);
-        AssertStep(decision.Change!.Added.ShouldHaveSingleItem(), "Resolve", RunStepKind.Edit, RunPerformer.Agent, EditAgent, EditModel, null, LL, 3);
-    }
-
-    // After an answer.
-
-    [Fact]
     public void AfterAnswer_ContinueWithFeedbackAtADecisionAFixRaised_DropsTheWaitingReviewAndAddsTheNextRound()
     {
         // Kept, the Review queued behind the flagging Fix would judge the round twice.
@@ -1511,72 +1235,6 @@ public sealed partial class LoopRulesTests
                 ("Check", W, null), ("Land", W, null),
             ]);
         applied.Steps[5].Decision.ShouldBe(DecideAnswer.ContinueWithoutResolution);
-    }
-
-    [Fact]
-    public void AfterAnswer_ContinueWithFeedbackAtACheckDecisionAfterFail_AddsAFixAndACheck()
-    {
-        // Continue with feedback grants a fresh three, so the next round follows on from the decision's.
-        var run = Around(
-            ReviewStep(W, null),
-            CheckStep(W, null, CheckAgent, CheckModel, RunStage.Review) with { CheckVerdict = CheckVerdict.Fail },
-            Decision(CL, 3, RunStage.Review));
-
-        var decision = LoopRules.AfterAnswer(run, 5, DecideAnswer.ContinueWithFeedback);
-
-        decision.Loop.ShouldBe(CL);
-        decision.Outcome.ShouldBe(LoopOutcome.Again);
-        AssertChange(decision.Change, 5, 7, RunStepKind.Approve, RunStage.Review, added: 2);
-        decision.Change!.Answer.ShouldBe(DecideAnswer.ContinueWithFeedback);
-        decision.Change.DropsTheLoopsWaitingSteps.ShouldBeTrue();
-        AssertStep(decision.Change.Added[0], "Fix", RunStepKind.Edit, RunPerformer.Agent, EditAgent, EditModel, null, CL, 4);
-        AssertStep(decision.Change.Added[1], "Check", RunStepKind.Check, RunPerformer.Agent, CheckAgent, CheckModel, null, CL, 4);
-    }
-
-    [Fact]
-    public void AfterAnswer_ContinueWithFeedbackAtACheckDecisionAfterBlocked_AddsTheCheckAlone()
-    {
-        // No Fix, and the Check keeps the decision's round: the bound counts from the decision (#173).
-        var run = Around(
-            ReviewStep(W, null),
-            CheckStep(W, null, CheckAgent, CheckModel, RunStage.Review) with { CheckVerdict = CheckVerdict.Blocked },
-            Decision(CL, 2, RunStage.Review));
-
-        var decision = LoopRules.AfterAnswer(run, 5, DecideAnswer.ContinueWithFeedback);
-
-        AssertChange(decision.Change, 5, 7, RunStepKind.Approve, RunStage.Review, added: 1);
-        AssertStep(decision.Change!.Added[0], "Check", RunStepKind.Check, RunPerformer.Agent, CheckAgent, CheckModel, null, CL, 2);
-    }
-
-    [Fact]
-    public void AfterAnswer_ContinueWithFeedbackAtACheckDecision_AddsTheStepsInTheChecksStage()
-    {
-        // A loop lives only inside its stage (ADR-008), so its round is drawn where its Check is.
-        var run = Around(
-            CheckStep(W, null, stage: RunStage.Implementation) with { CheckVerdict = CheckVerdict.Fail },
-            Decision(CL, 0, RunStage.Implementation));
-
-        var decision = LoopRules.AfterAnswer(run, 4, DecideAnswer.ContinueWithFeedback);
-
-        decision.Change!.Stage.ShouldBe(RunStage.Implementation);
-    }
-
-    [Fact]
-    public void AfterAnswer_ContinueWithoutResolutionAtACheckDecision_RecordsTheAnswerAndDropsOnly()
-    {
-        // Continuing without resolution goes on without a passing Check, so no Fix or Check may follow.
-        var run = Around(
-            ReviewStep(W, null),
-            CheckStep(W, null, stage: RunStage.Review) with { CheckVerdict = CheckVerdict.Fail },
-            Decision(CL, 0, RunStage.Review));
-
-        var decision = LoopRules.AfterAnswer(run, 5, DecideAnswer.ContinueWithoutResolution);
-
-        decision.Loop.ShouldBe(CL);
-        decision.Outcome.ShouldBe(LoopOutcome.Passes);
-        AssertChange(decision.Change, 5, 7, RunStepKind.Approve, RunStage.Review, added: 0);
-        decision.Change!.Answer.ShouldBe(DecideAnswer.ContinueWithoutResolution);
-        decision.Change.DropsTheLoopsWaitingSteps.ShouldBeTrue();
     }
 
     [Fact]
@@ -1715,31 +1373,6 @@ public sealed partial class LoopRulesTests
     }
 
     [Fact]
-    public void AfterAnswer_ContinueWithoutResolutionAtACheckDecisionWithNoCheckBefore_IsNotTaken()
-    {
-        // Nothing a step's answer reaches should crash the run, so a malformed run is left alone.
-        var run = Around(ReviewStep(W, null), Decision(CL, 0, RunStage.Review));
-
-        var decision = LoopRules.AfterAnswer(run, 4, DecideAnswer.ContinueWithoutResolution);
-
-        decision.NotTakenWarning.ShouldBe("Run {RunId} carried on from a check decision with no check before it to answer.");
-        decision.Change.ShouldBeNull();
-        decision.Outcome.ShouldBe(LoopOutcome.Passes);
-    }
-
-    [Fact]
-    public void AfterAnswer_ContinueWithFeedbackAtACheckDecisionWithNoCheckBefore_IsNotTaken()
-    {
-        // With no Check to copy, adding a round would throw inside the answer.
-        var run = Around(ReviewStep(W, null), Decision(CL, 0, RunStage.Review));
-
-        var decision = LoopRules.AfterAnswer(run, 4, DecideAnswer.ContinueWithFeedback);
-
-        decision.NotTakenWarning.ShouldBe("Run {RunId} carried on from a check decision with no check before it to answer.");
-        decision.Change.ShouldBeNull();
-    }
-
-    [Fact]
     public void AfterAnswer_ContinueWithFeedbackAtAReviewDecisionWithNoReviewBefore_IsNotTaken()
     {
         // With no Review to copy, adding a round would throw inside the answer.
@@ -1750,6 +1383,20 @@ public sealed partial class LoopRulesTests
         decision.NotTakenWarning.ShouldBe("Run {RunId} carried on from a decision with no review before it to answer.");
         decision.Change.ShouldBeNull();
         decision.Outcome.ShouldBe(LoopOutcome.Passes);
+    }
+
+    [Theory]
+    [InlineData(DecideAnswer.Allow)]
+    [InlineData(DecideAnswer.Drop)]
+    public void AfterAnswer_AllowOrDropAsTheWholeDecisionsAnswer_IsNotTaken(DecideAnswer answer)
+    {
+        // Allow and Drop answer one held file each, beside the choice; no decision offers them as its own.
+        var run = Around(Decision(RL, 0, RunStage.Review));
+
+        var decision = LoopRules.AfterAnswer(run, 3, answer);
+
+        decision.NotTakenWarning.ShouldBe($"Run {{RunId}} was answered {answer}, which its decision does not offer.");
+        decision.Change.ShouldBeNull();
     }
 
     [Fact]
@@ -1792,25 +1439,22 @@ public sealed partial class LoopRulesTests
     }
 
     [Fact]
-    public void PausesOf_ReviewCheckAndLandDecisions_ReadEachLoopsFacts()
+    public void PausesOf_ReviewAndLandDecisions_ReadEachLoopsFacts()
     {
         // Every loop's decision is read the same way, whichever loop inserted it.
         var run = Around(
             ReviewStep(W, null),
             Decision(RL, 1, RunStage.Review) with { Detail = "scope: Is this too broad?" },
-            CheckStep(W, null, stage: RunStage.Review),
-            Decision(CL, 3, RunStage.Review) with { Detail = "Three rounds of fixes did not make the check pass." },
             Resolve(1), CheckStep(LL, 1, stage: RunStage.Delivery),
             Decision(LL, 1, RunStage.Delivery) with { Detail = "The branch still conflicts with main." });
 
         var pauses = LoopRules.PausesOf(run);
 
-        pauses.Select(pause => pause.Position).ShouldBe([4, 6, 9]);
-        pauses.Select(pause => pause.Loop).ShouldBe([RL, CL, LL]);
-        pauses.Select(pause => pause.Round).ShouldBe([1, 3, 1]);
+        pauses.Select(pause => pause.Position).ShouldBe([4, 7]);
+        pauses.Select(pause => pause.Loop).ShouldBe([RL, LL]);
+        pauses.Select(pause => pause.Round).ShouldBe([1, 1]);
         pauses.Select(pause => pause.Reason).ShouldBe([
                 "scope: Is this too broad?",
-                "Three rounds of fixes did not make the check pass.",
                 "The branch still conflicts with main.",
             ]);
         foreach (var pause in pauses)
@@ -1821,10 +1465,8 @@ public sealed partial class LoopRulesTests
 
     [Theory]
     [InlineData(RL, RunStepState.Waiting)]
-    [InlineData(CL, RunStepState.Waiting)]
     [InlineData(LL, RunStepState.Waiting)]
     [InlineData(RL, RunStepState.Paused)]
-    [InlineData(CL, RunStepState.Paused)]
     [InlineData(LL, RunStepState.Paused)]
     public void PausesOf_DecisionTheRunIsSittingAt_IsWaiting(RunStepOrigin loop, RunStepState state)
     {
@@ -1838,7 +1480,7 @@ public sealed partial class LoopRulesTests
     public void PausesOf_DecisionTheRunHasNotReachedOrHasPassed_IsNotWaiting()
     {
         var notReached = LoopRules.PausesOf(Run(
-            ReviewStep(W, null), Decision(CL, 0, RunStage.Review), Decision(LL, 0, RunStage.Delivery)));
+            ReviewStep(W, null), Decision(RL, 0, RunStage.Review), Decision(LL, 0, RunStage.Delivery)));
         var passed = LoopRules.PausesOf(Run(Decision(RL, 0, RunStage.Review, DecideAnswer.ContinueWithFeedback))).ShouldHaveSingleItem();
 
         notReached.ShouldAllBe(pause => !pause.Waiting);
@@ -1986,13 +1628,13 @@ public sealed partial class LoopRulesTests
     public void AfterStepEnded_CheckFailsAndHeldLockedFiles_AddsTheRoundWithoutALockedFilesDecision()
     {
         // The held file is asked at the next pause, not before the Fix builds on it.
-        var run = Around(ReviewStep(W, null), CheckStep(W, null, CheckAgent, CheckModel, RunStage.Review));
+        var run = Around(ReviewStep(W, null), BlockCheck(W, null, RunStepState.Succeeded, CheckVerdict.Fail));
 
         var decision = Ended(run, 4, check: CheckVerdict.Fail, held: ["docs/ADR-004.md"]);
 
         decision.Outcome.ShouldBe(LoopOutcome.Again);
         decision.EndsAsFixRequested.ShouldBeTrue();
-        decision.Change!.Added.Select(step => step.Origin).ShouldBe([CL, CL]);
+        decision.Change!.Added.Select(step => step.Origin).ShouldBe([RL, RL]);
     }
 
     [Fact]
@@ -2005,19 +1647,6 @@ public sealed partial class LoopRulesTests
     }
 
     [Fact]
-    public void AfterAnswer_AllowAtALockedFilesDecision_RecordsTheAnswerAndAddsNothing()
-    {
-        var run = Around(LockedFilesDecision(), ReviewStep(W, null));
-
-        var decision = LoopRules.AfterAnswer(run, 3, DecideAnswer.Allow);
-
-        decision.Outcome.ShouldBe(LoopOutcome.Passes);
-        decision.Change!.Answer.ShouldBe(DecideAnswer.Allow);
-        decision.Change.Added.ShouldBeEmpty();
-        decision.Change.DropsTheLoopsWaitingSteps.ShouldBeFalse();
-    }
-
-    [Fact]
     public void AfterAnswer_DropAtALockedFilesDecisionBeforeLand_CheckCarriesTheChecksLimit()
     {
         // The Check a Drop adds before Land restates the nearest Check, the person's fixes a failing
@@ -2026,7 +1655,7 @@ public sealed partial class LoopRulesTests
             CheckStep(W, null, CheckAgent, CheckModel, RunStage.Review) with { MaxFixes = 2 },
             LockedFilesDecision(RunStage.Delivery));
 
-        var decision = LoopRules.AfterAnswer(run, 4, DecideAnswer.Drop);
+        var decision = LoopRules.AfterAnswer(run, 4, DecideAnswer.ContinueWithFeedback, ["CLAUDE.md"]);
 
         decision.Change!.Added.ShouldHaveSingleItem().MaxFixes.ShouldBe(2);
     }
@@ -2115,9 +1744,9 @@ public sealed partial class LoopRulesTests
     public void AfterAnswer_ContinueWithFeedbackAtAPauseCarryingOnlyHeldFiles_AddsNoRoundAndCountsAsNoRound()
     {
         var run = Run(
-            Decision(CL, 3, RunStage.Review, DecideAnswer.ContinueWithFeedback),
-            Fix(CL, 4),
-            LockedFilesDecision(RunStage.Review) with
+            Decision(LL, 3, RunStage.Delivery, DecideAnswer.ContinueWithFeedback),
+            Fix(LL, 4),
+            LockedFilesDecision(RunStage.Delivery) with
             {
                 Concerns =
                 [
@@ -2130,33 +1759,22 @@ public sealed partial class LoopRulesTests
                     },
                 ],
             },
-            CheckStep(CL, 4));
+            CheckStep(LL, 4, stage: RunStage.Delivery));
 
         var decision = LoopRules.AfterAnswer(run, 2, DecideAnswer.ContinueWithFeedback);
 
         decision.Change!.Added.ShouldBeEmpty();
-        LoopRules.RoundsSinceLastDecision(run, 3, CL).ShouldBe(1);
-        LoopRules.RoundsSinceLastDecision(run.Applying(decision.Change), 3, CL).ShouldBe(1);
-    }
-
-    [Fact]
-    public void AfterAnswer_ContinueWithFeedbackAtALockedFilesDecision_IsNotTaken()
-    {
-        var run = Around(LockedFilesDecision(), ReviewStep(W, null));
-
-        var decision = LoopRules.AfterAnswer(run, 3, DecideAnswer.ContinueWithFeedback);
-
-        decision.Change.ShouldBeNull();
-        decision.NotTakenWarning.ShouldNotBeNull();
+        LoopRules.RoundsSinceLastDecision(run, 3, LL).ShouldBe(1);
+        LoopRules.RoundsSinceLastDecision(run.Applying(decision.Change), 3, LL).ShouldBe(1);
     }
 
     [Fact]
     public void AfterAnswer_CheckDecisionAfterALockedFilesDecision_ReadsTheCheckBeforeBoth()
     {
         var run = Around(
-            CheckStep(W, null, CheckAgent, CheckModel, RunStage.Review) with { CheckVerdict = CheckVerdict.Fail },
-            LockedFilesDecision(RunStage.Review),
-            Decision(CL, 0, RunStage.Review));
+            CheckStep(LL, 0, CheckAgent, CheckModel, RunStage.Delivery) with { CheckVerdict = CheckVerdict.Fail },
+            LockedFilesDecision(RunStage.Delivery),
+            Decision(LL, 0, RunStage.Delivery) with { ForACheck = true });
 
         var decision = LoopRules.AfterAnswer(run, 5, DecideAnswer.ContinueWithFeedback);
 
@@ -2169,12 +1787,12 @@ public sealed partial class LoopRulesTests
     {
         // Stopping at it would lose the loop's own decision behind it and ask the person too soon.
         var run = Run(
-            Decision(CL, 3, RunStage.Review, DecideAnswer.ContinueWithFeedback),
-            Fix(CL, 4),
-            LockedFilesDecision(RunStage.Review),
-            CheckStep(CL, 4));
+            Decision(LL, 3, RunStage.Delivery, DecideAnswer.ContinueWithFeedback),
+            Fix(LL, 4),
+            LockedFilesDecision(RunStage.Delivery),
+            CheckStep(LL, 4, stage: RunStage.Delivery));
 
-        LoopRules.RoundsSinceLastDecision(run, 3, CL).ShouldBe(1);
+        LoopRules.RoundsSinceLastDecision(run, 3, LL).ShouldBe(1);
     }
 
     [Fact]
@@ -2182,12 +1800,12 @@ public sealed partial class LoopRulesTests
     {
         // A judge's pause outside a loop leaves the loop's count and its own decision behind it.
         var run = Run(
-            Decision(CL, 3, RunStage.Review, DecideAnswer.ContinueWithFeedback),
-            Fix(CL, 4),
+            Decision(LL, 3, RunStage.Delivery, DecideAnswer.ContinueWithFeedback),
+            Fix(LL, 4),
             ConflictJudgeDecision(),
-            CheckStep(CL, 4));
+            CheckStep(LL, 4, stage: RunStage.Delivery));
 
-        LoopRules.RoundsSinceLastDecision(run, 3, CL).ShouldBe(1);
+        LoopRules.RoundsSinceLastDecision(run, 3, LL).ShouldBe(1);
     }
 
     [Fact]
@@ -2216,7 +1834,7 @@ public sealed partial class LoopRulesTests
             LockedFilesDecision(RunStage.Delivery),
             ConflictJudgeDecision(RunStage.Delivery));
 
-        var decision = LoopRules.AfterAnswer(run, 3, DecideAnswer.Drop);
+        var decision = LoopRules.AfterAnswer(run, 3, DecideAnswer.ContinueWithFeedback, ["CLAUDE.md"]);
 
         decision.Change!.Added.ShouldHaveSingleItem().Kind.ShouldBe(RunStepKind.Check);
     }
@@ -2229,7 +1847,7 @@ public sealed partial class LoopRulesTests
             LockedFilesDecision(RunStage.Delivery),
             Decision(RL, 0, RunStage.Delivery));
 
-        var decision = LoopRules.AfterAnswer(run, 3, DecideAnswer.Drop);
+        var decision = LoopRules.AfterAnswer(run, 3, DecideAnswer.ContinueWithFeedback, ["CLAUDE.md"]);
 
         decision.Change!.Added.ShouldBeEmpty();
     }
@@ -2406,12 +2024,12 @@ public sealed partial class LoopRulesTests
     public void RoundsSinceLastDecision_APauseAskedAgainBetweenRounds_IsPassedOver()
     {
         var run = Run(
-            Decision(CL, 3, RunStage.Review, DecideAnswer.ContinueWithFeedback),
-            Fix(CL, 4),
+            Decision(LL, 3, RunStage.Delivery, DecideAnswer.ContinueWithFeedback),
+            Fix(LL, 4),
             AskedAgainDecision(9, "1.1"),
-            CheckStep(CL, 4));
+            CheckStep(LL, 4, stage: RunStage.Delivery));
 
-        LoopRules.RoundsSinceLastDecision(run, 3, CL).ShouldBe(1);
+        LoopRules.RoundsSinceLastDecision(run, 3, LL).ShouldBe(1);
     }
 
     [Fact]
@@ -2440,25 +2058,29 @@ public sealed partial class LoopRulesTests
     }
 
     [Fact]
-    public void ChoicesAt_LockedFilesDecision_IsAllowDropAndPause()
+    public void ChoicesAt_EveryDecision_IsTheTwoContinuesAndPause()
     {
-        LoopRules.ChoicesAt(LockedFilesDecision()).ShouldBe([DecideAnswer.Allow, DecideAnswer.Drop, DecideAnswer.Pause]);
-    }
-
-    [Fact]
-    public void PausesOf_AllowedLockedFilesDecision_ReadsTheReasonWithoutItsEnding()
-    {
-        var run = Run(LockedFilesDecision() with
+        // A loop's decision, a judge's and a held-files pause all offer the same three; each held
+        // file's Allow or Drop travels beside the choice.
+        var held = LockedFilesDecision() with
         {
-            State = RunStepState.Succeeded,
-            Decision = DecideAnswer.Allow,
-            Detail = LoopRules.AnsweredSentence("This step changed a locked file: CLAUDE.md.", DecideAnswer.Allow),
-        });
+            Concerns =
+            [
+                new PauseConcern
+                {
+                    Id = "3.1",
+                    Kind = PauseConcernKind.LockedFiles,
+                    Sentence = "`CLAUDE.md` differs from the version you last allowed.",
+                    File = "CLAUDE.md",
+                },
+            ],
+        };
 
-        var pause = LoopRules.PausesOf(run).ShouldHaveSingleItem();
-
-        pause.Reason.ShouldBe("This step changed a locked file: CLAUDE.md.");
-        pause.Answer.ShouldBe(DecideAnswer.Allow);
+        foreach (var step in new[] { Decision(RL, 0, RunStage.Review), ConflictJudgeDecision(), held })
+        {
+            LoopRules.ChoicesAt(step).ShouldBe(
+                [DecideAnswer.ContinueWithFeedback, DecideAnswer.ContinueWithoutResolution, DecideAnswer.Pause]);
+        }
     }
 
     [Fact]
@@ -2471,14 +2093,13 @@ public sealed partial class LoopRulesTests
             Resolve(1),
             LockedFilesDecision(RunStage.Delivery));
 
-        var dropped = LoopRules.AfterAnswer(run, 6, DecideAnswer.Drop);
+        var dropped = LoopRules.AfterAnswer(run, 6, DecideAnswer.ContinueWithFeedback, ["CLAUDE.md"]);
         var afterResolve = Ended(run, 5);
 
         dropped.Change!.Added.ShouldHaveSingleItem().ShouldBeEquivalentTo(afterResolve.Change!.Added.ShouldHaveSingleItem());
     }
 
     [Theory]
-    [InlineData(CL)]
     [InlineData(RL)]
     [InlineData(LL)]
     public void AfterStepEnded_CheckBlockedInEachLoop_AsksWithTheSameReason(RunStepOrigin loop)
@@ -2491,7 +2112,6 @@ public sealed partial class LoopRulesTests
     }
 
     [Theory]
-    [InlineData(CL, 3)]
     [InlineData(RL, 1)]
     [InlineData(LL, 1)]
     public void AfterStepEnded_CheckAtItsLimitInEachLoop_AsksWithTheSameReason(RunStepOrigin loop, int limit)
@@ -2526,7 +2146,6 @@ public sealed partial class LoopRulesTests
     [InlineData(LoopDecisionKind.FixAndBothReviewersFromTheDecision)]
     [InlineData(LoopDecisionKind.LandedWithoutTheBase)]
     [InlineData(LoopDecisionKind.ResolveAgain)]
-    [InlineData(LoopDecisionKind.LockedFilesAnswered)]
     [InlineData(LoopDecisionKind.JudgeContinuedWithoutResolution)]
     [InlineData(LoopDecisionKind.JudgeFeedback)]
     public void AfterAnswer_EachDecisionTheLoopsMake_NamesItsKind(LoopDecisionKind kind)
@@ -2561,7 +2180,7 @@ public sealed partial class LoopRulesTests
     [InlineData(DecideAnswer.ContinueWithoutResolution)]
     public void AfterAnswer_LockedFilesDecisionWithConcernsContinued_HasNothingToLog(DecideAnswer answer)
     {
-        // Only Allow and Drop settle locked files as a whole; a decision with concerns is answered per concern.
+        // A held-files pause is answered per concern; its Continue adds nothing for the log to tell.
         var run = Around(
             LockedFilesDecision() with
             {
@@ -2586,7 +2205,6 @@ public sealed partial class LoopRulesTests
 
     private static (Run Run, int Position) CheckJudgedBy(RunStepOrigin loop) => loop switch
     {
-        RunStepOrigin.CheckLoop => (Around(CheckStep(CL, LoopRules.Check.Limit!.Value)), 3),
         RunStepOrigin.ReviewLoop => (Around(
             BlockCheck(W, null, RunStepState.FixRequested) with { MaxFixes = 1 },
             BlockFix(TestsPart, 1),
@@ -2609,9 +2227,9 @@ public sealed partial class LoopRulesTests
     private static LoopDecision DecisionOfKind(LoopDecisionKind kind) => kind switch
     {
         LoopDecisionKind.AsksThePerson => Ended(
-            Around(CheckStep(W, null)), 3, check: CheckVerdict.Blocked),
+            Around(BlockCheck(W, null, RunStepState.Succeeded, CheckVerdict.Blocked)), 3, check: CheckVerdict.Blocked),
         LoopDecisionKind.FixAndCheckAgain => Ended(
-            Around(ReviewStep(W, null), CheckStep(W, null, stage: RunStage.Review)), 4, check: CheckVerdict.Fail),
+            Around(BlockCheck(W, null, RunStepState.Succeeded, CheckVerdict.Fail)), 3, check: CheckVerdict.Fail),
         LoopDecisionKind.CheckAgain => Ended(
             Around(
                 BlockCheck(W, null), BlockReview(W, null), BlockFix(ReviewsPart, 1), BlockReview(RL, 1)),
@@ -2650,24 +2268,21 @@ public sealed partial class LoopRulesTests
     {
         LoopDecisionKind.EndedWithoutAPassingCheck => LoopRules.AfterAnswer(
             Around(
-                ReviewStep(W, null),
-                CheckStep(W, null, stage: RunStage.Review) with { CheckVerdict = CheckVerdict.Fail },
-                Decision(CL, 0, RunStage.Review)),
-            5,
+                CheckStep(LL, 0, stage: RunStage.Delivery) with { CheckVerdict = CheckVerdict.Fail },
+                Decision(LL, 0, RunStage.Delivery) with { ForACheck = true }),
+            4,
             DecideAnswer.ContinueWithoutResolution),
         LoopDecisionKind.CheckAgainAfterBlocked => LoopRules.AfterAnswer(
             Around(
-                ReviewStep(W, null),
-                CheckStep(W, null, CheckAgent, CheckModel, RunStage.Review) with { CheckVerdict = CheckVerdict.Blocked },
-                Decision(CL, 2, RunStage.Review)),
-            5,
+                CheckStep(LL, 0, stage: RunStage.Delivery) with { CheckVerdict = CheckVerdict.Blocked },
+                Decision(LL, 0, RunStage.Delivery) with { ForACheck = true }),
+            4,
             DecideAnswer.ContinueWithFeedback),
         LoopDecisionKind.FixAndCheckFromTheDecision => LoopRules.AfterAnswer(
             Around(
-                ReviewStep(W, null),
-                CheckStep(W, null, CheckAgent, CheckModel, RunStage.Review) with { CheckVerdict = CheckVerdict.Fail },
-                Decision(CL, 3, RunStage.Review)),
-            5,
+                CheckStep(LL, 0, stage: RunStage.Delivery) with { CheckVerdict = CheckVerdict.Fail },
+                Decision(LL, 0, RunStage.Delivery) with { ForACheck = true }),
+            4,
             DecideAnswer.ContinueWithFeedback),
         LoopDecisionKind.EndedWithOpenFindings => LoopRules.AfterAnswer(
             Around(ReviewStep(W, null), Decision(RL, 0, RunStage.Review), CheckStep(W, null)),
@@ -2689,8 +2304,6 @@ public sealed partial class LoopRulesTests
             AfterThreeResolves(withDecision: true), 11, DecideAnswer.ContinueWithoutResolution),
         LoopDecisionKind.ResolveAgain => LoopRules.AfterAnswer(
             AfterThreeResolves(withDecision: true), 11, DecideAnswer.ContinueWithFeedback),
-        LoopDecisionKind.LockedFilesAnswered => LoopRules.AfterAnswer(
-            Around(LockedFilesDecision(), ReviewStep(W, null)), 3, DecideAnswer.Allow),
         LoopDecisionKind.JudgeContinuedWithoutResolution => LoopRules.AfterAnswer(
             Around(ConflictJudgeDecision(RunStage.Delivery)), 3, DecideAnswer.ContinueWithoutResolution),
         LoopDecisionKind.JudgeFeedback => LoopRules.AfterAnswer(
@@ -2721,10 +2334,21 @@ public sealed partial class LoopRulesTests
             Detail = "The conflict judge has something to ask the person.",
         };
 
+    /// <summary>A held-files pause as the engine builds one: a locked-files concern for its one file.</summary>
     private static RunStep LockedFilesDecision(RunStage stage = RunStage.Implementation) =>
         StepBuilder.Decide(RunStepOrigin.LockedFiles).InStage(stage).Build() with
         {
             Detail = "This step changed a locked file: CLAUDE.md.",
+            Concerns =
+            [
+                new PauseConcern
+                {
+                    Id = "1.1",
+                    Kind = PauseConcernKind.LockedFiles,
+                    Sentence = "`CLAUDE.md` differs from the version you last allowed.",
+                    File = "CLAUDE.md",
+                },
+            ],
         };
 
     private static LoopDecision Ended(
@@ -2947,7 +2571,7 @@ public sealed partial class LoopRulesTests
 
     [Theory]
     [InlineData(RunStepKind.Check, RunStepOrigin.Workflow, false, true)]
-    [InlineData(RunStepKind.Check, RunStepOrigin.CheckLoop, false, true)]
+    [InlineData(RunStepKind.Check, RunStepOrigin.LandLoop, false, true)]
     [InlineData(RunStepKind.Review, RunStepOrigin.Workflow, false, false)]
     [InlineData(RunStepKind.Review, RunStepOrigin.Workflow, true, true)]
     [InlineData(RunStepKind.Review, RunStepOrigin.ReviewLoop, false, true)]

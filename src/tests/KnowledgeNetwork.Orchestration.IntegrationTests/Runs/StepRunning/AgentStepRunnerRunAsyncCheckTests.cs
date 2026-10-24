@@ -361,8 +361,8 @@ public sealed class AgentStepRunnerRunAsyncCheckTests : AgentStepRunnerTestsBase
             .InDirectory(repository.Path)
             .OnBranch(RunBranch)
             .Build()
-            .WithStep(4, step => step with { Origin = RunStepOrigin.CheckLoop, Round = 1 })
-            .WithStep(5, step => step with { Origin = RunStepOrigin.CheckLoop, Round = 1 });
+            .WithStep(4, step => step with { Origin = RunStepOrigin.ReviewLoop, BlockPart = RunStepBlockPart.Tests, Round = 1 })
+            .WithStep(5, step => step with { Origin = RunStepOrigin.ReviewLoop, BlockPart = RunStepBlockPart.Tests, Round = 1 });
 
         run = await RanAsync(repository, run, 1, ScriptedAgent.Saying(
             "1. Buffer the reads.\nVerify: node tools/parity.mjs\nAssumptions: none"));

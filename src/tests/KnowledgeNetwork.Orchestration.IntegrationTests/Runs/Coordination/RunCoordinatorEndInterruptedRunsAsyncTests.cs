@@ -727,7 +727,8 @@ public sealed class RunCoordinatorEndInterruptedRunsAsyncTests : RunCoordinatorT
                 Performer = RunPerformer.Person,
                 Stage = kinds[3].Stage,
                 Detail = "The check was blocked: the build needs a secret.",
-                Origin = RunStepOrigin.CheckLoop,
+                Origin = RunStepOrigin.ReviewLoop,
+                BlockPart = RunStepBlockPart.Tests,
                 Round = 0,
             };
 

@@ -58,9 +58,19 @@ public sealed partial class PullRequestWordsTests
             .WithStep(1, step => step with
             {
                 Origin = RunStepOrigin.LockedFiles,
-                Decision = DecideAnswer.Allow,
+                Decision = DecideAnswer.ContinueWithFeedback,
                 Commit = answer,
-                HeldFiles = ["CLAUDE.md"],
+                Concerns =
+                [
+                    new PauseConcern
+                    {
+                        Id = "2.1",
+                        Kind = PauseConcernKind.LockedFiles,
+                        Sentence = "`CLAUDE.md` differs from the version you last allowed.",
+                        File = "CLAUDE.md",
+                        Answer = DecideAnswer.Allow,
+                    },
+                ],
             });
 
         var afterAllow = await words.BodyAsync(allowed, DiffSize.Nothing);
@@ -90,8 +100,18 @@ public sealed partial class PullRequestWordsTests
             .WithStep(3, step => step with
             {
                 Origin = RunStepOrigin.LockedFiles,
-                Decision = DecideAnswer.Drop,
-                HeldFiles = ["CLAUDE.md"],
+                Decision = DecideAnswer.ContinueWithFeedback,
+                Concerns =
+                [
+                    new PauseConcern
+                    {
+                        Id = "4.1",
+                        Kind = PauseConcernKind.LockedFiles,
+                        Sentence = "`CLAUDE.md` differs from the version you last allowed.",
+                        File = "CLAUDE.md",
+                        Answer = DecideAnswer.Drop,
+                    },
+                ],
             }) with
         {
             Directory = repository.Path,
@@ -163,13 +183,23 @@ public sealed partial class PullRequestWordsTests
                 RunStepKind.Approve,
                 RunStepKind.Land)
             .WithStep(2, step => step with { State = RunStepState.Succeeded, Commit = held, Detail = "Made the change." })
-            .WithStep(3, step => step with { Origin = RunStepOrigin.CheckLoop, State = RunStepState.Succeeded })
+            .WithStep(3, step => step with { Origin = RunStepOrigin.LandLoop, State = RunStepState.Succeeded })
             .WithStep(4, step => step with
             {
                 Origin = RunStepOrigin.LockedFiles,
-                Decision = DecideAnswer.Drop,
-                HeldFiles = ["CLAUDE.md"],
+                Decision = DecideAnswer.ContinueWithFeedback,
                 Detail = "The locked file was dropped.",
+                Concerns =
+                [
+                    new PauseConcern
+                    {
+                        Id = "5.1",
+                        Kind = PauseConcernKind.LockedFiles,
+                        Sentence = "`CLAUDE.md` differs from the version you last allowed.",
+                        File = "CLAUDE.md",
+                        Answer = DecideAnswer.Drop,
+                    },
+                ],
             }) with
         {
             Directory = repository.Path,
@@ -213,8 +243,18 @@ public sealed partial class PullRequestWordsTests
             .WithStep(3, step => step with
             {
                 Origin = RunStepOrigin.LockedFiles,
-                Decision = DecideAnswer.Drop,
-                HeldFiles = ["CLAUDE.md"],
+                Decision = DecideAnswer.ContinueWithFeedback,
+                Concerns =
+                [
+                    new PauseConcern
+                    {
+                        Id = "4.1",
+                        Kind = PauseConcernKind.LockedFiles,
+                        Sentence = "`CLAUDE.md` differs from the version you last allowed.",
+                        File = "CLAUDE.md",
+                        Answer = DecideAnswer.Drop,
+                    },
+                ],
             })
             .WithStep(4, step => step with { State = RunStepState.Succeeded, Detail = "Reviewed the change: PASS." }) with
         {

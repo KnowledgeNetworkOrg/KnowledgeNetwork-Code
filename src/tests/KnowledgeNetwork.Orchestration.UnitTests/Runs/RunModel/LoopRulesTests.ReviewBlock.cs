@@ -15,8 +15,7 @@ public sealed partial class LoopRulesTests
     [Fact]
     public void OwnerOf_CheckInTheBlock_IsTheReviewLoop()
     {
-        // The Check of a run stored before the block sits in the Review stage too, and is the check
-        // loop's: only the part tells them apart.
+        // The block's Check sits in the Review stage and carries its part, so the review loop owns it.
         LoopRules.OwnerOf(BlockCheck(W, null)).ShouldBeSameAs(LoopRules.Review);
     }
 
@@ -24,12 +23,6 @@ public sealed partial class LoopRulesTests
     public void OwnerOf_CheckTheReviewLoopAddedInTheBlock_IsTheReviewLoop()
     {
         LoopRules.OwnerOf(BlockCheck(RL, 1)).ShouldBeSameAs(LoopRules.Review);
-    }
-
-    [Fact]
-    public void OwnerOf_CheckWithNoPartInTheReviewStage_IsStillTheCheckLoop()
-    {
-        LoopRules.OwnerOf(CheckStep(W, null, stage: RunStage.Review)).ShouldBeSameAs(LoopRules.Check);
     }
 
     [Fact]
@@ -117,7 +110,7 @@ public sealed partial class LoopRulesTests
     [Fact]
     public void AfterStepEnded_BlockCheckCarryingALowerLimit_AsksAtThatLimit()
     {
-        // The limit is the person's setting the run copied onto its Check, as the check loop's was.
+        // The limit is the person's setting the run copied onto its Check, as the Land loop's is.
         var run = Around(
             BlockCheck(W, null, RunStepState.FixRequested) with { MaxFixes = 1 },
             BlockFix(TestsPart, 1),
@@ -581,7 +574,6 @@ public sealed partial class LoopRulesTests
     }
 
     [Theory]
-    [InlineData(CL)]
     [InlineData(RL)]
     [InlineData(LL)]
     public void AfterAnswer_ContinueWithFeedbackAfterABlockedCheckWithAHeldFileOpen_IsCheckAgainAfterBlocked(
@@ -654,10 +646,6 @@ public sealed partial class LoopRulesTests
 
     private static (Run Run, int At) BlockedCheckAnsweredIn(RunStepOrigin loop) => loop switch
     {
-        RunStepOrigin.CheckLoop => (Around(
-            ReviewStep(W, null),
-            CheckStep(W, null, CheckAgent, CheckModel, RunStage.Review) with { CheckVerdict = CheckVerdict.Blocked },
-            Decision(CL, 2, RunStage.Review)), 5),
         RunStepOrigin.ReviewLoop => (Around(
             BlockCheck(W, null, RunStepState.FixRequested, CheckVerdict.Blocked),
             BlockDecision(TestsPart, 0), BlockReview(W, null, RunStepState.Waiting)), 4),
@@ -837,9 +825,9 @@ public sealed partial class LoopRulesTests
     }
 
     [Fact]
-    public void ReviewFollows_FixOfARunStoredBeforeTheBlock_IsFalse()
+    public void ReviewFollows_FixWithNoPart_IsFalse()
     {
-        LoopRules.ReviewFollows(Run(Fix(CL, 1)), Fix(CL, 1)).ShouldBeFalse();
+        LoopRules.ReviewFollows(Run(Fix(LL, 1)), Fix(LL, 1)).ShouldBeFalse();
     }
 
     [Fact]
@@ -929,7 +917,6 @@ public sealed partial class LoopRulesTests
         {
             Round = null,
             BlockPart = null,
-            HeldFiles = ["CLAUDE.md"],
             Concerns =
             [
                 new PauseConcern

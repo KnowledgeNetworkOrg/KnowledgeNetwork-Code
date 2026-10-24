@@ -250,5 +250,10 @@ The unit project's `TestRulesTests` also checks, once, what is not about one tes
   are listed in the test;
 - a file of the orchestration project whose namespace is not its folder.
 
+A comment that introduces a reading kept only for rows written before some change carries the
+marker `Older rows: layout N.`, N being `RunsDatabaseLayout.Version` when it was written. The suite
+fails, naming the file and line, for any such marker in `src/backend` whose N is below the current
+layout version.
+
 The test of these rules is itself the one exception, because it tests the suite rather than a
 class.

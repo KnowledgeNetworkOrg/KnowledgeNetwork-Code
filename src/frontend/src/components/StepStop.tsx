@@ -76,8 +76,6 @@ export function StepStop({
 
   const pause = run.pauses.find((one) => one.position === position)
   const decision = pause !== undefined
-  // A locked-files decision is answered by its buttons alone: there is nothing to say to it.
-  const buttonsOnly = pause !== undefined && !pause.choices.includes('ContinueWithFeedback')
 
   const send = async (text: string) => {
     setRefusal(null)
@@ -119,14 +117,10 @@ export function StepStop({
         round={repeatOf(run, position)}
         facts={factsOf(run, step)}
         now={
-          state === 'running' && step.detail
-            ? { sentence: step.detail }
-            : state === 'asks' && buttonsOnly
-              ? { sentence: step.detail, sub: 'Allow keeps the change, drop puts the files back, and pause rests the run.' }
-              : undefined
+          state === 'running' && step.detail ? { sentence: step.detail } : undefined
         }
         ask={
-          state === 'asks' && !readOnly && !buttonsOnly
+          state === 'asks' && !readOnly
             ? {
                 question: step.detail || 'The run is waiting for your answer.',
                 context: refusal ? (

@@ -188,7 +188,7 @@ public sealed class LockedFilesGuardTests
         });
 
         var allowed = await guard.AllowedVersionAsync(
-            repository.Path, Run(basis, Allow(answer, "CLAUDE.md")), "CLAUDE.md");
+            repository.Path, Run(basis, AtAPause(answer, RunStepOrigin.LockedFiles, DecideAnswer.Allow)), "CLAUDE.md");
 
         (await TextOfAsync(repository, allowed)).ShouldBe("rules, allowed\n");
         allowed.EarlierAllowNoLongerApplies.ShouldBeFalse();
@@ -212,7 +212,7 @@ public sealed class LockedFilesGuardTests
             StageEverything = true,
         });
 
-        var run = Run(basis, Allow(answer, "CLAUDE.md"));
+        var run = Run(basis, AtAPause(answer, RunStepOrigin.LockedFiles, DecideAnswer.Allow));
 
         var allowed = await guard.AllowedVersionAsync(repository.Path, run, "CLAUDE.md");
 
@@ -238,7 +238,7 @@ public sealed class LockedFilesGuardTests
         await repository.Git.RunAsync(repository.Directory, ["fetch", "origin"]);
         await repository.Git.RunAsync(repository.Directory, ["merge", "--no-edit", "origin/main"]);
 
-        var run = Run(repository.BaseCommit, Allow(answer, "CLAUDE.md")) with { BaseBranch = "main" };
+        var run = Run(repository.BaseCommit, AtAPause(answer, RunStepOrigin.LockedFiles, DecideAnswer.Allow)) with { BaseBranch = "main" };
 
         var allowed = await guard.AllowedVersionAsync(repository.Directory, run, "CLAUDE.md");
 
@@ -266,7 +266,7 @@ public sealed class LockedFilesGuardTests
         await repository.Git.RunAsync(repository.Directory, ["add", "CLAUDE.md"]);
         await repository.Git.RunAsync(repository.Directory, ["commit", "--no-edit"]);
 
-        var run = Run(repository.BaseCommit, Allow(answer, "CLAUDE.md")) with { BaseBranch = "main" };
+        var run = Run(repository.BaseCommit, AtAPause(answer, RunStepOrigin.LockedFiles, DecideAnswer.Allow)) with { BaseBranch = "main" };
 
         var allowed = await guard.AllowedVersionAsync(repository.Directory, run, "CLAUDE.md");
 
@@ -303,7 +303,7 @@ public sealed class LockedFilesGuardTests
             StageEverything = true,
         });
 
-        var run = Run(basis, Allow(answer, "CLAUDE.md"));
+        var run = Run(basis, AtAPause(answer, RunStepOrigin.LockedFiles, DecideAnswer.Allow));
 
         (await guard.UnallowedAsync(repository.Path, run, "")).ShouldBeEmpty();
 
@@ -467,7 +467,7 @@ public sealed class LockedFilesGuardTests
 
         await repository.CommitAsync("A later step's change", "CLAUDE.md", "something else\n");
 
-        var run = Run(repository.BaseCommit, Allow(answer, "CLAUDE.md")) with { BaseBranch = "main" };
+        var run = Run(repository.BaseCommit, AtAPause(answer, RunStepOrigin.LockedFiles, DecideAnswer.Allow)) with { BaseBranch = "main" };
 
         await guard.RestoreAllowedAsync(repository.Directory, run, ["CLAUDE.md"]);
 
@@ -568,7 +568,7 @@ public sealed class LockedFilesGuardTests
         await ExecutableAsync(repository, "CLAUDE.md");
         await CommitAsync(repository, "Approve #1");
         var answer = await HeadAsync(repository);
-        var run = Run(basis, Allow(answer, "CLAUDE.md"));
+        var run = Run(basis, AtAPause(answer, RunStepOrigin.LockedFiles, DecideAnswer.Allow));
 
         (await guard.AllowedVersionAsync(repository.Path, run, "CLAUDE.md")).Mode.ShouldBe("100755");
         (await guard.UnallowedAsync(repository.Path, run, "")).ShouldBeEmpty();
@@ -613,7 +613,7 @@ public sealed class LockedFilesGuardTests
 
         await repository.CommitAsync("A later step's change", "CLAUDE.md", "something else\n");
 
-        var run = Run(repository.BaseCommit, Allow(answer, "CLAUDE.md")) with { BaseBranch = "main" };
+        var run = Run(repository.BaseCommit, AtAPause(answer, RunStepOrigin.LockedFiles, DecideAnswer.Allow)) with { BaseBranch = "main" };
 
         (await guard.AllowedVersionAsync(repository.Directory, run, "CLAUDE.md")).Revision.ShouldBeNull();
 
@@ -640,7 +640,7 @@ public sealed class LockedFilesGuardTests
         await repository.Git.RunAsync(repository.Directory, ["fetch", "origin"]);
         await repository.Git.RunAsync(repository.Directory, ["merge", "--no-edit", "origin/main"]);
 
-        var run = Run(repository.BaseCommit, Allow(answer, "CLAUDE.md")) with { BaseBranch = "main" };
+        var run = Run(repository.BaseCommit, AtAPause(answer, RunStepOrigin.LockedFiles, DecideAnswer.Allow)) with { BaseBranch = "main" };
 
         var allowed = await guard.AllowedVersionAsync(repository.Directory, run, "CLAUDE.md");
 
@@ -660,7 +660,7 @@ public sealed class LockedFilesGuardTests
         await repository.WriteAsync("CLAUDE.md", "rules, allowed once\n");
         await CommitAsync(repository, "A step's change");
 
-        var run = Run(basis, Allow("0123456789abcdef0123456789abcdef01234567", "CLAUDE.md"));
+        var run = Run(basis, AtAPause("0123456789abcdef0123456789abcdef01234567", RunStepOrigin.LockedFiles, DecideAnswer.Allow));
 
         var allowed = await guard.AllowedVersionAsync(repository.Path, run, "CLAUDE.md");
 
@@ -668,17 +668,6 @@ public sealed class LockedFilesGuardTests
         (await TextOfAsync(repository, allowed)).ShouldBe("rules\n");
         (await guard.UnallowedAsync(repository.Path, run, "")).ShouldBe(["CLAUDE.md"]);
     }
-
-    private static RunStep Allow(string commit, params string[] files) => new()
-    {
-        Name = "Decide",
-        Kind = RunStepKind.Approve,
-        Performer = RunPerformer.Person,
-        Origin = RunStepOrigin.LockedFiles,
-        Decision = DecideAnswer.Allow,
-        Commit = commit,
-        HeldFiles = files,
-    };
 
     /// <summary>A loop's or the judge's decision whose concern answered CLAUDE.md.</summary>
     private static RunStep AtAPause(string commit, RunStepOrigin origin, DecideAnswer file) => new()

@@ -729,7 +729,7 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts, IJudgeSessions
     /// </summary>
     private static bool Begins(StepEvent @event) =>
         @event is StepEvent.Start or StepEvent.Retry or StepEvent.Answer or StepEvent.ContinueWithFeedback
-            or StepEvent.ContinueWithoutResolution or StepEvent.Allow or StepEvent.Drop;
+            or StepEvent.ContinueWithoutResolution;
 
     /// <summary>Whether a step is not yet done: neither succeeded nor asked for its fix.</summary>
     private static bool Undone(RunStep step) =>
@@ -1317,7 +1317,6 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts, IJudgeSessions
                 Findings = step.Findings,
                 RanWith = step.RanWith,
                 Decision = step.Decision,
-                HeldFiles = step.HeldFiles,
                 ForACheck = step.ForACheck,
                 ConflictedFiles = step.ConflictedFiles,
                 Concerns = step.Concerns,
@@ -1471,12 +1470,6 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts, IJudgeSessions
         /// recorded, by the same no-upgrade reasoning as <see cref="Agent"/>.
         /// </summary>
         public DecideAnswer? Decision { get; init; }
-
-        /// <summary>
-        /// The locked files a decision asks about, or null — in every row written before they were
-        /// kept, by the same no-upgrade reasoning as <see cref="Agent"/>.
-        /// </summary>
-        public string[]? HeldFiles { get; init; }
 
         /// <summary>
         /// Whether a Land-loop Fix or decision answers a Check, or null — in every row written before

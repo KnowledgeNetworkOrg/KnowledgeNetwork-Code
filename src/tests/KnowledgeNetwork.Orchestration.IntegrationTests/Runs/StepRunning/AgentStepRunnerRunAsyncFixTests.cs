@@ -400,7 +400,7 @@ public sealed class AgentStepRunnerRunAsyncFixTests : AgentStepRunnerTestsBase
             .InDirectory(repository.Path)
             .OnBranch(RunBranch)
             .Build()
-            .WithStep(3, step => step with { Origin = RunStepOrigin.CheckLoop, Round = LoopRules.Check.Limit!.Value });
+            .WithStep(3, step => step with { Origin = RunStepOrigin.LandLoop, Round = LoopRules.DefaultLimit });
 
         var agent = ScriptedAgent.Checking(
             AgentStepRunnerBuilder.Buttons, "FAIL", "FAIL\nReaderTests fails.", failures: ["ReaderTests fails."]);

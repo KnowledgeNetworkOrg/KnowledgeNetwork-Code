@@ -123,12 +123,6 @@ describe('judgeSessionLine', () => {
     })
   })
 
-  it('judgeSessionLine_AfterACheckRound_SaysThatLoop', () => {
-    expect(judgeSessionLine(session({ loop: 'CheckLoop', round: 1 }), run).moment).toBe(
-      'after check round 1',
-    )
-  })
-
   it('judgeSessionLine_AfterALandRound_SaysTheMergeConflictRound', () => {
     expect(judgeSessionLine(session({ loop: 'LandLoop', round: 1 }), run).moment).toBe(
       'after merge-conflict round 1',

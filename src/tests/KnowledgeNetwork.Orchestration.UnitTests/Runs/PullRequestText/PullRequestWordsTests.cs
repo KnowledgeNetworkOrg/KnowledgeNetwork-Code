@@ -618,7 +618,8 @@ public sealed partial class PullRequestWordsTests
                 RunStepKind.Land)
             .WithStep(3, step => step with
             {
-                Origin = RunStepOrigin.CheckLoop,
+                Origin = RunStepOrigin.ReviewLoop,
+                BlockPart = RunStepBlockPart.Tests,
                 Decision = DecideAnswer.ContinueWithoutResolution,
             })
             .Succeeded(5, "The check passed.");
@@ -1300,7 +1301,7 @@ public sealed partial class PullRequestWordsTests
     [Fact]
     public async Task Body_AChangeNoReviewSaw_ListsTheSucceededFixAndResolve()
     {
-        // A check-loop Fix and a Land-loop Resolve both ran after the last review, so no review saw
+        // A Land-loop Fix and a Land-loop Resolve both ran after the last review, so no review saw
         // them. A Fix that failed is not listed even though its commit changed files, because no
         // reader is asked to review a step that did not succeed.
         var run = BareRun(
@@ -1317,7 +1318,7 @@ public sealed partial class PullRequestWordsTests
             .WithStep(4, step => step with
             {
                 Name = "Fix",
-                Origin = RunStepOrigin.CheckLoop,
+                Origin = RunStepOrigin.LandLoop,
                 State = RunStepState.Succeeded,
                 StartCommit = "fix-base",
                 Commit = "fix-changed",
@@ -1470,7 +1471,7 @@ public sealed partial class PullRequestWordsTests
             .WithStep(4, step => step with
             {
                 Name = "Fix",
-                Origin = RunStepOrigin.CheckLoop,
+                Origin = RunStepOrigin.LandLoop,
                 State = RunStepState.Succeeded,
                 StartCommit = "fix-base",
                 Commit = "fix-own",
@@ -1676,7 +1677,7 @@ public sealed partial class PullRequestWordsTests
             .WithStep(4, step => step with
             {
                 Name = "Fix",
-                Origin = RunStepOrigin.CheckLoop,
+                Origin = RunStepOrigin.LandLoop,
                 State = RunStepState.Succeeded,
                 StartCommit = "fix-base",
                 Commit = null,
@@ -1781,7 +1782,7 @@ public sealed partial class PullRequestWordsTests
             .WithStep(4, step => step with
             {
                 Name = "Fix",
-                Origin = RunStepOrigin.CheckLoop,
+                Origin = RunStepOrigin.LandLoop,
                 State = RunStepState.Succeeded,
                 StartCommit = "fix-base",
                 Commit = "fix-gone",
@@ -2069,7 +2070,7 @@ public sealed partial class PullRequestWordsTests
                 .WithStep(4, step => step with
                 {
                     Name = "Fix",
-                    Origin = RunStepOrigin.CheckLoop,
+                    Origin = RunStepOrigin.LandLoop,
                     State = RunStepState.Succeeded,
                     StartCommit = "fix-base",
                     Commit = "fix-changed",
@@ -2145,7 +2146,8 @@ public sealed partial class PullRequestWordsTests
             .Recording(3, "check-commit", null)
             .WithStep(4, step => step with
             {
-                Origin = RunStepOrigin.CheckLoop,
+                Origin = RunStepOrigin.ReviewLoop,
+                BlockPart = RunStepBlockPart.Tests,
                 Decision = DecideAnswer.ContinueWithoutResolution,
             })
             .Succeeded(5, "Reviewed the change.")
@@ -2322,7 +2324,7 @@ public sealed partial class PullRequestWordsTests
         };
 
     /// <summary>
-    /// A run with a Check and a check-loop Decide a person continued without resolution, for the
+    /// A run with a Check and a review-block Decide a person continued without resolution, for the
     /// check section's own rules.
     /// </summary>
     private static Run CheckDecisionRun() =>
@@ -2335,7 +2337,8 @@ public sealed partial class PullRequestWordsTests
             RunStepKind.Land)
         .WithStep(4, step => step with
         {
-            Origin = RunStepOrigin.CheckLoop,
+            Origin = RunStepOrigin.ReviewLoop,
+            BlockPart = RunStepBlockPart.Tests,
             Decision = DecideAnswer.ContinueWithoutResolution,
         });
 

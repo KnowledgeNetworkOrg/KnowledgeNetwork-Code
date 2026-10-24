@@ -45,8 +45,8 @@ public sealed record AgentStepResult
     /// for every other kind, for a check that pressed none, and for an agent that did not finish.
     /// </summary>
     /// <remarks>
-    /// Handed back because the Check loop decides by it (ADR-008): a FAIL goes round, a Fix and
-    /// another Check; once the loop has no rounds left, or the check says BLOCKED, it stops at a
+    /// Handed back because the loop that owns the Check decides by it (ADR-008): a FAIL goes round,
+    /// a Fix and another Check; once the loop has no rounds left, or the check says BLOCKED, it stops at a
     /// Decide step. A check with no verdict fails the run at once, since running it again would not
     /// change anything.
     /// </remarks>

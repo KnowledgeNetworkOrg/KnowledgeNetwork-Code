@@ -937,8 +937,7 @@ public sealed class PullRequestWords(
                 if (concern.Kind == PauseConcernKind.LockedFiles)
                 {
                     var file = concern.File is { Length: > 0 } path ? $"`{path}`" : concern.Sentence;
-                    var word = concern.Answer
-                        ?? (step is { Origin: RunStepOrigin.LockedFiles, Concerns: null } ? pause.Answer : null);
+                    var word = concern.Answer;
                     var lapsed = concern.EarlierAllowNoLongerApplies
                         ? " The change you allowed no longer applies to the newer base, so the earlier Allow no longer counts."
                         : "";
@@ -1014,7 +1013,6 @@ public sealed class PullRequestWords(
     {
         RunStepOrigin.ReviewLoop when part == RunStepBlockPart.Tests => "review block's tests",
         RunStepOrigin.ReviewLoop => "review loop",
-        RunStepOrigin.CheckLoop => "check loop",
         RunStepOrigin.LandLoop => "Land loop",
         RunStepOrigin.ConflictJudge => "conflict judge",
         RunStepOrigin.LockedFiles => "locked files",
@@ -1208,7 +1206,7 @@ public sealed class PullRequestWords(
         return section.ToString().TrimEnd();
     }
 
-    /// <summary>The line for a locked-files decision answered Drop, or null when it is not one or a review saw it.</summary>
+    /// <summary>The line for a pause whose held files were dropped, or null when it dropped none or a review saw it.</summary>
     private async Task<string?> DroppedLineAsync(
         Run run,
         int position,
@@ -1217,36 +1215,17 @@ public sealed class PullRequestWords(
     {
         var step = run.Steps[position];
 
-        IReadOnlyList<string> dropped;
-
-        if (step.Concerns is { } concerns)
-        {
-            dropped = [.. concerns
-                .Where(concern => concern.Kind == PauseConcernKind.LockedFiles
-                    && concern.Answer == DecideAnswer.Drop
-                    && concern.File is { Length: > 0 })
-                .Select(concern => concern.File!)];
-        }
-        else if (step.Origin == RunStepOrigin.LockedFiles && step.Decision == DecideAnswer.Drop)
-        {
-            try
-            {
-                dropped = step.HeldFiles
-                    ?? (position > 0 && run.Steps[position - 1].Commit is { } commit && lockedFiles is not null
-                        ? await lockedFiles.HeldByAsync(directory, commit, cancellationToken)
-                        : []);
-            }
-            catch (GitCommandException ex)
-            {
-                logger.LogWarning(ex, "Run {RunId} could not read what a drop named", run.Id);
-
-                return null;
-            }
-        }
-        else
+        if (step.Concerns is not { } concerns)
         {
             return null;
         }
+
+        var dropped = concerns
+            .Where(concern => concern.Kind == PauseConcernKind.LockedFiles
+                && concern.Answer == DecideAnswer.Drop
+                && concern.File is { Length: > 0 })
+            .Select(concern => concern.File!)
+            .ToList();
 
         if (run.Steps
             .Skip(position + 1)
@@ -1401,8 +1380,7 @@ public sealed class PullRequestWords(
     private static int? LastContinueWithoutResolutionCheckDecision(Run run) =>
         LoopRules.PausesOf(run)
             .LastOrDefault(pause =>
-                (pause.Loop == RunStepOrigin.CheckLoop
-                    || (pause.Loop == RunStepOrigin.LandLoop && run.Steps[pause.Position].ForACheck == true)
+                ((pause.Loop == RunStepOrigin.LandLoop && run.Steps[pause.Position].ForACheck == true)
                     || LoopRules.PartEndedBy(run.Steps[pause.Position]) == RunStepBlockPart.Tests)
                 && pause.Answer == DecideAnswer.ContinueWithoutResolution)
             ?.Position;

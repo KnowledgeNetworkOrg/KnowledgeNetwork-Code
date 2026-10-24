@@ -16,8 +16,6 @@ const loopWords = (loop: JudgeSession['loop']) => {
   switch (loop) {
     case 'ReviewLoop':
       return 'review'
-    case 'CheckLoop':
-      return 'check'
     case 'LandLoop':
       return 'merge-conflict'
     default:

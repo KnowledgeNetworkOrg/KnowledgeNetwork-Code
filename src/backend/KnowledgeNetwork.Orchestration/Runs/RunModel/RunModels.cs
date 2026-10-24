@@ -23,8 +23,8 @@ public enum RunStepKind
 /// <remarks>
 /// Decided 2026-09-28 by <c>ADR-009-step-moves-are-checked-and-recorded.md</c> §6 and its addendum:
 /// a step copied from the workflow when the run started is <see cref="Workflow"/>, and one a loop
-/// inserted — the Fix and Review of the review loop, the Fix and Check of the check loop, the
-/// Resolve and Check of the Land loop, and a Decide step — says which loop.
+/// inserted — the Fix and Review of the review loop, the Resolve and Check of the Land loop, and a
+/// Decide step — says which loop.
 /// </remarks>
 public enum RunStepOrigin
 {
@@ -33,12 +33,6 @@ public enum RunStepOrigin
 
     /// <summary>Inserted by the review loop: a Fix, a Review, in the review block a Check, or the Decide step.</summary>
     ReviewLoop,
-
-    /// <summary>
-    /// Inserted by the check loop of a run stored before the review block: a Fix, a Check, or the
-    /// Decide step.
-    /// </summary>
-    CheckLoop,
 
     /// <summary>
     /// Inserted by the Land loop: a Resolve, the Check after it, a Fix answering that Check, or the
@@ -176,19 +170,6 @@ public enum StepEvent
 
     /// <summary>A person answered a decision with Continue without resolution.</summary>
     ContinueWithoutResolution,
-
-    /// <summary>
-    /// A person kept a file's change to locked files, recorded on its concern beside the decision's
-    /// own choice. Still the move of a locked-files decision stored before it carried concerns.
-    /// </summary>
-    Allow,
-
-    /// <summary>
-    /// A person dropped a file's change to locked files, recorded on its concern; the file goes back
-    /// to the version last allowed. Still the move of a locked-files decision stored before it
-    /// carried concerns.
-    /// </summary>
-    Drop,
 
     /// <summary>A person chose Pause run at a decision.</summary>
     Pause,
@@ -600,17 +581,10 @@ public sealed record RunStep
 
     /// <summary>
     /// The choice a person gave at this decision: Continue with feedback or Continue without
-    /// resolution, or Allow or Drop on a locked-files decision stored before it carried concerns.
-    /// Null on every other step, and on a decision not yet answered. Never Pause: that rests the run
-    /// before anything is recorded.
+    /// resolution. Null on every other step, and on a decision not yet answered. Never Pause: that
+    /// rests the run before anything is recorded.
     /// </summary>
     public DecideAnswer? Decision { get; init; }
-
-    /// <summary>
-    /// The locked files a locked-files decision asks about. Null on every other step, and on a
-    /// decision stored before the files were kept.
-    /// </summary>
-    public IReadOnlyList<string>? HeldFiles { get; init; }
 
     /// <summary>
     /// True on a Land-loop Fix that answers a failing Check, and on a Land-loop decision taken
@@ -630,7 +604,7 @@ public sealed record RunStep
 
     /// <summary>
     /// Everything this decision asks the person about, each with its own id. Null on a decision that
-    /// carries only its own reason, and on every decision stored before concerns existed.
+    /// carries only its own reason.
     /// </summary>
     public IReadOnlyList<PauseConcern>? Concerns { get; init; }
 

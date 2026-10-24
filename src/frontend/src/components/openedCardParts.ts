@@ -271,15 +271,14 @@ export const numbered = (runs: Run[]) =>
 
 /**
  * The held files left unanswered, with the answer chosen beside each, as the request carries them.
- * A choice is kept by its concern's id, so one made at another pause never rides along; a
- * locked-files decision stored before concerns is answered whole, so it carries none.
+ * A choice is kept by its concern's id, so one made at another pause never rides along.
  */
 export function heldAnswers(
   run: Run,
   pause: Run['pauses'][number] | undefined,
   choices: Record<string, 'Allow' | 'Drop'>,
 ): HeldFileAnswer[] {
-  if (pause === undefined || run.steps[pause.position]?.concerns == null) return []
+  if (pause === undefined) return []
 
   return pause.concerns
     .filter(

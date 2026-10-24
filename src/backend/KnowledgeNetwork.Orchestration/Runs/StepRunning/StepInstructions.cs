@@ -624,11 +624,7 @@ public sealed class StepInstructions(IStepCommits commits, ILogger<StepInstructi
         {
             var earlier = run.Steps[at];
 
-            // A locked-files decision stored before concerns is about which files the run keeps, not
-            // about the work; one carrying concerns is a pause like any other, and its words reach
-            // the steps after it.
-            if (earlier.Performer != RunPerformer.Person
-                || (earlier is { Origin: RunStepOrigin.LockedFiles, Concerns: null }))
+            if (earlier.Performer != RunPerformer.Person)
             {
                 continue;
             }

@@ -2,8 +2,9 @@
 
 Written 2026-09-26 while reviewing #191, from the code on `main` at `0c4f40a`. §1 and §2 were
 checked again on 2026-10-13 against `main` at `3e834d2` (`RunModels.cs`, `StepMoveTable.cs`):
-eight step states and thirteen events. Two more events, `Allow` and `Drop`, came on 2026-10-13
-with the locked-files decision (ADR-010, addendum of 2026-10-13 on locked files): fifteen.
+eight step states and thirteen events. The two more events, `Allow` and `Drop`, that came on
+2026-10-13 with the locked-files decision were removed 2026-10-23 (#591), so there are thirteen
+again.
 `ADR-009-step-moves-are-checked-and-recorded.md` decides that a step's state moves only as a
 table allows, that every move is recorded, and that a step records where it started. This file is
 that table, and the list of every way a step ends, each traced to the code that makes it. Where the
@@ -56,14 +57,14 @@ endings are found (§7).
 | `Cancel` | a person ended the run: Cancel on the board (§4, D) |
 | `Answer` | a person answered a gate |
 | `ContinueWithFeedback`, `ContinueWithoutResolution`, `Pause` | a person answered a decision (a Decide step) *(renamed and added 2026-10-06, #305)* |
-| `Allow`, `Drop` | a person answered a locked-files decision: keep the step's change to the locked files, or put them back *(2026-10-13, ADR-010 addendum)* |
 | `Resume` | a person resumed a paused run: the decision goes back to waiting *(2026-10-06, #305)* |
 | `Retry` | a person retried an ended run (#74) *(renamed from `Resume` 2026-10-06, #305)* |
 
 Every event is a verb, and most lead to the state of the same meaning. The exceptions are plain:
 `Start` leads to `Running`, `Retry` back to `Running` or `Waiting`, `Resume` to `Waiting`,
 `RunOutOfAllowance` to `Interrupted`, and the answers that end a decision (`ContinueWithFeedback`,
-`ContinueWithoutResolution`, `Allow`, `Drop`) to `Succeeded`.
+`ContinueWithoutResolution`) to `Succeeded`. *(The `Allow` and `Drop` events were removed
+2026-10-23, #591.)*
 
 ### The run's own state, derived from its steps
 
@@ -87,8 +88,7 @@ Review step of a round starts with the first, #417.)*
 | --- | --- | --- | --- |
 | Waiting | `Start` | Running | a tool's or an agent's step begins |
 | Waiting | `Answer` | Succeeded | a person answers a gate |
-| Waiting | `ContinueWithFeedback`, `ContinueWithoutResolution` | Succeeded | a person answers a loop's decision |
-| Waiting | `Allow`, `Drop` | Succeeded | a person answers a locked-files decision; Drop's commit puts the held files back *(2026-10-13)* |
+| Waiting | `ContinueWithFeedback`, `ContinueWithoutResolution` | Succeeded | a person answers a decision |
 | Waiting | `Pause` | Paused | a person chooses Pause run at a decision *(2026-10-06, #305)* |
 | Waiting | `Cancel` | Cancelled | a person cancels at a gate or between two steps. The server takes it at a decision too; an open card's page offers none there, so a person pauses first (D3, D8) *(2026-10-06, #305)* |
 | Waiting | `Fail` | Failed | building the brief went wrong, before the step began |
@@ -105,7 +105,8 @@ Review step of a round starts with the first, #417.)*
 | Failed, Interrupted, Cancelled — a Land step | `Retry` | Waiting | #74; the trial merge is tried again while it waits, whether or not it started *(2026-10-04, #167; #270)* |
 | Failed, Interrupted, Cancelled — a person's step | `Retry` | Waiting | #74; the attempt goes up by one |
 
-Everything else is refused.
+Everything else is refused. *(The `Waiting | Allow, Drop | Succeeded` row was removed 2026-10-23,
+#591: each held file's answer travels beside the decision's own choice.)*
 
 - **`Retry` and `Resume` are the only moves backwards.** `Succeeded` and `FixRequested` are final.
   `Retry` brings back an ended run; `Resume` leaves `Paused`. Each means one thing *(2026-10-06,
@@ -120,12 +121,11 @@ Everything else is refused.
   not a Decide step the tool inserted, so a workflow's approve step cannot rest a run *(2026-10-06,
   #305)*.
   *(ADR-013 §8, not built yet: also the Decide steps of the pauses outside a loop.)*
-- **Each decision takes its own answers** *(2026-10-13)*. A locked-files decision (origin
-  `LockedFiles`, inserted directly after a step whose commit held locked files) takes `Allow`,
-  `Drop` and `Pause`; a loop's decision takes `ContinueWithFeedback`, `ContinueWithoutResolution`
-  and `Pause`. The table refuses each the other's.
+- **Every decision takes the same answers** *(2026-10-13; changed 2026-10-23, #591)*. Every
+  decision takes `ContinueWithFeedback`, `ContinueWithoutResolution` and `Pause`, with each held
+  file's own Allow or Drop travelling beside the choice rather than as an event.
 - **Only a person's step is answered, and only a Check asks for a fix.** `Answer`,
-  `ContinueWithFeedback`, `ContinueWithoutResolution`, `Allow`, `Drop` and `Pause` move only a person's step, `Start`
+  `ContinueWithFeedback`, `ContinueWithoutResolution` and `Pause` move only a person's step, `Start`
   and `Interrupt` never do, and `RequestFix` moves only a Check. The "When" column says so; the
   table refuses the rest (added 2026-09-27, #190). **Only an agent's step runs out of allowance**
   (2026-10-02, #197): the tool's and the person's steps do not spend it.

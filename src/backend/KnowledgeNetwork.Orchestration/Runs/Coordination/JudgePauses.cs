@@ -149,7 +149,7 @@ public sealed class JudgePauses(IRunStore runs, IJudgeSessions sessions)
             return heldPauseAdded && current.Steps[answered + 1].Origin == RunStepOrigin.LockedFiles
                 ? current.WithStep(answered + 1, held => held with
                 {
-                    Detail = $"This run still needs your Allow or Drop for {FileListText.FilesNamed(held.HeldFiles ?? [])}, "
+                    Detail = $"This run still needs your Allow or Drop for {FileListText.FilesNamed(HeldOf(held))}, "
                         + "and the conflict judge read your answer and found it left some questions open.",
                     Concerns = [.. asked, .. held.Concerns ?? []],
                 })
@@ -206,7 +206,6 @@ public sealed class JudgePauses(IRunStore runs, IJudgeSessions sessions)
                     Detail = questions.Count > 0 ? DecisionSentence : HeldSentence(held),
                     Stage = stage,
                     BlockPart = origin == RunStepOrigin.ConflictJudge ? PartHeldBack(run, insertAfter) : null,
-                    HeldFiles = held.Count > 0 ? [.. held.Select(file => file.File)] : null,
                 },
             ],
             AddsADecision = true,
@@ -228,6 +227,11 @@ public sealed class JudgePauses(IRunStore runs, IJudgeSessions sessions)
     private static string HeldSentence(IReadOnlyList<HeldFileFact> held) =>
         $"This run changed locked files: {FileListText.FilesNamed([.. held.Select(file => file.File)])}. "
         + "Allow keeps a file's change; Drop puts back the version you last allowed, on the base as the run last merged it.";
+
+    private static IReadOnlyList<string> HeldOf(RunStep step) =>
+        [.. (step.Concerns ?? [])
+            .Where(concern => concern.Kind == PauseConcernKind.LockedFiles && concern.File is { Length: > 0 })
+            .Select(concern => concern.File!)];
 
     /// <summary>
     /// The part of the review block the step directly after the new decision belongs to, when the

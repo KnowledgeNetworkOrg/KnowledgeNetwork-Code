@@ -181,7 +181,7 @@ public sealed class LockedFilesGuard(IGitRunner git) : ILockedFilesGuard
         var asBase = VersionOf(atBase, false) with { Revision = atBase is null ? null : baseRevision };
         var asBaseAllowLapsed = asBase with { EarlierAllowNoLongerApplies = true };
 
-        if (await LastAllowAsync(directory, run, path, cancellationToken) is not { } allow)
+        if (LastAllow(run, path) is not { } allow)
         {
             return asBase;
         }
@@ -267,7 +267,7 @@ public sealed class LockedFilesGuard(IGitRunner git) : ILockedFilesGuard
             : LockedFiles.None;
 
         var candidates = changed
-            .Concat(await AllowedPathsAsync(directory, run, cancellationToken))
+            .Concat(AllowedPaths(run))
             .Distinct(StringComparer.Ordinal);
 
         var held = new List<string>();
@@ -467,11 +467,7 @@ public sealed class LockedFilesGuard(IGitRunner git) : ILockedFilesGuard
     }
 
     /// <summary>The last decision whose Allow named a path, and so whose commit holds its allowed version.</summary>
-    private async Task<RunStep?> LastAllowAsync(
-        string directory,
-        Run run,
-        string path,
-        CancellationToken cancellationToken)
+    private static RunStep? LastAllow(Run run, string path)
     {
         RunStep? last = null;
 
@@ -484,9 +480,7 @@ public sealed class LockedFilesGuard(IGitRunner git) : ILockedFilesGuard
                 continue;
             }
 
-            var files = await AllowedFilesOfAsync(directory, run, position, cancellationToken);
-
-            if (files.Contains(path, StringComparer.Ordinal))
+            if (AllowedFilesOf(run, position).Contains(path, StringComparer.Ordinal))
             {
                 last = step;
             }
@@ -496,16 +490,13 @@ public sealed class LockedFilesGuard(IGitRunner git) : ILockedFilesGuard
     }
 
     /// <summary>Every path an Allow named.</summary>
-    private async Task<IReadOnlyList<string>> AllowedPathsAsync(
-        string directory,
-        Run run,
-        CancellationToken cancellationToken)
+    private static IReadOnlyList<string> AllowedPaths(Run run)
     {
         var paths = new List<string>();
 
         for (var position = 0; position < run.Steps.Count; position++)
         {
-            paths.AddRange(await AllowedFilesOfAsync(directory, run, position, cancellationToken));
+            paths.AddRange(AllowedFilesOf(run, position));
         }
 
         return paths.Distinct(StringComparer.Ordinal).ToList();
@@ -513,50 +504,15 @@ public sealed class LockedFilesGuard(IGitRunner git) : ILockedFilesGuard
 
     /// <summary>
     /// The files a decision allowed: each held-file concern answered Allow, on a decision of any
-    /// origin, or every file of a locked-files decision stored before concerns and answered Allow.
+    /// origin.
     /// </summary>
-    private async Task<IReadOnlyList<string>> AllowedFilesOfAsync(
-        string directory,
-        Run run,
-        int position,
-        CancellationToken cancellationToken)
-    {
-        var step = run.Steps[position];
-
-        if (step.Concerns is { } concerns)
-        {
-            return
-            [
-                .. concerns
-                    .Where(concern => concern is
-                        { Kind: PauseConcernKind.LockedFiles, Answer: DecideAnswer.Allow, File: { Length: > 0 } })
-                    .Select(concern => concern.File!),
-            ];
-        }
-
-        return step.Origin == RunStepOrigin.LockedFiles && step.Decision == DecideAnswer.Allow
-            ? await HeldFilesOfAsync(directory, run, position, cancellationToken)
-            : [];
-    }
-
-    /// <summary>A decision's stored files, or the step before it for a decision stored before they were.</summary>
-    private async Task<IReadOnlyList<string>> HeldFilesOfAsync(
-        string directory,
-        Run run,
-        int position,
-        CancellationToken cancellationToken)
-    {
-        var step = run.Steps[position];
-
-        if (step.HeldFiles is { } stored)
-        {
-            return stored;
-        }
-
-        return position > 0 && run.Steps[position - 1].Commit is { Length: > 0 } commit
-            ? await HeldByAsync(directory, commit, cancellationToken)
-            : [];
-    }
+    private static IReadOnlyList<string> AllowedFilesOf(Run run, int position) =>
+        [
+            .. (run.Steps[position].Concerns ?? [])
+                .Where(concern => concern is
+                    { Kind: PauseConcernKind.LockedFiles, Answer: DecideAnswer.Allow, File: { Length: > 0 } })
+                .Select(concern => concern.File!),
+        ];
 
     /// <summary>
     /// Applies the Allowed change to the newer base with a three-way merge and returns the merged

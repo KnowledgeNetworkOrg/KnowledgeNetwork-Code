@@ -43,8 +43,6 @@ public abstract partial class RunCoordinatorTestsBase
 
     private protected const RunStepOrigin RL = RunStepOrigin.ReviewLoop;
 
-    private protected const RunStepOrigin CL = RunStepOrigin.CheckLoop;
-
     /// <summary>
     /// How long the coordinator's silence watch waits between its looks: a copy of the
     /// coordinator's own, which the tests cannot read.

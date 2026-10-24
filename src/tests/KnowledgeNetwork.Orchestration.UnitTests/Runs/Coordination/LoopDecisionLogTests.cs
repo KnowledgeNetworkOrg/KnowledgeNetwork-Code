@@ -44,7 +44,6 @@ public sealed class LoopDecisionLogTests
             (LoopDecisionKind.FixAndBothReviewersFromTheDecision, "Run run-1 carries on from the decision with a Fix and a review by both reviewers."),
             (LoopDecisionKind.LandedWithoutTheBase, "Run run-1 continued without resolution, landing without the base merged in."),
             (LoopDecisionKind.ResolveAgain, "Run run-1 resolves its conflict again from the decision."),
-            (LoopDecisionKind.LockedFilesAnswered, "Run run-1 carries on with its change to locked files allowed."),
             (LoopDecisionKind.JudgeContinuedWithoutResolution, "Run run-1 continued without resolution from the conflict judge's decision."),
             (LoopDecisionKind.JudgeFeedback, "Run run-1 carries on from the conflict judge's decision with feedback."),
         };
@@ -55,18 +54,6 @@ public sealed class LoopDecisionLogTests
         }
 
         table.Select(row => row.Line).Distinct().Count().ShouldBe(table.Length);
-    }
-
-    [Fact]
-    public void LogAfterAnswer_LockedFilesDropped_WritesDropped()
-    {
-        var logger = new RecordingLogger<LoopDecisionLog>();
-
-        new LoopDecisionLog(logger).LogAfterAnswer(
-            RunId, DecideAnswer.Drop, Decision(LoopDecisionKind.LockedFilesAnswered));
-
-        logger.Entries.Select(entry => entry.Message).ShouldBe(
-            ["Run run-1 carries on with its change to locked files dropped."]);
     }
 
     [Fact]
@@ -120,7 +107,7 @@ public sealed class LoopDecisionLogTests
     {
         var logger = new RecordingLogger<LoopDecisionLog>();
 
-        new LoopDecisionLog(logger).LogAfterAnswer(RunId, DecideAnswer.Allow, Decision(kind));
+        new LoopDecisionLog(logger).LogAfterAnswer(RunId, Decision(kind));
 
         return [.. logger.Entries.Select(entry => entry.Message)];
     }

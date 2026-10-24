@@ -444,13 +444,6 @@ public static class FindingsLedger
             {
                 finding.Status = FindingStatus.Left;
             }
-
-            // A run stored before #559 keeps its check loop deciding a Check the Land loop now owns.
-            if (raisedBy is { Kind: RunStepKind.Check, Origin: RunStepOrigin.LandLoop }
-                && decision.Origin == RunStepOrigin.CheckLoop)
-            {
-                finding.Status = FindingStatus.Left;
-            }
         }
     }
 

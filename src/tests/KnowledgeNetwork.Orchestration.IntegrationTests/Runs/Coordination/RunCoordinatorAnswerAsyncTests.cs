@@ -411,7 +411,7 @@ public sealed class RunCoordinatorAnswerAsyncTests : RunCoordinatorTestsBase
     public async Task AnswerAsync_ContinueWithFeedbackAtACheckDecision_InsertsAFixAndACheckOfTheNextRound()
     {
         // Continue with feedback at a check decision inserts a Fix and a Check of the next round
-        // after the decision, each carrying the check loop's origin and round, and copying agent and
+        // after the decision, each carrying the review loop's origin and round, and copying agent and
         // model as the loop's own insertion does.
         await WithFreshStore(async store =>
         {

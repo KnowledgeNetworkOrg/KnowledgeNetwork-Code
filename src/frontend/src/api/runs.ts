@@ -42,7 +42,6 @@ export type RunStepKind = 'Prepare' | 'Plan' | 'Edit' | 'Check' | 'Review' | 'Ap
 export type RunStepOrigin =
   | 'Workflow'
   | 'ReviewLoop'
-  | 'CheckLoop'
   | 'LandLoop'
   | 'LockedFiles'
   | 'ConflictJudge'
@@ -529,9 +528,8 @@ export const fetchJudgeSessions = (id: string, signal?: AbortSignal) =>
  *
  * At a decision (an approve step the tool inserted, recognised by its origin rather than its name)
  * the answer carries which choice it was — continue with feedback, continue without resolution or
- * pause at a loop's, allow, drop or pause at a locked-files decision stored before concerns — rather
- * than leaving the server to read the words back. A decision carrying held files takes each file's
- * Allow or Drop beside the choice. An ordinary approve step is answered with words alone.
+ * pause — rather than leaving the server to read the words back. A decision carrying held files takes
+ * each file's Allow or Drop beside the choice. An ordinary approve step is answered with words alone.
  */
 export const answerRun = (
   id: string,

@@ -25,8 +25,7 @@ public interface IPersonStepRunner
     /// up the file the answer is written to (<c>ADR-007-step-words-live-in-files.md</c> §2).
     /// </param>
     /// <param name="answer">
-    /// The choice at a decision, or null at an ordinary gate. Drop restores the locked files to the
-    /// version the person last allowed, in the same commit as the answer.
+    /// The choice at a decision, or null at an ordinary gate.
     /// </param>
     /// <param name="heldFiles">
     /// Each open held file's Allow or Drop. Every file answered Drop is restored together in this
@@ -100,31 +99,11 @@ public sealed class PersonStepRunner(
 
         IReadOnlyList<string> dropped = [];
 
-        if (lockedFiles is null
-            && (answer == DecideAnswer.Drop
-                || (heldFiles?.Any(one => one.Answer == DecideAnswer.Drop) ?? false)))
-        {
-            return Refused("There is no held change before this decision to drop.");
-        }
-
         if (heldFiles is { Count: > 0 })
         {
             dropped = [.. heldFiles
                 .Where(one => one.Answer == DecideAnswer.Drop)
                 .Select(one => one.File)];
-        }
-        else if (answer == DecideAnswer.Drop)
-        {
-            dropped = run.Steps[position].HeldFiles
-                ?? (position > 0 && run.Steps[position - 1].Commit is { } held
-                    ? await lockedFiles!.HeldByAsync(directory, held, cancellationToken)
-                    : []);
-
-            // A decision that names nothing held would be dropped in words only.
-            if (dropped.Count == 0)
-            {
-                return Refused("This decision names no held files, so nothing was dropped.");
-            }
         }
 
         if (dropped.Count > 0)

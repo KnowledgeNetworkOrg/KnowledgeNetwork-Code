@@ -581,7 +581,6 @@ public sealed class ConflictJudge(
     private static string? LoopWord(RunStepOrigin? loop) => loop switch
     {
         RunStepOrigin.ReviewLoop => "review",
-        RunStepOrigin.CheckLoop => "check",
         RunStepOrigin.LandLoop => "land",
         _ => null,
     };
