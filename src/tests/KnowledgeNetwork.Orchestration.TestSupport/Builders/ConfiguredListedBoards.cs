@@ -1,6 +1,7 @@
 using KnowledgeNetwork.Orchestration.Board;
 using KnowledgeNetwork.Orchestration.Settings;
 using KnowledgeNetwork.Orchestration.Startup;
+using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -20,6 +21,7 @@ internal sealed class ConfiguredListedBoards : IDisposable
     private const string Shipped = """{ "Board": { "Owner": "shipped", "ProjectNumber": 5 } }""";
 
     private readonly TempFolder folder = new();
+    private readonly DataFolder data;
     private readonly ServiceProvider provider;
     private readonly string userFile;
     private readonly string computerFile;
@@ -28,7 +30,7 @@ internal sealed class ConfiguredListedBoards : IDisposable
     /// <param name="computerJson">The computer file, or null when it does not exist.</param>
     public ConfiguredListedBoards(string? settingsJson, string? computerJson = null)
     {
-        var data = DataFolder.Resolve(Path.Combine(folder.Path, "data"));
+        data = DataFolder.Resolve(Path.Combine(folder.Path, "data"));
         var user = UserFolder.Resolve(Path.Combine(folder.Path, "user"));
         var shippedFile = Path.Combine(folder.Path, "shipped.json");
 
@@ -95,6 +97,16 @@ internal sealed class ConfiguredListedBoards : IDisposable
     public void Dispose()
     {
         provider.Dispose();
+
+        // AddOrchestration opens the runs database in the data folder, and the SQLite pool keeps
+        // that file open after the store is gone, so Windows would refuse to delete the folder.
+        // Only this file's pool: emptying every pool breaks another test mid-query.
+        using (var connection = new SqliteConnection(
+            new SqliteConnectionStringBuilder { DataSource = Path.GetFullPath(data.RunsDatabase) }.ToString()))
+        {
+            SqliteConnection.ClearPool(connection);
+        }
+
         folder.Dispose();
     }
 }

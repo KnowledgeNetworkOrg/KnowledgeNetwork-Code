@@ -33,6 +33,12 @@
     <ProjectReference Include="..\KnowledgeNetwork.Orchestration.TestSupport\KnowledgeNetwork.Orchestration.TestSupport.csproj" />
   </ItemGroup>
 
+  <!-- Output of a test that left a folder behind is a diagnostic message, which the runner shows
+       only when this says so. -->
+  <ItemGroup>
+    <None Update="xunit.runner.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
   <!-- Real agent output, captured once and kept, so the translation is tested against what the
        vendor actually emits rather than against what we remember it emitting. -->
   <ItemGroup>

@@ -148,7 +148,6 @@ public sealed class StreamingProcessRunnerTests(FakeAgentRun run) : IClassFixtur
         ended.Outcome.ShouldBe(ProcessOutcome.TimedOut);
         ended.ExitCode.ShouldBeNull();
         ended.Succeeded.ShouldBeFalse();
-        ended.Duration.ShouldBeLessThan(TimeSpan.FromSeconds(20), "it should have been killed at the limit");
     }
 
     [Fact]

@@ -49,31 +49,31 @@ public sealed class RunEventHubTests
         var hub = new RunEventHub();
         const string runId = "bbbbbbbb";
 
-        var received = new List<RunPublishedEvent>();
+        var enumerator = hub.WatchAsync(runId).GetAsyncEnumerator();
 
-        var watching = Task.Run(async () =>
+        try
         {
-            await foreach (var next in hub.WatchAsync(runId))
-            {
-                received.Add(next);
+            // The watcher is registered before this first move returns, so anything published after
+            // it is a live tail rather than a replay of the backlog.
+            var first = enumerator.MoveNextAsync().AsTask();
 
-                if (received.Count == 2)
-                {
-                    break;
-                }
-            }
-        });
+            hub.Publish(runId, 2, "Edit", new AgentSaid("live one"));
+            hub.Publish(runId, 2, "Edit", new AgentSaid("live two"));
 
-        // Gives the background task a moment to reach its subscription before there is anything
-        // for it to see.
-        await Task.Delay(100);
+            var received = new List<RunPublishedEvent>();
 
-        hub.Publish(runId, 2, "Edit", new AgentSaid("live one"));
-        hub.Publish(runId, 2, "Edit", new AgentSaid("live two"));
+            (await Moved(first)).ShouldBeTrue();
+            received.Add(enumerator.Current);
 
-        await watching.WaitAsync(TestWaits.StuckAfter);
+            (await Moved(enumerator.MoveNextAsync().AsTask())).ShouldBeTrue();
+            received.Add(enumerator.Current);
 
-        received.Select(Text).ShouldBe(["live one", "live two"]);
+            received.Select(Text).ShouldBe(["live one", "live two"]);
+        }
+        finally
+        {
+            await Disposed(enumerator);
+        }
     }
 
     [Fact]
@@ -82,26 +82,21 @@ public sealed class RunEventHubTests
         var hub = new RunEventHub();
         const string runId = "cccccccc";
 
-        var watching = Task.Run(async () =>
+        var enumerator = hub.WatchAsync(runId).GetAsyncEnumerator();
+
+        try
         {
-            var count = 0;
+            var waiting = enumerator.MoveNextAsync().AsTask();
 
-            await foreach (var _ in hub.WatchAsync(runId))
-            {
-                count++;
-            }
+            hub.Close(runId);
 
-            return count;
-        });
-
-        await Task.Delay(100);
-
-        hub.Close(runId);
-
-        // If Close did not reach an already-waiting watcher, this would hang rather than fail.
-        var count = await watching.WaitAsync(TestWaits.StuckAfter);
-
-        count.ShouldBe(0);
+            // If Close did not reach an already-waiting watcher, this would hang rather than fail.
+            (await Moved(waiting)).ShouldBeFalse();
+        }
+        finally
+        {
+            await Disposed(enumerator);
+        }
     }
 
     [Fact]
@@ -125,7 +120,7 @@ public sealed class RunEventHubTests
 
             hub.Publish(runId, 1, "Plan", new AgentSaid("first"));
 
-            (await registering.WaitAsync(TestWaits.StuckAfter)).ShouldBeTrue();
+            (await Moved(registering)).ShouldBeTrue();
 
             var publishing = Task.Run(() =>
             {
@@ -151,13 +146,13 @@ public sealed class RunEventHubTests
                 return count;
             });
 
-            var total = await drainTask.WaitAsync(TestWaits.StuckAfter);
+            var total = await Moved(drainTask);
 
             (total < 10_001).ShouldBeTrue($"expected the watcher to be cut off well short of everything published, got {total}");
         }
         finally
         {
-            await enumerator.DisposeAsync();
+            await Disposed(enumerator);
         }
     }
 
@@ -263,6 +258,32 @@ public sealed class RunEventHubTests
         }
 
         published.ShouldHaveSingleItem().At.ShouldBe(time.GetUtcNow());
+    }
+
+    private static async Task<T> Moved<T>(Task<T> move)
+    {
+        try
+        {
+            return await move.WaitAsync(TestWaits.StuckAfter);
+        }
+        catch (TimeoutException)
+        {
+            throw new ShouldAssertException(
+                $"The watcher was stuck: the run event hub did not reach it within {TestWaits.StuckAfter.TotalMinutes} minutes.");
+        }
+    }
+
+    private static async Task Disposed(IAsyncEnumerator<RunPublishedEvent> enumerator)
+    {
+        try
+        {
+            await enumerator.DisposeAsync();
+        }
+        catch (NotSupportedException)
+        {
+            // A move still suspended cannot be disposed; swallowing that leaves the stuck message
+            // as the failure a person sees.
+        }
     }
 
     private static string Text(RunPublishedEvent published) => published.Event.ShouldBeOfType<AgentSaid>().Text;

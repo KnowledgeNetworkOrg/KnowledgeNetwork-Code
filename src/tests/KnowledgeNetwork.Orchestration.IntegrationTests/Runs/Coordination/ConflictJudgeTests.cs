@@ -15,16 +15,16 @@ namespace KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination;
 
 public sealed class ConflictJudgeTests : IDisposable
 {
-    /// <summary>The folder this test's store is in, let go of and deleted once the test is done.</summary>
-    private TempFolder? _storeFolder;
+    /// <summary>The test's folders, let go of and deleted once the test is done.</summary>
+    private readonly List<TempFolder> _folders = [];
 
     /// <summary>
-    /// The test's own <c>using</c> deleted its folder before the store's pooled connection let go
-    /// of it, which Windows refuses, so it is deleted again here once that connection is gone.
+    /// Deleted here rather than by each test's <c>using</c>: the store's pooled connection holds
+    /// <c>runs.db</c> until it is let go of, and Windows refuses to delete a file that is open.
     /// </summary>
     public void Dispose()
     {
-        if (_storeFolder is { } folder)
+        foreach (var folder in _folders)
         {
             SqliteFiles.LetGoOfDatabasesIn(folder.Path);
 
@@ -32,10 +32,19 @@ public sealed class ConflictJudgeTests : IDisposable
         }
     }
 
+    private TempFolder NewFolder()
+    {
+        var folder = new TempFolder("kn-judge-");
+
+        _folders.Add(folder);
+
+        return folder;
+    }
+
     [Fact]
     public async Task RunAsync_ASessionDone_WritesAReportFileAndCompletesItsRow()
     {
-        using var folder = new TempFolder("kn-judge-");
+        var folder = NewFolder();
         var (judge, store, server, _) = Make(folder, buttons => ScriptedAgent.Judging(
             buttons,
             [("claimed-fixed", "A fix said fixed and the finding returned.", "words/003-fix.md", null)]));
@@ -72,7 +81,7 @@ public sealed class ConflictJudgeTests : IDisposable
     [Fact]
     public async Task RunAsync_SessionThatNeverPressedDone_KeepsWhatItPressedAndWritesDidNotRun()
     {
-        using var folder = new TempFolder("kn-judge-");
+        var folder = NewFolder();
         var (judge, store, _, _) = Make(folder, buttons => ScriptedAgent.Judging(
             buttons,
             [("flag-again", "The same flag returned.", "words/004-review.md", null)],
@@ -94,7 +103,7 @@ public sealed class ConflictJudgeTests : IDisposable
     [Fact]
     public async Task RunAsync_ASessionThatFails_WritesTheReason()
     {
-        using var folder = new TempFolder("kn-judge-");
+        var folder = NewFolder();
         var (judge, store, _, _) = Make(folder, _ => ScriptedAgent.ThatCannotStart("no cli"));
         var run = StoredRun(store, folder);
 
@@ -109,7 +118,7 @@ public sealed class ConflictJudgeTests : IDisposable
     [Fact]
     public async Task RunAsync_ASessionAlreadyRun_DoesNotRunAgain()
     {
-        using var folder = new TempFolder("kn-judge-");
+        var folder = NewFolder();
         var calls = 0;
         var (judge, store, _, _) = Make(folder, buttons =>
         {
@@ -129,7 +138,7 @@ public sealed class ConflictJudgeTests : IDisposable
     [Fact]
     public async Task RunAsync_SessionThatLeavesFiles_CommitsThemApartAndNamesTheLockedOne()
     {
-        using var folder = new TempFolder("kn-judge-");
+        var folder = NewFolder();
         var commits = new LeftFiles();
         var guard = new HeldFiles(["CLAUDE.md"]);
         var (judge, store, _, _) = Make(
@@ -157,7 +166,7 @@ public sealed class ConflictJudgeTests : IDisposable
     [Fact]
     public async Task RunAsync_TheJudgeFolder_HoldsThePageWordsCardAndChangeAndIsRemoved()
     {
-        using var folder = new TempFolder("kn-judge-");
+        var folder = NewFolder();
         var held = new List<string>();
 
         var (judge, store, _, _) = Make(folder, _ => new ScriptedAgent(request =>
@@ -186,7 +195,7 @@ public sealed class ConflictJudgeTests : IDisposable
     [Fact]
     public async Task RunAsync_TheJudgeFolder_HoldsEachHeldFileStillUnanswered()
     {
-        using var folder = new TempFolder("kn-judge-");
+        var folder = NewFolder();
         string? held = null;
 
         var (judge, store, _, _) = Make(
@@ -219,7 +228,7 @@ public sealed class ConflictJudgeTests : IDisposable
     {
         // The judge reads each held file's change from its allowed version, named by the file's
         // path and never by a folder the change was written through.
-        using var folder = new TempFolder("kn-judge-");
+        var folder = NewFolder();
         using var repository = await TempRepository.NewAsync();
         await repository.WriteAsync("docs/ADR-099.md", "one\ntwo\n");
         await repository.Git.RunAsync(repository.Path, ["add", "--all"]);
@@ -258,7 +267,7 @@ public sealed class ConflictJudgeTests : IDisposable
     [NeedsGitFact]
     public async Task RunAsync_AHeldFileWhoseModeAloneChanged_SaysSoInsteadOfAnEmptyChange()
     {
-        using var folder = new TempFolder("kn-judge-");
+        var folder = NewFolder();
         using var repository = await TempRepository.NewAsync();
         await repository.WriteAsync("docs/ADR-099.md", "one\n");
         await repository.Git.RunAsync(repository.Path, ["add", "--all"]);
@@ -291,7 +300,7 @@ public sealed class ConflictJudgeTests : IDisposable
     [Fact]
     public async Task RunAsync_ALaunchedSession_IsGivenTheFolderPromptModelTimeLimitAndButtons()
     {
-        using var folder = new TempFolder("kn-judge-");
+        var folder = NewFolder();
         AgentRunRequest? asked = null;
 
         var (judge, store, _, _) = Make(folder, buttons => new ScriptedAgent(request =>
@@ -319,7 +328,7 @@ public sealed class ConflictJudgeTests : IDisposable
     [Fact]
     public async Task RunAsync_OutsideCardEditedAfterAllow_HandsTheJudgeNoCardText()
     {
-        using var folder = new TempFolder("kn-judge-");
+        var folder = NewFolder();
         AgentRunRequest? asked = null;
         string? card = null;
         var briefs = new PretendBriefs("The new text.", writtenByTrustedWriter: false, cardWriter: "stranger");
@@ -365,7 +374,7 @@ public sealed class ConflictJudgeTests : IDisposable
     [Fact]
     public async Task RunAsync_TwoReportsAndDone_WritesBothSituationsAndMarksThemUnasked()
     {
-        using var folder = new TempFolder("kn-judge-");
+        var folder = NewFolder();
         var (judge, store, _, _) = Make(folder, buttons => ScriptedAgent.Judging(
             buttons,
             [
@@ -389,7 +398,7 @@ public sealed class ConflictJudgeTests : IDisposable
     [Fact]
     public async Task RunAsync_AnAsk_RecordsItAndReturnsItToTheWalk()
     {
-        using var folder = new TempFolder("kn-judge-");
+        var folder = NewFolder();
         var (judge, store, _, _) = Make(folder, buttons => ScriptedAgent.Judging(
             buttons,
             [],
@@ -416,7 +425,7 @@ public sealed class ConflictJudgeTests : IDisposable
     [Fact]
     public async Task RunAsync_ASessionThatNamedNothing_StillWritesAFile()
     {
-        using var folder = new TempFolder("kn-judge-");
+        var folder = NewFolder();
         var (judge, store, _, _) = Make(folder, buttons => ScriptedAgent.Judging(buttons, []));
         var run = StoredRun(store, folder);
 
@@ -432,7 +441,7 @@ public sealed class ConflictJudgeTests : IDisposable
     [Fact]
     public async Task RunAsync_ASessionThatThrows_WritesTheReason()
     {
-        using var folder = new TempFolder("kn-judge-");
+        var folder = NewFolder();
         var (judge, store, _, _) = Make(folder, _ => new ScriptedAgent(
             _ => throw new InvalidOperationException("The agent broke.")));
         var run = StoredRun(store, folder);
@@ -453,7 +462,7 @@ public sealed class ConflictJudgeTests : IDisposable
     [Fact]
     public async Task RunAsync_ASessionThatTimesOut_WritesTheTimeLimitReason()
     {
-        using var folder = new TempFolder("kn-judge-");
+        var folder = NewFolder();
         var (judge, store, _, _) = Make(folder, _ => new ScriptedAgent(_ =>
             Task.FromResult<IReadOnlyList<AgentEvent>>(
                 [new AgentRunFinished(AgentOutcome.TimedOut, "timed out", TimeSpan.FromMinutes(15), 1, 0.1m, "session")])));
@@ -470,7 +479,7 @@ public sealed class ConflictJudgeTests : IDisposable
     [Fact]
     public async Task RunAsync_ACompletedReport_HoldsEverySectionOfTheSchema()
     {
-        using var folder = new TempFolder("kn-judge-");
+        var folder = NewFolder();
         var (judge, store, _, _) = Make(folder, buttons => ScriptedAgent.Judging(buttons, []));
         var run = StoredRun(store, folder);
 
@@ -506,7 +515,7 @@ public sealed class ConflictJudgeTests : IDisposable
     [Fact]
     public async Task RunAsync_AfterTwoRounds_HandsTwoRoundsSinceTheLastDecision()
     {
-        using var folder = new TempFolder("kn-judge-");
+        var folder = NewFolder();
         string? written = null;
         var (judge, store, _, _) = Make(folder, _ => new ScriptedAgent(request =>
         {
@@ -550,7 +559,7 @@ public sealed class ConflictJudgeTests : IDisposable
     [Fact]
     public async Task RunAsync_AfterADecisionAndAnotherRound_HandsOneRoundSinceTheDecision()
     {
-        using var folder = new TempFolder("kn-judge-");
+        var folder = NewFolder();
         string? written = null;
         var (judge, store, _, _) = Make(folder, _ => new ScriptedAgent(request =>
         {
@@ -591,7 +600,7 @@ public sealed class ConflictJudgeTests : IDisposable
     [Fact]
     public async Task RunAsync_AfterTheWorkflowsOwnReview_HandsZeroRounds()
     {
-        using var folder = new TempFolder("kn-judge-");
+        var folder = NewFolder();
         string? written = null;
         var (judge, store, _, _) = Make(folder, _ => new ScriptedAgent(request =>
         {
@@ -618,7 +627,7 @@ public sealed class ConflictJudgeTests : IDisposable
     [InlineData(JudgeMoment.AfterFailure, 3)]
     public async Task RunAsync_AMomentOtherThanARound_LeavesEveryNumberNull(JudgeMoment moment, int followed)
     {
-        using var folder = new TempFolder("kn-judge-");
+        var folder = NewFolder();
         string? written = null;
         var (judge, store, _, _) = Make(folder, _ => new ScriptedAgent(request =>
         {
@@ -640,7 +649,7 @@ public sealed class ConflictJudgeTests : IDisposable
     [Fact]
     public async Task RunAsync_TheNumbersFile_HoldsAllFiveFields()
     {
-        using var folder = new TempFolder("kn-judge-");
+        var folder = NewFolder();
         string? written = null;
         var (judge, store, _, _) = Make(folder, _ => new ScriptedAgent(request =>
         {
@@ -674,7 +683,7 @@ public sealed class ConflictJudgeTests : IDisposable
     [Fact]
     public async Task RunAsync_NoCostFigureWhileTheCountIsEmpty_IsNotRecorded()
     {
-        using var folder = new TempFolder("kn-judge-");
+        var folder = NewFolder();
         var (judge, store, _, _) = Make(folder, buttons => ScriptedAgent.Judging(
             buttons,
             [(JudgeCriteria.NoCostFigure, "A step reported no cost.", "numbers.json", null)]));
@@ -692,7 +701,7 @@ public sealed class ConflictJudgeTests : IDisposable
     [Fact]
     public async Task RunAsync_AClosingEventWithUsage_RecordsEveryCostField()
     {
-        using var folder = new TempFolder("kn-judge-");
+        var folder = NewFolder();
         var (judge, store, _, _) = Make(folder, _ => new ScriptedAgent(_ =>
             Task.FromResult<IReadOnlyList<AgentEvent>>(
             [
@@ -720,7 +729,7 @@ public sealed class ConflictJudgeTests : IDisposable
     [Fact]
     public async Task RunAsync_APickWithAListedEffort_LaunchesWithAndRecordsItInTheAgentsSpelling()
     {
-        using var folder = new TempFolder("kn-judge-");
+        var folder = NewFolder();
         AgentRunRequest? asked = null;
         var harness = new ScriptedAgent(request =>
         {
@@ -745,7 +754,7 @@ public sealed class ConflictJudgeTests : IDisposable
     [Fact]
     public async Task RunAsync_APickWithoutAnEffort_RecordsTheLaunchersConfiguredEffort()
     {
-        using var folder = new TempFolder("kn-judge-");
+        var folder = NewFolder();
         AgentRunRequest? asked = null;
         var harness = new ScriptedAgent(request =>
         {
@@ -777,7 +786,7 @@ public sealed class ConflictJudgeTests : IDisposable
     [Fact]
     public async Task RunAsync_AnEffortTheAgentDoesNotList_IsDroppedAndTheConfiguredOneRecorded()
     {
-        using var folder = new TempFolder("kn-judge-");
+        var folder = NewFolder();
         AgentRunRequest? asked = null;
         var harness = new ScriptedAgent(request =>
         {
@@ -801,7 +810,7 @@ public sealed class ConflictJudgeTests : IDisposable
     [Fact]
     public async Task RunAsync_AnAgentThatListsNoEffort_IsDroppedAndTheConfiguredOneRecorded()
     {
-        using var folder = new TempFolder("kn-judge-");
+        var folder = NewFolder();
         AgentRunRequest? asked = null;
         var harness = new ScriptedAgent(request =>
         {
@@ -828,7 +837,7 @@ public sealed class ConflictJudgeTests : IDisposable
     [Fact]
     public async Task RunAsync_ListingTheAgentsThatThrows_DropsTheEffortAndRuns()
     {
-        using var folder = new TempFolder("kn-judge-");
+        var folder = NewFolder();
         AgentRunRequest? asked = null;
         var harness = new ScriptedAgent(request =>
         {
@@ -855,7 +864,7 @@ public sealed class ConflictJudgeTests : IDisposable
     [Fact]
     public async Task RunAsync_ListingTheAgentsWithAStoppedToken_BeginsNoSession()
     {
-        using var folder = new TempFolder("kn-judge-");
+        var folder = NewFolder();
         var launched = false;
         var (judge, store, _, _) = Make(
             folder,
@@ -881,7 +890,7 @@ public sealed class ConflictJudgeTests : IDisposable
     [Fact]
     public async Task RunAsync_BlockCheck_RecordsTheReviewLoop()
     {
-        using var folder = new TempFolder("kn-judge-");
+        var folder = NewFolder();
         var (judge, store, _, _) = Make(folder, buttons => ScriptedAgent.Judging(buttons, []));
 
         var run = RunBuilder.WithSteps(
@@ -909,7 +918,7 @@ public sealed class ConflictJudgeTests : IDisposable
     [Fact]
     public async Task RunAsync_ARoundThatEndsAtTheTrialMerge_RecordsTheLandLoop()
     {
-        using var folder = new TempFolder("kn-judge-");
+        var folder = NewFolder();
         var (judge, store, _, _) = Make(folder, buttons => ScriptedAgent.Judging(buttons, []));
         var run = StoredRun(store, folder);
 
@@ -929,7 +938,7 @@ public sealed class ConflictJudgeTests : IDisposable
     [Fact]
     public async Task RunAsync_ASessionDroppedForTheSameMomentStepAndAttempt_DoesNotRunAgain()
     {
-        using var folder = new TempFolder("kn-judge-");
+        var folder = NewFolder();
         var called = 0;
 
         var (judge, store, _, _) = Make(folder, _ => new ScriptedAgent(_ =>
@@ -967,7 +976,7 @@ public sealed class ConflictJudgeTests : IDisposable
     [Fact]
     public async Task RunAsync_ABeforeLandSessionForTheSameStepAndAttempt_DoesNotRunAgain()
     {
-        using var folder = new TempFolder("kn-judge-");
+        var folder = NewFolder();
         var (judge, store, _, _) = Make(folder, buttons => ScriptedAgent.Judging(buttons, []));
         var run = StoredRun(store, folder);
 
@@ -981,7 +990,7 @@ public sealed class ConflictJudgeTests : IDisposable
     [Fact]
     public async Task RunAsync_ASecondSession_NeverChangesTheFirstReport()
     {
-        using var folder = new TempFolder("kn-judge-");
+        var folder = NewFolder();
         var (judge, store, _, _) = Make(folder, buttons => ScriptedAgent.Judging(buttons, []));
         var run = StoredRun(store, folder);
 
@@ -1001,7 +1010,7 @@ public sealed class ConflictJudgeTests : IDisposable
     [Fact]
     public async Task RunAsync_ALockedFileOnly_IsPutBackAndNothingIsCommitted()
     {
-        using var folder = new TempFolder("kn-judge-");
+        var folder = NewFolder();
         var commits = new LeftFiles(["CLAUDE.md"]);
         var guard = new HeldFiles(["CLAUDE.md"]);
         var (judge, store, _, _) = Make(folder, buttons => ScriptedAgent.Judging(buttons, []), commits, guard);
@@ -1022,7 +1031,7 @@ public sealed class ConflictJudgeTests : IDisposable
     [Fact]
     public async Task RunAsync_AFileOnlyTheCardNames_IsPutBackAndNothingIsCommitted()
     {
-        using var folder = new TempFolder("kn-judge-");
+        var folder = NewFolder();
         var commits = new LeftFiles(["src/Named.cs"]);
         var guard = new HeldFiles(["src/Named.cs"]);
         var (judge, store, _, _) = Make(folder, buttons => ScriptedAgent.Judging(buttons, []), commits, guard);
@@ -1038,7 +1047,7 @@ public sealed class ConflictJudgeTests : IDisposable
     [Fact]
     public async Task RunAsync_AfterTheRunSucceeded_OnlyRecordsTheChange()
     {
-        using var folder = new TempFolder("kn-judge-");
+        var folder = NewFolder();
         var commits = new LeftFiles(["src/A.cs", "CLAUDE.md"]);
         var guard = new HeldFiles(["CLAUDE.md"]);
         var (judge, store, _, _) = Make(folder, buttons => ScriptedAgent.Judging(buttons, []), commits, guard);
@@ -1061,7 +1070,7 @@ public sealed class ConflictJudgeTests : IDisposable
     {
         // A failed step can leave files in the working copy. They were there before the session,
         // so they are not the judge's to commit, blame or put back.
-        using var folder = new TempFolder("kn-judge-");
+        var folder = NewFolder();
         var commits = new LeftFiles(["src/Step.cs", "CLAUDE.md", "src/A.cs"], before: ["src/Step.cs", "CLAUDE.md"]);
         var guard = new HeldFiles(["CLAUDE.md"]);
         var (judge, store, _, _) = Make(folder, buttons => ScriptedAgent.Judging(buttons, []), commits, guard);
@@ -1083,7 +1092,7 @@ public sealed class ConflictJudgeTests : IDisposable
     {
         // A stopped session writes no report, but what it left is still committed apart or put
         // back, so a retry that follows never commits it as the failed step's.
-        using var folder = new TempFolder("kn-judge-");
+        var folder = NewFolder();
         using var stop = new CancellationTokenSource();
         var commits = new LeftFiles(["src/A.cs", "CLAUDE.md"]);
         var guard = new HeldFiles(["CLAUDE.md"]);
@@ -1117,7 +1126,7 @@ public sealed class ConflictJudgeTests : IDisposable
     [Fact]
     public async Task RunAsync_ASecondSession_IsHandedTheFirstQuestionAndAnswer()
     {
-        using var folder = new TempFolder("kn-judge-");
+        var folder = NewFolder();
         string? questions = null;
 
         var (judge, store, _, _) = Make(folder, _ => new ScriptedAgent(request =>
@@ -1187,7 +1196,7 @@ public sealed class ConflictJudgeTests : IDisposable
     [Fact]
     public async Task RunAsync_AQuestionAskedTwiceThenAnswered_IsOneEntryWithBothAskings()
     {
-        using var folder = new TempFolder("kn-judge-");
+        var folder = NewFolder();
         string? questions = null;
 
         var (judge, store, _, _) = Make(folder, _ => CapturingQuestionsAtSessionTwo(text => questions = text));
@@ -1222,7 +1231,7 @@ public sealed class ConflictJudgeTests : IDisposable
     [Fact]
     public async Task RunAsync_AQuestionAskedTwiceThenEnded_IsLeftOpen()
     {
-        using var folder = new TempFolder("kn-judge-");
+        var folder = NewFolder();
         string? questions = null;
 
         var (judge, store, _, _) = Make(folder, _ => CapturingQuestionsAtSessionTwo(text => questions = text));
@@ -1255,7 +1264,7 @@ public sealed class ConflictJudgeTests : IDisposable
     [Fact]
     public async Task RunAsync_AQuestionAskedTwiceAndStillWaiting_IsNotAnsweredYet()
     {
-        using var folder = new TempFolder("kn-judge-");
+        var folder = NewFolder();
         string? questions = null;
 
         var (judge, store, _, _) = Make(folder, _ => CapturingQuestionsAtSessionTwo(text => questions = text));
@@ -1288,7 +1297,7 @@ public sealed class ConflictJudgeTests : IDisposable
     [Fact]
     public async Task RunAsync_ASessionAskedButNoPauseCarriedIt_IsListedAfterTheCarriedQuestions()
     {
-        using var folder = new TempFolder("kn-judge-");
+        var folder = NewFolder();
         string? questions = null;
 
         var (judge, store, _, _) = Make(folder, buttons => new ScriptedAgent(request =>
@@ -1350,7 +1359,7 @@ public sealed class ConflictJudgeTests : IDisposable
     [Fact]
     public async Task ReadAnswerAsync_APressForAQuestion_ReturnsItWithWhatIsMissing()
     {
-        using var folder = new TempFolder("kn-judge-");
+        var folder = NewFolder();
         var (judge, store, _, _) = Make(folder, buttons => ScriptedAgent.Pressing(
             buttons,
             [
@@ -1375,7 +1384,7 @@ public sealed class ConflictJudgeTests : IDisposable
     [Fact]
     public async Task ReadAnswerAsync_NothingPressed_ReadsWithNothingOpenAndWritesNoReport()
     {
-        using var folder = new TempFolder("kn-judge-");
+        var folder = NewFolder();
         var (judge, store, _, _) = Make(folder, buttons => ScriptedAgent.Judging(buttons, []));
         var run = StoredRun(store, folder, finished: true, extra: AnsweredQuestions());
 
@@ -1392,7 +1401,7 @@ public sealed class ConflictJudgeTests : IDisposable
     [Fact]
     public async Task ReadAnswerAsync_AnAnswerAlreadyRead_DoesNotRunAgainAndReturnsWhatItStored()
     {
-        using var folder = new TempFolder("kn-judge-");
+        var folder = NewFolder();
         var calls = 0;
         var (judge, store, _, _) = Make(folder, buttons =>
         {
@@ -1421,7 +1430,7 @@ public sealed class ConflictJudgeTests : IDisposable
     [Fact]
     public async Task ReadAnswerAsync_ASessionThatFails_IsNotReadAndKeepsTheDidNotRunReport()
     {
-        using var folder = new TempFolder("kn-judge-");
+        var folder = NewFolder();
         var (judge, store, _, _) = Make(folder, _ => ScriptedAgent.ThatCannotStart("no cli"));
         var run = StoredRun(store, folder, finished: true, extra: AnsweredQuestions());
 
@@ -1436,7 +1445,7 @@ public sealed class ConflictJudgeTests : IDisposable
     [Fact]
     public async Task ReadAnswerAsync_ASessionThatNeverPressedDone_IsNotReadWhateverItPressed()
     {
-        using var folder = new TempFolder("kn-judge-");
+        var folder = NewFolder();
         var (judge, store, _, _) = Make(folder, buttons => ScriptedAgent.Pressing(
             buttons,
             [(JudgeButtons.StillOpen, new { concern = "7.1", missing = "Say why." })],
@@ -1453,7 +1462,7 @@ public sealed class ConflictJudgeTests : IDisposable
     [Fact]
     public async Task ReadAnswerAsync_ASessionThatNeverPressedDone_KeepsNoPressInItsDidNotRunReport()
     {
-        using var folder = new TempFolder("kn-judge-");
+        var folder = NewFolder();
         var (judge, store, _, _) = Make(folder, buttons => ScriptedAgent.Pressing(
             buttons,
             [(JudgeButtons.StillOpen, new { concern = "7.1", missing = "Say why." })],
@@ -1472,7 +1481,7 @@ public sealed class ConflictJudgeTests : IDisposable
     [Fact]
     public async Task ReadAnswerAsync_ASessionThatTimesOut_IsNotRead()
     {
-        using var folder = new TempFolder("kn-judge-");
+        var folder = NewFolder();
         var (judge, store, _, _) = Make(folder, buttons => ScriptedAgent.Pressing(
             buttons,
             [(JudgeButtons.Done, new { })],
@@ -1489,7 +1498,7 @@ public sealed class ConflictJudgeTests : IDisposable
     [Fact]
     public async Task ReadAnswerAsync_ASessionStoppedByTheToken_IsDroppedAndNotRead()
     {
-        using var folder = new TempFolder("kn-judge-");
+        var folder = NewFolder();
         using var stop = new CancellationTokenSource();
         var (judge, store, _, _) = Make(folder, _ => new ScriptedAgent(_ =>
         {
@@ -1508,7 +1517,7 @@ public sealed class ConflictJudgeTests : IDisposable
     [Fact]
     public async Task ReadAnswerAsync_Always_HandsTheJudgeTheQuestionsAndTheChoice()
     {
-        using var folder = new TempFolder("kn-judge-");
+        var folder = NewFolder();
         string? answer = null;
         string? prompt = null;
         var (judge, store, _, _) = Make(folder, _ => new ScriptedAgent(request =>
@@ -1538,7 +1547,7 @@ public sealed class ConflictJudgeTests : IDisposable
     [Fact]
     public async Task ReadAnswerAsync_ARunWithNoJudge_ReadsNothing()
     {
-        using var folder = new TempFolder("kn-judge-");
+        var folder = NewFolder();
         var calls = 0;
         var (judge, store, _, _) = Make(folder, _ => new ScriptedAgent(_ =>
         {
@@ -1559,7 +1568,7 @@ public sealed class ConflictJudgeTests : IDisposable
     [Fact]
     public async Task ReadAnswerAsync_APressItStores_IsNoQuestionAskedInItsSession()
     {
-        using var folder = new TempFolder("kn-judge-");
+        var folder = NewFolder();
         var (judge, store, _, _) = Make(folder, buttons => ScriptedAgent.Pressing(
             buttons,
             [
@@ -1727,8 +1736,6 @@ public sealed class ConflictJudgeTests : IDisposable
         IGitRunner? git = null,
         ITaskBriefBuilder? briefs = null)
     {
-        _storeFolder = folder;
-
         var store = new SqliteRunStore(
             Path.Combine(folder.Path, "runs.db"),
             NullLogger<SqliteRunStore>.Instance,

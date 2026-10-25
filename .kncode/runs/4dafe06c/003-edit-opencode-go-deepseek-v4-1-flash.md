@@ -1,0 +1,5 @@
+Changed the four files: both `RunEventHubTests` waiting watchers now start on the test thread with no `Task.Delay`; the 20 s duration assertion is gone; `TempFolder` now creates under `%TEMP%\kn-tests\`, retries deletion five times, and reports any folder left behind without failing; added `clean-test-folders.ps1` with a dry run by default and `-Delete`, refusing the live `kn-merge-`, `kn-step-`, `kn-pr-` and `kn-aside-` prefixes.
+
+`RunEventHubTests` passed (10 tests), the integration test project builds, and the script parses.
+
+Assumptions: the script is named `clean-test-folders.ps1`; “older than a day” means `LastWriteTime` over 24 hours; deletion retries wait 50/100/150/200 ms; the prefix is kept in the random child name; live prefixes are refused under both parents. The planted-bug red run and the script's dry-run output belong to the check step.

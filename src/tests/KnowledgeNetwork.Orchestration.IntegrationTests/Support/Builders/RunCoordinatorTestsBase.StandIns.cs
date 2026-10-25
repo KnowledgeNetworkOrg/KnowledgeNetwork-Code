@@ -554,9 +554,11 @@ public abstract partial class RunCoordinatorTestsBase
     }
 
     /// <summary>A working copy whose making stops the tool, and then honours its token.</summary>
-    private protected sealed class StoppingWorkspaces(Action stop) : IWorkspaceProvider
+    private protected sealed class StoppingWorkspaces(Action stop) : IWorkspaceProvider, IDisposable
     {
         private readonly PretendWorkspaces _inner = new();
+
+        public void Dispose() => _inner.Dispose();
 
         public Task<Workspace> CreateAsync(WorkspaceRequest request, CancellationToken cancellationToken = default)
         {
@@ -584,9 +586,11 @@ public abstract partial class RunCoordinatorTestsBase
     }
 
     /// <summary>A sweep the test releases, which records the folders it was told are owned.</summary>
-    private protected sealed class SweepingWorkspaces(bool fails = false) : IWorkspaceProvider
+    private protected sealed class SweepingWorkspaces(bool fails = false) : IWorkspaceProvider, IDisposable
     {
         private readonly PretendWorkspaces _inner = new();
+
+        public void Dispose() => _inner.Dispose();
 
         private readonly TaskCompletionSource _sweeping = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
@@ -631,9 +635,11 @@ public abstract partial class RunCoordinatorTestsBase
     /// A sweep that waits on its token, so a test can move the clock past the sweep's limit and see
     /// the visit go on.
     /// </summary>
-    private protected sealed class TokenWaitingSweep : IWorkspaceProvider
+    private protected sealed class TokenWaitingSweep : IWorkspaceProvider, IDisposable
     {
         private readonly PretendWorkspaces _inner = new();
+
+        public void Dispose() => _inner.Dispose();
 
         private readonly TaskCompletionSource _started = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
@@ -667,9 +673,11 @@ public abstract partial class RunCoordinatorTestsBase
     }
 
     /// <summary>A working copy that is made only once the test releases it.</summary>
-    private protected sealed class HeldWorkspaces : IWorkspaceProvider
+    private protected sealed class HeldWorkspaces : IWorkspaceProvider, IDisposable
     {
         private readonly PretendWorkspaces _inner = new();
+
+        public void Dispose() => _inner.Dispose();
 
         private readonly TaskCompletionSource _creating = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
@@ -808,9 +816,11 @@ public abstract partial class RunCoordinatorTestsBase
     }
 
     /// <summary>A working copy that cannot be made, refused with a sentence.</summary>
-    private protected sealed class RefusingWorkspaces(string sentence) : IWorkspaceProvider
+    private protected sealed class RefusingWorkspaces(string sentence) : IWorkspaceProvider, IDisposable
     {
         private readonly PretendWorkspaces _inner = new();
+
+        public void Dispose() => _inner.Dispose();
 
         public Task<Workspace> CreateAsync(WorkspaceRequest request, CancellationToken cancellationToken = default) =>
             throw new WorkspaceException(sentence);

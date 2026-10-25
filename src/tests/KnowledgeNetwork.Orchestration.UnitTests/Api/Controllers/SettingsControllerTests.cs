@@ -18,8 +18,10 @@ namespace KnowledgeNetwork.Orchestration.UnitTests.Api.Controllers;
 /// What the settings page is told about each project: its board's title and columns, or why it has
 /// none, and which saves are refused.
 /// </summary>
-public sealed class SettingsControllerTests
+public sealed class SettingsControllerTests : IDisposable
 {
+    private readonly List<TempFolder> _folders = [];
+
     [Fact]
     public async Task Get_TwoProjectsOneWithoutABoard_GivesEachItsOwnReadInProjectOrder()
     {
@@ -541,9 +543,20 @@ public sealed class SettingsControllerTests
         return result.Result.ShouldBeOfType<OkObjectResult>().Value.ShouldBeOfType<SettingsView>();
     }
 
-    private static Built NewController(params ListedProject[] projects)
+    public void Dispose()
+    {
+        foreach (var folder in _folders)
+        {
+            folder.Dispose();
+        }
+    }
+
+    private Built NewController(params ListedProject[] projects)
     {
         var folder = new TempFolder();
+
+        _folders.Add(folder);
+
         var data = DataFolder.Resolve(Path.Combine(folder.Path, "data"));
         var user = UserFolder.Resolve(Path.Combine(folder.Path, "user"));
         Directory.CreateDirectory(user.Path);

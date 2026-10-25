@@ -40,6 +40,12 @@
     <None Include="StandIns\**\*.js" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
+  <!-- Output of a test that left a folder behind is a diagnostic message, which the runner shows
+       only when this says so. -->
+  <ItemGroup>
+    <None Update="xunit.runner.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
   <!-- The helpers' namespaces, so no test file needs a using line for the folder it draws from. -->
   <ItemGroup>
     <Using Include="Xunit" />

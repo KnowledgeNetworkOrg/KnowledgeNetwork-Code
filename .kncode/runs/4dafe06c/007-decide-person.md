@@ -1,0 +1,1 @@
+Don't stop. The Check step creating folders in the real temp folder broke its rules, but I confirmed nothing it made is left. The note also says its own Check left 86 test folders with files still in them. That's the exact problem this card exists to fix, so it has to find out why before it finishes.

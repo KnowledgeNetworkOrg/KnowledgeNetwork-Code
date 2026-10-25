@@ -3,7 +3,7 @@ using KnowledgeNetwork.Orchestration.Workspaces;
 namespace KnowledgeNetwork.Orchestration.IntegrationTests.Support.Fakes;
 
 /// <summary>A working copy that is only a folder, so a run can be sequenced without a network.</summary>
-internal sealed class PretendWorkspaces : IWorkspaceProvider
+internal sealed class PretendWorkspaces : IWorkspaceProvider, IDisposable
 {
     public List<Workspace> Released { get; } = [];
 
@@ -16,6 +16,9 @@ internal sealed class PretendWorkspaces : IWorkspaceProvider
     /// </summary>
     public HashSet<string> StayOnDisk { get; } = new(StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>
+    /// Locked: a run's background work can make or release a copy while the test's end disposes.
+    /// </summary>
     private readonly Dictionary<string, TempFolder> _making = new(StringComparer.OrdinalIgnoreCase);
 
     public Task<Workspace> CreateAsync(
@@ -28,7 +31,10 @@ internal sealed class PretendWorkspaces : IWorkspaceProvider
         // A real worktree's pointer to its clone, so Retry takes the folder for a working copy.
         File.WriteAllText(Path.Combine(directory, ".git"), "gitdir: pretend");
 
-        _making[directory] = folder;
+        lock (_making)
+        {
+            _making[directory] = folder;
+        }
 
         return Task.FromResult(new Workspace
         {
@@ -57,7 +63,14 @@ internal sealed class PretendWorkspaces : IWorkspaceProvider
             return Task.CompletedTask;
         }
 
-        if (_making.Remove(workspace.Directory, out var folder))
+        TempFolder? folder;
+
+        lock (_making)
+        {
+            _making.Remove(workspace.Directory, out folder);
+        }
+
+        if (folder is not null)
         {
             folder.Dispose();
 
@@ -77,6 +90,24 @@ internal sealed class PretendWorkspaces : IWorkspaceProvider
 
     public Task SweepAsync(IReadOnlySet<string> ownedFolders, CancellationToken cancellationToken = default) =>
         Task.CompletedTask;
+
+    public void Dispose()
+    {
+        // Taken under the lock and deleted outside it: background work a test outlived may still be
+        // making or releasing a copy.
+        List<TempFolder> folders;
+
+        lock (_making)
+        {
+            folders = [.. _making.Values];
+            _making.Clear();
+        }
+
+        foreach (var folder in folders)
+        {
+            folder.Dispose();
+        }
+    }
 
     public Workspace Rebuild(
         string repository,

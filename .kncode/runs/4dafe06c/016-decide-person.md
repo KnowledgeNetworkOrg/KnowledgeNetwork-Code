@@ -1,0 +1,3 @@
+16.1: Yes. Before the full suites, count the folders in %TEMP%\kn-tests and note their names. Run both full suites, then count again. Report the two counts and the name of any new folder that was not there before, and put that on the pull request. "Stays empty" means "the full suites add no new folders". The 86 earlier leftovers are expected; do not delete them. If any new folder appears, report it as a finding with its name. Do not hide it.
+▎
+▎ 16.2: Yes. Do not create any seed or test folders in the real %TEMP%, and ignore that part of the plan's Verify. Run clean-test-folders.ps1 only as a plain dry run (it deletes nothing), and report what it lists.

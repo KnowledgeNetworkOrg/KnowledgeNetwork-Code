@@ -279,20 +279,27 @@ public abstract partial class RunCoordinatorTestsBase
     private protected static async Task<T> WithFreshStore<T>(Func<WatchedRunStore, Task<T>> body)
     {
         var folder = new TempFolder("kn-coordinator-");
+        var store = new WatchedRunStore(new SqliteRunStore(
+            Path.Combine(folder.Path, "runs.db"), NullLogger<SqliteRunStore>.Instance, TimeProvider.System));
 
         try
         {
-            var store = new WatchedRunStore(new SqliteRunStore(
-                Path.Combine(folder.Path, "runs.db"), NullLogger<SqliteRunStore>.Instance, TimeProvider.System));
-
             return await body(store);
         }
         finally
         {
-            // The pool otherwise keeps the file open and the delete fails.
-            SqliteFiles.LetGoOfDatabasesIn(folder.Path);
+            try
+            {
+                // A run the test never discarded still holds a pretend working copy.
+                store.DisposeLeftovers();
+            }
+            finally
+            {
+                // The pool otherwise keeps the file open and the delete fails.
+                SqliteFiles.LetGoOfDatabasesIn(folder.Path);
 
-            folder.Dispose();
+                folder.Dispose();
+            }
         }
     }
 

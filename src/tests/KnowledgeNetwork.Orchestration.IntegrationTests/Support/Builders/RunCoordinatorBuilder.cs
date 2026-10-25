@@ -249,6 +249,7 @@ internal sealed class RunCoordinatorBuilder(IRunStore store)
         var stepCommits = commits ?? new PretendCommits();
         var givenSessions = judgeSessions;
         var givenLockedFiles = lockedFiles;
+        var workspaceProvider = workspaces ?? new PretendWorkspaces();
 
         // Over the commits the test set, so a FailingCommits reaches the seal too.
         var seal = new StepSeal(
@@ -258,7 +259,7 @@ internal sealed class RunCoordinatorBuilder(IRunStore store)
 
         var coordinator = new RunCoordinator(
             store,
-            workspaces ?? new PretendWorkspaces(),
+            workspaceProvider,
             briefs ?? new PretendBriefs(),
             agentSteps ?? new PretendSteps(PretendSteps.Fine),
             personSteps ?? new PretendPersonSteps(),
@@ -298,7 +299,17 @@ internal sealed class RunCoordinatorBuilder(IRunStore store)
             under = stand.Inner;
         }
 
-        (under as WatchedRunStore)?.BuiltOver(coordinator);
+        if (under is WatchedRunStore watched)
+        {
+            watched.BuiltOver(coordinator);
+
+            // A working copy the test never discards is still that test's to clear away, whether the
+            // provider is the stand-in or one wrapping it.
+            if (workspaceProvider is IDisposable leftover)
+            {
+                watched.DisposeWhenTestEnds(leftover);
+            }
+        }
 
         return coordinator;
     }

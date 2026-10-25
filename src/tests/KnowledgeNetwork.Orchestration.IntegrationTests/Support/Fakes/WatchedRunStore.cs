@@ -22,6 +22,8 @@ internal sealed class WatchedRunStore(SqliteRunStore inner) : DelegatingRunStore
 
     private readonly ConcurrentQueue<RunCoordinator> _coordinators = new();
 
+    private readonly ConcurrentQueue<IDisposable> _leftovers = new();
+
     private TaskCompletionSource _written = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     /// <summary>Finishes at the first write, of anything, after it was read.</summary>
@@ -29,6 +31,21 @@ internal sealed class WatchedRunStore(SqliteRunStore inner) : DelegatingRunStore
 
     /// <summary>Told by <see cref="RunCoordinatorBuilder"/> of each coordinator it builds over this store.</summary>
     public void BuiltOver(RunCoordinator coordinator) => _coordinators.Enqueue(coordinator);
+
+    /// <summary>
+    /// Told by <see cref="RunCoordinatorBuilder"/> of something it made that the coordinator does not
+    /// dispose, so the test's store can.
+    /// </summary>
+    public void DisposeWhenTestEnds(IDisposable leftover) => _leftovers.Enqueue(leftover);
+
+    /// <summary>Disposes what the builder made and no discard released, once the test is done.</summary>
+    public void DisposeLeftovers()
+    {
+        while (_leftovers.TryDequeue(out var leftover))
+        {
+            leftover.Dispose();
+        }
+    }
 
     /// <summary>
     /// The run's background work under way in any coordinator built over this store, finished when
