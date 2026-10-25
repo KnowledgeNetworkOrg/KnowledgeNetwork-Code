@@ -45,6 +45,35 @@ public sealed partial class LoopRulesTests
     }
 
     [Fact]
+    public void AfterStepEnded_BlockCheckFails_TheTestFixCopiesTheEditsEffort()
+    {
+        var run = WithEditEffort(Around(BlockCheck(W, null), BlockReview(W, null, RunStepState.Waiting)), "xhigh");
+
+        var decision = Ended(run, 3, check: CheckVerdict.Fail);
+
+        decision.Change!.Added[0].Effort.ShouldBe("xhigh");
+    }
+
+    [Fact]
+    public void AfterStepEnded_ReviewRevises_TheFixCopiesTheEditsEffort()
+    {
+        var run = WithEditEffort(Around(ReviewStep(W, null), CheckStep(W, null, stage: RunStage.Review)), "xhigh");
+
+        var decision = Ended(run, 3, verdict: ReviewVerdict.Revise);
+
+        decision.Change!.Added[0].Effort.ShouldBe("xhigh");
+    }
+
+    private static Run WithEditEffort(Run run, string effort)
+    {
+        var steps = run.Steps.ToList();
+        var edit = steps.FindIndex(step => step.Kind == RunStepKind.Edit);
+        steps[edit] = steps[edit] with { Effort = effort };
+
+        return run with { Steps = [.. steps] };
+    }
+
+    [Fact]
     public void AfterStepEnded_TestFixThatChangedNothingAndSaidWhy_LeavesTheNextCheckToRun()
     {
         // A test Fix may change nothing if it says why (ADR-013's addendum of 2026-10-20): it
@@ -511,6 +540,39 @@ public sealed partial class LoopRulesTests
     }
 
     [Fact]
+    public void AfterAnswer_ContinueWithoutResolutionBeforeASecondWorkflowReview_KeepsThatReview()
+    {
+        // A run stored before the block can hold a second Review the workflow wrote. The answer drops
+        // only the loop's own queued steps, so that Review still runs.
+        var run = Around(
+            ReviewStep(W, null), Decision(RL, 0, RunStage.Review), ReviewStep(W, null) with { Name = "Second" });
+
+        var decision = LoopRules.AfterAnswer(run, 4, DecideAnswer.ContinueWithoutResolution);
+
+        decision.Change!.Added.ShouldBeEmpty();
+        decision.Change.DropsTheLoopsWaitingSteps.ShouldBeTrue();
+        run.Applying(decision.Change).Steps.Select(step => step.Name).ShouldBe(
+            ["Prepare", "Plan", "Edit", "Review", "Decide", "Second", "Land"]);
+    }
+
+    [Fact]
+    public void AfterAnswer_ContinueWithFeedbackBeforeASecondWorkflowReview_InsertsAFullRound()
+    {
+        // The workflow Review is not the loop's queued Review, so the fresh round goes directly after
+        // the decision and the workflow's own Review still follows it.
+        var run = Around(
+            ReviewStep(W, null), Decision(RL, 0, RunStage.Review), ReviewStep(W, null) with { Name = "Second" });
+
+        var decision = LoopRules.AfterAnswer(run, 4, DecideAnswer.ContinueWithFeedback);
+
+        decision.Change!.Added.Select(step => (step.Kind, step.Name, step.Round)).ShouldBe(
+            [(RunStepKind.Edit, "Fix", 1), (RunStepKind.Review, "Review", 1)]);
+        decision.Change.DropsTheLoopsWaitingSteps.ShouldBeTrue();
+        run.Applying(decision.Change).Steps.Select(step => step.Name).ShouldBe(
+            ["Prepare", "Plan", "Edit", "Review", "Decide", "Fix", "Review", "Second", "Land"]);
+    }
+
+    [Fact]
     public void AfterAnswer_TestsDecisionContinueWithoutResolutionAfterAReturnToTheTests_AddsAReviewAlone()
     {
         var run = Around(
@@ -839,6 +901,8 @@ public sealed partial class LoopRulesTests
 
         added.Select(step => (step.Kind, step.Origin, step.Round, step.BlockPart)).ShouldBe(
             [(RunStepKind.Edit, RL, 4, TestsPart), (RunStepKind.Check, RL, 4, TestsPart)]);
+        AssertStep(added[0], "Fix", RunStepKind.Edit, RunPerformer.Agent, EditAgent, EditModel, null, RL, 4);
+        AssertStep(added[1], "Check", RunStepKind.Check, RunPerformer.Agent, CheckAgent, CheckModel, 3, RL, 4);
     }
 
     [Fact]
