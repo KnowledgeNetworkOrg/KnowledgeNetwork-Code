@@ -1,11 +1,6 @@
-using KnowledgeNetwork.Orchestration.Agents;
 using KnowledgeNetwork.Orchestration.Git;
-using KnowledgeNetwork.Orchestration.Processes;
 using KnowledgeNetwork.Orchestration.Runs.BranchRecord;
 using KnowledgeNetwork.Orchestration.Runs.RunModel;
-using Microsoft.Extensions.Logging;
-using Microsoft.Extensions.Logging.Abstractions;
-using Microsoft.Extensions.Options;
 
 namespace KnowledgeNetwork.Orchestration.IntegrationTests.Support.Builders;
 
@@ -56,34 +51,6 @@ public abstract partial class AgentStepRunnerTestsBase
 
             return Task.FromResult(true);
         }
-    }
-
-    /// <summary>
-    /// Real commits, except that one step's file reads as missing from its commit, which is how
-    /// <see cref="IStepCommits.FileAsync"/> answers a lost file: with nothing, not an exception.
-    /// </summary>
-    private protected sealed class CommitsThatLoseAFile(IStepCommits real, string lost) : DelegatingStepCommits(real)
-    {
-        public override Task<string> FileAsync(
-            string directory, string commit, string path, CancellationToken cancellationToken = default) =>
-            path == lost
-                ? Task.FromResult("")
-                : Inner.FileAsync(directory, commit, path, cancellationToken);
-    }
-
-    /// <summary>Commits that work except when a person's answer is read, where git cannot be started.</summary>
-    /// <remarks>
-    /// The real reader turns a missing file into an empty answer, so a read that fails outright can
-    /// only be reached by standing in for it. Every other read is delegated, so the plan and the
-    /// agents' words still arrive and the only thing missing from the prompt is the answer.
-    /// </remarks>
-    private protected sealed class CommitsThatCannotReadAnswers(IStepCommits real) : DelegatingStepCommits(real)
-    {
-        public override Task<string> FileAsync(
-            string directory, string commit, string path, CancellationToken cancellationToken = default) =>
-            path.EndsWith("-person.md", StringComparison.Ordinal)
-                ? throw new GitCommandException("git could not be started", GitFailure.CouldNotRunGit)
-                : Inner.FileAsync(directory, commit, path, cancellationToken);
     }
 
     /// <summary>The usual run with every kind, so the Review sits at position 3.</summary>

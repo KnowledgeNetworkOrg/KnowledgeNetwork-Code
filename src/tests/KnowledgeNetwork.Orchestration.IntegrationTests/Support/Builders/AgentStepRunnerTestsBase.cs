@@ -223,8 +223,6 @@ public abstract partial class AgentStepRunnerTestsBase
         Breaks = "the card asks for buffering",
     };
 
-    private protected static StepFindings Reported(params FindingReport[] reports) => new() { Reports = reports };
-
     /// <summary>The tool names the step's own address offers, read the way a real agent would.</summary>
     private protected static IReadOnlyList<string> ToolsOf(AgentRunRequest request)
     {
