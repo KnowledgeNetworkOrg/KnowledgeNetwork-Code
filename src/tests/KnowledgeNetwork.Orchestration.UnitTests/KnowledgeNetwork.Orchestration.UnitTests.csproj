@@ -43,6 +43,7 @@
   <ItemGroup>
     <Using Include="Xunit" />
     <Using Include="KnowledgeNetwork.Orchestration.TestSupport.Builders" />
+    <Using Include="KnowledgeNetwork.Orchestration.TestSupport.Conditions" />
     <Using Include="KnowledgeNetwork.Orchestration.TestSupport.Fakes" />
     <Using Include="KnowledgeNetwork.Orchestration.TestSupport.Files" />
   </ItemGroup>

@@ -182,10 +182,10 @@ suite to it, so every test, old or new, is written this way.
     an NSubstitute fake;
   - `Files/` makes throwaway folders; and, in the integration project, throwaway repositories and
     the SQLite files' release before a folder is deleted;
-  - `Conditions/`, in the integration project only, sets what a test needs from the machine it
-    runs on: whether it may run there (the `Needs…Fact` attributes), the local addresses it may
-    use, which tests run alone because they empty every SQLite connection pool, and how long a
-    test waits before it gives up (`TestWaits`);
+  - `Conditions/` sets what a test needs from the machine it runs on: whether it may run there
+    (the `Needs…Fact` attributes), the local addresses it may use, which tests run alone because
+    they empty every SQLite connection pool, and turning git's background tidy-up off for the
+    test process; and, in `TestSupport`, how long a test waits before it gives up (`TestWaits`);
   - `Rules/`, in `TestSupport` only, holds the test rules each project runs against itself.
 
   A helper's name says what it does, in as many words as that takes. A helper has no tests of
@@ -238,7 +238,7 @@ suite to it, so every test, old or new, is written this way.
   that a run is done; a test that never comes back is stopped by the one limit on a run, ten
   minutes, which the integration project's `hang-limit.runsettings` sets. A wait on a stand-in's
   own signal (a step held open) gives up after `TestWaits.StuckAfter`, two minutes, the one
-  give-up time of the integration tests: it catches a test that is stuck, never one that is slow,
+  give-up time of the tests: it catches a test that is stuck, never one that is slow,
   and no test types its own.
 - **A short real wait may stay only to show something did not happen** (a held action is still
   held, a queued run still waits): on a slow machine it proves less, but it cannot fail a change
@@ -293,16 +293,17 @@ offender, for each of these:
 The unit project's `TestRulesTests` also checks, once, what is not about one test project:
 
 - a file of `TestSupport` that breaks the file rules above (one type, folder is namespace, no
-  plain `Assert`), sits outside its `Builders/`, `Fakes/`, `Files/` and `Rules/`, or makes a step
-  runner or a coordinator;
+  plain `Assert`), sits outside its `Builders/`, `Conditions/`, `Fakes/`, `Files/` and `Rules/`,
+  or makes a step runner or a coordinator;
 - a helper of the integration project's `Support/` copied into `TestSupport` under its name, or the
   unit project referencing the integration project;
 - an entry of `.kncode/locked-files` that names no file;
 - a file of the run engine that uses an area above its own. The areas, and what each may use,
   are listed in the test;
 - a file of the orchestration project whose namespace is not its folder;
-- a file of the integration project that types its own give-up time
-  (`.WaitAsync(TimeSpan.From…)`) instead of using `TestWaits.StuckAfter`.
+- a file of a test project or of `TestSupport` that types its own give-up time (`.Wait(`,
+  `.WaitAsync(` or `.WaitOne(` followed by `TimeSpan.From…`) instead of using
+  `TestWaits.StuckAfter`.
 
 A comment that introduces a reading kept only for rows written before some change carries the
 marker `Older rows: layout N.`, N being `RunsDatabaseLayout.Version` when it was written. The suite

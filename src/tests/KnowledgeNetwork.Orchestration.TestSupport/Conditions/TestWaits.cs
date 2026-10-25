@@ -1,4 +1,4 @@
-namespace KnowledgeNetwork.Orchestration.IntegrationTests.Support.Conditions;
+namespace KnowledgeNetwork.Orchestration.TestSupport.Conditions;
 
 /// <summary>
 /// How long a test waits for something it expects before giving up.

@@ -401,10 +401,21 @@ public abstract partial class RunCoordinatorTestsBase
 
         private int _pauses;
 
+        private bool _gaveUp;
+
         /// <summary>Finishes once a thread is held after the update.</summary>
         public Task Paused => _paused.Task;
 
-        public void Carry() => _carryOn.Set();
+        public void Carry()
+        {
+            if (_gaveUp)
+            {
+                throw new InvalidOperationException(
+                    "PausingStore let the held thread go before the test carried it on.");
+            }
+
+            _carryOn.Set();
+        }
 
         public override Run? Update(string id, Func<Run, Run> change)
         {
@@ -413,7 +424,11 @@ public abstract partial class RunCoordinatorTestsBase
             if (updated is not null && pauseAfter(updated) && Interlocked.Increment(ref _pauses) == 1)
             {
                 _paused.TrySetResult();
-                _carryOn.Wait(TimeSpan.FromSeconds(10));
+
+                if (!_carryOn.Wait(TestWaits.StuckAfter))
+                {
+                    _gaveUp = true;
+                }
             }
 
             return updated;

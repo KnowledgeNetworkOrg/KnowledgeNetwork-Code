@@ -1,6 +1,7 @@
 using KnowledgeNetwork.Orchestration.Runs.BranchRecord;
 using KnowledgeNetwork.Orchestration.TestSupport.Rules;
 using Shouldly;
+using System.Text.RegularExpressions;
 
 namespace KnowledgeNetwork.Orchestration.UnitTests;
 
@@ -11,9 +12,11 @@ namespace KnowledgeNetwork.Orchestration.UnitTests;
 public sealed partial class TestRulesTests : TestRules
 {
     /// <summary>The folders of the shared helpers, named for their jobs as a test project's Support/ is.</summary>
-    private static readonly string[] SharedHelperFolders = ["Builders", "Fakes", "Files", "Rules"];
+    private static readonly string[] SharedHelperFolders = ["Builders", "Conditions", "Fakes", "Files", "Rules"];
 
     private const string IntegrationProject = "KnowledgeNetwork.Orchestration.IntegrationTests";
+
+    private const string UnitProject = "KnowledgeNetwork.Orchestration.UnitTests";
 
     [Fact]
     public void SupportFiles_Always_KeepTheFileRules()
@@ -61,20 +64,27 @@ public sealed partial class TestRulesTests : TestRules
     }
 
     [Fact]
-    public void IntegrationTests_Never_TypeTheirOwnGiveUpTime()
+    public void Tests_Never_TypeTheirOwnGiveUpTime()
     {
         // A guard catches a stuck test, never a slow one, so it belongs in one place rather than
         // being retyped, and retuned, at every wait.
-        var integrationProject = Path.Combine(Path.GetDirectoryName(ProjectFolder())!, IntegrationProject);
-        var offenders = SourceFilesBelow(integrationProject)
-            .SelectMany(file => File.ReadLines(Path.Combine(integrationProject, file))
-                .Select((line, index) => (Line: line, Number: index + 1))
-                .Where(found => found.Line.Contains(".WaitAsync(TimeSpan.From", StringComparison.Ordinal))
-                .Select(found => $"{file}:{found.Number}"));
+        var tests = Path.GetDirectoryName(ProjectFolder())!;
+        var projects = new[]
+        {
+            Path.Combine(tests, IntegrationProject),
+            Path.Combine(tests, UnitProject),
+            SupportFolder(),
+        };
+        var offenders = projects
+            .SelectMany(project => SourceFilesBelow(project)
+                .SelectMany(file => File.ReadLines(Path.Combine(project, file))
+                    .Select((line, index) => (Line: line, Number: index + 1))
+                    .Where(found => TypedGiveUpTime().IsMatch(found.Line))
+                    .Select(found => $"{file}:{found.Number}")));
 
         AssertNone(
             offenders,
-            "These integration tests type their own give-up time instead of using TestWaits.StuckAfter:");
+            "These tests type their own give-up time instead of using TestWaits.StuckAfter:");
     }
 
     [Fact]
@@ -103,4 +113,8 @@ public sealed partial class TestRulesTests : TestRules
     /// <summary>The shared helpers' folder, beside this project's.</summary>
     private string SupportFolder() =>
         Path.Combine(Path.GetDirectoryName(ProjectFolder())!, typeof(TestRules).Assembly.GetName().Name!);
+
+    /// <summary>Written as a pattern, so a search for the plain text does not find this file.</summary>
+    [GeneratedRegex(@"\.(Wait|WaitAsync|WaitOne)\(TimeSpan\.From")]
+    private static partial Regex TypedGiveUpTime();
 }

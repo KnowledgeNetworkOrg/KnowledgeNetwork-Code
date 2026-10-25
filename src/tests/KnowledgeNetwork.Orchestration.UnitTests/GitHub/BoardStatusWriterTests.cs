@@ -149,18 +149,18 @@ public sealed class BoardStatusWriterTests
 
         var holding = writer.MoveAsync(Item, "In review");
 
-        await reading.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        await reading.Task.WaitAsync(TestWaits.StuckAfter);
 
         // The ceiling makes a lost limit fail the test rather than hang the suite.
         var caught = await Should.ThrowAsync<GitHubCliException>(
-            () => writer.MoveAsync(Item, "In progress").WaitAsync(TimeSpan.FromSeconds(10)));
+            () => writer.MoveAsync(Item, "In progress").WaitAsync(TestWaits.StuckAfter));
 
         caught.Message.ShouldBe(
             "The board was busy for more than 2 minutes, so the card was not moved. Try again.");
 
         never.SetResult(Board([new BoardStatusOption("df73e18b", "In review")]));
 
-        (await holding.WaitAsync(TimeSpan.FromSeconds(10))).ShouldBeTrue();
+        (await holding.WaitAsync(TestWaits.StuckAfter)).ShouldBeTrue();
     }
 
     [Fact]

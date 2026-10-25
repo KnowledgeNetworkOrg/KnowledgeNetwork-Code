@@ -71,7 +71,7 @@ public sealed class RunEventHubTests
         hub.Publish(runId, 2, "Edit", new AgentSaid("live one"));
         hub.Publish(runId, 2, "Edit", new AgentSaid("live two"));
 
-        await watching.WaitAsync(TimeSpan.FromSeconds(5));
+        await watching.WaitAsync(TestWaits.StuckAfter);
 
         received.Select(Text).ShouldBe(["live one", "live two"]);
     }
@@ -99,7 +99,7 @@ public sealed class RunEventHubTests
         hub.Close(runId);
 
         // If Close did not reach an already-waiting watcher, this would hang rather than fail.
-        var count = await watching.WaitAsync(TimeSpan.FromSeconds(5));
+        var count = await watching.WaitAsync(TestWaits.StuckAfter);
 
         count.ShouldBe(0);
     }
@@ -125,7 +125,7 @@ public sealed class RunEventHubTests
 
             hub.Publish(runId, 1, "Plan", new AgentSaid("first"));
 
-            (await registering.WaitAsync(TimeSpan.FromSeconds(5))).ShouldBeTrue();
+            (await registering.WaitAsync(TestWaits.StuckAfter)).ShouldBeTrue();
 
             var publishing = Task.Run(() =>
             {
@@ -135,7 +135,7 @@ public sealed class RunEventHubTests
                 }
             });
 
-            await publishing.WaitAsync(TimeSpan.FromSeconds(5));
+            await publishing.WaitAsync(TestWaits.StuckAfter);
 
             // Drains whatever the dropped watcher's queue was still holding. If it were never
             // dropped this would never return, because nothing else will ever close the run.
@@ -151,7 +151,7 @@ public sealed class RunEventHubTests
                 return count;
             });
 
-            var total = await drainTask.WaitAsync(TimeSpan.FromSeconds(5));
+            var total = await drainTask.WaitAsync(TestWaits.StuckAfter);
 
             (total < 10_001).ShouldBeTrue($"expected the watcher to be cut off well short of everything published, got {total}");
         }

@@ -541,7 +541,7 @@ public sealed class RunCoordinatorCancelAsyncTests : RunCoordinatorTestsBase
                     return PretendSteps.Fine(step);
                 }
 
-                token.WaitHandle.WaitOne(TimeSpan.FromSeconds(10));
+                token.WaitHandle.WaitOne(TestWaits.StuckAfter);
 
                 return new AgentStepResult { Succeeded = false, Detail = "The change step failed." };
             });
