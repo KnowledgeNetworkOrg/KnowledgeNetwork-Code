@@ -148,7 +148,7 @@ public static class AgentPrompts
 
         var asking = moment is JudgeMoment.AfterRound or JudgeMoment.BeforeLand;
         var questionsFile = asking
-            ? "- `questions.json`: the questions you asked earlier in this run, with their reasons, the person's answers and any words they gave.\n"
+            ? "- `questions.json`: each question you asked earlier in this run, once, with its reason and what you saw; its `askings`, each time it was asked, with the person's answer and words each time and what each answer left unanswered (`leftUnanswered`); and its `state`: `answered`, `leftOpen` (the person ended the asking) or `notAnsweredYet`.\n"
             : "";
         var heldFilesFile = asking
             ? "- `held-files.json`: each locked file the person has not yet allowed, whether an earlier Allow no longer applies, and how it differs from the version last allowed. You may flag a held file in a question of your own, but need not: the tool asks the person about every one.\n"

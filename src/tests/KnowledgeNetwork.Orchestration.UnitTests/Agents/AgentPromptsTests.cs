@@ -2013,6 +2013,30 @@ public sealed class AgentPromptsTests
     }
 
     [Fact]
+    public void Judge_AskingMoments_NameTheQuestionsFileWithItsAskingsAndStates()
+    {
+        foreach (var moment in new[] { JudgeMoment.AfterRound, JudgeMoment.BeforeLand })
+        {
+            var prompt = AgentPrompts.Judge(Brief, moment);
+
+            prompt.ShouldContain("questions.json", Case.Sensitive);
+            prompt.ShouldContain("askings", Case.Sensitive);
+            prompt.ShouldContain("leftUnanswered", Case.Sensitive);
+            prompt.ShouldContain("`answered`", Case.Sensitive);
+            prompt.ShouldContain("`leftOpen`", Case.Sensitive);
+            prompt.ShouldContain("`notAnsweredYet`", Case.Sensitive);
+            prompt.ShouldContain(
+                "Do not ask again about something `questions.json` already shows answered, unless something new has happened",
+                Case.Sensitive);
+        }
+
+        foreach (var moment in new[] { JudgeMoment.AfterSuccess, JudgeMoment.AfterFailure, JudgeMoment.AfterAnswer })
+        {
+            AgentPrompts.Judge(Brief, moment).ShouldNotContain("questions.json", Case.Sensitive);
+        }
+    }
+
+    [Fact]
     public void Judge_AfterAnswer_ReadsTheAnswerWithStillOpenAndDoneAndNoCriteria()
     {
         var prompt = AgentPrompts.Judge(Brief, JudgeMoment.AfterAnswer);

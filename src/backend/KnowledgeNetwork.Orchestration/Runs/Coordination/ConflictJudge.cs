@@ -602,11 +602,13 @@ public sealed class ConflictJudge(
         }
     }
 
-    /// <summary>The earlier questions in this run, with their answers and the person's words.</summary>
+    /// <summary>The earlier questions in this run, once each, with every asking's answer and the person's words.</summary>
     private async Task WriteQuestionsAsync(Run run, string folder, int session, CancellationToken cancellationToken)
     {
         var earlier = new List<object>();
-        var carried = new HashSet<(int Session, int Place)>();
+        var order = new List<(int Session, int Place)>();
+        var grouped =
+            new Dictionary<(int Session, int Place), List<(PauseConcern Concern, DecideAnswer? Answer, string? Words)>>();
 
         foreach (var step in run.Steps)
         {
@@ -617,18 +619,50 @@ public sealed class ConflictJudge(
                     continue;
                 }
 
-                carried.Add((asked, place));
-                earlier.Add(new
+                var key = (asked, place);
+
+                if (!grouped.TryGetValue(key, out var askings))
                 {
-                    session = asked,
-                    place,
-                    question = concern.Sentence,
-                    reason = concern.Reason,
-                    seen = concern.Seen,
-                    answer = step.Decision,
-                    words = await DecisionWordsAsync(run, step, cancellationToken),
-                });
+                    askings = [];
+                    grouped.Add(key, askings);
+                    order.Add(key);
+                }
+
+                askings.Add((concern, step.Decision, await DecisionWordsAsync(run, step, cancellationToken)));
             }
+        }
+
+        foreach (var key in order)
+        {
+            var askings = grouped[key];
+            var first = askings[0].Concern;
+
+            earlier.Add(new
+            {
+                id = first.Id,
+                session = key.Session,
+                place = key.Place,
+                question = first.Sentence,
+                reason = first.Reason,
+                seen = first.Seen,
+                askings = askings
+                    .Select((asking, index) => new
+                    {
+                        answer = asking.Answer,
+                        words = asking.Words,
+                        leftUnanswered = index + 1 < askings.Count
+                            && !string.IsNullOrEmpty(askings[index + 1].Concern.Missing)
+                                ? askings[index + 1].Concern.Missing
+                                : null,
+                    })
+                    .ToList(),
+                state = askings[^1].Answer switch
+                {
+                    DecideAnswer.ContinueWithFeedback => "answered",
+                    DecideAnswer.ContinueWithoutResolution => "leftOpen",
+                    _ => "notAnsweredYet",
+                },
+            });
         }
 
         // A tool stopped between a session and its pause lost no question: the stored session still
@@ -642,17 +676,19 @@ public sealed class ConflictJudge(
 
             foreach (var question in JudgeQuestions.AskedIn(stored.Number, stored.Situations))
             {
-                if (carried.Add((question.Session, question.Place)))
+                if (!grouped.ContainsKey((question.Session, question.Place)))
                 {
+                    grouped.Add((question.Session, question.Place), []);
                     earlier.Add(new
                     {
+                        id = (string?)null,
                         session = question.Session,
                         place = question.Place,
                         question = question.Question,
                         reason = question.Reason,
                         seen = question.Seen,
-                        answer = (DecideAnswer?)null,
-                        words = (string?)null,
+                        askings = Array.Empty<object>(),
+                        state = "notAnsweredYet",
                     });
                 }
             }

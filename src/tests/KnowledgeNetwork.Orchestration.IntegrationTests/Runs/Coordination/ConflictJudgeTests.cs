@@ -1124,8 +1124,181 @@ public sealed class ConflictJudgeTests : IDisposable
         using var json = JsonDocument.Parse(questions!);
 
         json.RootElement.GetArrayLength().ShouldBe(1);
-        json.RootElement[0].GetProperty("question").GetString().ShouldBe("Should the run go on?");
-        json.RootElement[0].GetProperty("answer").GetString().ShouldBe("continueWithFeedback");
+
+        var question = json.RootElement[0];
+
+        question.GetProperty("id").GetString().ShouldBe("7.1");
+        question.GetProperty("question").GetString().ShouldBe("Should the run go on?");
+        question.GetProperty("state").GetString().ShouldBe("answered");
+
+        var askings = question.GetProperty("askings");
+
+        askings.GetArrayLength().ShouldBe(1);
+        askings[0].GetProperty("answer").GetString().ShouldBe("continueWithFeedback");
+        askings[0].GetProperty("leftUnanswered").ValueKind.ShouldBe(JsonValueKind.Null);
+    }
+
+    [Fact]
+    public async Task RunAsync_AQuestionAskedTwiceThenAnswered_IsOneEntryWithBothAskings()
+    {
+        using var folder = new TempFolder("kn-judge-");
+        string? questions = null;
+
+        var (judge, store, _, _) = Make(folder, _ => CapturingQuestionsAtSessionTwo(text => questions = text));
+        var run = StoredRun(
+            store,
+            folder,
+            finished: true,
+            extra: QuestionStep("7.1", DecideAnswer.ContinueWithFeedback),
+            more: [QuestionStep("7.1", DecideAnswer.ContinueWithFeedback, missing: "Say why.")]);
+
+        await judge.RunAsync(run.Id, JudgeMoment.AfterRound, 3, null);
+        await judge.RunAsync(run.Id, JudgeMoment.BeforeLand, 4, null);
+
+        questions.ShouldNotBeNull();
+
+        using var json = JsonDocument.Parse(questions!);
+
+        json.RootElement.GetArrayLength().ShouldBe(1);
+
+        var question = json.RootElement[0];
+        var askings = question.GetProperty("askings");
+
+        question.GetProperty("id").GetString().ShouldBe("7.1");
+        question.GetProperty("state").GetString().ShouldBe("answered");
+        askings.GetArrayLength().ShouldBe(2);
+        askings[0].GetProperty("answer").GetString().ShouldBe("continueWithFeedback");
+        askings[0].GetProperty("leftUnanswered").GetString().ShouldBe("Say why.");
+        askings[1].GetProperty("answer").GetString().ShouldBe("continueWithFeedback");
+        askings[1].GetProperty("leftUnanswered").ValueKind.ShouldBe(JsonValueKind.Null);
+    }
+
+    [Fact]
+    public async Task RunAsync_AQuestionAskedTwiceThenEnded_IsLeftOpen()
+    {
+        using var folder = new TempFolder("kn-judge-");
+        string? questions = null;
+
+        var (judge, store, _, _) = Make(folder, _ => CapturingQuestionsAtSessionTwo(text => questions = text));
+        var run = StoredRun(
+            store,
+            folder,
+            finished: true,
+            extra: QuestionStep("7.1", DecideAnswer.ContinueWithFeedback),
+            more: [QuestionStep("7.1", DecideAnswer.ContinueWithoutResolution, missing: "Say why.")]);
+
+        await judge.RunAsync(run.Id, JudgeMoment.AfterRound, 3, null);
+        await judge.RunAsync(run.Id, JudgeMoment.BeforeLand, 4, null);
+
+        questions.ShouldNotBeNull();
+
+        using var json = JsonDocument.Parse(questions!);
+
+        json.RootElement.GetArrayLength().ShouldBe(1);
+
+        var question = json.RootElement[0];
+        var askings = question.GetProperty("askings");
+
+        question.GetProperty("state").GetString().ShouldBe("leftOpen");
+        askings.GetArrayLength().ShouldBe(2);
+        askings[0].GetProperty("leftUnanswered").GetString().ShouldBe("Say why.");
+        askings[1].GetProperty("answer").GetString().ShouldBe("continueWithoutResolution");
+        askings[1].GetProperty("leftUnanswered").ValueKind.ShouldBe(JsonValueKind.Null);
+    }
+
+    [Fact]
+    public async Task RunAsync_AQuestionAskedTwiceAndStillWaiting_IsNotAnsweredYet()
+    {
+        using var folder = new TempFolder("kn-judge-");
+        string? questions = null;
+
+        var (judge, store, _, _) = Make(folder, _ => CapturingQuestionsAtSessionTwo(text => questions = text));
+        var run = StoredRun(
+            store,
+            folder,
+            finished: true,
+            extra: QuestionStep("7.1", DecideAnswer.ContinueWithFeedback),
+            more: [QuestionStep("7.1", null, missing: "Say why.")]);
+
+        await judge.RunAsync(run.Id, JudgeMoment.AfterRound, 3, null);
+        await judge.RunAsync(run.Id, JudgeMoment.BeforeLand, 4, null);
+
+        questions.ShouldNotBeNull();
+
+        using var json = JsonDocument.Parse(questions!);
+
+        json.RootElement.GetArrayLength().ShouldBe(1);
+
+        var question = json.RootElement[0];
+        var askings = question.GetProperty("askings");
+
+        question.GetProperty("state").GetString().ShouldBe("notAnsweredYet");
+        askings.GetArrayLength().ShouldBe(2);
+        askings[0].GetProperty("leftUnanswered").GetString().ShouldBe("Say why.");
+        askings[1].GetProperty("answer").ValueKind.ShouldBe(JsonValueKind.Null);
+        askings[1].GetProperty("leftUnanswered").ValueKind.ShouldBe(JsonValueKind.Null);
+    }
+
+    [Fact]
+    public async Task RunAsync_ASessionAskedButNoPauseCarriedIt_IsListedAfterTheCarriedQuestions()
+    {
+        using var folder = new TempFolder("kn-judge-");
+        string? questions = null;
+
+        var (judge, store, _, _) = Make(folder, buttons => new ScriptedAgent(request =>
+        {
+            if (request.WorkingDirectory.EndsWith(Path.DirectorySeparatorChar + "1", StringComparison.Ordinal))
+            {
+                ScriptedAgent.Press(buttons, request, JudgeButtons.AskPerson, new
+                {
+                    criterion = "rule-gap",
+                    seen = "The change ignores the card.",
+                    evidence = "words/003-fix-claude.md",
+                    question = "Should the run go on?",
+                });
+                ScriptedAgent.Press(buttons, request, JudgeButtons.Done, new { });
+            }
+
+            if (request.WorkingDirectory.EndsWith(Path.DirectorySeparatorChar + "2", StringComparison.Ordinal))
+            {
+                var file = Path.Combine(request.WorkingDirectory, "questions.json");
+
+                if (File.Exists(file))
+                {
+                    questions = File.ReadAllText(file);
+                }
+            }
+
+            return Task.FromResult<IReadOnlyList<AgentEvent>>(
+                [new AgentRunFinished(AgentOutcome.Succeeded, "judged", TimeSpan.FromSeconds(2), 3, 0.1m, "session")]);
+        }));
+
+        var run = StoredRun(
+            store,
+            folder,
+            finished: true,
+            extra: QuestionStep("7.1", null, session: 1, place: 1));
+
+        await judge.RunAsync(run.Id, JudgeMoment.AfterRound, 3, null);
+        await judge.RunAsync(run.Id, JudgeMoment.BeforeLand, 4, null);
+
+        questions.ShouldNotBeNull();
+
+        using var json = JsonDocument.Parse(questions!);
+
+        json.RootElement.GetArrayLength().ShouldBe(2);
+
+        var carried = json.RootElement[0];
+        var askedOnly = json.RootElement[1];
+
+        carried.GetProperty("id").GetString().ShouldBe("7.1");
+        carried.GetProperty("askings").GetArrayLength().ShouldBe(1);
+        carried.GetProperty("state").GetString().ShouldBe("notAnsweredYet");
+
+        askedOnly.GetProperty("id").ValueKind.ShouldBe(JsonValueKind.Null);
+        askedOnly.GetProperty("question").GetString().ShouldBe("Should the run go on?");
+        askedOnly.GetProperty("askings").GetArrayLength().ShouldBe(0);
+        askedOnly.GetProperty("state").GetString().ShouldBe("notAnsweredYet");
     }
 
     [Fact]
@@ -1391,6 +1564,55 @@ public sealed class ConflictJudgeTests : IDisposable
         ],
     };
 
+    /// <summary>A pause asking one judge's question, with what an earlier answer left unanswered when asked again.</summary>
+    private static RunStep QuestionStep(
+        string id,
+        DecideAnswer? decision,
+        string? missing = null,
+        int session = 1,
+        int place = 0) => new()
+    {
+        Name = "Decide",
+        Kind = RunStepKind.Approve,
+        Performer = RunPerformer.Person,
+        Stage = RunStage.Delivery,
+        Origin = RunStepOrigin.ConflictJudge,
+        Detail = "The conflict judge has something to ask the person.",
+        Decision = decision,
+        Concerns =
+        [
+            new PauseConcern
+            {
+                Id = id,
+                Kind = PauseConcernKind.JudgeQuestion,
+                Sentence = "Should the run go on?",
+                Seen = "The change ignores the card.",
+                Reason = "rule-gap",
+                Session = session,
+                Place = place,
+                Missing = missing,
+            },
+        ],
+    };
+
+    /// <summary>An agent that keeps the questions file a second session was handed.</summary>
+    private static ScriptedAgent CapturingQuestionsAtSessionTwo(Action<string> captured) =>
+        new(request =>
+        {
+            if (request.WorkingDirectory.EndsWith(Path.DirectorySeparatorChar + "2", StringComparison.Ordinal))
+            {
+                var file = Path.Combine(request.WorkingDirectory, "questions.json");
+
+                if (File.Exists(file))
+                {
+                    captured(File.ReadAllText(file));
+                }
+            }
+
+            return Task.FromResult<IReadOnlyList<AgentEvent>>(
+                [new AgentRunFinished(AgentOutcome.Succeeded, "judged", TimeSpan.FromSeconds(2), 3, 0.1m, "session")]);
+        });
+
     private static int DecisionAt(SqliteRunStore store, Run run) =>
         store.Find(run.Id)!.Steps.ToList().FindIndex(step => step.Name == "Decide");
 
@@ -1400,6 +1622,7 @@ public sealed class ConflictJudgeTests : IDisposable
         bool finished = false,
         string? effort = null,
         RunStep? extra = null,
+        IReadOnlyList<RunStep>? more = null,
         string? directory = null,
         bool judged = true)
     {
@@ -1420,6 +1643,11 @@ public sealed class ConflictJudgeTests : IDisposable
             if (extra is not null)
             {
                 succeeded.Add(extra with { State = RunStepState.Succeeded });
+            }
+
+            if (more is not null)
+            {
+                succeeded.AddRange(more.Select(step => step with { State = RunStepState.Succeeded }));
             }
 
             run = run with { Steps = succeeded };
