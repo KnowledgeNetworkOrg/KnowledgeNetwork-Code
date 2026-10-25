@@ -117,7 +117,7 @@ public sealed class WorkspaceProviderTests
         var cache = Path.Combine(root.Path, "repos", "someone", "some-repo");
         var leftover = cache + ".cloning";
 
-        var realGit = new GitRunner(new ProcessRunner(), NullLogger<GitRunner>.Instance);
+        var realGit = RealGitRunnerBuilder.Build();
         Directory.CreateDirectory(leftover);
         await realGit.RunAsync(leftover, ["init"]);
 
@@ -425,7 +425,7 @@ public sealed class WorkspaceProviderTests
 
     private static WorkspaceProvider NewProvider(string root, IGitRunner? git = null, TimeSpan? gateWait = null) =>
         new(
-            git ?? new GitRunner(new ProcessRunner(), NullLogger<GitRunner>.Instance),
+            git ?? RealGitRunnerBuilder.Build(),
             Options.Create(new WorkspaceOptions { Root = root }),
             NullLogger<WorkspaceProvider>.Instance,
             gateWait);
@@ -472,7 +472,7 @@ public sealed class WorkspaceProviderTests
 
             Directory.CreateDirectory(clone);
 
-            var git = new GitRunner(new ProcessRunner(), NullLogger<GitRunner>.Instance);
+            var git = RealGitRunnerBuilder.Build();
 
             await git.RunAsync(clone, ["init", "--initial-branch=main"]);
             await git.RunAsync(clone, ["config", "user.name", "Sweep Test"]);

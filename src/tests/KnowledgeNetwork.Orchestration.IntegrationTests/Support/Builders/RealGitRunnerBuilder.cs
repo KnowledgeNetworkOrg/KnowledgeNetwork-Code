@@ -1,0 +1,28 @@
+using KnowledgeNetwork.Orchestration.Git;
+using KnowledgeNetwork.Orchestration.Processes;
+using Microsoft.Extensions.Logging.Abstractions;
+
+namespace KnowledgeNetwork.Orchestration.IntegrationTests.Support.Builders;
+
+/// <summary>
+/// The one place the tests build the real git runner.
+/// </summary>
+/// <remarks>
+/// Counting is off unless <c>KN_COUNT_LAUNCHES</c> names an output folder, so an ordinary run
+/// builds exactly what it did before and writes nothing.
+/// </remarks>
+internal static class RealGitRunnerBuilder
+{
+    internal static IGitRunner Build()
+    {
+        IProcessRunner processes = new ProcessRunner();
+        var folder = Environment.GetEnvironmentVariable("KN_COUNT_LAUNCHES");
+
+        if (!string.IsNullOrWhiteSpace(folder))
+        {
+            processes = new LaunchCountingProcessRunner(processes, folder);
+        }
+
+        return new GitRunner(processes, NullLogger<GitRunner>.Instance);
+    }
+}

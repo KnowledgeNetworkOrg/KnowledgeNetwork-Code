@@ -153,9 +153,7 @@ public sealed class AgentStepRunnerRunAsyncClaudeTests : AgentStepRunnerTestsBas
             NullLogger<ClaudeCodeHarness>.Instance);
 
         var commits = new StepCommits(
-            new KnowledgeNetwork.Orchestration.Git.GitRunner(
-                new ProcessRunner(),
-                NullLogger<KnowledgeNetwork.Orchestration.Git.GitRunner>.Instance),
+            RealGitRunnerBuilder.Build(),
             Options.Create(new WorkspaceOptions()),
             NullLogger<StepCommits>.Instance);
 

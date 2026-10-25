@@ -1,5 +1,4 @@
 using KnowledgeNetwork.Orchestration.Git;
-using KnowledgeNetwork.Orchestration.Processes;
 using KnowledgeNetwork.Orchestration.Runs.BranchRecord;
 using KnowledgeNetwork.Orchestration.Workspaces;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -58,7 +57,7 @@ internal sealed class TempOriginRepository : IDisposable
         var seed = Path.Combine(root, "seed");
         var cache = Path.Combine(root, "cache");
         var directory = Path.Combine(root, "work");
-        var git = new GitRunner(new ProcessRunner(), NullLogger<GitRunner>.Instance);
+        var git = RealGitRunnerBuilder.Build();
 
         System.IO.Directory.CreateDirectory(origin);
 

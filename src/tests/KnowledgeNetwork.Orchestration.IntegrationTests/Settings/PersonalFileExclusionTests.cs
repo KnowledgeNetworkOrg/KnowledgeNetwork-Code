@@ -1,5 +1,4 @@
 using KnowledgeNetwork.Orchestration.Git;
-using KnowledgeNetwork.Orchestration.Processes;
 using KnowledgeNetwork.Orchestration.Settings;
 using KnowledgeNetwork.Orchestration.Startup;
 using Microsoft.Extensions.Logging;
@@ -116,7 +115,7 @@ public sealed class PersonalFileExclusionTests
         using var folder = new TempFolder();
         var logger = new RecordingLogger<PersonalFileExclusion>();
         var exclusion = new PersonalFileExclusion(
-            new GitRunner(new ProcessRunner(), NullLogger<GitRunner>.Instance),
+            RealGitRunnerBuilder.Build(),
             logger);
 
         await exclusion.EnsureAsync(folder.Path);

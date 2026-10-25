@@ -332,9 +332,7 @@ public sealed class AgentStepRunnerRunAsyncSessionTests : AgentStepRunnerTestsBa
         var runner = new AgentStepRunnerBuilder(
             new TestAgentRegistry(ScriptedAgent.Saying("anything")),
             new StepCommits(
-                new KnowledgeNetwork.Orchestration.Git.GitRunner(
-                    new KnowledgeNetwork.Orchestration.Processes.ProcessRunner(),
-                    NullLogger<KnowledgeNetwork.Orchestration.Git.GitRunner>.Instance),
+                RealGitRunnerBuilder.Build(),
                 Options.Create(new WorkspaceOptions()),
                 NullLogger<StepCommits>.Instance))
             .Build();

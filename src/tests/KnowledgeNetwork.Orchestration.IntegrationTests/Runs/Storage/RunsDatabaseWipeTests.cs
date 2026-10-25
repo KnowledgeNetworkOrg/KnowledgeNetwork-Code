@@ -547,7 +547,7 @@ public sealed class RunsDatabaseWipeTests : IDisposable
     [Fact]
     public async Task WipeAsync_RealWorktree_LeavesNoStaleEntryInTheSharedClone()
     {
-        var real = new GitRunner(new ProcessRunner(), NullLogger<GitRunner>.Instance);
+        var real = RealGitRunnerBuilder.Build();
         var cache = Path.Combine(_root, "workspaces", "repos", "someone", "some-repo");
 
         Directory.CreateDirectory(cache);

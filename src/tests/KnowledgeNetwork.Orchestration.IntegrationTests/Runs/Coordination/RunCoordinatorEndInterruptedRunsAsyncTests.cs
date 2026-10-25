@@ -3,7 +3,6 @@ using KnowledgeNetwork.Orchestration.Agents;
 using KnowledgeNetwork.Orchestration.Git;
 using KnowledgeNetwork.Orchestration.GitHub;
 using KnowledgeNetwork.Orchestration.Power;
-using KnowledgeNetwork.Orchestration.Processes;
 using KnowledgeNetwork.Orchestration.Runs.Coordination;
 using KnowledgeNetwork.Orchestration.Runs.RunModel;
 using KnowledgeNetwork.Orchestration.Runs.Storage;
@@ -168,7 +167,7 @@ public sealed class RunCoordinatorEndInterruptedRunsAsyncTests : RunCoordinatorT
             // The real provider, whose own name check refuses the repository before git is run,
             // so the sentence under test is one the tool actually writes.
             var provider = new WorkspaceProvider(
-                new GitRunner(new ProcessRunner(), NullLogger<GitRunner>.Instance),
+                RealGitRunnerBuilder.Build(),
                 Options.Create(new WorkspaceOptions { Root = Path.Combine(folder.Path, "workspaces") }),
                 NullLogger<WorkspaceProvider>.Instance);
 

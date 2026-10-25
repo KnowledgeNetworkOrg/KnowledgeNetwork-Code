@@ -114,7 +114,8 @@ that another test, or a unit test, could check alone. These rules keep that from
 - **A test's cost is the work it does:** the git commands and other programs it starts, counted on
   a machine doing nothing else; a pull request that gives a cost says how it was counted. Its
   seconds in a full run say little: on a busy machine they have been six to nineteen times what
-  they are on a quiet one (#647).
+  they are on a quiet one (#647). `src/tests/count-git-launches.ps1` counts the git programs a
+  test starts.
 
 A test is removed, folded into another, or moved to a unit test only when its pull request shows,
 for each rule those tests proved:

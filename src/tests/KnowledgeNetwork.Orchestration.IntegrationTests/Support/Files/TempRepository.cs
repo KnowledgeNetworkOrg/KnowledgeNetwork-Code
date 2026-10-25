@@ -1,5 +1,4 @@
 using KnowledgeNetwork.Orchestration.Git;
-using KnowledgeNetwork.Orchestration.Processes;
 using KnowledgeNetwork.Orchestration.Runs.BranchRecord;
 using KnowledgeNetwork.Orchestration.Workspaces;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -45,7 +44,7 @@ internal sealed class TempRepository : IDisposable
     {
         var folder = new TempFolder("kn-repo-");
         var directory = folder.Path;
-        var git = new GitRunner(new ProcessRunner(), NullLogger<GitRunner>.Instance);
+        var git = RealGitRunnerBuilder.Build();
 
         await git.RunAsync(directory, ["init", "--initial-branch=main"]);
         await git.RunAsync(directory, ["config", "user.name", "Step Commit Test"]);

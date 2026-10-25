@@ -1,5 +1,4 @@
 using KnowledgeNetwork.Orchestration.Git;
-using KnowledgeNetwork.Orchestration.Processes;
 using KnowledgeNetwork.Orchestration.Runs.RunModel;
 using KnowledgeNetwork.Orchestration.Runs.StepRunning;
 using KnowledgeNetwork.Orchestration.Workspaces;
@@ -258,7 +257,7 @@ public sealed class BaseMergeTests
 
     private static BaseMerge Merge(TempOriginRepository? repository) =>
         new(
-            repository?.Git ?? new GitRunner(new ProcessRunner(), NullLogger<GitRunner>.Instance),
+            repository?.Git ?? RealGitRunnerBuilder.Build(),
             Options.Create(new WorkspaceOptions()),
             NullLogger<BaseMerge>.Instance);
 
