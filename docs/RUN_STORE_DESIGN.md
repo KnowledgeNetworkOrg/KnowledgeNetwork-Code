@@ -940,6 +940,9 @@ and locked as one:
 are `~/.kncode/settings.json` and `~/.kncode/computer.json`, and a project's board is in its own
 `.kncode/settings.json` (§23).)*
 
+*(**Added 2026-10-24, #636:** the folder also holds `shared-file-copies.json`, what was last read
+from GitHub for each project's shared file at its picked branch.)*
+
 - **The folder** is `%LocalAppData%\KnowledgeNetwork-Code` unless the `DataFolder` key names another,
   from the command line, the environment or `appsettings.json`; never from a settings file.
   Nothing moved on disk for anybody who never changed a setting. The key chooses
@@ -1050,6 +1053,8 @@ addendum of 2026-10-22):
 - **A project's board and column mapping** are committed in its repository, in
   `.kncode/settings.json`. The tool reads them as checked out and never writes them. A run moves
   only its card on the board it started from, using that project's mapping.
+  *(Changed 2026-10-24 by §24: the tool reads the shared file from GitHub at the branch this
+  computer picks, with the last copy kept; it still never writes it.)*
 - **This computer's settings** are in `~/.kncode/computer.json`: its name, the checkouts it
   serves, and how many runs it takes at once.
 - **The person's settings** are in `~/.kncode/settings.json`: the silence lengths, the time
@@ -1060,3 +1065,24 @@ configuration home stay in the data folder §18 names. The first start after thi
 old `%LocalAppData%\KnowledgeNetwork-Code\settings.json` into the computer and user files once,
 leaves the old file untouched, and shows its boards on the settings page for a person to commit
 into their projects. The layout of the runs database does not change.
+
+## 24. Addendum, 2026-10-24 - the shared file follows the picked branch on GitHub (#636)
+
+A project's shared file is now read from GitHub rather than from the checkout as it stands
+(ADR-012, addendum of 2026-10-24, which narrows §23's "The tool reads them as checked out"):
+
+- **The branch is picked per project**, in the computer file beside the checkouts. It is the
+  repository's default branch unless a pick names another, and picking the default stores nothing,
+  so the project follows it if GitHub changes it.
+- **The copies are kept on disk**, in the data folder's `shared-file-copies.json`: what was last
+  read for one checkout and one pick, when it was read and when it was last tried. A start with no
+  network still has the boards it last read. A change merged on the picked branch reaches the tool
+  at the settings page's load, at a save that adds a checkout or changes a pick, and otherwise from
+  the first ask after five minutes have passed since the last try.
+- **The personal file is still read from the checkout**, because it is never committed. A project
+  with no GitHub remote is still read from its checkout too.
+- **A picked branch GitHub says does not exist cancels only what needs the settings.** The project
+  has no board and no mapping; a run start is refused, and a run's card moves are refused and told
+  on its feed. Nothing else changes, and the pick stays as the person set it.
+
+The runs database, its side files and every other part of the data folder are unchanged.

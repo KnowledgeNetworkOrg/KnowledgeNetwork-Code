@@ -1,0 +1,1 @@
+yes: leave the tests alone, let the run carry on, and put the flaky tests on a separate card.

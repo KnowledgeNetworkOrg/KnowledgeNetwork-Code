@@ -152,6 +152,12 @@ public sealed record ProjectBoard
     /// </summary>
     public bool Configured { get; init; }
 
+    /// <summary>
+    /// The missing-branch sentence when this board belongs to a project whose picked branch GitHub
+    /// says does not exist, otherwise null.
+    /// </summary>
+    public string? SettingsRefusal { get; init; }
+
     /// <summary>The project's own page on GitHub, as GitHub reports it.</summary>
     public string? Url { get; init; }
 

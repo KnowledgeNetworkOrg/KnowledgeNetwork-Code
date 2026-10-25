@@ -11,7 +11,10 @@ internal sealed class PretendReporter : IRunStatusReporter
     /// <summary>Run as each moment is told, so a test can hold a run's pass open at one.</summary>
     public Func<RunMoment, Task>? WhenTold { get; init; }
 
-    public async Task ReportAsync(Run run, RunMoment moment, CancellationToken cancellationToken = default)
+    /// <summary>The missing-branch sentence this reporter answers with, or null.</summary>
+    public string? Sentence { get; init; }
+
+    public async Task<string?> ReportAsync(Run run, RunMoment moment, CancellationToken cancellationToken = default)
     {
         Told.Add(moment);
 
@@ -19,5 +22,7 @@ internal sealed class PretendReporter : IRunStatusReporter
         {
             await hold(moment);
         }
+
+        return Sentence;
     }
 }

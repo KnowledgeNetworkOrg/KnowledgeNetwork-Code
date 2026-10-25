@@ -1,6 +1,7 @@
 using System.Text.Json;
 using KnowledgeNetwork.Orchestration.Board;
 using KnowledgeNetwork.Orchestration.Git;
+using KnowledgeNetwork.Orchestration.GitHub;
 using KnowledgeNetwork.Orchestration.Processes;
 using KnowledgeNetwork.Orchestration.Settings;
 using KnowledgeNetwork.Orchestration.Startup;
@@ -204,7 +205,7 @@ public sealed class ListedProjectsTests
         var b = Checkout(folder, "b", Board(" A ", 2));
 
         var projects = New(folder);
-        var clashes = projects.ClashesIn([a, b]);
+        var clashes = projects.ClashesIn([a, b], []);
 
         clashes.ShouldHaveSingleItem().ShouldBe(
             $"a #2 is named by two projects, {a} and {b}. A board can belong to one project, "
@@ -292,12 +293,491 @@ public sealed class ListedProjectsTests
         projects.All[0].Key!.Owner.ShouldBe("b");
     }
 
+    [Fact]
+    public async Task All_AGitHubCopy_ReadsTheCopysBoardNotTheCheckouts()
+    {
+        using var folder = new TempFolder();
+        var a = Checkout(folder, "a", Board("local", 9));
+        var files = new PretendRepositoryFiles();
+        var copies = SharedFileCopiesBuilder.Refusing(folder, files);
+        files.File = new RepositoryFile(Board("remote", 3), "blob", Unreadable: false);
+        await copies.ReadAsync(a, "owner/name", null);
+
+        var projects = New(folder, computer: Computer(a), git: GitHub(), copies: copies);
+
+        await projects.RepositoryAsync(projects.All[0]);
+
+        var only = projects.All.ShouldHaveSingleItem();
+
+        only.Key!.Owner.ShouldBe("remote");
+        only.ReadFrom.ShouldBe(ProjectReadFrom.GitHub);
+        only.SharedText!.ShouldContain("remote");
+        only.SharedFile.ShouldBe("owner/name at main: .kncode/settings.json");
+    }
+
+    [Fact]
+    public async Task All_PickWithNoBranch_HasTheSentenceAndTheEarlierBoard()
+    {
+        using var folder = new TempFolder();
+        var a = Checkout(folder, "a", Board("local", 9));
+        var files = new PretendRepositoryFiles();
+        var copies = SharedFileCopiesBuilder.Refusing(folder, files);
+        files.File = new RepositoryFile(Board("remote", 3), "blob", Unreadable: false);
+        await copies.ReadAsync(a, "owner/name", "release");
+
+        files.Head = new RepositoryHead("main", null);
+        await copies.ReadAsync(a, "owner/name", "release");
+
+        var projects = New(
+            folder,
+            computer: new ComputerOptions
+            {
+                HomeRepositories = [a],
+                PickedBranches = [new PickedBranch { Path = a, Branch = "release" }],
+            },
+            git: GitHub(),
+            copies: copies);
+
+        await projects.RepositoryAsync(projects.All[0]);
+
+        var only = projects.All.ShouldHaveSingleItem();
+
+        only.MissingBranch.ShouldBe("release");
+        only.Problem.ShouldBe("release is not a branch of owner/name on GitHub. Pick another branch.");
+        only.Entry.ShouldBeNull();
+        only.Key.ShouldBeNull();
+        only.EarlierBoard.ShouldBe(new ProjectKey("remote", 3));
+        only.SharedText.ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task All_NoCopyYet_ReadsTheCheckoutAndSaysWhy()
+    {
+        using var folder = new TempFolder();
+        var a = Checkout(folder, "a", Board("local", 9));
+        var files = new PretendRepositoryFiles { Held = new TaskCompletionSource<RepositoryHead>() };
+        var copies = SharedFileCopiesBuilder.Refusing(folder, files);
+
+        var projects = New(folder, computer: Computer(a), git: GitHub(), copies: copies);
+
+        await projects.RepositoryAsync(projects.All[0]);
+
+        var only = projects.All.ShouldHaveSingleItem();
+
+        only.ReadFrom.ShouldBe(ProjectReadFrom.Checkout);
+        only.Entry!.Board.Owner.ShouldBe("local");
+        only.ReadProblem!.ShouldContain("could not be read on GitHub");
+        only.ReadProblem!.ShouldContain("The first read has not finished.");
+
+        files.Held.SetResult(new RepositoryHead("main", "abc"));
+        await copies.ReadsUnderWay;
+    }
+
+    [Fact]
+    public async Task IgnoredIn_RunsInACopy_NamesTheRepositoryAndBranch()
+    {
+        using var folder = new TempFolder();
+        var a = Checkout(folder, "a", Board("local", 9));
+        var files = new PretendRepositoryFiles();
+        var copies = SharedFileCopiesBuilder.Refusing(folder, files);
+        files.File = new RepositoryFile(
+            """{ "Board": { "Owner": "remote", "ProjectNumber": 3 }, "Runs": {} }""",
+            "blob",
+            Unreadable: false);
+        await copies.ReadAsync(a, "owner/name", null);
+
+        var projects = New(folder, computer: Computer(a), git: GitHub(), copies: copies);
+
+        await projects.RepositoryAsync(projects.All[0]);
+
+        projects.Ignored.ShouldContain(value =>
+            value.Key == "Runs" && value.File == "owner/name at main: .kncode/settings.json");
+    }
+
+    [Fact]
+    public async Task All_OneProjectsBranchGone_LeavesAnotherProjectsBoardAlone()
+    {
+        using var folder = new TempFolder();
+        var a = Checkout(folder, "a", Board("local-a", 1));
+        var b = Checkout(folder, "b", Board("local-b", 2));
+        var files = new PretendRepositoryFiles();
+        var copies = SharedFileCopiesBuilder.Refusing(folder, files);
+        await copies.ReadAsync(a, "owner/a", "gone");
+        files.Head = new RepositoryHead("main", null);
+        await copies.ReadAsync(a, "owner/a", "gone");
+
+        files.Head = new RepositoryHead("main", "abc");
+        files.File = new RepositoryFile(Board("local-b", 2), "blob", Unreadable: false);
+        await copies.ReadAsync(b, "owner/b", null);
+
+        var projects = New(
+            folder,
+            computer: new ComputerOptions
+            {
+                HomeRepositories = [a, b],
+                PickedBranches = [new PickedBranch { Path = a, Branch = "gone" }],
+            },
+            git: new ScriptedGit(working => working == a
+                ? new ProcessResult(0, "https://github.com/owner/a.git", "")
+                : new ProcessResult(0, "https://github.com/owner/b.git", "")),
+            copies: copies);
+
+        foreach (var project in projects.All)
+        {
+            await projects.RepositoryAsync(project);
+        }
+
+        projects.All.Select(project => project.Path).ShouldBe([a, b]);
+        projects.All[1].Key!.Owner.ShouldBe("local-b");
+        projects.All[0].MissingBranch.ShouldBe("gone");
+    }
+
+    [Fact]
+    public async Task ReadAsync_ANewPickSavedAgainAfterItsRefusal_StillGivesTheMissingBranch()
+    {
+        using var folder = new TempFolder();
+        var a = Checkout(folder, "a", Board("local", 9));
+        var files = new PretendRepositoryFiles { Head = new RepositoryHead("main", null) };
+        var copies = SharedFileCopiesBuilder.Refusing(folder, files);
+        var projects = New(folder, computer: Computer(a), git: GitHub(), copies: copies);
+        PickedBranch[] picks = [new() { Path = a, Branch = "gone" }];
+
+        var first = await projects.ReadAsync([a], picks, onlyMissing: true);
+        var second = await projects.ReadAsync([a], picks, onlyMissing: true);
+
+        const string sentence = "gone is not a branch of owner/name on GitHub. Pick another branch.";
+        first.ShouldHaveSingleItem().BranchMissing.ShouldBe(sentence);
+        second.ShouldHaveSingleItem().BranchMissing.ShouldBe(sentence);
+        second[0].Failure.ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task ReadAsync_ANewPickWhoseBranchWasMadeAfterItsRefusal_IsAskedAgainAndPasses()
+    {
+        using var folder = new TempFolder();
+        var a = Checkout(folder, "a", Board("local", 9));
+        var files = new PretendRepositoryFiles { Head = new RepositoryHead("main", null) };
+        var copies = SharedFileCopiesBuilder.Refusing(folder, files);
+        var projects = New(folder, computer: Computer(a), git: GitHub(), copies: copies);
+        PickedBranch[] picks = [new() { Path = a, Branch = "release" }];
+
+        await projects.ReadAsync([a], picks, onlyMissing: true);
+        files.Head = new RepositoryHead("main", "def");
+        files.File = new RepositoryFile(Board("remote", 3), "blob", Unreadable: false);
+        var again = await projects.ReadAsync([a], picks, onlyMissing: true);
+
+        again.ShouldHaveSingleItem().BranchMissing.ShouldBeNull();
+        again[0].Failure.ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task ReadAsync_ANewPickThatAlreadyHasACopy_IsNotAskedAgain()
+    {
+        using var folder = new TempFolder();
+        var a = Checkout(folder, "a", Board("local", 9));
+        var files = new PretendRepositoryFiles
+        {
+            File = new RepositoryFile(Board("remote", 3), "blob", Unreadable: false),
+        };
+        var copies = SharedFileCopiesBuilder.Refusing(folder, files);
+        await copies.ReadAsync(a, "owner/name", "dev");
+        var projects = New(folder, computer: Computer(a), git: GitHub(), copies: copies);
+        files.Heads = 0;
+
+        var read = await projects.ReadAsync([a], [new PickedBranch { Path = a, Branch = "dev" }], onlyMissing: true);
+
+        read.ShouldHaveSingleItem().BranchMissing.ShouldBeNull();
+        files.Heads.ShouldBe(0);
+    }
+
+    [Fact]
+    public async Task ReadAsync_AStoredPickWhoseBranchIsMissing_IsNotAskedAgain()
+    {
+        using var folder = new TempFolder();
+        var a = Checkout(folder, "a", Board("local", 9));
+        var files = new PretendRepositoryFiles { Head = new RepositoryHead("main", null) };
+        var copies = SharedFileCopiesBuilder.Refusing(folder, files);
+        await copies.ReadAsync(a, "owner/name", "gone");
+        var projects = New(folder, computer: Picked(a, "gone"), git: GitHub(), copies: copies);
+        files.Heads = 0;
+
+        var read = await projects.ReadAsync([a], [new PickedBranch { Path = a, Branch = "gone" }], onlyMissing: true);
+
+        read.ShouldHaveSingleItem().BranchMissing.ShouldNotBeNull();
+        files.Heads.ShouldBe(0);
+    }
+
+    [Fact]
+    public async Task ReadAsync_AStoredPick_KeepsTheProjectsDefaultCopyForASaveThatDropsThePick()
+    {
+        using var folder = new TempFolder();
+        var a = Checkout(folder, "a", Board("local", 9));
+        var files = new PretendRepositoryFiles
+        {
+            File = new RepositoryFile(Board("remote", 3), "blob", Unreadable: false),
+        };
+        var copies = SharedFileCopiesBuilder.Refusing(folder, files);
+        await copies.ReadAsync(a, "owner/name", null);
+        await copies.ReadAsync(a, "owner/name", "dev");
+
+        var projects = New(folder, computer: Picked(a, "dev"), git: GitHub(), copies: copies);
+        await projects.RepositoryAsync(projects.All[0]);
+
+        await projects.ReadAsync([a], [new PickedBranch { Path = a, Branch = "dev" }], onlyMissing: true);
+
+        copies.Find(a, null).ShouldNotBeNull();
+        projects.WithList([a], []).ShouldHaveSingleItem().ReadFrom.ShouldBe(ProjectReadFrom.GitHub);
+    }
+
+    [Fact]
+    public async Task ReadAsync_ACandidateWithoutTheStoredPick_KeepsTheStoredPicksCopyAndEarlierBoard()
+    {
+        using var folder = new TempFolder();
+        var a = Checkout(folder, "a", Board("local", 9));
+        var files = new PretendRepositoryFiles();
+        var copies = SharedFileCopiesBuilder.Refusing(folder, files);
+        files.File = new RepositoryFile(Board("remote", 3), "blob", Unreadable: false);
+        await copies.ReadAsync(a, "owner/name", "gone");
+        files.Head = new RepositoryHead("main", null);
+        await copies.ReadAsync(a, "owner/name", "gone");
+
+        var projects = New(folder, computer: Picked(a, "gone"), git: GitHub(), copies: copies);
+        await projects.RepositoryAsync(projects.All[0]);
+
+        await projects.ReadAsync([a], [new PickedBranch { Path = a, Branch = "other" }], onlyMissing: true);
+
+        copies.Find(a, "gone")!.EarlierText!.ShouldContain("remote");
+        var only = projects.All.ShouldHaveSingleItem();
+        only.MissingBranch.ShouldBe("gone");
+        only.EarlierBoard.ShouldBe(new ProjectKey("remote", 3));
+    }
+
+    [Fact]
+    public async Task All_StoredPickIsTheDefaultBranch_ReadsItsCopyAndStartsNoRead()
+    {
+        using var folder = new TempFolder();
+        var a = Checkout(folder, "a", Board("local", 9));
+        var files = new PretendRepositoryFiles
+        {
+            File = new RepositoryFile(Board("remote", 3), "blob", Unreadable: false),
+        };
+        var copies = SharedFileCopiesBuilder.Refusing(folder, files);
+        await copies.ReadAsync(a, "owner/name", "main");
+
+        var projects = New(folder, computer: Picked(a, "main"), git: GitHub(), copies: copies);
+        await projects.RepositoryAsync(projects.All[0]);
+        files.Heads = 0;
+
+        var only = projects.All.ShouldHaveSingleItem();
+        await copies.ReadsUnderWay;
+
+        only.ReadFrom.ShouldBe(ProjectReadFrom.GitHub);
+        only.Key.ShouldBe(new ProjectKey("remote", 3));
+        files.Heads.ShouldBe(0);
+    }
+
+    [Theory]
+    [InlineData(
+        null,
+        "There is no .kncode/settings.json on main of owner/name. Commit the board and its column mapping there.")]
+    [InlineData(
+        "binary",
+        "The .kncode/settings.json on main of owner/name could not be read. Fix it there, or commit the board and its column mapping in that file.")]
+    [InlineData(
+        "{ not json",
+        "The .kncode/settings.json on main of owner/name could not be read. Fix it there, or commit the board and its column mapping in that file.")]
+    public async Task All_ACopyWithNoBoardToRead_GivesItsSentenceAndDoesNotReadTheCheckout(
+        string? text,
+        string sentence)
+    {
+        using var folder = new TempFolder();
+        var a = Checkout(folder, "a", Board("local", 9));
+        var files = new PretendRepositoryFiles
+        {
+            File = text switch
+            {
+                null => null,
+                "binary" => new RepositoryFile(null, "blob", Unreadable: true),
+                _ => new RepositoryFile(text, "blob", Unreadable: false),
+            },
+        };
+        var copies = SharedFileCopiesBuilder.Refusing(folder, files);
+        await copies.ReadAsync(a, "owner/name", null);
+
+        var projects = New(folder, computer: Computer(a), git: GitHub(), copies: copies);
+        await projects.RepositoryAsync(projects.All[0]);
+
+        var only = projects.All.ShouldHaveSingleItem();
+
+        only.Problem.ShouldBe(sentence);
+        only.Entry.ShouldBeNull();
+        only.Key.ShouldBeNull();
+        only.ReadFrom.ShouldBe(ProjectReadFrom.GitHub);
+    }
+
+    [Fact]
+    public async Task All_NoCopyAndGitHubDoesNotKnowTheRepository_ReadsTheCheckoutAndSaysWhy()
+    {
+        using var folder = new TempFolder();
+        var a = Checkout(folder, "a", Board("local", 9));
+        var files = new PretendRepositoryFiles
+        {
+            Failure = new GitHubCliException("Could not resolve to a Repository.", notFound: true),
+        };
+        var copies = SharedFileCopiesBuilder.Refusing(folder, files);
+        await copies.ReadAsync(a, "owner/name", null);
+
+        var projects = New(folder, computer: Computer(a), git: GitHub(), copies: copies);
+        await projects.RepositoryAsync(projects.All[0]);
+
+        var only = projects.All.ShouldHaveSingleItem();
+        await copies.ReadsUnderWay;
+
+        only.ReadFrom.ShouldBe(ProjectReadFrom.Checkout);
+        only.Key.ShouldBe(new ProjectKey("local", 9));
+        only.ReadProblem.ShouldBe(
+            $"owner/name could not be read on GitHub, so its board is read from the checkout at {a} "
+            + "until it can. GitHub has no repository owner/name that this account can see.");
+    }
+
+    [Fact]
+    public async Task All_NoGitHubOrigin_ReadsTheCheckoutAndSaysNothingNew()
+    {
+        using var folder = new TempFolder();
+        var a = Checkout(folder, "a", Board("local", 9));
+        var projects = New(
+            folder,
+            computer: Computer(a),
+            git: new ScriptedGit(_ => new ProcessResult(1, "", "fatal: no such remote")));
+
+        await projects.RepositoryAsync(projects.All[0]);
+
+        var only = projects.All.ShouldHaveSingleItem();
+
+        only.ReadFrom.ShouldBe(ProjectReadFrom.Checkout);
+        only.SharedFile.ShouldBe(SharedPath(a));
+        only.Key.ShouldBe(new ProjectKey("local", 9));
+        only.ReadProblem.ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task ClashesIn_TwoCopiesNamingOneBoard_GivesTheSentenceThoughTheCheckoutsDiffer()
+    {
+        using var folder = new TempFolder();
+        var a = Checkout(folder, "a", Board("local-a", 1));
+        var b = Checkout(folder, "b", Board("local-b", 2));
+        var files = new PretendRepositoryFiles
+        {
+            File = new RepositoryFile(Board("remote", 3), "blob", Unreadable: false),
+        };
+        var copies = SharedFileCopiesBuilder.Refusing(folder, files);
+        await copies.ReadAsync(a, "owner/name", null);
+        await copies.ReadAsync(b, "owner/name", null);
+
+        var projects = New(folder, computer: Computer(a, b), git: GitHub(), copies: copies);
+        await projects.RepositoryAsync(projects.All[0]);
+        await projects.RepositoryAsync(projects.All[1]);
+
+        projects.ClashesIn([a, b], []).ShouldHaveSingleItem().ShouldStartWith(
+            $"remote #3 is named by two projects, {a} and {b}.");
+        projects.All[1].Clash.ShouldNotBeNull();
+    }
+
+    [Fact]
+    public async Task WithList_ANewPick_ReadsTheCopyForThatPick()
+    {
+        using var folder = new TempFolder();
+        var a = Checkout(folder, "a", Board("local", 9));
+        var files = new PretendRepositoryFiles
+        {
+            File = new RepositoryFile(Board("remote", 3), "blob", Unreadable: false),
+        };
+        var copies = SharedFileCopiesBuilder.Refusing(folder, files);
+        await copies.ReadAsync(a, "owner/name", null);
+        files.Head = new RepositoryHead("main", "def");
+        files.File = new RepositoryFile(Board("remote-dev", 4), "blob2", Unreadable: false);
+        await copies.ReadAsync(a, "owner/name", "dev");
+
+        var projects = New(folder, computer: Computer(a), git: GitHub(), copies: copies);
+        await projects.RepositoryAsync(projects.All[0]);
+
+        var picked = projects.WithList([a], [new PickedBranch { Path = a, Branch = "dev" }]).ShouldHaveSingleItem();
+
+        picked.Key.ShouldBe(new ProjectKey("remote-dev", 4));
+        picked.Branch.ShouldBe("dev");
+        picked.SharedFile.ShouldBe("owner/name at dev: .kncode/settings.json");
+        projects.All[0].Key.ShouldBe(new ProjectKey("remote", 3));
+    }
+
+    [Fact]
+    public async Task All_APickForACheckoutThatIsNotListed_HasNoEffect()
+    {
+        using var folder = new TempFolder();
+        var a = Checkout(folder, "a", Board("local", 9));
+        var other = Checkout(folder, "other", Board("other", 8));
+        var files = new PretendRepositoryFiles
+        {
+            File = new RepositoryFile(Board("remote", 3), "blob", Unreadable: false),
+        };
+        var copies = SharedFileCopiesBuilder.Refusing(folder, files);
+        await copies.ReadAsync(a, "owner/name", null);
+
+        var projects = New(
+            folder,
+            computer: new ComputerOptions
+            {
+                HomeRepositories = [a],
+                PickedBranches = [new PickedBranch { Path = other, Branch = "dev" }],
+            },
+            git: GitHub(),
+            copies: copies);
+        await projects.RepositoryAsync(projects.All[0]);
+
+        var only = projects.All.ShouldHaveSingleItem();
+
+        only.Key.ShouldBe(new ProjectKey("remote", 3));
+        only.Branch.ShouldBe("main");
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("{ not json")]
+    public async Task All_BranchGoneWithNoEarlierBoardToRead_HasNoEarlierBoard(string? earlierText)
+    {
+        using var folder = new TempFolder();
+        var a = Checkout(folder, "a", Board("local", 9));
+        var files = new PretendRepositoryFiles();
+        var copies = SharedFileCopiesBuilder.Refusing(folder, files);
+
+        if (earlierText is not null)
+        {
+            files.File = new RepositoryFile(earlierText, "blob", Unreadable: false);
+            await copies.ReadAsync(a, "owner/name", "gone");
+        }
+
+        files.Head = new RepositoryHead("main", null);
+        await copies.ReadAsync(a, "owner/name", "gone");
+
+        var projects = New(folder, computer: Picked(a, "gone"), git: GitHub(), copies: copies);
+        await projects.RepositoryAsync(projects.All[0]);
+
+        var only = projects.All.ShouldHaveSingleItem();
+
+        only.MissingBranch.ShouldBe("gone");
+        only.EarlierBoard.ShouldBeNull();
+        only.Entry.ShouldBeNull();
+    }
+
+    private static IGitRunner GitHub() =>
+        new ScriptedGit(_ => new ProcessResult(0, "https://github.com/owner/name.git", ""));
+
     private static ListedProjects New(
         TempFolder folder,
         ComputerOptions? computer = null,
         HomeRepositoryOptions? home = null,
         string? startFolder = null,
-        IGitRunner? git = null)
+        IGitRunner? git = null,
+        SharedFileCopies? copies = null)
     {
         var user = UserFolder.Resolve(Path.Combine(folder.Path, "user"));
         Directory.CreateDirectory(user.Path);
@@ -307,11 +787,19 @@ public sealed class ListedProjectsTests
             new FixedOptions<HomeRepositoryOptions>(home ?? new HomeRepositoryOptions()),
             user,
             git ?? new ScriptedGit(_ => new ProcessResult(1, "", "")),
+            copies ?? SharedFileCopiesBuilder.Refusing(folder),
             startFolder ?? Path.Combine(folder.Path, "no-clone"));
     }
 
     private static ComputerOptions Computer(params string[] paths) =>
         new() { HomeRepositories = [.. paths] };
+
+    private static ComputerOptions Picked(string path, string branch) =>
+        new()
+        {
+            HomeRepositories = [path],
+            PickedBranches = [new PickedBranch { Path = path, Branch = branch }],
+        };
 
     private static string Checkout(TempFolder folder, string name, string? shared, bool gitIsFile = false)
     {

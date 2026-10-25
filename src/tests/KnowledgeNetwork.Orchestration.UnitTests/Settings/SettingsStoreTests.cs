@@ -194,6 +194,51 @@ public sealed class SettingsStoreTests
         read.Computer.HomeRepositories.ShouldBe(["C:/one"]);
     }
 
+    [Fact]
+    public async Task SaveAsync_PickedBranches_GoToTheComputerFileAsPathAndBranch()
+    {
+        using var folder = new TempFolder();
+        var store = NewStore(folder);
+
+        await store.SaveAsync(new ToolSettings
+        {
+            Computer = new ComputerOptions
+            {
+                PickedBranches = [new PickedBranch { Path = @"C:\work\one", Branch = " release " }],
+            },
+            Runs = new RunOptions { RunsAtOnce = 1 },
+        });
+
+        var computer = await Read(folder, store.ComputerFilePath);
+        var pick = computer.RootElement.GetProperty("Computer").GetProperty("PickedBranches")[0];
+
+        pick.GetProperty("Path").GetString().ShouldBe(@"C:\work\one");
+        pick.GetProperty("Branch").GetString().ShouldBe("release");
+    }
+
+    [Fact]
+    public async Task SaveAsync_NoPickedBranches_WritesAnEmptyArray()
+    {
+        using var folder = new TempFolder();
+        var store = NewStore(folder);
+
+        await store.SaveAsync(new ToolSettings { Runs = new RunOptions { RunsAtOnce = 1 } });
+
+        var computer = await Read(folder, store.ComputerFilePath);
+
+        computer.RootElement.GetProperty("Computer").GetProperty("PickedBranches")
+            .GetArrayLength().ShouldBe(0);
+    }
+
+    [Fact]
+    public void Read_ComputerOptionsWithoutPicks_GivesAnEmptyList()
+    {
+        using var folder = new TempFolder();
+
+        NewStore(folder, computer: new FixedOptions<ComputerOptions>(new ComputerOptions()))
+            .Read().Computer.PickedBranches.ShouldBeEmpty();
+    }
+
     private static SettingsStore NewStore(
         TempFolder folder,
         FixedOptions<RunOptions>? runs = null,

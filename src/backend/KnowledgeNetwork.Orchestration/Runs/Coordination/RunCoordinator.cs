@@ -1266,7 +1266,8 @@ public sealed class RunCoordinator(
 
         // Told while the run still exists, because the reporter reads the run to find its card.
         // Unmapped by default like every other moment, so a tool nobody configured moves nothing.
-        await reporter.ReportAsync(run, RunMoment.PullRequestMerged, _stopping.Token);
+        // A missing picked branch refuses only the move; the answer is carried out as the notice.
+        var notice = await reporter.ReportAsync(run, RunMoment.PullRequestMerged, _stopping.Token);
 
         // The work is on the base branch now, and the run has nothing left to look at, so it and
         // its working copy go. Discard's undo is skipped: what it would undo is what was just merged.
@@ -1280,6 +1281,7 @@ public sealed class RunCoordinator(
         {
             Succeeded = true,
             Detail = $"Merged pull request #{number} and cleared the run away.",
+            Notice = notice,
         };
     }
 

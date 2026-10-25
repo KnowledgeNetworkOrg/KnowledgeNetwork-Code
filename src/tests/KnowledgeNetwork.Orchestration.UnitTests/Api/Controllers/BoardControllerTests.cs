@@ -196,14 +196,105 @@ public sealed class BoardControllerTests
         value.GetType().GetProperty("ProjectNumber")!.GetValue(value).ShouldBe(1);
     }
 
+    [Fact]
+    public async Task Get_RefusingProjectsBoard_IsDrawnNotConfiguredWithTheSentence()
+    {
+        var sentence = "gone is not a branch of owner/name on GitHub. Pick another branch.";
+        var client = Substitute.For<IGitHubBoardClient>();
+        client.ResolveProjectAsync("PVT_board", Arg.Any<CancellationToken>())
+            .Returns(new ProjectLocation("acme", 1));
+        client.GetBoardAsync("acme", 1, Arg.Any<CancellationToken>()).Returns(Board());
+        var controller = ControllerWith(client, BoardList(Refusing("acme", 1, sentence)));
+
+        var result = await controller.Get("PVT_board", CancellationToken.None);
+
+        var board = result.Result.ShouldBeOfType<OkObjectResult>().Value.ShouldBeOfType<ProjectBoard>();
+
+        board.Configured.ShouldBeFalse();
+        board.SettingsRefusal.ShouldBe(sentence);
+    }
+
+    [Fact]
+    public async Task Get_RefusingProjectsBoardIsAlsoTheShippedBoard_IsNotConfigured()
+    {
+        var sentence = "gone is not a branch of owner/name on GitHub. Pick another branch.";
+        var client = Substitute.For<IGitHubBoardClient>();
+        client.GetBoardAsync("acme", 1, Arg.Any<CancellationToken>()).Returns(Board());
+        var boards = new ListedBoards(
+            new FixedListedProjects([Refusing("acme", 1, sentence)]),
+            new BoardOptions { Owner = "acme", ProjectNumber = 1 });
+        var controller = ControllerWith(client, boards);
+
+        var result = await controller.Get(null, CancellationToken.None);
+
+        var board = result.Result.ShouldBeOfType<OkObjectResult>().Value.ShouldBeOfType<ProjectBoard>();
+
+        board.Configured.ShouldBeFalse();
+        board.SettingsRefusal.ShouldBe(sentence);
+    }
+
+    [Fact]
+    public async Task Get_AHealthyBoard_SettingsRefusalIsNull()
+    {
+        var client = Substitute.For<IGitHubBoardClient>();
+        client.GetBoardAsync("acme", 1, Arg.Any<CancellationToken>()).Returns(Board());
+        var controller = Controller(client);
+
+        var result = await controller.Get(null, CancellationToken.None);
+
+        result.Result.ShouldBeOfType<OkObjectResult>().Value.ShouldBeOfType<ProjectBoard>()
+            .SettingsRefusal.ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task GetProjects_ARefusingProject_StillAsksForItsOwner()
+    {
+        var client = Substitute.For<IGitHubBoardClient>();
+        client.GetProjectsAsync(Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .Returns([]);
+        var controller = ControllerWith(
+            client,
+            BoardList(Refusing("acme", 1, "gone is not a branch of owner/name on GitHub. Pick another branch.")));
+
+        await controller.GetProjects(CancellationToken.None);
+
+        await client.Received(1).GetProjectsAsync("acme", Arg.Any<CancellationToken>());
+    }
+
+    private static ProjectBoard Board() => new()
+    {
+        ProjectId = "PVT_board",
+        Title = "Board",
+        Columns = [],
+        FetchedAt = DateTimeOffset.UtcNow,
+    };
+
+    private static ListedProject Refusing(string owner, int number, string sentence) => new()
+    {
+        Path = $@"C:\projects\{owner}-{number}",
+        SharedFile = "owner/name at gone: .kncode/settings.json",
+        PersonalFile = @"C:\projects\.kncode\settings.local.json",
+        Problem = sentence,
+        MissingBranch = "gone",
+        EarlierBoard = new ProjectKey(owner, number),
+    };
+
+    private static ListedBoards BoardList(params ListedProject[] projects) =>
+        new(new FixedListedProjects(projects), new BoardOptions());
+
     private static BoardEntry Entry(string owner, int number) => ListedBoardsBuilder.Entry(owner, number);
 
     private static BoardController Controller(IGitHubBoardClient client, params BoardEntry[] listed) =>
+        ControllerWith(
+            client,
+            ListedBoardsBuilder.Listing(listed.Length == 0 ? new[] { Entry("acme", 1) } : listed));
+
+    private static BoardController ControllerWith(IGitHubBoardClient client, ListedBoards boards) =>
         new(
             client,
             Substitute.For<IBoardStatusWriter>(),
             Substitute.For<IGitHubIssueReader>(),
             Substitute.For<IPullRequestRunReader>(),
-            ListedBoardsBuilder.Listing(listed.Length == 0 ? new[] { Entry("acme", 1) } : listed),
+            boards,
             NullLogger<BoardController>.Instance);
 }

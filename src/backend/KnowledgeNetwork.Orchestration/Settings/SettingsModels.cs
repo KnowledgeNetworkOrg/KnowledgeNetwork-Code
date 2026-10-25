@@ -176,6 +176,35 @@ public sealed class ToolSettings
             paths.Add(full);
         }
 
+        if (Computer.PickedBranches is null)
+        {
+            return "The computer's picked branches are missing.";
+        }
+
+        var picked = new List<string>();
+
+        foreach (var pick in Computer.PickedBranches)
+        {
+            if (string.IsNullOrWhiteSpace(pick.Branch))
+            {
+                return "A project's branch cannot be blank. Pick a branch, or pick the default branch.";
+            }
+
+            if (string.IsNullOrWhiteSpace(pick.Path))
+            {
+                return "A picked branch has no checkout path.";
+            }
+
+            var full = Path.GetFullPath(pick.Path.Trim());
+
+            if (picked.Contains(full, StringComparer.OrdinalIgnoreCase))
+            {
+                return $"{full} has two branches picked. Pick one.";
+            }
+
+            picked.Add(full);
+        }
+
         return null;
     }
 }

@@ -1,0 +1,7 @@
+1. I changed nothing. The only failure the check reported is `AgentStepRunnerRunAsyncLimitsTests.RunAsync_AgentTakesLongerThanTheLimit_IsNotCutShort` timing out at `AgentStepRunnerRunAsyncLimitsTests.cs:72` under full-suite load, while passing alone and with its whole namespace. It is a flaky, load-sensitive test in `StepRunning/AgentStepRunner.cs`, which this card does not touch and which references none of the new types, and the person directed at the gate to leave it for a separate card. I answered the finding NOT_FIXED with that reasoning instead of editing the test.
+
+Assumptions: none.
+
+<!-- kncode-findings
+{"reports":[],"answers":[{"id":"C0-1","answer":"NotFixed","because":"Load-sensitive flake in code this card does not touch. The 10-second WaitAsync at src/tests/KnowledgeNetwork.Orchestration.IntegrationTests/Runs/StepRunning/AgentStepRunnerRunAsyncLimitsTests.cs:72 times out only under full-suite load; the test passes alone (6 s) and its whole StepRunning namespace passes. The card\u0027s run-engine changes are limited to Runs/LiveUpdates/RunStatusReporter.cs, the merge tail of Runs/Coordination/RunCoordinator.cs and Runs/Coordination/PersonActionResult.cs, and AgentStepRunner.cs references none of the new types (SharedFileCopies, CardBoards, SettingsRefusal, PickedBranch). The person directed at the gate to skip this and carry on to review, leaving the flaky test for a separate card, so it was left unchanged.","duplicateOf":null}]}
+-->

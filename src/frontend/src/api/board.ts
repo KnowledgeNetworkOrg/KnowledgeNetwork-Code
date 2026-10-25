@@ -50,6 +50,8 @@ export interface ProjectBoard {
   title: string
   /** True when this is a listed board, where a run can keep its card up to date. */
   configured: boolean
+  /** The missing-branch sentence when this board's project has lost its picked branch, else null. */
+  settingsRefusal: string | null
   /** The project's own page on GitHub. */
   url: string | null
   /** How many items GitHub says the project has archived. */

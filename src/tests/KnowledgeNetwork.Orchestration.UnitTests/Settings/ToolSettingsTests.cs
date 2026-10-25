@@ -173,6 +173,48 @@ public sealed class ToolSettingsTests
         Complete().WhyRefused().ShouldBeNull();
     }
 
+    [Fact]
+    public void WhyRefused_PickedBranchesMissing_Refuses()
+    {
+        var settings = Complete();
+        settings.Computer.PickedBranches = null!;
+
+        settings.WhyRefused().ShouldBe("The computer's picked branches are missing.");
+    }
+
+    [Fact]
+    public void WhyRefused_BlankPickedBranch_Refuses()
+    {
+        var settings = Complete();
+        settings.Computer.PickedBranches = [new PickedBranch { Path = @"C:\one", Branch = " " }];
+
+        settings.WhyRefused().ShouldBe(
+            "A project's branch cannot be blank. Pick a branch, or pick the default branch.");
+    }
+
+    [Fact]
+    public void WhyRefused_PickedBranchWithoutAPath_Refuses()
+    {
+        var settings = Complete();
+        settings.Computer.PickedBranches = [new PickedBranch { Path = "", Branch = "main" }];
+
+        settings.WhyRefused().ShouldBe("A picked branch has no checkout path.");
+    }
+
+    [Theory]
+    [InlineData(@"C:\work\one", @"c:/WORK/one")]
+    public void WhyRefused_TwoBranchesForOneCheckout_Refuses(string first, string second)
+    {
+        var settings = Complete();
+        settings.Computer.PickedBranches =
+        [
+            new PickedBranch { Path = first, Branch = "main" },
+            new PickedBranch { Path = second, Branch = "release" },
+        ];
+
+        settings.WhyRefused().ShouldBe($"{Path.GetFullPath(second)} has two branches picked. Pick one.");
+    }
+
     private static ToolSettings Complete() => new()
     {
         Computer = new ComputerOptions { Name = "computer" },

@@ -21,6 +21,12 @@ public sealed record PersonActionResult
     /// <summary>The one way to make a refusal: an action that did not apply, in a sentence.</summary>
     public static PersonActionResult Refused(string detail) => new() { Succeeded = false, Detail = detail };
 
+    /// <summary>
+    /// A sentence about something the action did not do that is not a refusal of the action itself,
+    /// or null when there is nothing to say.
+    /// </summary>
+    public string? Notice { get; init; }
+
     /// <summary>The refusal when another action holds the run.</summary>
     public static PersonActionResult Busy =>
         Refused("This run is busy with something else, so try again in a moment.");

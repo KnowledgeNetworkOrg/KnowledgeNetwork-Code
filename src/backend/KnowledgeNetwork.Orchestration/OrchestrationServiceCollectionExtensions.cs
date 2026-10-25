@@ -59,6 +59,7 @@ public static class OrchestrationServiceCollectionExtensions
             provider.GetRequiredService<IOptionsMonitor<HomeRepositoryOptions>>(),
             userFolder,
             provider.GetRequiredService<IGitRunner>(),
+            provider.GetRequiredService<SharedFileCopies>(),
             toolFolder ?? AppContext.BaseDirectory));
         services.AddSingleton<IListedProjects>(provider => provider.GetRequiredService<ListedProjects>());
         services.AddSingleton<FirstStartMove>();
@@ -76,6 +77,11 @@ public static class OrchestrationServiceCollectionExtensions
         services.AddSingleton<IGhCliRunner, GhCliRunner>();
         services.AddSingleton<IGitRunner, GitRunner>();
         services.AddSingleton<IGitHubBoardClient, GitHubBoardClient>();
+        services.AddSingleton<IRepositoryFiles, RepositoryFiles>();
+
+        // What was last read from GitHub for each project's shared file, kept for a start with no
+        // network. One instance, so the reads and the page see the same copies.
+        services.AddSingleton<SharedFileCopies>();
 
         // The things in this tool that write to GitHub, and the only ones. Kept apart from the
         // board client, which only ever reads, so that "where does this write?" stays answerable
@@ -167,6 +173,9 @@ public static class OrchestrationServiceCollectionExtensions
 
         // Which boards the settings list, asked of by everything that reads the board or writes to it.
         services.AddSingleton<ListedBoards>();
+
+        // The card's project board, found once and kept, for the reporter and the run start.
+        services.AddSingleton<CardBoards>();
 
         // Saying so on the project board, where a person put the card in the first place.
         services.AddSingleton<IRunStatusReporter, RunStatusReporter>();

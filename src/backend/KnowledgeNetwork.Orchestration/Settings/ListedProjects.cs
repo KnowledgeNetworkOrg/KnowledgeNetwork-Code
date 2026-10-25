@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Text.Json;
 using KnowledgeNetwork.Orchestration.Board;
 using KnowledgeNetwork.Orchestration.Git;
@@ -9,13 +10,20 @@ namespace KnowledgeNetwork.Orchestration.Settings;
 /// <summary>What a project is known by everywhere: its board owner and number.</summary>
 public sealed record ProjectKey(string Owner, int Number);
 
+/// <summary>Where a project's shared file was last read from.</summary>
+public enum ProjectReadFrom
+{
+    Checkout,
+    GitHub,
+}
+
 /// <summary>One project: a checkout and the board its shared settings name.</summary>
 public sealed record ListedProject
 {
     /// <summary>The checkout, as a full path.</summary>
     public required string Path { get; init; }
 
-    /// <summary>The committed settings file this project reads its board from.</summary>
+    /// <summary>The shared file this project reads its board from, named as the page shows it.</summary>
     public required string SharedFile { get; init; }
 
     /// <summary>This checkout's personal settings file, which is never committed.</summary>
@@ -32,6 +40,30 @@ public sealed record ListedProject
 
     /// <summary>The same-board sentence when this project is left out, otherwise null.</summary>
     public string? Clash { get; init; }
+
+    /// <summary>The picked branch, else the copy's default branch, else null.</summary>
+    public string? Branch { get; init; }
+
+    public string? DefaultBranch { get; init; }
+
+    public string? Commit { get; init; }
+
+    public ProjectReadFrom ReadFrom { get; init; }
+
+    /// <summary>When the copy was last read, or null when it came from the checkout.</summary>
+    public DateTimeOffset? ReadAt { get; init; }
+
+    /// <summary>Why the last read failed, or why the checkout is being read instead.</summary>
+    public string? ReadProblem { get; init; }
+
+    /// <summary>The text the board was read from, or null when there was none.</summary>
+    public string? SharedText { get; init; }
+
+    /// <summary>The picked branch when GitHub says it does not exist, else null.</summary>
+    public string? MissingBranch { get; init; }
+
+    /// <summary>The board the copy's earlier text names, and nothing else taken from it.</summary>
+    public ProjectKey? EarlierBoard { get; init; }
 }
 
 /// <summary>A checkout's GitHub repository, or why it has none.</summary>
@@ -40,7 +72,21 @@ public sealed record ProjectRepository(string? Repository, string? Problem);
 /// <summary>A value in a file that has no effect, with the file it sits in.</summary>
 public sealed record IgnoredValue(string Key, string File, string Why);
 
+/// <summary>What reading one project's picked branch from GitHub gave.</summary>
+public sealed record PickedBranchRead(
+    string Path,
+    string? Picked,
+    string Repository,
+    string? DefaultBranch,
+    string? BranchMissing,
+    string? Failure);
+
 /// <summary>Which projects this computer serves, and what each one's shared file says.</summary>
+/// <remarks>
+/// The list itself comes from configuration, which reloads when it is written. A project with a
+/// GitHub repository reads its shared file from a copy of the branch this computer picks, and the
+/// checkout otherwise.
+/// </remarks>
 public interface IListedProjects
 {
     /// <summary>Every project, in the order the computer lists them. Empty when there is no project.</summary>
@@ -49,14 +95,15 @@ public interface IListedProjects
     /// <summary>Every value in a file that has no effect, with the file it sits in.</summary>
     IReadOnlyList<IgnoredValue> Ignored { get; }
 
-    /// <summary>
-    /// The projects a candidate computer list gives, read from disk now. Used after a save, before
-    /// the reload of the computer file reaches the options this list otherwise reads.
-    /// </summary>
-    IReadOnlyList<ListedProject> WithList(IReadOnlyList<string> homeRepositories);
+    /// <summary>The projects a candidate computer list gives, read from disk and the copies now.</summary>
+    IReadOnlyList<ListedProject> WithList(
+        IReadOnlyList<string> homeRepositories,
+        IReadOnlyList<PickedBranch> picks);
 
     /// <summary>Every ignored value a candidate computer list gives, read from disk now.</summary>
-    IReadOnlyList<IgnoredValue> IgnoredIn(IReadOnlyList<string> homeRepositories);
+    IReadOnlyList<IgnoredValue> IgnoredIn(
+        IReadOnlyList<string> homeRepositories,
+        IReadOnlyList<PickedBranch> picks);
 
     /// <summary>The git checkout the running tool was started from, or null when it has none.</summary>
     string? ToolClone { get; }
@@ -73,22 +120,36 @@ public interface IListedProjects
         CancellationToken cancellationToken = default);
 
     /// <summary>The same-board sentences a candidate list would give.</summary>
-    IReadOnlyList<string> ClashesIn(IEnumerable<string> paths);
+    IReadOnlyList<string> ClashesIn(
+        IEnumerable<string> paths,
+        IReadOnlyList<PickedBranch> picks);
+
+    /// <summary>
+    /// Asks git for each candidate project's repository and reads its copy from GitHub now, for the
+    /// projects that need it. Returns the results the save has to look at; never throws for GitHub.
+    /// </summary>
+    Task<IReadOnlyList<PickedBranchRead>> ReadAsync(
+        IReadOnlyList<string> homeRepositories,
+        IReadOnlyList<PickedBranch> picks,
+        bool onlyMissing,
+        CancellationToken cancellationToken = default);
 }
 
 /// <summary>
-/// Reads each project's files from disk when asked. The one answer to "which projects are there,
-/// and what does each one's shared file say".
+/// Reads each project's files when asked. The one answer to "which projects are there, and what
+/// does each one's shared file say".
 /// </summary>
 /// <remarks>
-/// A project's files are small, so nothing is cached: a change pulled into a checkout counts from
-/// the next ask. The list itself comes from configuration, which reloads when it is written.
+/// A project with a GitHub repository reads its copy of the picked branch, so a change merged there
+/// counts without a pull. A project with no GitHub remote, or one git has not been asked about, is
+/// read from its checkout. The personal, user and computer files are always read from disk.
 /// </remarks>
 public sealed class ListedProjects(
     IOptionsMonitor<ComputerOptions> computer,
     IOptionsMonitor<HomeRepositoryOptions> homeRepository,
     UserFolder userFolder,
     IGitRunner git,
+    SharedFileCopies copies,
     string startFolder) : IListedProjects
 {
     private static readonly JsonDocumentOptions ParseOptions = new()
@@ -97,15 +158,22 @@ public sealed class ListedProjects(
         CommentHandling = JsonCommentHandling.Skip,
     };
 
-    public IReadOnlyList<ListedProject> All => ReadAll(Paths()).Projects;
+    private readonly ConcurrentDictionary<string, ProjectRepository> repositories =
+        new(StringComparer.OrdinalIgnoreCase);
 
-    public IReadOnlyList<IgnoredValue> Ignored => ReadAll(Paths()).Ignored;
+    public IReadOnlyList<ListedProject> All => Read(Paths(), Picks()).Projects;
 
-    public IReadOnlyList<ListedProject> WithList(IReadOnlyList<string> homeRepositories) =>
-        ReadAll(homeRepositories.Count > 0 ? Normalise(homeRepositories) : DefaultPaths()).Projects;
+    public IReadOnlyList<IgnoredValue> Ignored => Read(Paths(), Picks()).Ignored;
 
-    public IReadOnlyList<IgnoredValue> IgnoredIn(IReadOnlyList<string> homeRepositories) =>
-        ReadAll(homeRepositories.Count > 0 ? Normalise(homeRepositories) : DefaultPaths()).Ignored;
+    public IReadOnlyList<ListedProject> WithList(
+        IReadOnlyList<string> homeRepositories,
+        IReadOnlyList<PickedBranch> picks) =>
+        Read(ResolveList(homeRepositories), picks).Projects;
+
+    public IReadOnlyList<IgnoredValue> IgnoredIn(
+        IReadOnlyList<string> homeRepositories,
+        IReadOnlyList<PickedBranch> picks) =>
+        Read(ResolveList(homeRepositories), picks).Ignored;
 
     public string? ToolClone => FindClone(startFolder);
 
@@ -121,11 +189,13 @@ public sealed class ListedProjects(
         ListedProject project,
         CancellationToken cancellationToken = default)
     {
+        var key = Normalise(project.Path);
+
         // A missing path or one that is not a checkout already has its own sentence; asking git
         // there would only add a second problem for the page to show.
         if (!IsCheckout(project.Path))
         {
-            return new ProjectRepository(null, null);
+            return Remember(key, new ProjectRepository(null, null));
         }
 
         string? origin = null;
@@ -147,20 +217,154 @@ public sealed class ListedProjects(
             origin = null;
         }
 
-        return RepositoryFrom(origin) is { } repository
-            ? new ProjectRepository(repository, null)
-            : new ProjectRepository(null, NoRemoteSentence(project.Path));
+        return Remember(
+            key,
+            RepositoryFrom(origin) is { } repository
+                ? new ProjectRepository(repository, null)
+                : new ProjectRepository(null, NoRemoteSentence(project.Path)));
     }
 
-    public IReadOnlyList<string> ClashesIn(IEnumerable<string> paths) =>
-        Clashes([.. paths.Select(System.IO.Path.GetFullPath)]);
-
-    private Reading ReadAll(IReadOnlyList<string> listedPaths)
+    public IReadOnlyList<string> ClashesIn(
+        IEnumerable<string> paths,
+        IReadOnlyList<PickedBranch> picks)
     {
+        var sentences = new List<string>();
+        var seen = new List<(BoardOptions Board, string Path)>();
+
+        foreach (var path in Resolve([.. paths]))
+        {
+            if (!IsCheckout(path))
+            {
+                continue;
+            }
+
+            var reading = ReadShared(path, PickFor(picks, path), ignored: null);
+
+            if (reading.Entry is null)
+            {
+                continue;
+            }
+
+            var earlier = seen.FirstOrDefault(one =>
+                IsSameBoard(one.Board, reading.Entry.Board.Owner, reading.Entry.Board.ProjectNumber));
+
+            if (earlier.Board is not null)
+            {
+                sentences.Add(ClashSentence(earlier.Board, earlier.Path, path));
+            }
+            else
+            {
+                seen.Add((reading.Entry.Board, path));
+            }
+        }
+
+        return sentences;
+    }
+
+    public async Task<IReadOnlyList<PickedBranchRead>> ReadAsync(
+        IReadOnlyList<string> homeRepositories,
+        IReadOnlyList<PickedBranch> picks,
+        bool onlyMissing,
+        CancellationToken cancellationToken = default)
+    {
+        var paths = ResolveList(homeRepositories);
+        var byPath = paths
+            .Select(path => (Path: path, Pick: PickFor(picks, path)))
+            .ToList();
+
+        // The stored list's copies are kept as well as the candidate's: a save may still be refused,
+        // and the settings in force must not lose the copies they read from, or the earlier board
+        // a refusing project is matched by.
+        var stored = Picks();
+
+        // A pick of the default branch is also kept as following it, so each project's default copy
+        // stays too: a save that drops such a pick reads it at once.
+        var listed = byPath.Select(one => one.Path).Concat(Paths()).ToList();
+
+        copies.KeepOnly(byPath
+            .Select(one => (one.Path, one.Pick))
+            .Concat(Paths().Select(path => (path, PickFor(stored, path))))
+            .Concat(listed.Select(path => (path, (string?)null))));
+
+        // All at once: a gh call that cannot reach GitHub may take up to a minute.
+        var results = await Task.WhenAll(
+            byPath.Select(one => ReadOneAsync(one.Path, one.Pick, onlyMissing, cancellationToken)));
+
+        return [.. results.OfType<PickedBranchRead>()];
+    }
+
+    private async Task<PickedBranchRead?> ReadOneAsync(
+        string path,
+        string? picked,
+        bool onlyMissing,
+        CancellationToken cancellationToken)
+    {
+        if (!IsCheckout(path))
+        {
+            return null;
+        }
+
+        var project = new ListedProject
+        {
+            Path = path,
+            SharedFile = SharedFileIn(path),
+            PersonalFile = PersonalFileIn(path),
+        };
+
+        var repository = await RepositoryAsync(project, cancellationToken);
+
+        if (repository.Repository is null)
+        {
+            return null;
+        }
+
+        var existing = copies.Find(path, picked);
+
+        // A copy is an answer from GitHub, so it already says whether the branch exists. "No such
+        // branch" is asked again for a new pick, because a save that would be refused on it may
+        // come after the branch was made. A stored pick is never asked again: its answer stops no
+        // save, and an unrelated save must not wait on GitHub for it.
+        if (onlyMissing
+            && existing is not null
+            && (existing.Answer != SharedFileAnswer.BranchGone || IsStored(path, picked)))
+        {
+            return new PickedBranchRead(
+                path,
+                picked,
+                repository.Repository,
+                existing.DefaultBranch,
+                MissingSentence(existing, picked, repository.Repository),
+                Failure: null);
+        }
+
+        var copy = await copies.ReadAsync(path, repository.Repository, picked, cancellationToken);
+
+        return new PickedBranchRead(
+            path,
+            picked,
+            repository.Repository,
+            copy.DefaultBranch,
+            MissingSentence(copy, picked, repository.Repository),
+            copy.Answer == SharedFileAnswer.None ? copy.Failure : null);
+    }
+
+    private bool IsStored(string path, string? picked) =>
+        Paths().Any(listed => SamePath(listed, path))
+        && string.Equals(PickFor(Picks(), path), picked, StringComparison.Ordinal);
+
+    private static string? MissingSentence(SharedFileCopy copy, string? picked, string repository) =>
+        copy.Answer == SharedFileAnswer.BranchGone
+            ? SharedFileCopies.MissingBranchSentence(picked ?? copy.Branch ?? "", repository)
+            : null;
+
+    private Reading Read(IReadOnlyList<string> paths, IReadOnlyList<PickedBranch> picks)
+    {
+        RequestBackgroundReads(paths, picks);
+
         var ignored = new List<IgnoredValue>();
         var projects = new List<ListedProject>();
 
-        foreach (var path in listedPaths)
+        foreach (var path in paths)
         {
             if (!IsCheckout(path))
             {
@@ -177,7 +381,7 @@ public sealed class ListedProjects(
                 continue;
             }
 
-            projects.Add(ReadProject(path, ignored));
+            projects.Add(ReadProject(path, PickFor(picks, path), ignored));
         }
 
         ReadRootIgnored(userFolder.SettingsFile, ignored);
@@ -188,82 +392,225 @@ public sealed class ListedProjects(
         return new Reading(projects, ignored);
     }
 
-    private IReadOnlyList<string> Paths()
+    private void RequestBackgroundReads(IReadOnlyList<string> paths, IReadOnlyList<PickedBranch> picks)
     {
-        var repositories = computer.CurrentValue.HomeRepositories;
-
-        return repositories.Count > 0 ? Normalise(repositories) : DefaultPaths();
-    }
-
-    private IReadOnlyList<string> DefaultPaths()
-    {
-        var single = homeRepository.CurrentValue.HomeRepository;
-
-        if (!string.IsNullOrWhiteSpace(single))
+        foreach (var path in paths)
         {
-            return [System.IO.Path.GetFullPath(single)];
-        }
+            if (!IsCheckout(path))
+            {
+                continue;
+            }
 
-        return FindClone(startFolder) is { } clone ? [clone] : [];
+            var repository = RepositoryFor(path);
+
+            if (repository is not null)
+            {
+                copies.ReadInBackground(path, repository, PickFor(picks, path));
+            }
+        }
     }
 
-    private static IReadOnlyList<string> Normalise(IEnumerable<string> paths) =>
-        [.. paths
-            .Where(path => !string.IsNullOrWhiteSpace(path))
-            .Select(path => System.IO.Path.GetFullPath(path))];
-
-    private ListedProject ReadProject(string path, List<IgnoredValue> ignored)
+    private ListedProject ReadProject(string path, string? picked, List<IgnoredValue> ignored)
     {
-        var shared = SharedFileIn(path);
         var personal = PersonalFileIn(path);
-        var entry = ReadEntry(shared, ignored, out var unreadable);
 
-        ReadIgnored(
-            personal,
-            [
-                BoardOptions.SectionName,
-                StatusMappingOptions.SectionName,
-                "Boards",
-                "Runs",
-                "Judge",
-                "Computer",
-            ],
-            ignored);
+        ReadIgnored(personal, [BoardOptions.SectionName, StatusMappingOptions.SectionName, "Boards"], ignored);
+        ReadIgnored(personal, ["Runs", "Judge", "Computer"], ignored);
+
+        var shared = ReadShared(path, picked, ignored);
 
         return new ListedProject
         {
             Path = path,
-            SharedFile = shared,
+            SharedFile = shared.SharedFile,
             PersonalFile = personal,
-            Entry = entry,
-            Key = entry is null ? null : new ProjectKey(entry.Board.Owner.Trim(), entry.Board.ProjectNumber),
-            Problem = entry is null ? NoBoardSentence(shared, unreadable) : null,
+            Entry = shared.Entry,
+            Key = shared.Entry is null
+                ? null
+                : new ProjectKey(shared.Entry.Board.Owner.Trim(), shared.Entry.Board.ProjectNumber),
+            Problem = shared.Problem,
+            Branch = shared.Branch,
+            DefaultBranch = shared.DefaultBranch,
+            Commit = shared.Commit,
+            ReadFrom = shared.ReadFrom,
+            ReadAt = shared.ReadAt,
+            ReadProblem = shared.ReadProblem,
+            SharedText = shared.Text,
+            MissingBranch = shared.MissingBranch,
+            EarlierBoard = shared.EarlierBoard,
         };
     }
 
-    private static BoardEntry? ReadEntry(
-        string shared,
-        List<IgnoredValue> ignored,
-        out bool unreadable)
+    private SharedReading ReadShared(string path, string? picked, List<IgnoredValue>? ignored)
     {
-        unreadable = false;
+        var repository = RepositoryFor(path);
+
+        if (repository is null)
+        {
+            return ReadCheckout(path, ignored);
+        }
+
+        var copy = copies.Find(path, picked);
+
+        if (copy is null)
+        {
+            var checkout = ReadCheckout(path, ignored);
+            var record = copies.FindAny(path, picked);
+
+            var reason = copies.UnderWay(path, picked)
+                ? "The first read has not finished."
+                : record?.FailureNotFound == true
+                    ? $"GitHub has no repository {repository} that this account can see."
+                    : record?.Failure ?? "The first read has not finished.";
+
+            return checkout with
+            {
+                ReadProblem = $"{repository} could not be read on GitHub, so its board is read from "
+                              + $"the checkout at {path} until it can. {reason}",
+            };
+        }
+
+        var name = $"{repository} at {copy.Branch}: .kncode/settings.json";
+
+        var reading = new SharedReading(
+            Entry: null,
+            SharedFile: name,
+            Problem: null,
+            Text: copy.Answer == SharedFileAnswer.Text ? copy.Text : null,
+            ReadFrom: ProjectReadFrom.GitHub,
+            Branch: picked ?? copy.DefaultBranch,
+            DefaultBranch: copy.DefaultBranch,
+            Commit: copy.Commit,
+            ReadAt: copy.ReadAt,
+            ReadProblem: copy.Failure is { } failure
+                ? $"The last try to read it again failed: {failure}"
+                : null,
+            MissingBranch: null,
+            EarlierBoard: EarlierBoardOf(copy.EarlierText));
+
+        return copy.Answer switch
+        {
+            SharedFileAnswer.BranchGone => reading with
+            {
+                Problem = SharedFileCopies.MissingBranchSentence(
+                    picked ?? copy.Branch ?? "", repository),
+                MissingBranch = picked ?? copy.Branch,
+            },
+            SharedFileAnswer.NoFile => reading with
+            {
+                Problem = $"There is no .kncode/settings.json on {copy.Branch ?? "the default branch"} "
+                          + $"of {repository}. Commit the board and its column mapping there.",
+            },
+            SharedFileAnswer.Unreadable => reading with
+            {
+                Problem = $"The .kncode/settings.json on {copy.Branch ?? "the default branch"} of "
+                          + $"{repository} could not be read. Fix it there, or commit the board and "
+                          + "its column mapping in that file.",
+            },
+            SharedFileAnswer.Text => ReadSharedText(repository, copy, ignored, reading),
+            _ => reading,
+        };
+    }
+
+    private SharedReading ReadSharedText(
+        string repository,
+        SharedFileCopy copy,
+        List<IgnoredValue>? ignored,
+        SharedReading reading)
+    {
+        var name = $"{repository} at {copy.Branch}: .kncode/settings.json";
+
+        ReadIgnoredText(copy.Text!, ["Runs", "Judge", "Computer"], name, ignored);
+
+        var (entry, parsed) = ParseEntry(copy.Text!);
+
+        if (!parsed)
+        {
+            return reading with
+            {
+                Problem = $"The .kncode/settings.json on {copy.Branch ?? "the default branch"} of "
+                          + $"{repository} could not be read. Fix it there, or commit the board and "
+                          + "its column mapping in that file.",
+            };
+        }
+
+        return entry is null
+            ? reading with
+            {
+                Problem = $"{name} names no board. Commit the board and its column mapping in that file.",
+            }
+            : reading with { Entry = entry };
+    }
+
+    private SharedReading ReadCheckout(string path, List<IgnoredValue>? ignored)
+    {
+        var shared = SharedFileIn(path);
+
+        var reading = new SharedReading(
+            Entry: null,
+            SharedFile: shared,
+            Problem: null,
+            Text: null,
+            ReadFrom: ProjectReadFrom.Checkout,
+            Branch: null,
+            DefaultBranch: null,
+            Commit: null,
+            ReadAt: null,
+            ReadProblem: null,
+            MissingBranch: null,
+            EarlierBoard: null);
 
         if (!File.Exists(shared))
         {
-            return null;
+            return reading with
+            {
+                Problem = $"There is no {shared}. Commit the board and its column mapping in that file.",
+            };
         }
 
         using var document = Read(shared);
 
         if (document is null)
         {
-            unreadable = true;
-
-            return null;
+            return reading with
+            {
+                Problem = $"{shared} could not be read. Fix it, or commit the board and its column "
+                          + "mapping in that file.",
+            };
         }
+
+        var text = document.RootElement.GetRawText();
 
         ReadIgnored(shared, ["Runs", "Judge", "Computer"], ignored);
 
+        var entry = ReadEntry(document);
+
+        return reading with
+        {
+            Text = text,
+            Entry = entry,
+            Problem = entry is null
+                ? $"{shared} names no board. Commit the board and its column mapping in that file."
+                : null,
+        };
+    }
+
+    private static (BoardEntry? Entry, bool Parsed) ParseEntry(string text)
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(text, ParseOptions);
+
+            return (ReadEntry(document), true);
+        }
+        catch (JsonException)
+        {
+            return (null, false);
+        }
+    }
+
+    private static BoardEntry? ReadEntry(JsonDocument document)
+    {
         if (Section(document.RootElement, BoardOptions.SectionName) is not { } board)
         {
             return null;
@@ -297,21 +644,80 @@ public sealed class ListedProjects(
         };
     }
 
-    /// <summary>
-    /// A <c>Board</c>, <c>StatusMapping</c> or <c>Boards</c> in these files has no effect: the board
-    /// and its mapping are read only from a project's shared file.
-    /// </summary>
-    private void ReadRootIgnored(string file, List<IgnoredValue> ignored)
+    private static ProjectKey? EarlierBoardOf(string? text)
     {
-        ReadIgnored(
-            file,
-            [BoardOptions.SectionName, StatusMappingOptions.SectionName, "Boards"],
-            ignored);
+        if (text is null)
+        {
+            return null;
+        }
+
+        return ParseEntry(text).Entry is { } entry
+            ? new ProjectKey(entry.Board.Owner.Trim(), entry.Board.ProjectNumber)
+            : null;
     }
 
-    private static void ReadIgnored(string file, IReadOnlyList<string> keys, List<IgnoredValue> ignored)
+    private IReadOnlyList<string> Paths()
     {
-        if (!File.Exists(file))
+        var repositories = computer.CurrentValue.HomeRepositories;
+
+        return repositories.Count > 0 ? Resolve(repositories) : DefaultPaths();
+    }
+
+    private IReadOnlyList<PickedBranch> Picks() => computer.CurrentValue.PickedBranches;
+
+    private IReadOnlyList<string> DefaultPaths()
+    {
+        var single = homeRepository.CurrentValue.HomeRepository;
+
+        if (!string.IsNullOrWhiteSpace(single))
+        {
+            return [Normalise(single)];
+        }
+
+        return FindClone(startFolder) is { } clone ? [clone] : [];
+    }
+
+    private static IReadOnlyList<string> Resolve(IEnumerable<string> paths) =>
+        [.. paths
+            .Where(path => !string.IsNullOrWhiteSpace(path))
+            .Select(Normalise)];
+
+    private IReadOnlyList<string> ResolveList(IReadOnlyList<string> paths) =>
+        paths.Count > 0 ? Resolve(paths) : DefaultPaths();
+
+    private static string? PickFor(IReadOnlyList<PickedBranch> picks, string path) =>
+        picks
+            .Where(pick => SamePath(pick.Path, path))
+            .Select(pick => pick.Branch)
+            .FirstOrDefault(branch => !string.IsNullOrWhiteSpace(branch));
+
+    private static bool SamePath(string one, string other) =>
+        Normalise(one).Equals(Normalise(other), StringComparison.OrdinalIgnoreCase);
+
+    private static string Normalise(string path) =>
+        System.IO.Path.TrimEndingDirectorySeparator(System.IO.Path.GetFullPath(path.Trim()));
+
+    private ProjectRepository Remember(string key, ProjectRepository answer)
+    {
+        repositories[key] = answer;
+
+        return answer;
+    }
+
+    private string? RepositoryFor(string path) =>
+        repositories.TryGetValue(Normalise(path), out var answer) ? answer.Repository : null;
+
+    private void ReadRootIgnored(string file, List<IgnoredValue> ignored)
+    {
+        ReadIgnored(file, [BoardOptions.SectionName, StatusMappingOptions.SectionName, "Boards"], ignored);
+    }
+
+    private static void ReadIgnored(
+        string file,
+        IReadOnlyList<string> keys,
+        List<IgnoredValue>? ignored)
+    {
+        if (ignored is null || !File.Exists(file))
         {
             return;
         }
@@ -323,14 +729,42 @@ public sealed class ListedProjects(
             return;
         }
 
-        foreach (var key in keys)
-        {
-            if (Property(document.RootElement, key) is null)
-            {
-                continue;
-            }
+        ReadIgnoredText(document.RootElement.GetRawText(), keys, file, ignored);
+    }
 
-            ignored.Add(new IgnoredValue(key, file, WhyIgnored(key)));
+    private static void ReadIgnoredText(
+        string text,
+        IReadOnlyList<string> keys,
+        string file,
+        List<IgnoredValue>? ignored)
+    {
+        if (ignored is null)
+        {
+            return;
+        }
+
+        JsonDocument document;
+
+        try
+        {
+            document = JsonDocument.Parse(text, ParseOptions);
+        }
+        catch (JsonException)
+        {
+            return;
+        }
+
+        using (document)
+        {
+            foreach (var key in keys)
+            {
+                if (Property(document.RootElement, key) is null)
+                {
+                    continue;
+                }
+
+                ignored.Add(new IgnoredValue(key, file, WhyIgnored(key)));
+            }
         }
     }
 
@@ -373,41 +807,6 @@ public sealed class ListedProjects(
         }
     }
 
-    private static IReadOnlyList<string> Clashes(IReadOnlyList<string> paths)
-    {
-        var sentences = new List<string>();
-        var seen = new List<(BoardOptions Board, string Path)>();
-
-        foreach (var path in paths)
-        {
-            if (!IsCheckout(path))
-            {
-                continue;
-            }
-
-            var entry = ReadEntry(SharedFileIn(path), [], out _);
-
-            if (entry is null)
-            {
-                continue;
-            }
-
-            var earlier = seen.FirstOrDefault(one =>
-                IsSameBoard(one.Board, entry.Board.Owner, entry.Board.ProjectNumber));
-
-            if (earlier.Board is not null)
-            {
-                sentences.Add(ClashSentence(earlier.Board, earlier.Path, path));
-            }
-            else
-            {
-                seen.Add((entry.Board, path));
-            }
-        }
-
-        return sentences;
-    }
-
     private static bool IsSameBoard(BoardOptions board, string owner, int projectNumber) =>
         board.ProjectNumber == projectNumber
         && string.Equals(board.Owner.Trim(), owner.Trim(), StringComparison.OrdinalIgnoreCase);
@@ -416,12 +815,6 @@ public sealed class ListedProjects(
         $"{board.Owner.Trim()} #{board.ProjectNumber} is named by two projects, {first} and {second}. "
         + "A board can belong to one project, because it has one column mapping. "
         + "The second is left out until one of them changes.";
-
-    private static string NoBoardSentence(string shared, bool unreadable) => unreadable
-        ? $"{shared} could not be read. Fix it, or commit the board and its column mapping in that file."
-        : File.Exists(shared)
-            ? $"{shared} names no board. Commit the board and its column mapping in that file."
-            : $"There is no {shared}. Commit the board and its column mapping in that file.";
 
     private static string NoRemoteSentence(string path) =>
         $"{path} has no GitHub remote named origin, so its profiles cannot be read.";
@@ -570,4 +963,18 @@ public sealed class ListedProjects(
     }
 
     private sealed record Reading(IReadOnlyList<ListedProject> Projects, IReadOnlyList<IgnoredValue> Ignored);
+
+    private sealed record SharedReading(
+        BoardEntry? Entry,
+        string SharedFile,
+        string? Problem,
+        string? Text,
+        ProjectReadFrom ReadFrom,
+        string? Branch,
+        string? DefaultBranch,
+        string? Commit,
+        DateTimeOffset? ReadAt,
+        string? ReadProblem,
+        string? MissingBranch,
+        ProjectKey? EarlierBoard);
 }

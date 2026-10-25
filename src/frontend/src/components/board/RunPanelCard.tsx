@@ -5,8 +5,13 @@ import type { SentChoice } from '../../hooks/useHeldStart'
 import { ConfirmationText } from '../RunChoices'
 import { RunPanel } from './RunPanel'
 
-// A board that is not listed offers no start: the tool has no column mapping for it.
-export function RunStartNote() {
+// A board that is not listed offers no start: the tool has no column mapping for it. A project
+// whose picked branch is missing says so instead, where the generic note would be.
+export function RunStartNote({ settingsRefusal }: { settingsRefusal?: string | null }) {
+  if (settingsRefusal) {
+    return <p className="text-xs text-ink-3">{settingsRefusal}</p>
+  }
+
   return (
     <p className="text-xs text-ink-3">
       Runs start from the boards that the projects listed in Settings name.

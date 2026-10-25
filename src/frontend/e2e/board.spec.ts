@@ -208,6 +208,26 @@ test('A board other than the one in Settings offers no run, and says why', async
   await expect(grown(page).getByText('Runs start from the boards that the projects listed in Settings name.')).toBeVisible()
 })
 
+test('A board whose project lost its picked branch says so where a run would start', async ({
+  page,
+  app,
+}) => {
+  const sentence = 'gone is not a branch of acme/one on GitHub. Pick another branch.'
+  app.board = board(
+    { Ready: [card()], 'In progress': [], Done: [] },
+    { configured: false, settingsRefusal: sentence },
+  )
+  await app.open()
+
+  await openPopup(page)
+  await expect(dialog(page).getByText(sentence)).toBeVisible()
+  await expect(dialog(page).getByRole('button', { name: /start/i })).toHaveCount(0)
+  await page.keyboard.press('Escape')
+
+  await expect(grown(page).getByText(sentence)).toBeVisible()
+  await expect(grown(page).getByRole('button', { name: /run/ })).toHaveCount(0)
+})
+
 test('Off the board in Settings a card whose run ended offers no run again, and keeps its retry', async ({
   page,
   app,
@@ -661,6 +681,26 @@ test('A merge pressed again while it is on its way asks nothing and sends nothin
   await expect(grown(page).getByRole('button', { name: 'merging…' })).toHaveCount(0)
   await app.settle()
   await expect(page.getByRole('alert')).toHaveCount(0)
+})
+
+test('A merge whose card could not be moved is merged and says why the card stayed', async ({ page, app }) => {
+  const sentence = 'gone is not a branch of acme/shop on GitHub. Pick another branch.'
+  app.runs = [mergeableRun()]
+  app.answer('POST', '/api/runs/run-1/merge', () => {
+    app.runs = []
+    return { status: 200, json: { notice: sentence } }
+  })
+  await app.open()
+  await face(page).click()
+
+  await grown(page).getByRole('button', { name: 'merge PR #12' }).click()
+  await page.getByRole('alertdialog').getByRole('button', { name: 'merge PR #12' }).click()
+  await app.settle()
+
+  await expect(page.getByText('The pull request was merged, but its card was not moved')).toBeVisible()
+  await expect(page.getByText(sentence)).toBeVisible()
+  await expect(page.getByText('Could not merge the pull request')).toHaveCount(0)
+  expect(app.sent('POST', '/api/runs/run-1/merge')).toHaveLength(1)
 })
 
 test('A merge kept at its warning sends nothing and gives focus back to the merge pill', async ({ page, app }) => {
@@ -1324,6 +1364,26 @@ test('A start the server refuses says why in its own words, and try again waits 
   await goOffline(page, app)
   await expect(refusal).toBeVisible()
   await expect(refusal.getByRole('button', { name: 'try again' })).toHaveCount(0)
+})
+
+test('A start refused because the project’s picked branch is missing says the branch sentence', async ({
+  page,
+  app,
+}) => {
+  const sentence = 'gone is not a branch of acme/shop on GitHub. Pick another branch.'
+  app.board = backlogBoard()
+  app.answer('POST', '/api/runs', { status: 409, json: { error: sentence } })
+  await app.open()
+
+  await startFromBoard(page)
+  for (let past = 0; app.sent('POST', '/api/runs').length === 0 && past < UNDO_MS + 500; past += 100) {
+    await page.clock.runFor(100)
+    await app.settle()
+  }
+
+  const refusal = page.getByRole('alert').filter({ hasText: 'Could not start #101' })
+  await expect(refusal).toContainText(sentence)
+  await expect(refusal).not.toContainText(/\b409\b/)
 })
 
 test('A failed move waiting behind the undo notice is still shown after another card is dropped', async ({

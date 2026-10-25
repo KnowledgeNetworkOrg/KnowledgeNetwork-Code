@@ -455,7 +455,8 @@ export const resumeRun = (id: string, signal?: AbortSignal) =>
  * draw. A refusal comes back as an ordinary {@link ApiError} carrying the server's sentence.
  */
 export const mergeRun = (id: string, signal?: AbortSignal) =>
-  request<void>(`/api/runs/${id}/merge`, { method: 'POST', signal })
+  request<{ notice?: string } | undefined>(`/api/runs/${id}/merge`, { method: 'POST', signal })
+    .then((answer) => answer ?? {})
 
 /**
  * The run's steps that have words — the plan, the reviews — each read from the commit that sealed

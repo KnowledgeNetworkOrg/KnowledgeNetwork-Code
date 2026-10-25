@@ -220,6 +220,37 @@ public sealed class FirstStartMoveTests
         panel.ShouldHaveSingleItem().Board.ShouldBe("b #3");
     }
 
+    [Fact]
+    public void Panel_BoardARefusingProjectNames_LeavesThePanel()
+    {
+        using var folder = new TempFolder();
+        var (data, _) = Folders(folder);
+        Old(
+            data,
+            """
+            {
+              "Boards": [
+                { "Board": { "Owner": "a", "ProjectNumber": 2 }, "StatusMapping": {} },
+                { "Board": { "Owner": "b", "ProjectNumber": 3 }, "StatusMapping": {} }
+              ]
+            }
+            """);
+
+        var refusing = new ListedProject
+        {
+            Path = @"C:\projects\a",
+            SharedFile = "owner/name at gone: .kncode/settings.json",
+            PersonalFile = @"C:\projects\.kncode\settings.local.json",
+            Problem = "gone is not a branch of owner/name on GitHub. Pick another branch.",
+            MissingBranch = "gone",
+            EarlierBoard = new ProjectKey("a", 2),
+        };
+
+        var panel = new FirstStartMove(data, new FixedListedProjects(refusing)).Panel();
+
+        panel.ShouldHaveSingleItem().Board.ShouldBe("b #3");
+    }
+
     private static (DataFolder Data, UserFolder User) Folders(TempFolder folder) =>
         (DataFolder.Resolve(Path.Combine(folder.Path, "data")),
             UserFolder.Resolve(Path.Combine(folder.Path, "user")));

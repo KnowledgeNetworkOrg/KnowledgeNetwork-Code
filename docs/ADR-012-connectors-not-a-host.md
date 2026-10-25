@@ -186,6 +186,11 @@ between profiles on top of those files. `.kncode/` already holds each run's reco
   *(Narrowed 2026-10-22 by the addendum of that date: profiles are read through the forge when the
   run starts, at the head of each repository's default branch, before any working copy exists. A
   profile edit in a checkout counts once it is merged.)*
+  *(Changed 2026-10-24 by the addendum of that date, the owner's decision: a project's shared file
+  is read from its repository on GitHub, at the branch each computer picks for it (its default
+  branch unless picked), with the last copy kept for when GitHub cannot be reached. A project with
+  no GitHub remote is still read from its checkout, and the personal file is still read from the
+  checkout.)*
 - **Which agents run, with what, and which steps, is a profile**, the way Claude Code keeps
   `CLAUDE.md` and `agents/` beside its settings. A profile is a folder,
   `.kncode/profiles/<name>/`, holding `profile.json` (which provider writes and which reviews, with
@@ -429,7 +434,9 @@ Three values describe this computer:
 - **a name for it**, shown on another computer beside a run this one is running, which defaults
   to the computer's host name;
 - **the list of checkouts**;
-- **the runs-at-once limit.**
+- **the runs-at-once limit**;
+- **the branches picked for its projects** *(added 2026-10-24: a fourth value, in the computer
+  file, which never moves to a private settings repository).*
 
 They sit in a file of their own, `~/.kncode/computer.json`. That file is never moved to a person's
 private settings repository (§5, #358), which every computer of theirs reads. The user file keeps
@@ -454,6 +461,9 @@ data folder are in no settings file: they stay on the command line, in the envir
   starts from", and the home repository read "as checked out". The run records the commit it read
   the profile at. A project's `.kncode/settings.json` and `.kncode/settings.local.json` are still
   read from its checkout.
+  *(Changed 2026-10-24: only the personal file, `.kncode/settings.local.json`, is still read from
+  its checkout. The shared file follows the picked branch on GitHub, as the addendum of that date
+  says.)*
 - **A run takes each value from the first of these that sets it:**
   1. the Run choices for this run;
   2. the person's override;
@@ -573,3 +583,24 @@ All of these are proposed as one group in milestone 4, under one parent card:
 - **New card:** another computer's board draws a run under way elsewhere.
 - **#539** closes once #574 and #342 have merged.
 - **#313, #314, #375, #90 and #91** stay in the milestone, each read against `main` before it runs.
+
+## Addendum, 2026-10-24 - a project's shared file follows the picked branch on GitHub
+
+The owner's decision of 2026-10-24. This narrows three passages above, each marked beside it: §5's
+"Files are read from checkouts on this computer" (a project's shared file now comes from GitHub),
+the 2026-10-22 addendum's sentence that both settings files are read from the checkout (only the
+personal file is), and "Three values describe this computer" (the picked branches are a fourth).
+
+A project's shared file, `.kncode/settings.json`, is read from its repository on GitHub at the
+branch this computer picks for it: the repository's default branch unless a pick names another.
+The last copy is kept in the data folder, so a start with no network still has the boards it last
+read. A project with no GitHub remote is still read from its checkout. The personal file,
+`.kncode/settings.local.json`, is never committed and is still read from the checkout.
+
+**Reading a project's settings is only a read.** A picked branch that GitHub says does not exist
+cancels the actions that need that project's settings, with one sentence: "<branch> is not a branch
+of <repository> on GitHub. Pick another branch." Starting a run on a card of that project's board
+is refused, and a run already under way keeps working while its card moves are refused and told on
+its feed (for a merge, in the merge's answer). Nothing else changes: saving other settings, other
+projects, the board itself and every run already under way go on. Nothing is read from another
+branch in its place, and no read changes a pick or starts or stops anything.

@@ -107,11 +107,13 @@ and the agent are reported by the engine instead, once it is able to run.
 ## Running it
 
 Settings come in three layers. **The team's** are one set per project, committed in that
-project's repository: the board and its column mapping live in `.kncode/settings.json`, so
-two people with the same board share one mapping. A team changes them by pull request; the
-tool never writes that file. **This computer's** are in `~/.kncode/computer.json`: its name,
-the checkouts it serves and how many runs it takes at once. **The person's** are in
-`~/.kncode/settings.json`: the silence lengths, the time limits and the person's own values.
+project's repository: the board and its column mapping live in `.kncode/settings.json` on
+GitHub, read at a branch each computer picks on the Settings page (the repository's default
+branch unless another is picked), so two people with the same board share one mapping. A team
+changes them by pull request; the tool never writes that file. **This computer's** are in
+`~/.kncode/computer.json`: its name, the checkouts it serves, the branch picked for each, and
+how many runs it takes at once. **The person's** are in `~/.kncode/settings.json`: the silence
+lengths, the time limits and the person's own values.
 The Settings page writes the last two and takes effect without a restart. `UserFolder` names
 another folder in place of `~/.kncode/`, from the command line, the environment or
 `appsettings.json`.
@@ -123,8 +125,9 @@ Nothing else is carried outside the tree.
 
 **Everything else the tool keeps on this machine is in one data folder**,
 `%LOCALAPPDATA%\KnowledgeNetwork-Code`: the runs database, the logs,
-the runs' working copies and the clones they are cut from, and opencode's configuration
-home. One copy of the tool runs per data folder; a second start on the same folder is
+the runs' working copies and the clones they are cut from, opencode's configuration
+home, and `shared-file-copies.json`, the last copy read from GitHub of each project's
+shared file. One copy of the tool runs per data folder; a second start on the same folder is
 refused. To keep the tool's data somewhere else, or a separate tool for a test, give it
 another, empty folder with `--DataFolder <path>` or the `DataFolder` environment variable.
 A folder that already holds runs cannot be copied or moved: each run names its working
@@ -142,7 +145,8 @@ file is left untouched.
 
 The shipped defaults name this team's own board, and are used only when no listed project
 gives one. A different team, or a person working on their own, points the tool at their
-board by committing `.kncode/settings.json` in the project's repository
+board by committing `.kncode/settings.json` in the project's repository, on the branch picked
+in Settings (the default branch unless another is picked)
 (`docs/ADR-012-connectors-not-a-host.md`).
 
 Then **double-click `start.cmd`** in the root of the repository.

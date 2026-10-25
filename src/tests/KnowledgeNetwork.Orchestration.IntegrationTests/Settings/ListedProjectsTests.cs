@@ -64,6 +64,7 @@ public sealed class ListedProjectsTests
             new FixedOptions<HomeRepositoryOptions>(new HomeRepositoryOptions()),
             user,
             repo.Git,
+            SharedFileCopiesBuilder.Refusing(folder),
             Path.Combine(folder.Path, "no-clone"));
 
         return (projects, projects.All.ShouldHaveSingleItem());

@@ -11,10 +11,10 @@ namespace KnowledgeNetwork.Api.Controllers;
 /// serves hold.
 /// </summary>
 /// <remarks>
-/// The computer's name, its list of checkouts and how many runs it takes at once; the person's
-/// silence lengths, time limits and the values held for profiles; and one read-only block per
-/// project showing the board its committed <c>.kncode/settings.json</c> names, with the file it
-/// came from.
+/// The computer's name, its list of checkouts, the branch picked for each, and how many runs it
+/// takes at once; the person's silence lengths, time limits and the values held for profiles; and
+/// one read-only block per project showing the board its shared file names, with the file it came
+/// from.
 /// <para>
 /// A board and its mapping are never written here. They belong to the team and change by pull
 /// request, so this page only reads them and says where they live.
@@ -25,6 +25,7 @@ namespace KnowledgeNetwork.Api.Controllers;
 public class SettingsController(
     ISettingsStore store,
     IGitHubBoardClient boardClient,
+    IRepositoryFiles files,
     IListedProjects projects,
     FirstStartMove firstStart,
     PersonalFileExclusion exclusion,
@@ -34,7 +35,17 @@ public class SettingsController(
     /// <summary>The settings in force, and what each project's shared file says.</summary>
     [HttpGet]
     public async Task<ActionResult<SettingsView>> Get(CancellationToken cancellationToken)
-        => Ok(await BuildViewAsync(store.Read(), cancellationToken));
+    {
+        var settings = store.Read();
+
+        await projects.ReadAsync(
+            settings.Computer.HomeRepositories,
+            settings.Computer.PickedBranches,
+            onlyMissing: false,
+            cancellationToken);
+
+        return Ok(await BuildViewAsync(settings, cancellationToken));
+    }
 
     /// <summary>Replaces the settings in the computer file and the user file.</summary>
     [HttpPut]
@@ -60,7 +71,62 @@ public class SettingsController(
             }
         }
 
-        if (projects.ClashesIn(settings.Computer.HomeRepositories) is [var clash, ..])
+        var current = store.Read();
+        var storedPicks = NormalisePicks(current.Computer.PickedBranches);
+        // The stored list as the tool resolves it, so an empty list counts the tool's own clone,
+        // and a pick stored for it is not new.
+        var storedPaths = projects.All.Select(project => project.Path).ToList();
+
+        bool IsNewPick(PickedBranchRead read) =>
+            !storedPicks.Any(stored => SamePath(stored.Path, read.Path)
+                && string.Equals(stored.Branch, read.Picked, StringComparison.Ordinal))
+            || !storedPaths.Any(path => SamePath(path, read.Path));
+
+        var picks = NormalisePicks(settings.Computer.PickedBranches);
+        var candidates = projects.WithList(settings.Computer.HomeRepositories, picks);
+        var candidatePaths = candidates.Select(project => project.Path).ToList();
+
+        var kept = picks
+            .Where(pick => candidatePaths.Any(path => SamePath(path, pick.Path)))
+            .ToList();
+        var reads = await projects.ReadAsync(
+            candidatePaths, kept, onlyMissing: true, cancellationToken);
+
+        foreach (var read in reads)
+        {
+            if (read.Picked is null || !IsNewPick(read))
+            {
+                continue;
+            }
+
+            if (read.BranchMissing is { } sentence)
+            {
+                return BadRequest(new { error = sentence });
+            }
+
+            if (read.Failure is { } failure)
+            {
+                return StatusCode(
+                    StatusCodes.Status502BadGateway,
+                    new
+                    {
+                        error = $"Could not check that {read.Picked} is a branch of "
+                                + $"{read.Repository} on GitHub. {failure}",
+                    });
+            }
+        }
+
+        kept = kept
+            .Where(pick => !reads.Any(read =>
+                SamePath(read.Path, pick.Path)
+                && string.Equals(read.Picked, pick.Branch, StringComparison.Ordinal)
+                && read.DefaultBranch is { } defaultBranch
+                && string.Equals(defaultBranch, pick.Branch, StringComparison.Ordinal)))
+            .ToList();
+
+        settings.Computer.PickedBranches = kept;
+
+        if (projects.ClashesIn(candidatePaths, kept) is [var clash, ..])
         {
             return BadRequest(new { error = clash });
         }
@@ -70,8 +136,10 @@ public class SettingsController(
             var stored = await store.SaveAsync(settings, cancellationToken);
 
             // Read over the list that was just stored. The reload that makes it the effective
-            // value is a file watcher and lands a moment after the file does.
-            var listed = projects.WithList(stored.Computer.HomeRepositories);
+            // value is a file watcher and lands a moment after the file does. The reads above
+            // have already filled the copies, so these answer at once and agree with the save.
+            var listed = projects.WithList(
+                stored.Computer.HomeRepositories, stored.Computer.PickedBranches);
 
             foreach (var project in listed)
             {
@@ -82,7 +150,7 @@ public class SettingsController(
                 stored,
                 cancellationToken,
                 listed,
-                projects.IgnoredIn(stored.Computer.HomeRepositories)));
+                projects.IgnoredIn(stored.Computer.HomeRepositories, stored.Computer.PickedBranches)));
         }
         catch (SettingsWriteException ex) when (ex.InnerException is UnauthorizedAccessException)
         {
@@ -99,6 +167,77 @@ public class SettingsController(
             return StatusCode(
                 StatusCodes.Status500InternalServerError,
                 new { error = $"The settings could not be saved to {ex.FilePath}. {ex.Message}" });
+        }
+    }
+
+    /// <summary>
+    /// The branches of a listed checkout's repository, with the default branch first when its name
+    /// matches the text.
+    /// </summary>
+    [HttpGet("branches")]
+    [ProducesResponseType(typeof(BranchesView), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status502BadGateway)]
+    public async Task<ActionResult<BranchesView>> Branches(
+        [FromQuery] string? path,
+        [FromQuery] string? query,
+        CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            return BadRequest(new { error = "A branch list needs a project's checkout path." });
+        }
+
+        var project = projects.All.FirstOrDefault(one => SamePath(one.Path, path));
+
+        if (project is null)
+        {
+            return BadRequest(new { error = $"{path} is not a project this computer lists." });
+        }
+
+        var repository = await projects.RepositoryAsync(project, cancellationToken);
+
+        if (repository.Repository is null)
+        {
+            return BadRequest(new { error = repository.Problem });
+        }
+
+        try
+        {
+            var head = await files.HeadAsync(repository.Repository, cancellationToken: cancellationToken);
+            var found = await files.BranchesAsync(
+                repository.Repository, query ?? "", cancellationToken);
+
+            var names = new List<string>();
+
+            if (head.DefaultBranch is { } defaultBranch
+                && defaultBranch.Contains(query ?? "", StringComparison.OrdinalIgnoreCase))
+            {
+                names.Add(defaultBranch);
+            }
+
+            foreach (var name in found.Names.Where(name => !names.Contains(name, StringComparer.Ordinal)))
+            {
+                names.Add(name);
+            }
+
+            return Ok(new BranchesView
+            {
+                DefaultBranch = head.DefaultBranch,
+                Branches = names,
+                More = found.More,
+            });
+        }
+        catch (GitHubCliException ex)
+        {
+            logger.LogWarning(ex, "Could not read the branches of {Repository}.", repository.Repository);
+
+            return StatusCode(
+                StatusCodes.Status502BadGateway,
+                new
+                {
+                    error = $"Could not read the branches of {repository.Repository} on GitHub. {ex.Message}",
+                });
         }
     }
 
@@ -158,6 +297,12 @@ public class SettingsController(
                 AvailableStatuses = [],
                 MissingStatuses = [],
                 Clash = project.Clash,
+                Branch = project.Branch,
+                DefaultBranch = project.DefaultBranch,
+                Commit = project.Commit,
+                ReadFrom = project.ReadFrom.ToString(),
+                ReadAt = project.ReadAt,
+                ReadProblem = project.ReadProblem,
             };
         }
 
@@ -179,6 +324,12 @@ public class SettingsController(
             MissingStatuses = read.MissingStatuses,
             StatusMapping = entry.StatusMapping,
             Clash = project.Clash,
+            Branch = project.Branch,
+            DefaultBranch = project.DefaultBranch,
+            Commit = project.Commit,
+            ReadFrom = project.ReadFrom.ToString(),
+            ReadAt = project.ReadAt,
+            ReadProblem = project.ReadProblem,
         };
     }
 
@@ -224,6 +375,24 @@ public class SettingsController(
             MissingStatuses = missing,
         };
     }
+
+    /// <summary>The picks with their checkout paths as full paths, as the save stores them.</summary>
+    private static List<PickedBranch> NormalisePicks(IEnumerable<PickedBranch> picks) =>
+    [
+        .. picks.Select(pick => new PickedBranch
+        {
+            Path = string.IsNullOrWhiteSpace(pick.Path)
+                ? (pick.Path ?? "").Trim()
+                : Path.GetFullPath(pick.Path.Trim()),
+            Branch = (pick.Branch ?? "").Trim(),
+        }),
+    ];
+
+    private static bool SamePath(string one, string other) =>
+        Path.TrimEndingDirectorySeparator(Path.GetFullPath(one.Trim()))
+            .Equals(
+                Path.TrimEndingDirectorySeparator(Path.GetFullPath(other.Trim())),
+                StringComparison.OrdinalIgnoreCase);
 }
 
 /// <summary>The settings, plus what the page needs to present them honestly.</summary>
@@ -258,7 +427,7 @@ public sealed record ProjectView
 {
     public required string Path { get; init; }
 
-    /// <summary>The committed settings file this project's board comes from.</summary>
+    /// <summary>The shared file this project's board comes from, named as the page shows it.</summary>
     public required string SharedFile { get; init; }
 
     /// <summary>
@@ -296,6 +465,32 @@ public sealed record ProjectView
 
     /// <summary>The same-board sentence when this project is left out, otherwise null.</summary>
     public string? Clash { get; init; }
+
+    /// <summary>The picked branch, else the copy's default branch, else null.</summary>
+    public string? Branch { get; init; }
+
+    public string? DefaultBranch { get; init; }
+
+    public string? Commit { get; init; }
+
+    /// <summary>"GitHub" or "Checkout".</summary>
+    public string? ReadFrom { get; init; }
+
+    /// <summary>When the copy was read, or null when the board came from the checkout.</summary>
+    public DateTimeOffset? ReadAt { get; init; }
+
+    /// <summary>Why the last read failed, or why the checkout is being read instead.</summary>
+    public string? ReadProblem { get; init; }
+}
+
+/// <summary>The branches of one project's repository, the default branch first when it matches.</summary>
+public sealed record BranchesView
+{
+    public string? DefaultBranch { get; init; }
+
+    public required IReadOnlyList<string> Branches { get; init; }
+
+    public bool More { get; init; }
 }
 
 /// <summary>What reading one listed board gave.</summary>

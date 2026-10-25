@@ -60,6 +60,60 @@ test('Adding a project path and saving shows a second block', async ({ page, app
   ])
 })
 
+test('The branch picker narrows the list and takes a pick from the keyboard', async ({ page, app }) => {
+  await app.open('/settings')
+
+  await page.getByRole('button', { name: 'main (default)' }).click()
+
+  const search = page.getByRole('combobox', { name: 'Search branches' })
+  await expect(search).toBeFocused()
+
+  await search.fill('rel')
+  await page.clock.runFor(300)
+  await expect(page.getByRole('option', { name: 'release' })).toBeVisible()
+  await expect(page.getByRole('option', { name: 'main' })).toHaveCount(0)
+
+  await search.press('ArrowDown')
+  await search.press('Enter')
+
+  await save(page).click()
+  await expect(page.getByText('Saved at')).toBeVisible()
+
+  const sent = app.sent('PUT', '/api/settings')
+  expect(
+    (sent[0].body as { computer: { pickedBranches: { path: string; branch: string }[] } }).computer
+      .pickedBranches,
+  ).toEqual([{ path: 'C:/kn/one', branch: 'release' }])
+})
+
+test('A branch list GitHub cut short ends by asking to type more', async ({ page, app }) => {
+  app.answer('GET', '/api/settings/branches', {
+    json: { defaultBranch: 'main', branches: ['main', 'release'], more: true },
+  })
+  await app.open('/settings')
+
+  await page.getByRole('button', { name: 'main (default)' }).click()
+  await page.clock.runFor(300)
+
+  await expect(page.getByRole('option', { name: 'release' })).toBeVisible()
+  await expect(page.getByText('Type to narrow the list.')).toBeVisible()
+})
+
+test('Picking the default branch over a saved pick shows the default at once', async ({ page, app }) => {
+  const view = settings()
+  view.settings.computer.pickedBranches = [{ path: 'C:/kn/one', branch: 'release' }]
+  view.projects[0] = { ...view.projects[0], branch: 'release' }
+  app.answer('GET', '/api/settings', { json: view })
+  await app.open('/settings')
+
+  await page.getByRole('button', { name: 'release' }).click()
+  await page.clock.runFor(300)
+  await page.getByRole('option', { name: 'main' }).click()
+
+  await expect(page.getByRole('button', { name: 'main (default)' })).toBeVisible()
+  await expect(save(page)).toBeEnabled()
+})
+
 test('The first-start panel shows an old board with its file text', async ({ page, app }) => {
   const view = settings()
   view.oldBoards = [

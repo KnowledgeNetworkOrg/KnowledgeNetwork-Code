@@ -9,9 +9,13 @@ internal sealed class FixedListedProjects(params ListedProject[] projects) : ILi
 
     public IReadOnlyList<IgnoredValue> Ignored => [];
 
-    public IReadOnlyList<ListedProject> WithList(IReadOnlyList<string> homeRepositories) => projects;
+    public IReadOnlyList<ListedProject> WithList(
+        IReadOnlyList<string> homeRepositories,
+        IReadOnlyList<PickedBranch> picks) => projects;
 
-    public IReadOnlyList<IgnoredValue> IgnoredIn(IReadOnlyList<string> homeRepositories) => [];
+    public IReadOnlyList<IgnoredValue> IgnoredIn(
+        IReadOnlyList<string> homeRepositories,
+        IReadOnlyList<PickedBranch> picks) => [];
 
     public string? ToolClone => null;
 
@@ -28,5 +32,14 @@ internal sealed class FixedListedProjects(params ListedProject[] projects) : ILi
         CancellationToken cancellationToken = default) =>
         Task.FromResult(new ProjectRepository(null, null));
 
-    public IReadOnlyList<string> ClashesIn(IEnumerable<string> paths) => [];
+    public IReadOnlyList<string> ClashesIn(
+        IEnumerable<string> paths,
+        IReadOnlyList<PickedBranch> picks) => [];
+
+    public Task<IReadOnlyList<PickedBranchRead>> ReadAsync(
+        IReadOnlyList<string> homeRepositories,
+        IReadOnlyList<PickedBranch> picks,
+        bool onlyMissing,
+        CancellationToken cancellationToken = default) =>
+        Task.FromResult<IReadOnlyList<PickedBranchRead>>([]);
 }

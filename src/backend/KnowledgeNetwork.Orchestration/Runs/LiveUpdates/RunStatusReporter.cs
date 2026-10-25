@@ -1,4 +1,4 @@
-using System.Collections.Concurrent;
+using KnowledgeNetwork.Orchestration.Agents;
 using KnowledgeNetwork.Orchestration.Board;
 using KnowledgeNetwork.Orchestration.GitHub;
 using KnowledgeNetwork.Orchestration.Runs.RunModel;
@@ -37,11 +37,12 @@ public interface IRunStatusReporter
 {
     /// <summary>
     /// Moves the run's card, if this moment is mapped to a column and the run has a card at all.
+    /// Returns the missing-branch sentence when the move was refused for it, otherwise null.
     /// </summary>
     /// <remarks>
     /// <b>Never throws.</b> See the implementation for why that is a rule rather than laziness.
     /// </remarks>
-    Task ReportAsync(Run run, RunMoment moment, CancellationToken cancellationToken = default);
+    Task<string?> ReportAsync(Run run, RunMoment moment, CancellationToken cancellationToken = default);
 }
 
 /// <summary>
@@ -49,17 +50,12 @@ public interface IRunStatusReporter
 /// </summary>
 public sealed class RunStatusReporter(
     IBoardStatusWriter board,
-    IGitHubBoardClient boardClient,
+    CardBoards cards,
     ListedBoards boards,
+    IRunEventHub events,
     ILogger<RunStatusReporter> logger) : IRunStatusReporter
 {
-    /// <summary>
-    /// The owner and number of each project met, by node id. A project never changes owner or
-    /// number, so only a successful read is kept.
-    /// </summary>
-    private readonly ConcurrentDictionary<string, ProjectLocation> _locations = new();
-
-    public async Task ReportAsync(
+    public async Task<string?> ReportAsync(
         Run run,
         RunMoment moment,
         CancellationToken cancellationToken = default)
@@ -68,43 +64,56 @@ public sealed class RunStatusReporter(
         // there is no card to move and nothing has gone wrong.
         if (run.ItemId is not { Length: > 0 } itemId)
         {
-            return;
+            return null;
         }
 
-        // Asked before GitHub is, so a moment nobody mapped costs nothing.
-        if (!boards.All.Any(entry => Column(entry.StatusMapping, moment) is { Length: > 0 }))
+        // Asked before GitHub is, so a moment nobody mapped costs nothing. A refusing project's
+        // mapping is unknown, so its card is still looked for.
+        if (!boards.AnyRefusing
+            && !boards.All.Any(entry => Column(entry.StatusMapping, moment) is { Length: > 0 }))
         {
-            return;
+            return null;
         }
 
         string? status = null;
 
         try
         {
-            if (await board.ProjectOfAsync(itemId, cancellationToken) is not { } projectId)
+            if (await cards.OfAsync(itemId, cancellationToken) is not { } card)
             {
-                return;
+                return null;
             }
 
-            var location = await LocationOfAsync(projectId, cancellationToken);
+            if (boards.RefusalFor(card.Owner, card.Number) is { } refusal)
+            {
+                logger.LogInformation(
+                    "Run {RunId}'s card is on {Owner} #{Number}, whose picked branch is missing, so it was not moved.",
+                    run.Id, card.Owner, card.Number);
 
-            if (boards.Find(location.Owner, location.Number) is not { } listed)
+                Tell(run, refusal);
+
+                return refusal;
+            }
+
+            if (boards.Find(card.Owner, card.Number) is not { } listed)
             {
                 logger.LogInformation(
                     "Run {RunId}'s card is on {Owner} #{Number}, which is not a listed board, so it was left alone.",
-                    run.Id, location.Owner, location.Number);
+                    run.Id, card.Owner, card.Number);
 
-                return;
+                return null;
             }
 
             if (Column(listed.StatusMapping, moment) is not { Length: > 0 } column)
             {
-                return;
+                return null;
             }
 
             status = column;
 
-            await board.MoveAsync(itemId, status, cancellationToken, projectId);
+            await board.MoveAsync(itemId, status, cancellationToken, card.ProjectId);
+
+            return null;
         }
         catch (Exception ex)
         {
@@ -118,17 +127,33 @@ public sealed class RunStatusReporter(
                 ex,
                 "Run {RunId} could not move its card to {Status}. The run is unaffected.",
                 run.Id, status ?? "a column");
+
+            return null;
         }
     }
 
-    private async Task<ProjectLocation> LocationOfAsync(string projectId, CancellationToken cancellationToken)
+    /// <summary>
+    /// Says the refusal on the run's feed, on its current step or its last one when it has none,
+    /// the way a step's trouble is said. A feed that cannot take it costs only the feed's line: the
+    /// sentence is still given back, so a merge still carries it as its notice.
+    /// </summary>
+    private void Tell(Run run, string sentence)
     {
-        if (_locations.TryGetValue(projectId, out var known))
+        if (run.Steps.Count == 0)
         {
-            return known;
+            return;
         }
 
-        return _locations[projectId] = await boardClient.ResolveProjectAsync(projectId, cancellationToken);
+        var position = run.CurrentPosition ?? run.Steps.Count - 1;
+
+        try
+        {
+            events.Publish(run.Id, position, run.Steps[position].Name, new AgentTrouble(sentence));
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Run {RunId}'s feed could not be told its card was not moved.", run.Id);
+        }
     }
 
     private static string? Column(StatusMappingOptions mapping, RunMoment moment) => moment switch

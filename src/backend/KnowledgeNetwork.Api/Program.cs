@@ -235,6 +235,17 @@ else
         Console.Out.WriteLine(project.Clash);
     }
 
+    // The cards a start's interrupted-run sweep may move must use today's mapping, so the reads
+    // are waited on here rather than left to the first board refresh. Ten seconds is all the start
+    // gives them: one still under way finishes in the background.
+    var startupSettings = app.Services.GetRequiredService<ISettingsStore>().Read();
+    var startupReads = listed.ReadAsync(
+        startupSettings.Computer.HomeRepositories,
+        startupSettings.Computer.PickedBranches,
+        onlyMissing: false);
+
+    await Task.WhenAny(startupReads, Task.Delay(TimeSpan.FromSeconds(10)));
+
     // Ends any run a previous start left mid-step: its agent is gone, so it is interrupted where it
     // stood rather than shown as working forever. Called here, not from a constructor, so it happens
     // once as the tool is actually starting rather than whenever something first asks for the

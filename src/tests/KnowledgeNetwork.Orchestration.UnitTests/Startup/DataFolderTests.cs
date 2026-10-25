@@ -33,7 +33,7 @@ public sealed class DataFolderTests
         var data = DataFolder.Resolve(Path.Combine(Path.GetTempPath(), "kn-data"));
 
         string[] kept =
-            [data.RunsDatabase, data.SettingsFile, data.Logs, data.Workspaces, data.OpencodeHome, data.LockFile];
+            [data.RunsDatabase, data.SettingsFile, data.Logs, data.Workspaces, data.OpencodeHome, data.LockFile, data.SharedFileCopies];
 
         kept.ShouldAllBe(path => data.Holds(path));
     }

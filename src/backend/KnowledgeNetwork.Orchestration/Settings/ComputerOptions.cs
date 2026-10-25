@@ -11,4 +11,8 @@ public sealed class ComputerOptions
     /// <summary>The local checkouts this computer serves, each holding one project.</summary>
     /// <remarks>Starts empty and is never pre-filled: binding adds to a list that is already there.</remarks>
     public List<string> HomeRepositories { get; set; } = [];
+
+    /// <summary>The branch each checkout's shared file is read from, where it is not the default.</summary>
+    /// <remarks>Starts empty and is never pre-filled, for the same reason as <see cref="HomeRepositories"/>.</remarks>
+    public List<PickedBranch> PickedBranches { get; set; } = [];
 }

@@ -59,6 +59,7 @@ export function board(
     projectId: 'project-1',
     title: 'Shop board',
     configured: true,
+    settingsRefusal: null,
     url: null,
     archivedCount: 0,
     archivedUrl: null,
@@ -524,6 +525,12 @@ export const readBoard = (over: Partial<ProjectView> = {}): ProjectView => ({
     runFailed: null,
   },
   clash: null,
+  branch: 'main',
+  defaultBranch: 'main',
+  commit: 'abcdef1234',
+  readFrom: 'GitHub',
+  readAt: before(0),
+  readProblem: null,
   ...over,
 })
 
@@ -532,6 +539,7 @@ export const settings = (): SettingsView => ({
     computer: {
       name: 'This computer',
       homeRepositories: ['C:/kn/one'],
+      pickedBranches: [],
     },
     runs: {
       runsAtOnce: 2,

@@ -157,6 +157,11 @@ function usualReplies(app: App): Array<[method: string, path: RegExp, reply: (ca
     ['DELETE', /^\/api\/runs\/[^/]+$/, () => NO_CONTENT],
     ['GET', /^\/api\/agents$/, () => ({ json: agents() })],
     ['GET', /^\/api\/workflow$/, () => ({ json: workflowSteps() })],
+    [
+      'GET',
+      /^\/api\/settings\/branches$/,
+      () => ({ json: { defaultBranch: 'main', branches: ['main', 'release'], more: false } }),
+    ],
     ['GET', /^\/api\/settings$/, () => ({ json: settings() })],
     [
       'PUT',

@@ -6,6 +6,7 @@ using KnowledgeNetwork.Orchestration.Runs.Coordination;
 using KnowledgeNetwork.Orchestration.Runs.LiveUpdates;
 using KnowledgeNetwork.Orchestration.Runs.RunModel;
 using KnowledgeNetwork.Orchestration.Runs.Storage;
+using KnowledgeNetwork.Orchestration.Settings;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.Mvc;
 
@@ -25,6 +26,8 @@ public class RunsController(
     IRunEventHub events,
     IJudgeSessions judgeSessions,
     IHostApplicationLifetime lifetime,
+    ListedBoards boards,
+    CardBoards cardBoards,
     ILogger<RunsController> logger) : ControllerBase
 {
     /// <summary>
@@ -167,6 +170,7 @@ public class RunsController(
     [HttpPost]
     [ProducesResponseType(typeof(Run), StatusCodes.Status202Accepted)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
     public async Task<ActionResult<Run>> Start(
         [FromBody] StartRunRequest request,
         CancellationToken cancellationToken)
@@ -174,6 +178,26 @@ public class RunsController(
         if (string.IsNullOrWhiteSpace(request.Repository))
         {
             return BadRequest(new { error = "A run needs a repository, as owner and name — for example 'alwaysmiddle/KnowledgeNetwork-Code'." });
+        }
+
+        // A refusing project's card cannot start a run: the project has no settings to run with.
+        // A GitHub failure here does not block the start; the later move is refused and told on
+        // the run instead.
+        if (boards.AnyRefusing && request.ItemId is { Length: > 0 } itemId)
+        {
+            try
+            {
+                if (await cardBoards.OfAsync(itemId, cancellationToken) is { } card
+                    && boards.RefusalFor(card.Owner, card.Number) is { } sentence)
+                {
+                    return Conflict(new { error = sentence });
+                }
+            }
+            catch (Exception ex) when (ex is GitHubCliException or ProjectBoardNotFoundException)
+            {
+                logger.LogWarning(
+                    ex, "Could not find the board of card {ItemId} before starting its run.", itemId);
+            }
         }
 
         // Anything else wrong with the name is caught by workspace provisioning, which already
@@ -392,6 +416,11 @@ public class RunsController(
         if (!result.Succeeded)
         {
             return Conflict(new { error = result.Detail });
+        }
+
+        if (result.Notice is { } notice)
+        {
+            return Ok(new { notice });
         }
 
         return NoContent();

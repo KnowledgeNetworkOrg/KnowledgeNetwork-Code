@@ -17,6 +17,7 @@ export function ColumnCard({
   card,
   project,
   configured,
+  settingsRefusal,
   column,
   index,
   runs,
@@ -36,6 +37,8 @@ export function ColumnCard({
   project?: string | null
   /** The shown board is a listed board, so its cards offer a run. */
   configured: boolean
+  /** The missing-branch sentence when this board's project has lost its picked branch, else null. */
+  settingsRefusal?: string | null
   column: number
   index: number
   runs: Run[]
@@ -134,7 +137,9 @@ export function ColumnCard({
             }
           />
 
-          {!closed && !configured && run === null && <RunStartNote />}
+          {!closed && !configured && run === null && (
+            <RunStartNote settingsRefusal={settingsRefusal} />
+          )}
 
           {closed && (
             <div className="flex justify-end gap-2">

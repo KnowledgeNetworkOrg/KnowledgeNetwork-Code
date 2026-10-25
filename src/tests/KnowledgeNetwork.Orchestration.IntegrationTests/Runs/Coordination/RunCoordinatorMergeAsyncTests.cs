@@ -54,6 +54,38 @@ public sealed class RunCoordinatorMergeAsyncTests : RunCoordinatorTestsBase
     }
 
     /// <summary>
+    /// A missing picked branch refuses only the card move; the merge goes through and the sentence
+    /// comes back as the result's notice.
+    /// </summary>
+    [Fact]
+    public async Task MergeAsync_ReporterReturnsASentence_CarriesItAsTheNotice()
+    {
+        await WithFreshStore(async store =>
+        {
+            var pullRequests = new PretendPullRequests();
+            var sentence = "gone is not a branch of owner/name on GitHub. Pick another branch.";
+            var reporter = new PretendReporter { Sentence = sentence };
+
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithReporter(reporter)
+                .WithPullRequests(pullRequests)
+                .Build();
+
+            var run = FinishedRunWithCard();
+
+            StoredRuns.AddWithMoves(store, run);
+
+            var result = await coordinator.MergeAsync(run.Id);
+
+            result.ShouldNotBeNull();
+            result.Succeeded.ShouldBeTrue();
+            result.Notice.ShouldBe(sentence);
+            pullRequests.Calls.ShouldBe(["state", "merge"]);
+            store.Find(run.Id).ShouldBeNull();
+        });
+    }
+
+    /// <summary>
     /// GitHub may already have merged the pull request while the tool's own call gave up, so Merge
     /// reads the state and finishes without merging a second time.
     /// </summary>

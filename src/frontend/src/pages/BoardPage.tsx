@@ -65,7 +65,7 @@ import { messageOf, reasonOf } from '../api/http'
 import { useBoardRead } from '../hooks/useBoardRead'
 import { useNotice } from '../hooks/useNotice'
 import type { SentChoice } from '../hooks/useHeldStart'
-import { isMerging, mergePullRequest, MERGE_FAILED_TITLE } from '../components/mergePullRequest'
+import { isMerging, mergePullRequest, MERGE_FAILED_TITLE, MERGED_NOT_MOVED_TITLE } from '../components/mergePullRequest'
 import { OpenedCard } from '../components/OpenedCard'
 import { ColumnCard } from '../components/board/ColumnCard'
 import {
@@ -269,6 +269,7 @@ export function BoardPage({
 
   const projectId = board?.projectId ?? null
   const configured = board?.configured ?? false
+  const settingsRefusal = board?.settingsRefusal ?? null
   // The board's own id is unknown until the first read, so the stored sorts are taken the first time
   // it is, and only then: a later read of the same board must not overwrite a pick. Before paint, so
   // a reload never flashes GitHub's order first.
@@ -454,11 +455,12 @@ export function BoardPage({
     setActionError(null)
 
     return pending
-      .then(() => {
+      .then((notice) => {
         onMerged(card.itemId)
         // As the popup's merge does: the merge moves the card itself, past any drop still drawn.
         forget(card.itemId)
         changed(true)
+        if (notice !== null) setActionNotice({ title: MERGED_NOT_MOVED_TITLE, message: notice })
       })
       .catch((caught) => fail(MERGE_FAILED_TITLE, caught))
   }
@@ -1262,6 +1264,7 @@ export function BoardPage({
         card={card}
         project={project}
         configured={configured}
+        settingsRefusal={settingsRefusal}
         column={column}
         index={spot?.index ?? 0}
         runs={runs}
@@ -1345,6 +1348,7 @@ export function BoardPage({
                       card={card}
                       project={project}
                       configured={configured}
+                      settingsRefusal={settingsRefusal}
                       column={index}
                       index={at}
                       runs={runs}
@@ -1451,6 +1455,7 @@ export function BoardPage({
           card={openedCard}
           project={project}
           configured={configured}
+          settingsRefusal={settingsRefusal}
           runs={cardRuns(openedCard, runs)}
           isClosed={isClosed(openedCard)}
           prUrl={doneOf(openedCard).prUrl}
@@ -1470,6 +1475,7 @@ export function BoardPage({
             changed(withBoard)
           }}
           onMerged={() => onMerged(openedCard.itemId)}
+          onNotice={(title, message) => setActionNotice({ title, message })}
           onArchived={archived}
         />
       )}

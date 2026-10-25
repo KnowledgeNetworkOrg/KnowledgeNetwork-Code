@@ -53,6 +53,8 @@ export interface ComputerSettings {
   name: string
   /** The local checkouts this computer serves, each holding one project. */
   homeRepositories: string[]
+  /** The branches this computer reads each checkout's shared file from. */
+  pickedBranches: { path: string; branch: string }[]
 }
 
 export interface RunSettings {
@@ -121,10 +123,10 @@ export interface ReviewLevel {
   offered: boolean
 }
 
-/** One project: its checkout, its committed board, and what reading them gave. */
+/** One project: its checkout, its shared file, and what reading them gave. */
 export interface ProjectView {
   path: string
-  /** The committed settings file this project's board comes from. */
+  /** The shared file this project's board comes from, named as the page shows it. */
   sharedFile: string
   /** "owner #number", or null when this project has no key: no board, or left out for a clash. */
   key: string | null
@@ -148,6 +150,25 @@ export interface ProjectView {
   statusMapping: StatusMapping | null
   /** The same-board sentence when this project is left out, otherwise null. */
   clash: string | null
+  /** The picked branch, else the copy's default branch, else null. */
+  branch: string | null
+  /** The repository's default branch, or null before GitHub has answered. */
+  defaultBranch: string | null
+  /** The commit the shared file was read at, or null. */
+  commit: string | null
+  /** "GitHub" or "Checkout". */
+  readFrom: string | null
+  /** When the copy was read, or null when the board came from the checkout. */
+  readAt: string | null
+  /** Why the last read failed, or why the checkout is being read instead. */
+  readProblem: string | null
+}
+
+/** The branches of one project's repository, the default branch first when it matches. */
+export interface BranchList {
+  defaultBranch: string | null
+  branches: string[]
+  more: boolean
 }
 
 /** A value in a file that has no effect, with the file it sits in. */
@@ -190,3 +211,9 @@ export const fetchSettings = (signal?: AbortSignal) =>
 
 export const saveSettings = (settings: ToolSettings, signal?: AbortSignal) =>
   putJson<SettingsView>('/api/settings', settings, signal)
+
+/** The branches of a listed checkout's repository, narrowed by a search text. */
+export const fetchBranches = (path: string, query: string, signal?: AbortSignal) => {
+  const search = new URLSearchParams({ path, query })
+  return request<BranchList>(`/api/settings/branches?${search.toString()}`, { signal })
+}

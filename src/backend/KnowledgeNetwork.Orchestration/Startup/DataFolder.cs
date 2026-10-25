@@ -5,8 +5,8 @@ namespace KnowledgeNetwork.Orchestration.Startup;
 
 /// <summary>
 /// The one folder that holds everything this copy of the tool keeps on this computer: the runs
-/// database, the logs, the working copies and their shared clones, and opencode's configuration
-/// home.
+/// database, the logs, the working copies and their shared clones, opencode's configuration home,
+/// and the copies of each project's shared file last read from GitHub.
 /// </summary>
 /// <remarks>
 /// Set in one place and locked as one (#538). A copy given a separate location for only some of
@@ -76,6 +76,9 @@ public sealed class DataFolder
     public string RunsFolder => System.IO.Path.Combine(Workspaces, "runs");
 
     public string OpencodeHome => Inside("opencode-home");
+
+    /// <summary>What was last read from GitHub for each project's shared file.</summary>
+    public string SharedFileCopies => Inside("shared-file-copies.json");
 
     /// <summary>One folder per conflict judge session, holding its copies of the run.</summary>
     public string Judge => Inside("judge");

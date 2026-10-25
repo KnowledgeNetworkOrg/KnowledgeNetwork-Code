@@ -50,7 +50,7 @@ import { useWorkflow } from '../hooks/useWorkflow'
 import type { SentChoice } from '../hooks/useHeldStart'
 import { ArchiveButton, SAVING_TITLE } from './ArchiveButton'
 import { JudgeSessions } from './JudgeSessions'
-import { isMerging, mergePullRequest, MERGE_FAILED_TITLE } from './mergePullRequest'
+import { isMerging, mergePullRequest, MERGE_FAILED_TITLE, MERGED_NOT_MOVED_TITLE } from './mergePullRequest'
 import { ConfirmationText, RunChoices } from './RunChoices'
 import { RunStartNote } from './board/RunPanelCard'
 import { StepStop } from './StepStop'
@@ -179,6 +179,7 @@ export function OpenedCard({
   card,
   project,
   configured,
+  settingsRefusal,
   runs: storedRuns,
   isClosed,
   prUrl,
@@ -194,6 +195,7 @@ export function OpenedCard({
   onCancel,
   onChanged,
   onMerged,
+  onNotice,
   onArchived,
 }: {
   card: BoardCard
@@ -201,6 +203,8 @@ export function OpenedCard({
   project?: string | null
   /** The shown board is a listed board, so its cards offer a start. */
   configured: boolean
+  /** The missing-branch sentence when this board's project has lost its picked branch, else null. */
+  settingsRefusal?: string | null
   /** The card's own runs, every one of them. */
   runs: Run[]
   isClosed: boolean
@@ -230,6 +234,8 @@ export function OpenedCard({
   onChanged: (withBoard: boolean) => void
   /** After a merge: the card is drawn closed before GitHub says so. */
   onMerged: () => void
+  /** A sentence about something an action did not do, shown in the board's notice. */
+  onNotice?: (title: string, message: string) => void
   onArchived: (itemId: string) => Promise<void>
 }) {
   const headerBottom = useHeaderBottom()
@@ -462,10 +468,11 @@ export function OpenedCard({
     const pending = mergePullRequest(run)
 
     return act(MERGE_FAILED_TITLE, async () => {
-      await pending
+      const notice = await pending
       setMergedHere(run)
       onMerged()
       onChanged(true)
+      if (notice !== null) onNotice?.(MERGED_NOT_MOVED_TITLE, notice)
     })
   }
 
@@ -582,7 +589,7 @@ export function OpenedCard({
     }
 
     if (latest === undefined) {
-      if (!configured) return <RunStartNote />
+      if (!configured) return <RunStartNote settingsRefusal={settingsRefusal} />
 
       return (
         <>
@@ -690,7 +697,7 @@ export function OpenedCard({
                 run again
               </PillButton>
             ) : (
-              <RunStartNote />
+              <RunStartNote settingsRefusal={settingsRefusal} />
             )}
             {mergeable && (
               <PillButton
@@ -726,7 +733,7 @@ export function OpenedCard({
                   run again
                 </PillButton>
               ) : (
-                <RunStartNote />
+                <RunStartNote settingsRefusal={settingsRefusal} />
               ))}
             {retryable && (
               <PillButton

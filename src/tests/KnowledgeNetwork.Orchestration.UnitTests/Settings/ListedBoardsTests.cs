@@ -90,4 +90,73 @@ public sealed class ListedBoardsTests
 
         boards.Find(owner, number).ShouldBeNull();
     }
+
+    [Fact]
+    public void RefusalFor_TheRefusingProjectsEarlierBoard_GivesItsSentence()
+    {
+        var refusing = Refusing("acme", 1);
+        var boards = RefusingBoards(refusing);
+
+        boards.RefusalFor("acme", 1).ShouldBe(refusing.Problem);
+    }
+
+    [Fact]
+    public void RefusalFor_AnotherBoard_GivesNull()
+    {
+        var boards = RefusingBoards(Refusing("acme", 1));
+
+        boards.RefusalFor("acme", 2).ShouldBeNull();
+    }
+
+    [Fact]
+    public void RefusalFor_AHealthyProjectNamesTheSameBoard_GivesNull()
+    {
+        var refusing = Refusing("acme", 1);
+        var healthy = ListedBoardsBuilder.Project(ListedBoardsBuilder.Entry("acme", 1));
+        var boards = new ListedBoards(new FixedListedProjects(refusing, healthy), new BoardOptions());
+
+        boards.RefusalFor("acme", 1).ShouldBeNull();
+    }
+
+    [Fact]
+    public void AnyRefusing_OneRefusingProject_IsTrue()
+    {
+        RefusingBoards(Refusing("acme", 1)).AnyRefusing.ShouldBeTrue();
+    }
+
+    [Fact]
+    public void AnyRefusing_NoRefusingProject_IsFalse()
+    {
+        new ListedBoards(
+            new FixedListedProjects(ListedBoardsBuilder.Project(ListedBoardsBuilder.Entry("acme", 1))),
+            new BoardOptions()).AnyRefusing.ShouldBeFalse();
+    }
+
+    [Fact]
+    public void Owners_ARefusingProject_KeepsItsEarlierBoardsOwner()
+    {
+        RefusingBoards(Refusing("acme", 1)).Owners.ShouldContain("acme");
+    }
+
+    [Fact]
+    public void All_ARefusingProject_DoesNotListItsEarlierBoard()
+    {
+        var boards = RefusingBoards(Refusing("acme", 1));
+
+        boards.All.ShouldNotContain(entry => entry.Board.IsSameBoard("acme", 1));
+        boards.Find("acme", 1).ShouldBeNull();
+    }
+
+    private static ListedBoards RefusingBoards(params ListedProject[] projects) =>
+        new(new FixedListedProjects(projects), new BoardOptions());
+
+    private static ListedProject Refusing(string owner, int number) => new()
+    {
+        Path = $@"C:\projects\{owner}-{number}",
+        SharedFile = "owner/name at gone: .kncode/settings.json",
+        PersonalFile = @"C:\projects\.kncode\settings.local.json",
+        Problem = $"gone is not a branch of owner/name on GitHub. Pick another branch.",
+        MissingBranch = "gone",
+        EarlierBoard = new ProjectKey(owner, number),
+    };
 }

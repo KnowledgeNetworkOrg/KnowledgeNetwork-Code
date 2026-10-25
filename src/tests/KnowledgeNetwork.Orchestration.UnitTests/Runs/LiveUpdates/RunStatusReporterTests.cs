@@ -1,3 +1,4 @@
+using KnowledgeNetwork.Orchestration.Agents;
 using KnowledgeNetwork.Orchestration.Board;
 using KnowledgeNetwork.Orchestration.GitHub;
 using KnowledgeNetwork.Orchestration.Runs.LiveUpdates;
@@ -208,7 +209,12 @@ public sealed class RunStatusReporterTests
                 "acme",
                 1,
                 new StatusMappingOptions { RunStarted = "In progress", PullRequestOpened = "In review" }));
-        var reporter = new RunStatusReporter(writer, client, boards, NullLogger<RunStatusReporter>.Instance);
+        var reporter = new RunStatusReporter(
+            writer,
+            new CardBoards(writer, client),
+            boards,
+            Substitute.For<IRunEventHub>(),
+            NullLogger<RunStatusReporter>.Instance);
         var run = RunBuilder.Usual().Identified("0badcafe").OnBoardItem("PVTI_card").Build();
 
         await reporter.ReportAsync(run, RunMoment.Started);
@@ -218,14 +224,104 @@ public sealed class RunStatusReporterTests
         await client.Received(1).ResolveProjectAsync(PretendBoardWriter.UsualProject, Arg.Any<CancellationToken>());
     }
 
-    private static Task Report(
+    [Theory]
+    [InlineData(RunMoment.Started)]
+    [InlineData(RunMoment.PullRequestOpened)]
+    [InlineData(RunMoment.PullRequestMerged)]
+    [InlineData(RunMoment.Failed)]
+    public async Task ReportAsync_CardOnRefusingBoard_ReturnsTheSentenceAndPublishesTrouble(
+        RunMoment moment)
+    {
+        var refusing = Refusing("acme", 1);
+        var boards = new ListedBoards(new FixedListedProjects(refusing), new BoardOptions());
+        var writer = new PretendBoardWriter();
+        var events = Substitute.For<IRunEventHub>();
+        var reporter = new RunStatusReporter(
+            writer,
+            new CardBoards(writer, Client()),
+            boards,
+            events,
+            NullLogger<RunStatusReporter>.Instance);
+        var run = RunBuilder.Usual().Identified("0badcafe").OnBoardItem("PVTI_card").Build();
+        var position = run.CurrentPosition ?? run.Steps.Count - 1;
+
+        var sentence = await reporter.ReportAsync(run, moment);
+
+        sentence.ShouldBe(refusing.Problem);
+        writer.Moves.ShouldBeEmpty();
+        events.Received(1).Publish(
+            run.Id,
+            position,
+            run.Steps[position].Name,
+            Arg.Is<AgentTrouble>(trouble => trouble.Reason == refusing.Problem));
+    }
+
+    [Fact]
+    public async Task ReportAsync_TheFeedCannotTakeTheRefusal_StillReturnsTheSentence()
+    {
+        var refusing = Refusing("acme", 1);
+        var boards = new ListedBoards(new FixedListedProjects(refusing), new BoardOptions());
+        var writer = new PretendBoardWriter();
+        var events = Substitute.For<IRunEventHub>();
+        events.When(hub => hub.Publish(
+                Arg.Any<string>(), Arg.Any<int>(), Arg.Any<string>(), Arg.Any<AgentTrouble>()))
+            .Do(_ => throw new InvalidOperationException("The feed is closed."));
+        var reporter = new RunStatusReporter(
+            writer,
+            new CardBoards(writer, Client()),
+            boards,
+            events,
+            NullLogger<RunStatusReporter>.Instance);
+
+        var sentence = await reporter.ReportAsync(
+            RunBuilder.Usual().Identified("0badcafe").OnBoardItem("PVTI_card").Build(),
+            RunMoment.PullRequestMerged);
+
+        sentence.ShouldBe(refusing.Problem);
+        writer.Moves.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task ReportAsync_CardOnAHealthyBoardWhileAnotherRefuses_StillMoves()
+    {
+        var refusing = Refusing("beta", 2);
+        var healthy = ListedBoardsBuilder.Project(
+            ListedBoardsBuilder.Entry("acme", 1, new StatusMappingOptions { RunStarted = "In progress" }));
+        var boards = new ListedBoards(new FixedListedProjects(refusing, healthy), new BoardOptions());
+        var writer = new PretendBoardWriter();
+        var reporter = new RunStatusReporter(
+            writer,
+            new CardBoards(writer, Client()),
+            boards,
+            Substitute.For<IRunEventHub>(),
+            NullLogger<RunStatusReporter>.Instance);
+
+        var sentence = await reporter.ReportAsync(
+            RunBuilder.Usual().Identified("0badcafe").OnBoardItem("PVTI_card").Build(),
+            RunMoment.Started);
+
+        sentence.ShouldBeNull();
+        writer.Moves.ShouldBe([("PVTI_card", "In progress")]);
+    }
+
+    private static ListedProject Refusing(string owner, int number) => new()
+    {
+        Path = $@"C:\projects\{owner}-{number}",
+        SharedFile = "owner/name at gone: .kncode/settings.json",
+        PersonalFile = @"C:\projects\.kncode\settings.local.json",
+        Problem = "gone is not a branch of owner/name on GitHub. Pick another branch.",
+        MissingBranch = "gone",
+        EarlierBoard = new ProjectKey(owner, number),
+    };
+
+    private static Task<string?> Report(
         IBoardStatusWriter writer,
         StatusMappingOptions mapping,
         RunMoment moment,
         string? itemId = "PVTI_card") =>
         Report(writer, ListedBoardsBuilder.Listing(ListedBoardsBuilder.Entry("acme", 1, mapping)), moment, itemId);
 
-    private static Task Report(
+    private static Task<string?> Report(
         IBoardStatusWriter writer,
         ListedBoards boards,
         RunMoment moment,
@@ -233,10 +329,12 @@ public sealed class RunStatusReporterTests
         IGitHubBoardClient? client = null,
         ILogger<RunStatusReporter>? logger = null)
     {
+        var boardClient = client ?? Client();
         var reporter = new RunStatusReporter(
             writer,
-            client ?? Client(),
+            new CardBoards(writer, boardClient),
             boards,
+            Substitute.For<IRunEventHub>(),
             logger ?? NullLogger<RunStatusReporter>.Instance);
 
         return reporter.ReportAsync(

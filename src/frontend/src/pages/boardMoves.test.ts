@@ -35,6 +35,7 @@ const board = (columns: Record<string, BoardCard[]>): ProjectBoard => ({
   projectId: 'project',
   title: 'Board',
   configured: true,
+  settingsRefusal: null,
   url: null,
   archivedCount: 0,
   archivedUrl: null,

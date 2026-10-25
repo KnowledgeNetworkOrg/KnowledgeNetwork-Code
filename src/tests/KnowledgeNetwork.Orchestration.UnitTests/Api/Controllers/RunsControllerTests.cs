@@ -1,0 +1,174 @@
+using KnowledgeNetwork.Api.Controllers;
+using KnowledgeNetwork.Orchestration.Board;
+using KnowledgeNetwork.Orchestration.GitHub;
+using KnowledgeNetwork.Orchestration.Runs.Coordination;
+using KnowledgeNetwork.Orchestration.Runs.LiveUpdates;
+using KnowledgeNetwork.Orchestration.Runs.RunModel;
+using KnowledgeNetwork.Orchestration.Runs.Storage;
+using KnowledgeNetwork.Orchestration.Settings;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging.Abstractions;
+using NSubstitute;
+using Shouldly;
+
+namespace KnowledgeNetwork.Orchestration.UnitTests.Api.Controllers;
+
+/// <summary>What starting and merging answer when a project's picked branch is missing.</summary>
+public sealed class RunsControllerTests
+{
+    private const string Sentence = "gone is not a branch of owner/name on GitHub. Pick another branch.";
+
+    [Fact]
+    public async Task Start_CardOnARefusingBoard_AnswersConflictAndStartsNothing()
+    {
+        var (controller, runs, _) = New(refusing: true);
+
+        var result = await controller.Start(Request("PVTI_card"), CancellationToken.None);
+
+        var refused = result.Result.ShouldBeOfType<ConflictObjectResult>();
+
+        refused.Value!.GetType().GetProperty("error")!.GetValue(refused.Value).ShouldBe(Sentence);
+        await runs.DidNotReceive().StartAsync(Arg.Any<StartRunRequest>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task Start_CardOnAHealthyBoard_GoesAhead()
+    {
+        var (controller, runs, client) = New(refusing: false);
+
+        var result = await controller.Start(Request("PVTI_card"), CancellationToken.None);
+
+        result.Result.ShouldBeOfType<AcceptedAtActionResult>();
+        await runs.Received(1).StartAsync(Arg.Any<StartRunRequest>(), Arg.Any<CancellationToken>());
+        await client.DidNotReceive()
+            .ResolveProjectAsync(Arg.Any<string>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task Start_CardOnAHealthyBoardWhileAnotherProjectRefuses_GoesAhead()
+    {
+        var (controller, runs, _) = New(
+            refusing: true,
+            ListedBoardsBuilder.Project(ListedBoardsBuilder.Entry("acme", 1)),
+            Refusing("beta", 2));
+
+        var result = await controller.Start(Request("PVTI_card"), CancellationToken.None);
+
+        result.Result.ShouldBeOfType<AcceptedAtActionResult>();
+        await runs.Received(1).StartAsync(Arg.Any<StartRunRequest>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task Start_NoItemId_GoesAheadWithoutAskingGitHub()
+    {
+        var (controller, runs, client) = New(refusing: true);
+
+        var result = await controller.Start(Request(null), CancellationToken.None);
+
+        result.Result.ShouldBeOfType<AcceptedAtActionResult>();
+        await runs.Received(1).StartAsync(Arg.Any<StartRunRequest>(), Arg.Any<CancellationToken>());
+        await client.DidNotReceive()
+            .ResolveProjectAsync(Arg.Any<string>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task Start_TheBoardLookupFails_StillGoesAhead()
+    {
+        var (controller, runs, client) = New(refusing: true);
+        client.ResolveProjectAsync(Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .Returns<ProjectLocation>(_ => throw new GitHubCliException("GitHub is away."));
+
+        var result = await controller.Start(Request("PVTI_card"), CancellationToken.None);
+
+        result.Result.ShouldBeOfType<AcceptedAtActionResult>();
+        await runs.Received(1).StartAsync(Arg.Any<StartRunRequest>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task Merge_ResultCarriesANotice_AnswersOkWithIt()
+    {
+        var (controller, runs, _) = New(refusing: false);
+        runs.MergeAsync("0badcafe", Arg.Any<CancellationToken>())
+            .Returns(new PersonActionResult
+            {
+                Succeeded = true,
+                Detail = "Merged pull request #12 and cleared the run away.",
+                Notice = Sentence,
+            });
+
+        var result = await controller.Merge("0badcafe");
+
+        var ok = result.ShouldBeOfType<OkObjectResult>();
+
+        ok.Value!.GetType().GetProperty("notice")!.GetValue(ok.Value).ShouldBe(Sentence);
+    }
+
+    [Fact]
+    public async Task Merge_ResultCarriesNoNotice_AnswersNoContent()
+    {
+        var (controller, runs, _) = New(refusing: false);
+        runs.MergeAsync("0badcafe", Arg.Any<CancellationToken>())
+            .Returns(new PersonActionResult
+            {
+                Succeeded = true,
+                Detail = "Merged pull request #12 and cleared the run away.",
+            });
+
+        (await controller.Merge("0badcafe")).ShouldBeOfType<NoContentResult>();
+    }
+
+    private static StartRunRequest Request(string? itemId) => new()
+    {
+        Repository = "owner/name",
+        ItemId = itemId,
+    };
+
+    private static ListedProject Refusing(string owner, int number) => new()
+    {
+        Path = $@"C:\projects\{owner}-{number}",
+        SharedFile = "owner/name at gone: .kncode/settings.json",
+        PersonalFile = @"C:\projects\.kncode\settings.local.json",
+        Problem = Sentence,
+        MissingBranch = "gone",
+        EarlierBoard = new ProjectKey(owner, number),
+    };
+
+    private static (RunsController Controller, IRunCoordinator Runs, IGitHubBoardClient Client) New(
+        bool refusing,
+        params ListedProject[] projects)
+    {
+        var runs = Substitute.For<IRunCoordinator>();
+        runs.StartAsync(Arg.Any<StartRunRequest>(), Arg.Any<CancellationToken>())
+            .Returns(RunBuilder.Usual().Build());
+
+        var writer = new PretendBoardWriter();
+        var client = Substitute.For<IGitHubBoardClient>();
+        client.ResolveProjectAsync(PretendBoardWriter.UsualProject, Arg.Any<CancellationToken>())
+            .Returns(new ProjectLocation("acme", 1));
+
+        var listed = projects.Length > 0
+            ? new FixedListedProjects(projects)
+            : refusing
+                ? new FixedListedProjects(Refusing("acme", 1))
+                : new FixedListedProjects(
+                    ListedBoardsBuilder.Project(ListedBoardsBuilder.Entry("acme", 1)));
+
+        var boards = new ListedBoards(listed, new BoardOptions());
+
+        var controller = new RunsController(
+            runs,
+            Substitute.For<IRunEventHub>(),
+            Substitute.For<IJudgeSessions>(),
+            Substitute.For<IHostApplicationLifetime>(),
+            boards,
+            new CardBoards(writer, client),
+            NullLogger<RunsController>.Instance)
+        {
+            ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() },
+        };
+
+        return (controller, runs, client);
+    }
+}

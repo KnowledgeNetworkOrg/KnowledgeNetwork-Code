@@ -74,6 +74,14 @@ public sealed class SettingsStore(
         {
             Name = computer.CurrentValue.Name,
             HomeRepositories = [.. computer.CurrentValue.HomeRepositories],
+            PickedBranches =
+            [
+                .. computer.CurrentValue.PickedBranches.Select(pick => new PickedBranch
+                {
+                    Path = pick.Path,
+                    Branch = pick.Branch,
+                }),
+            ],
         },
         Runs = new RunOptions
         {
@@ -126,6 +134,14 @@ public sealed class SettingsStore(
             section,
             nameof(ComputerOptions.HomeRepositories),
             new JsonArray([.. settings.Computer.HomeRepositories.Select(path => JsonValue.Create(path))]));
+        Set(
+            section,
+            nameof(ComputerOptions.PickedBranches),
+            new JsonArray([.. settings.Computer.PickedBranches.Select(pick => (JsonNode)new JsonObject
+            {
+                [nameof(PickedBranch.Path)] = JsonValue.Create(pick.Path),
+                [nameof(PickedBranch.Branch)] = JsonValue.Create(pick.Branch),
+            })]));
 
         var runSection = Nested(root, RunOptions.SectionName);
         Set(runSection, nameof(RunOptions.RunsAtOnce), settings.Runs.RunsAtOnce);
@@ -223,6 +239,16 @@ public sealed class SettingsStore(
                 ? Environment.MachineName
                 : settings.Computer.Name.Trim(),
             HomeRepositories = [.. settings.Computer.HomeRepositories.Select(path => path.Trim())],
+            PickedBranches =
+            [
+                .. settings.Computer.PickedBranches.Select(pick => new PickedBranch
+                {
+                    Path = string.IsNullOrWhiteSpace(pick.Path)
+                        ? (pick.Path ?? "").Trim()
+                        : Path.GetFullPath(pick.Path.Trim()),
+                    Branch = (pick.Branch ?? "").Trim(),
+                }),
+            ],
         },
         Runs = new RunOptions
         {

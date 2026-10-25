@@ -76,6 +76,7 @@ public sealed class PersonalFileExclusionTests
             new FixedOptions<HomeRepositoryOptions>(new HomeRepositoryOptions()),
             UserFolder.Resolve(Path.Combine(folder.Path, "user")),
             repo.Git,
+            SharedFileCopiesBuilder.Refusing(folder),
             start);
 
         projects.UsesToolClone.ShouldBeTrue();

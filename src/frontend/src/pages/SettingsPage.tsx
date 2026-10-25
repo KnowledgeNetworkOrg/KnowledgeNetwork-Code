@@ -1,18 +1,21 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { Check, Plus, Save, Trash2 } from 'lucide-react'
 import clsx from 'clsx'
 import { LoadingLine, Notice, Select, Spinner, type SelectOption } from '../ds/components'
 import { fetchAgents, type AgentEntry } from '../api/agents'
+import { afterBranchKey, branchList } from '../api/branchList'
 import { judgeEffortOptions } from '../components/judgeEffortOptions'
 import { messageOf } from '../api/http'
 import { settingsLevelChoices } from '../api/levels'
 import {
   MOMENTS,
   MOMENT_TEXT,
+  fetchBranches,
   fetchSettings,
   projectName,
   saveSettings,
   settled,
+  type BranchList,
   type JudgeSettings,
   type ProjectView,
   type SettingsView,
@@ -21,6 +24,11 @@ import {
 
 const SECONDARY_BUTTON =
   'flex items-center gap-2 rounded-lg border border-rule bg-raised px-3 py-1.5 text-sm text-ink-1 transition-colors hover:bg-sunken'
+
+/** A checkout path matches ignoring case and a trailing separator, as picks do on the server. */
+const samePath = (one: string, other: string) =>
+  one.trim().replace(/[\\/]+$/, '').toLowerCase() ===
+  other.trim().replace(/[\\/]+$/, '').toLowerCase()
 
 /**
  * The settings to edit. A stored default that is no review level at all is shown as Balanced, so it
@@ -41,9 +49,9 @@ const withKnownLevel = (view: SettingsView): ToolSettings => ({
  * angle on that workspace, so it sits off the slider entirely. Keeping it off is what keeps the
  * slide meaning something.
  *
- * The board and its column mapping belong to the team and live in each project's committed
- * `.kncode/settings.json`; this page shows them and where they came from. What it writes is this
- * computer's file and this person's file.
+ * The board and its column mapping belong to the team and live in each project's shared
+ * `.kncode/settings.json` on GitHub, read at the branch this computer picks; this page shows them
+ * and where they came from. What it writes is this computer's file and this person's file.
  */
 export function SettingsPage() {
   const [view, setView] = useState<SettingsView | null>(null)
@@ -144,6 +152,31 @@ export function SettingsPage() {
       },
     })
   }
+
+  // A pick equal to the default branch is removed, so the project follows it if GitHub changes it.
+  // A changed pick keeps its place, so picking the saved branch again leaves Save unlit.
+  const setPick = (path: string, branch: string | null) => {
+    if (!draft) return
+
+    const picks = draft.computer.pickedBranches
+    const had = picks.some((one) => samePath(one.path, path))
+
+    setDraft({
+      ...draft,
+      computer: {
+        ...draft.computer,
+        pickedBranches:
+          branch === null
+            ? picks.filter((one) => !samePath(one.path, path))
+            : had
+              ? picks.map((one) => (samePath(one.path, path) ? { ...one, branch } : one))
+              : [...picks, { path: path.trim(), branch }],
+      },
+    })
+  }
+
+  const pickOf = (path: string) =>
+    draft?.computer.pickedBranches.find((one) => samePath(one.path, path))?.branch ?? null
 
   return (
     <div className="mx-auto max-w-3xl p-6">
@@ -340,7 +373,12 @@ export function SettingsPage() {
 
             <div className="flex flex-col gap-4">
               {view.projects.map((project) => (
-                <ProjectBlock key={project.path} project={project} />
+                <ProjectBlock
+                  key={project.path}
+                  project={project}
+                  draftBranch={pickOf(project.path)}
+                  onPick={(branch) => setPick(project.path, branch)}
+                />
               ))}
             </div>
           </Section>
@@ -418,8 +456,16 @@ export function SettingsPage() {
   )
 }
 
-/** One project: where it is, what its committed file says, and what a run's moments mean on it. */
-function ProjectBlock({ project }: { project: ProjectView }) {
+/** One project: where it is, what its shared file says, and what a run's moments mean on it. */
+function ProjectBlock({
+  project,
+  draftBranch,
+  onPick,
+}: {
+  project: ProjectView
+  draftBranch: string | null
+  onPick: (branch: string | null) => void
+}) {
   const named =
     project.owner !== null && project.number !== null
       ? projectName(project.owner, project.number, project.title)
@@ -439,7 +485,29 @@ function ProjectBlock({ project }: { project: ProjectView }) {
         {project.repositoryProblem !== null && (
           <p className="text-xs text-ink-2">{project.repositoryProblem}</p>
         )}
+        {project.repository !== null && (
+          <BranchRow project={project} draftBranch={draftBranch} onPick={onPick} />
+        )}
       </dl>
+
+      {project.readFrom === 'GitHub' &&
+        project.branch !== null &&
+        project.commit !== null &&
+        project.readAt !== null && (
+        <p className="mt-2 text-xs text-ink-3">
+          Read from GitHub at {project.branch}, commit{' '}
+          {project.commit.slice(0, 7)},{' '}
+          {new Date(project.readAt).toLocaleString(undefined, {
+            dateStyle: 'medium',
+            timeStyle: 'short',
+          })}
+          .
+        </p>
+      )}
+
+      {project.readProblem !== null && (
+        <p className="mt-1 text-xs text-ink-3">{project.readProblem}</p>
+      )}
 
       {project.clash !== null && (
         <Notice tone="caution" size="sm" style={{ marginTop: 12 }}>
@@ -490,6 +558,192 @@ function ProjectBlock({ project }: { project: ProjectView }) {
           )}
         </div>
       )}
+    </div>
+  )
+}
+
+function BranchRow({
+  project,
+  draftBranch,
+  onPick,
+}: {
+  project: ProjectView
+  draftBranch: string | null
+  onPick: (branch: string | null) => void
+}) {
+  const [open, setOpen] = useState(false)
+  // The draft is what is shown: with no pick in it the project follows the default branch, even
+  // while the saved settings still name another.
+  const shown = draftBranch ?? project.defaultBranch
+  const isDefault =
+    shown !== null && project.defaultBranch !== null && shown === project.defaultBranch
+
+  return (
+    <div className="flex flex-wrap gap-2">
+      <dt className="text-ink-3">Branch</dt>
+      <dd className="text-ink-1">
+        <button
+          type="button"
+          onClick={() => setOpen((was) => !was)}
+          aria-expanded={open}
+          className="text-left underline decoration-dotted underline-offset-2 hover:text-primary-ink"
+        >
+          {shown === null ? 'The default branch' : shown}
+          {isDefault && <span className="text-ink-3"> (default)</span>}
+        </button>
+
+        {open && (
+          <BranchPicker
+            path={project.path}
+            defaultBranch={project.defaultBranch}
+            onPick={onPick}
+            onClose={() => setOpen(false)}
+          />
+        )}
+      </dd>
+    </div>
+  )
+}
+
+function BranchPicker({
+  path,
+  defaultBranch,
+  onPick,
+  onClose,
+}: {
+  path: string
+  defaultBranch: string | null
+  onPick: (branch: string | null) => void
+  onClose: () => void
+}) {
+  const [text, setText] = useState('')
+  const [list, setList] = useState<BranchList | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [highlight, setHighlight] = useState(0)
+  const input = useRef<HTMLInputElement>(null)
+  const id = useId()
+
+  useEffect(() => {
+    input.current?.focus()
+  }, [])
+
+  useEffect(() => {
+    const controller = new AbortController()
+
+    const timer = window.setTimeout(() => {
+      fetchBranches(path, text, controller.signal)
+        .then((answer) => {
+          if (controller.signal.aborted) return
+          setList(answer)
+          setError(null)
+          setHighlight(0)
+        })
+        .catch((caught) => {
+          if (!controller.signal.aborted) setError(messageOf(caught))
+        })
+    }, 250)
+
+    return () => {
+      window.clearTimeout(timer)
+      controller.abort()
+    }
+  }, [path, text])
+
+  const names = list === null ? [] : branchList(text, list.defaultBranch, list.branches)
+  const active = names.length === 0 ? -1 : Math.min(highlight, names.length - 1)
+
+  const choose = (name: string) => {
+    onPick(name === defaultBranch ? null : name)
+    onClose()
+  }
+
+  const onKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
+    if (event.key === 'Escape') {
+      event.preventDefault()
+      onClose()
+      return
+    }
+
+    if (event.key === 'Enter') {
+      event.preventDefault()
+      const name = names[active]
+      if (name !== undefined) choose(name)
+      return
+    }
+
+    if (
+      event.key === 'ArrowDown' ||
+      event.key === 'ArrowUp' ||
+      event.key === 'Home' ||
+      event.key === 'End'
+    ) {
+      event.preventDefault()
+      setHighlight(afterBranchKey(active, event.key, names.length))
+    }
+  }
+
+  return (
+    <div className="mt-2">
+      <input
+        ref={input}
+        type="text"
+        value={text}
+        onChange={(event) => {
+          setText(event.target.value)
+          setHighlight(0)
+        }}
+        onKeyDown={onKeyDown}
+        role="combobox"
+        aria-label="Search branches"
+        aria-expanded
+        aria-controls={`${id}-list`}
+        aria-autocomplete="list"
+        aria-activedescendant={active >= 0 ? `${id}-${active}` : undefined}
+        className="w-full rounded-lg border border-rule bg-raised px-3 py-2 text-sm text-ink-1 focus:border-primary focus:outline-none"
+      />
+
+      <ul
+        id={`${id}-list`}
+        role="listbox"
+        aria-label="Branches"
+        className="mt-1 max-h-56 overflow-y-auto rounded-lg border border-rule bg-raised py-1 text-sm"
+      >
+        {error !== null && (
+          <li role="presentation" className="px-3 py-1.5 text-ink-2">
+            {error}
+          </li>
+        )}
+
+        {error === null && list !== null && names.length === 0 && (
+          <li role="presentation" className="px-3 py-1.5 text-ink-3">
+            No branch matches.
+          </li>
+        )}
+
+        {error === null &&
+          names.map((name, at) => (
+            <li
+              key={name}
+              id={`${id}-${at}`}
+              role="option"
+              aria-selected={at === active}
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={() => choose(name)}
+              className={clsx(
+                'cursor-pointer px-3 py-1.5 text-ink-1',
+                at === active && 'bg-sunken',
+              )}
+            >
+              {name}
+            </li>
+          ))}
+
+        {error === null && list?.more === true && (
+          <li role="presentation" className="px-3 py-1.5 text-xs text-ink-3">
+            Type to narrow the list.
+          </li>
+        )}
+      </ul>
     </div>
   )
 }

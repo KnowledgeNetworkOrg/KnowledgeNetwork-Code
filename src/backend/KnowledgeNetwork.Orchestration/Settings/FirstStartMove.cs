@@ -58,7 +58,12 @@ public sealed class FirstStartMove(DataFolder data, IListedProjects projects)
             .. old
                 .Where(entry => !listed.Any(project =>
                     project.Entry is not null
-                    && project.Entry.Board.IsSameBoard(entry.Board.Owner, entry.Board.ProjectNumber)))
+                    && project.Entry.Board.IsSameBoard(entry.Board.Owner, entry.Board.ProjectNumber))
+                    && !listed.Any(project =>
+                        project.EarlierBoard is { } earlier
+                        && earlier.Number == entry.Board.ProjectNumber
+                        && string.Equals(
+                            earlier.Owner, entry.Board.Owner.Trim(), StringComparison.OrdinalIgnoreCase)))
                 .Select(entry =>
                 {
                     var holder = Holder(listed);
