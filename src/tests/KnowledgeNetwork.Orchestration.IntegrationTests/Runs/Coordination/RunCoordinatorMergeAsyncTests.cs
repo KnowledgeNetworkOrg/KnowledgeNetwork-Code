@@ -212,7 +212,7 @@ public sealed class RunCoordinatorMergeAsyncTests : RunCoordinatorTestsBase
 
             var discarding = coordinator.DiscardAsync(run.Id);
 
-            await asked.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            await asked.Task.WaitAsync(TestWaits.StuckAfter);
 
             var refused = await coordinator.MergeAsync(run.Id);
 
@@ -263,7 +263,7 @@ public sealed class RunCoordinatorMergeAsyncTests : RunCoordinatorTestsBase
 
             var started = await coordinator.StartAsync(Request());
 
-            await telling.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            await telling.Task.WaitAsync(TestWaits.StuckAfter);
 
             store.Find(started.Id)!.State.ShouldBe(RunState.Finished);
 
@@ -318,7 +318,7 @@ public sealed class RunCoordinatorMergeAsyncTests : RunCoordinatorTestsBase
 
             var started = await coordinator.StartAsync(Request());
 
-            await telling.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            await telling.Task.WaitAsync(TestWaits.StuckAfter);
 
             var merging = coordinator.MergeAsync(started.Id);
 
@@ -326,7 +326,7 @@ public sealed class RunCoordinatorMergeAsyncTests : RunCoordinatorTestsBase
             clock.Advance(TimeSpan.FromSeconds(11));
 
             // Bounded, so a longer wait in the coordinator fails this test instead of hanging it.
-            var refused = await merging.WaitAsync(TimeSpan.FromSeconds(10));
+            var refused = await merging.WaitAsync(TestWaits.StuckAfter);
 
             refused.ShouldNotBeNull();
             refused.Succeeded.ShouldBeFalse();
@@ -373,11 +373,11 @@ public sealed class RunCoordinatorMergeAsyncTests : RunCoordinatorTestsBase
 
             var started = await coordinator.StartAsync(Request());
 
-            await telling.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            await telling.Task.WaitAsync(TestWaits.StuckAfter);
 
             using var givingUp = new CancellationTokenSource(TimeSpan.FromMilliseconds(100));
 
-            var refused = await coordinator.MergeAsync(started.Id, givingUp.Token).WaitAsync(TimeSpan.FromSeconds(5));
+            var refused = await coordinator.MergeAsync(started.Id, givingUp.Token).WaitAsync(TestWaits.StuckAfter);
 
             refused.ShouldNotBeNull();
             refused.Succeeded.ShouldBeFalse();

@@ -165,7 +165,7 @@ public sealed class RunCoordinatorQueueTests : RunCoordinatorTestsBase
                 .Build();
 
             var first = await coordinator.StartAsync(Request());
-            await steps.Holding.WaitAsync(TimeSpan.FromSeconds(10));
+            await steps.Holding.WaitAsync(TestWaits.StuckAfter);
 
             var second = await coordinator.StartAsync(Request());
             var third = await coordinator.StartAsync(Request());
@@ -223,7 +223,7 @@ public sealed class RunCoordinatorQueueTests : RunCoordinatorTestsBase
             coordinator.ReleaseQueue().ShouldBeTrue();
 
             var second = await coordinator.StartAsync(Request());
-            await steps.Holding.WaitAsync(TimeSpan.FromSeconds(10));
+            await steps.Holding.WaitAsync(TestWaits.StuckAfter);
 
             steps.Release();
             await WaitUntil(store, second.Id, run => run.State == RunState.Interrupted);

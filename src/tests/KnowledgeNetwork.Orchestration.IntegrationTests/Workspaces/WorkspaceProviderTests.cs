@@ -148,14 +148,14 @@ public sealed class WorkspaceProviderTests
         var holding = NewProvider(root.Path, held, gateWait: TimeSpan.FromMinutes(5))
             .CreateAsync(new WorkspaceRequest { Repository = "someone/some-repo", BaseBranch = "main" });
 
-        await held.Started.WaitAsync(TimeSpan.FromSeconds(10));
+        await held.Started.WaitAsync(TestWaits.StuckAfter);
 
         var waiting = NewProvider(root.Path, gateWait: TimeSpan.FromMilliseconds(50));
 
         // The ceiling makes a lost limit fail the test rather than hang the suite.
         var caught = await Should.ThrowAsync<WorkspaceException>(() => waiting
             .CreateAsync(new WorkspaceRequest { Repository = "someone/some-repo", BaseBranch = "main" })
-            .WaitAsync(TimeSpan.FromSeconds(10)));
+            .WaitAsync(TestWaits.StuckAfter));
 
         caught.Message.ShouldBe(
             "Another run has held this repository's working copies for more than 20 minutes, "
@@ -165,7 +165,7 @@ public sealed class WorkspaceProviderTests
 
         try
         {
-            await holding.WaitAsync(TimeSpan.FromSeconds(10));
+            await holding.WaitAsync(TestWaits.StuckAfter);
         }
         catch (Exception)
         {

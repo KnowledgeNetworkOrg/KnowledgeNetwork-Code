@@ -782,7 +782,7 @@ public sealed class RunCoordinatorJudgeTests : RunCoordinatorTestsBase
 
             var started = await coordinator.StartAsync(Request());
 
-            await steps.Holding.WaitAsync(TimeSpan.FromSeconds(10));
+            await steps.Holding.WaitAsync(TestWaits.StuckAfter);
 
             (await coordinator.CancelAsync(started.Id))!.Succeeded.ShouldBeTrue();
 
@@ -835,7 +835,7 @@ public sealed class RunCoordinatorJudgeTests : RunCoordinatorTestsBase
 
             var started = await coordinator.StartAsync(Request());
 
-            await steps.Waiting.WaitAsync(TimeSpan.FromSeconds(10));
+            await steps.Waiting.WaitAsync(TestWaits.StuckAfter);
 
             coordinator.Dispose();
 
@@ -871,7 +871,7 @@ public sealed class RunCoordinatorJudgeTests : RunCoordinatorTestsBase
 
             var started = await coordinator.StartAsync(Request());
 
-            await steps.Running.WaitAsync(TimeSpan.FromSeconds(10));
+            await steps.Running.WaitAsync(TestWaits.StuckAfter);
 
             power.Pass(TimeSpan.FromMinutes(2));
 
@@ -1176,7 +1176,7 @@ public sealed class RunCoordinatorJudgeTests : RunCoordinatorTestsBase
 
             var started = await coordinator.StartAsync(Request());
 
-            await judge.Started.WaitAsync(TimeSpan.FromSeconds(10));
+            await judge.Started.WaitAsync(TestWaits.StuckAfter);
 
             (await coordinator.CancelAsync(started.Id))!.Succeeded.ShouldBeTrue();
 
@@ -1209,7 +1209,7 @@ public sealed class RunCoordinatorJudgeTests : RunCoordinatorTestsBase
             var started = await coordinator.StartAsync(Request());
 
             await WaitUntil(store, started.Id, run => run.State == RunState.Failed);
-            await judge.Started.WaitAsync(TimeSpan.FromSeconds(10));
+            await judge.Started.WaitAsync(TestWaits.StuckAfter);
 
             var retried = await coordinator.RetryAsync(started.Id);
 
@@ -1236,7 +1236,7 @@ public sealed class RunCoordinatorJudgeTests : RunCoordinatorTestsBase
             var started = await coordinator.StartAsync(Request());
 
             await WaitUntil(store, started.Id, run => run.State == RunState.Finished);
-            await judge.Started.WaitAsync(TimeSpan.FromSeconds(10));
+            await judge.Started.WaitAsync(TestWaits.StuckAfter);
 
             (await coordinator.DiscardAsync(started.Id))!.Succeeded.ShouldBeTrue();
 
@@ -1261,7 +1261,7 @@ public sealed class RunCoordinatorJudgeTests : RunCoordinatorTestsBase
             var started = await coordinator.StartAsync(Request());
 
             await WaitUntil(store, started.Id, run => run.State == RunState.Finished);
-            await judge.Started.WaitAsync(TimeSpan.FromSeconds(10));
+            await judge.Started.WaitAsync(TestWaits.StuckAfter);
 
             (await coordinator.MergeAsync(started.Id))!.Succeeded.ShouldBeTrue();
 
@@ -1286,7 +1286,7 @@ public sealed class RunCoordinatorJudgeTests : RunCoordinatorTestsBase
             var started = await coordinator.StartAsync(Request());
 
             await WaitUntil(store, started.Id, run => run.State == RunState.Finished);
-            await judge.Started.WaitAsync(TimeSpan.FromSeconds(10));
+            await judge.Started.WaitAsync(TestWaits.StuckAfter);
 
             var refused = await coordinator.CancelAsync(started.Id);
 

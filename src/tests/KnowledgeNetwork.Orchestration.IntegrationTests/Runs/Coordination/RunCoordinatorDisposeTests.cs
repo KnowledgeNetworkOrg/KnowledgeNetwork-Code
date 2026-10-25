@@ -35,7 +35,7 @@ public sealed class RunCoordinatorDisposeTests : RunCoordinatorTestsBase
 
             var started = await coordinator.StartAsync(Request());
 
-            await steps.Waiting.WaitAsync(TimeSpan.FromSeconds(10));
+            await steps.Waiting.WaitAsync(TestWaits.StuckAfter);
 
             coordinator.Dispose();
 

@@ -37,7 +37,7 @@ public sealed class RunCoordinatorStartAsyncSilenceTests : RunCoordinatorTestsBa
                 .Build();
 
             var started = await coordinator.StartAsync(Request());
-            await steps.Running.WaitAsync(TimeSpan.FromSeconds(10));
+            await steps.Running.WaitAsync(TestWaits.StuckAfter);
 
             power.Pass(TimeSpan.FromMinutes(1));
 
@@ -72,7 +72,7 @@ public sealed class RunCoordinatorStartAsyncSilenceTests : RunCoordinatorTestsBa
                 .Build();
 
             var started = await coordinator.StartAsync(Request());
-            await steps.Running.WaitAsync(TimeSpan.FromSeconds(10));
+            await steps.Running.WaitAsync(TestWaits.StuckAfter);
 
             power.Pass(TimeSpan.FromMinutes(1));
 
@@ -117,7 +117,7 @@ public sealed class RunCoordinatorStartAsyncSilenceTests : RunCoordinatorTestsBa
                 .Build();
 
             var started = await coordinator.StartAsync(Request());
-            await steps.Running.WaitAsync(TimeSpan.FromSeconds(10));
+            await steps.Running.WaitAsync(TestWaits.StuckAfter);
 
             power.Pass(TimeSpan.FromMinutes(2));
 
@@ -173,10 +173,10 @@ public sealed class RunCoordinatorStartAsyncSilenceTests : RunCoordinatorTestsBa
                 .Build();
 
             var started = await coordinator.StartAsync(Request());
-            await steps.Running.WaitAsync(TimeSpan.FromSeconds(10));
+            await steps.Running.WaitAsync(TestWaits.StuckAfter);
 
             steps.Break();
-            await telling.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            await telling.Task.WaitAsync(TestWaits.StuckAfter);
 
             power.Pass(TimeSpan.FromMinutes(1));
             clock.Advance(WellPastALook);
@@ -212,7 +212,7 @@ public sealed class RunCoordinatorStartAsyncSilenceTests : RunCoordinatorTestsBa
                 .Build();
 
             var started = await coordinator.StartAsync(Request());
-            await steps.Running.WaitAsync(TimeSpan.FromSeconds(10));
+            await steps.Running.WaitAsync(TestWaits.StuckAfter);
 
             power.Pass(TimeSpan.FromMinutes(100));
             clock.Advance(WellPastALook);
@@ -245,7 +245,7 @@ public sealed class RunCoordinatorStartAsyncSilenceTests : RunCoordinatorTestsBa
                 .Build();
 
             var first = await coordinator.StartAsync(Request());
-            await steps.Running.WaitAsync(TimeSpan.FromSeconds(10));
+            await steps.Running.WaitAsync(TestWaits.StuckAfter);
 
             var second = await coordinator.StartAsync(Request());
             store.Find(second.Id)!.State.ShouldBe(RunState.Queued);

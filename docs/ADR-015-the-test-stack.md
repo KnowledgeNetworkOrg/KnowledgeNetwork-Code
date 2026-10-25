@@ -321,3 +321,21 @@ limit to 30 seconds made them pass, but a longer guess is still a guess.
 held, a queued run still waits, the silence watch did not stop a step) keep their 200 ms. On a slow
 machine they prove less, but none can fail a change that is right, so none is the problem this
 addendum names.
+
+## Addendum, 2026-10-24 — one give-up time, two minutes
+
+Decided in card #642, after the integration tests stopped the Checks of #401 and #636 on a busy
+machine, on tests those changes never touched.
+
+**What changes.** The previous addendum said waits on a stand-in's own signal "keep their limit of
+a few seconds". Those limits, 91 of them typed by hand as 10 or 5 seconds around real `git` work, were
+what failed: a test that takes under a second alone took more than ten on a loaded machine. They
+are now one value, `TestWaits.StuckAfter` (two minutes, in the integration project's
+`Support/Conditions/`), and the unit project's `TestRulesTests` refuses a `.WaitAsync(TimeSpan.From…)`
+anywhere in the integration project. Two minutes is long enough never to time a slow test and short
+enough that a stuck one is still named on its own, rather than left to the ten-minute hang limit,
+which ends the whole run.
+
+**The process runner's time limit is tested on a pretend clock.** `ProcessRunner` takes an optional
+`TimeProvider` (the real clock when none is given), so its time-limit test runs out the limit only
+once the program has started, however slowly that is.

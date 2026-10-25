@@ -70,8 +70,10 @@ public interface IProcessRunner
     Task<ProcessResult> RunAsync(ProcessRequest request, CancellationToken cancellationToken = default);
 }
 
-public sealed class ProcessRunner : IProcessRunner
+public sealed class ProcessRunner(TimeProvider? time = null) : IProcessRunner
 {
+    private readonly TimeProvider _time = time ?? TimeProvider.System;
+
     public async Task<ProcessResult> RunAsync(
         ProcessRequest request,
         CancellationToken cancellationToken = default)
@@ -112,8 +114,8 @@ public sealed class ProcessRunner : IProcessRunner
             }
         }
 
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        timeout.CancelAfter(request.Timeout);
+        using var limit = new CancellationTokenSource(request.Timeout, _time);
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, limit.Token);
 
         using var process = new Process { StartInfo = startInfo };
 

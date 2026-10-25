@@ -1,4 +1,6 @@
+using System.Diagnostics;
 using KnowledgeNetwork.Orchestration.Processes;
+using Microsoft.Extensions.Time.Testing;
 using Shouldly;
 
 namespace KnowledgeNetwork.Orchestration.IntegrationTests.Processes;
@@ -82,8 +84,9 @@ public sealed class ProcessRunnerTests
         using var folder = new TempFolder("kn-process-");
         var pidFile = Path.Combine(folder.Path, "pid.txt");
 
-        // Three seconds rather than one, so a slow machine starting node still writes the id first.
-        var running = new ProcessRunner().RunAsync(new ProcessRequest
+        // The limit runs out only once the program has written its id, however slowly it starts.
+        var clock = new FakeTimeProvider();
+        var running = new ProcessRunner(clock).RunAsync(new ProcessRequest
         {
             FileName = "node",
             Arguments =
@@ -98,6 +101,8 @@ public sealed class ProcessRunnerTests
 
         var processId = await ReadProcessIdAsync(pidFile);
 
+        clock.Advance(TimeSpan.FromSeconds(3));
+
         var thrown = await Should.ThrowAsync<ProcessRunException>(() => running);
 
         thrown.Message.ShouldContain("did not finish within 3 seconds", Case.Sensitive);
@@ -106,11 +111,14 @@ public sealed class ProcessRunnerTests
 
     /// <summary>
     /// Waits for the program to write its id, then reads it. The runner gives nothing back until the
-    /// program exits, so this file is the only way to learn the id while it still runs.
+    /// program exits, so this file is the only way to learn the id while it still runs. A slow start
+    /// is waited out: only a program stuck for <see cref="TestWaits.StuckAfter"/> fails the test.
     /// </summary>
     private static async Task<int> ReadProcessIdAsync(string path)
     {
-        for (var attempt = 0; attempt < 100; attempt++)
+        var givingUp = Stopwatch.StartNew();
+
+        while (givingUp.Elapsed < TestWaits.StuckAfter)
         {
             try
             {

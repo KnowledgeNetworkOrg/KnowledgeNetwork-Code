@@ -292,7 +292,7 @@ public sealed class RunCoordinatorCancelAsyncTests : RunCoordinatorTestsBase
 
             var started = await coordinator.StartAsync(Request());
 
-            await opening.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            await opening.Task.WaitAsync(TestWaits.StuckAfter);
 
             // Cancels the run's token before it returns, then waits for the work.
             var cancelling = coordinator.CancelAsync(started.Id);
@@ -331,7 +331,7 @@ public sealed class RunCoordinatorCancelAsyncTests : RunCoordinatorTestsBase
 
             var started = await coordinator.StartAsync(Request());
 
-            await steps.AgentFinished.WaitAsync(TimeSpan.FromSeconds(10));
+            await steps.AgentFinished.WaitAsync(TestWaits.StuckAfter);
 
             var result = await coordinator.CancelAsync(started.Id);
             var run = store.Find(started.Id)!;
@@ -401,7 +401,7 @@ public sealed class RunCoordinatorCancelAsyncTests : RunCoordinatorTestsBase
 
             answer!.Succeeded.ShouldBeTrue();
 
-            await steps.Waiting.WaitAsync(TimeSpan.FromSeconds(10));
+            await steps.Waiting.WaitAsync(TestWaits.StuckAfter);
 
             var result = await coordinator.CancelAsync(started.Id);
             var run = store.Find(started.Id)!;
@@ -434,7 +434,7 @@ public sealed class RunCoordinatorCancelAsyncTests : RunCoordinatorTestsBase
 
             var started = await coordinator.StartAsync(Request());
 
-            await workspaces.Creating.WaitAsync(TimeSpan.FromSeconds(10));
+            await workspaces.Creating.WaitAsync(TestWaits.StuckAfter);
 
             var cancelling = coordinator.CancelAsync(started.Id);
 
@@ -472,7 +472,7 @@ public sealed class RunCoordinatorCancelAsyncTests : RunCoordinatorTestsBase
 
             var started = await coordinator.StartAsync(Request());
 
-            await steps.Waiting.WaitAsync(TimeSpan.FromSeconds(10));
+            await steps.Waiting.WaitAsync(TestWaits.StuckAfter);
 
             var first = coordinator.CancelAsync(started.Id);
             var second = await coordinator.CancelAsync(started.Id);
@@ -635,7 +635,7 @@ public sealed class RunCoordinatorCancelAsyncTests : RunCoordinatorTestsBase
 
             (await coordinator.RetryAsync(run.Id))!.Succeeded.ShouldBeTrue();
 
-            await baseMerge.Trying.WaitAsync(TimeSpan.FromSeconds(10));
+            await baseMerge.Trying.WaitAsync(TestWaits.StuckAfter);
 
             State(store.Find(run.Id)!, "Land").ShouldBe(RunStepState.Waiting);
 
@@ -713,7 +713,7 @@ public sealed class RunCoordinatorCancelAsyncTests : RunCoordinatorTestsBase
 
             (await coordinator.RetryAsync(run.Id))!.Succeeded.ShouldBeTrue();
 
-            await steps.Waiting.WaitAsync(TimeSpan.FromSeconds(10));
+            await steps.Waiting.WaitAsync(TestWaits.StuckAfter);
 
             (await coordinator.CancelAsync(run.Id))!.Succeeded.ShouldBeTrue();
 
@@ -756,7 +756,7 @@ public sealed class RunCoordinatorCancelAsyncTests : RunCoordinatorTestsBase
 
             (await coordinator.RetryAsync(run.Id))!.Succeeded.ShouldBeTrue();
 
-            await baseMerge.Trying.WaitAsync(TimeSpan.FromSeconds(10));
+            await baseMerge.Trying.WaitAsync(TestWaits.StuckAfter);
 
             var cancelling = coordinator.CancelAsync(run.Id);
 
@@ -783,7 +783,7 @@ public sealed class RunCoordinatorCancelAsyncTests : RunCoordinatorTestsBase
     {
         var started = await coordinator.StartAsync(Request());
 
-        await steps.Waiting.WaitAsync(TimeSpan.FromSeconds(10));
+        await steps.Waiting.WaitAsync(TestWaits.StuckAfter);
 
         var result = await coordinator.CancelAsync(started.Id);
 
@@ -808,7 +808,7 @@ public sealed class RunCoordinatorCancelAsyncTests : RunCoordinatorTestsBase
 
             var started = await coordinator.StartAsync(Request());
 
-            await guard.Started.WaitAsync(TimeSpan.FromSeconds(10));
+            await guard.Started.WaitAsync(TestWaits.StuckAfter);
 
             (await coordinator.CancelAsync(started.Id))!.Succeeded.ShouldBeTrue();
 
@@ -849,7 +849,7 @@ public sealed class RunCoordinatorCancelAsyncTests : RunCoordinatorTestsBase
 
             var started = await coordinator.StartAsync(Request());
 
-            await guard.Started.WaitAsync(TimeSpan.FromSeconds(10));
+            await guard.Started.WaitAsync(TestWaits.StuckAfter);
 
             (await coordinator.CancelAsync(started.Id))!.Succeeded.ShouldBeTrue();
 
@@ -987,7 +987,7 @@ public sealed class RunCoordinatorCancelAsyncTests : RunCoordinatorTestsBase
 
             var started = await coordinator.StartAsync(Request());
 
-            await steps.AgentFinished.WaitAsync(TimeSpan.FromSeconds(10));
+            await steps.AgentFinished.WaitAsync(TestWaits.StuckAfter);
 
             var result = await coordinator.CancelAsync(started.Id);
             var run = store.Find(started.Id)!;
@@ -1040,7 +1040,7 @@ public sealed class RunCoordinatorCancelAsyncTests : RunCoordinatorTestsBase
                 .Build();
 
             var first = await coordinator.StartAsync(Request());
-            await steps.Holding.WaitAsync(TimeSpan.FromSeconds(10));
+            await steps.Holding.WaitAsync(TestWaits.StuckAfter);
 
             var second = await coordinator.StartAsync(Request());
 
@@ -1090,7 +1090,7 @@ public sealed class RunCoordinatorCancelAsyncTests : RunCoordinatorTestsBase
 
             var started = await coordinator.StartAsync(Request());
 
-            await workspaces.Creating.WaitAsync(TimeSpan.FromSeconds(10));
+            await workspaces.Creating.WaitAsync(TestWaits.StuckAfter);
 
             var cancelling = coordinator.CancelAsync(started.Id);
 
@@ -1098,7 +1098,7 @@ public sealed class RunCoordinatorCancelAsyncTests : RunCoordinatorTestsBase
             clock.Advance(TimeSpan.FromSeconds(11));
 
             // Real time, so a request that waits on the held work fails here rather than hanging.
-            var result = await cancelling.WaitAsync(TimeSpan.FromSeconds(10));
+            var result = await cancelling.WaitAsync(TestWaits.StuckAfter);
 
             result.ShouldNotBeNull();
             result.Succeeded.ShouldBeTrue();
@@ -1140,15 +1140,15 @@ public sealed class RunCoordinatorCancelAsyncTests : RunCoordinatorTestsBase
 
             var started = await coordinator.StartAsync(Request());
 
-            await workspaces.Creating.WaitAsync(TimeSpan.FromSeconds(10));
+            await workspaces.Creating.WaitAsync(TestWaits.StuckAfter);
 
             var cancelling = coordinator.CancelAsync(started.Id);
 
             clock.Advance(TimeSpan.FromSeconds(11));
-            (await cancelling.WaitAsync(TimeSpan.FromSeconds(10)))!.StillStopping.ShouldBeTrue();
+            (await cancelling.WaitAsync(TestWaits.StuckAfter))!.StillStopping.ShouldBeTrue();
 
             // Real time: a second cancel let through would wait on the held work for ever.
-            var second = await coordinator.CancelAsync(started.Id).WaitAsync(TimeSpan.FromSeconds(10));
+            var second = await coordinator.CancelAsync(started.Id).WaitAsync(TestWaits.StuckAfter);
 
             second.ShouldNotBeNull();
             second.Succeeded.ShouldBeFalse();
@@ -1179,14 +1179,14 @@ public sealed class RunCoordinatorCancelAsyncTests : RunCoordinatorTestsBase
 
             var started = await coordinator.StartAsync(Request());
 
-            await workspaces.Creating.WaitAsync(TimeSpan.FromSeconds(10));
+            await workspaces.Creating.WaitAsync(TestWaits.StuckAfter);
 
             var cancelling = coordinator.CancelAsync(started.Id);
 
             clock.Advance(TimeSpan.FromSeconds(11));
-            (await cancelling.WaitAsync(TimeSpan.FromSeconds(10)))!.StillStopping.ShouldBeTrue();
+            (await cancelling.WaitAsync(TestWaits.StuckAfter))!.StillStopping.ShouldBeTrue();
 
-            var retry = await coordinator.RetryAsync(started.Id).WaitAsync(TimeSpan.FromSeconds(10));
+            var retry = await coordinator.RetryAsync(started.Id).WaitAsync(TestWaits.StuckAfter);
 
             retry.ShouldNotBeNull();
             retry.Succeeded.ShouldBeFalse();
@@ -1237,11 +1237,11 @@ public sealed class RunCoordinatorCancelAsyncTests : RunCoordinatorTestsBase
 
             var started = await coordinator.StartAsync(Request());
 
-            await steps.Waiting.WaitAsync(TimeSpan.FromSeconds(10));
+            await steps.Waiting.WaitAsync(TestWaits.StuckAfter);
 
             _ = coordinator.CancelAsync(started.Id);
 
-            await closing.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            await closing.Task.WaitAsync(TestWaits.StuckAfter);
 
             // Past the record limit: the close gives up and the cancel is recorded with its sentence.
             clock.Advance(TimeSpan.FromMinutes(11));

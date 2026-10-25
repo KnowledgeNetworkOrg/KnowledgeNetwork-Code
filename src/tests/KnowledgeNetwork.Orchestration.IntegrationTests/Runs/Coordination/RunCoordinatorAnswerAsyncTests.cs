@@ -1411,7 +1411,7 @@ public sealed class RunCoordinatorAnswerAsyncTests : RunCoordinatorTestsBase
             // The answer comes back while GitHub is still being waited on: the rebuild, and the
             // agent steps after it, happen after the person's request is over.
             var answer = await coordinator.AnswerAsync(started.Id, "Looks good.")
-                .WaitAsync(TimeSpan.FromSeconds(5));
+                .WaitAsync(TestWaits.StuckAfter);
 
             answer!.Succeeded.ShouldBeTrue();
 
@@ -1652,7 +1652,7 @@ public sealed class RunCoordinatorAnswerAsyncTests : RunCoordinatorTestsBase
             firstAnswer.ShouldNotBeNull();
             firstAnswer.Succeeded.ShouldBeTrue();
 
-            await steps.Holding.WaitAsync(TimeSpan.FromSeconds(10));
+            await steps.Holding.WaitAsync(TestWaits.StuckAfter);
 
             var secondAnswer = await coordinator.AnswerAsync(second.Id, "Go ahead.");
 
@@ -1688,7 +1688,7 @@ public sealed class RunCoordinatorAnswerAsyncTests : RunCoordinatorTestsBase
                 .Build();
 
             var first = await coordinator.StartAsync(Request());
-            await pausing.Paused.WaitAsync(TimeSpan.FromSeconds(10));
+            await pausing.Paused.WaitAsync(TestWaits.StuckAfter);
 
             var second = await coordinator.StartAsync(Request());
 
@@ -1699,7 +1699,7 @@ public sealed class RunCoordinatorAnswerAsyncTests : RunCoordinatorTestsBase
             answer.ShouldNotBeNull();
             answer.Succeeded.ShouldBeTrue();
 
-            await steps.Holding.WaitAsync(TimeSpan.FromSeconds(10));
+            await steps.Holding.WaitAsync(TestWaits.StuckAfter);
 
             pausing.Carry();
             await Task.Delay(200);

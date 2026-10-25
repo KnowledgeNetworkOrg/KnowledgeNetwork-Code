@@ -26,11 +26,11 @@ public sealed class AgentStepRunnerRunAsyncLimitsTests : AgentStepRunnerTestsBas
 
         var running = runner.RunAsync(run, position, Brief);
 
-        await holding.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        await holding.Task.WaitAsync(TestWaits.StuckAfter);
 
         clock.Advance(TimeSpan.FromMinutes(30));
 
-        var result = await running.WaitAsync(TimeSpan.FromSeconds(10));
+        var result = await running.WaitAsync(TestWaits.StuckAfter);
 
         result.Succeeded.ShouldBeFalse();
         result.Detail.ShouldBe(
@@ -69,7 +69,7 @@ public sealed class AgentStepRunnerRunAsyncLimitsTests : AgentStepRunnerTestsBas
         var run = RunBuilder.Usual().InDirectory(repository.Path).OnBranch(RunBranch).Build();
         var position = Workflow.Default.Steps.ToList().FindIndex(step => step.Kind == RunStepKind.Plan);
 
-        var result = await runner.RunAsync(run, position, Brief).WaitAsync(TimeSpan.FromSeconds(10));
+        var result = await runner.RunAsync(run, position, Brief).WaitAsync(TestWaits.StuckAfter);
 
         result.Succeeded.ShouldBeTrue(result.Detail);
     }

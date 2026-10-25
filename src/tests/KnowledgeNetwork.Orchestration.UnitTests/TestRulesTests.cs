@@ -61,6 +61,23 @@ public sealed partial class TestRulesTests : TestRules
     }
 
     [Fact]
+    public void IntegrationTests_Never_TypeTheirOwnGiveUpTime()
+    {
+        // A guard catches a stuck test, never a slow one, so it belongs in one place rather than
+        // being retyped, and retuned, at every wait.
+        var integrationProject = Path.Combine(Path.GetDirectoryName(ProjectFolder())!, IntegrationProject);
+        var offenders = SourceFilesBelow(integrationProject)
+            .SelectMany(file => File.ReadLines(Path.Combine(integrationProject, file))
+                .Select((line, index) => (Line: line, Number: index + 1))
+                .Where(found => found.Line.Contains(".WaitAsync(TimeSpan.From", StringComparison.Ordinal))
+                .Select(found => $"{file}:{found.Number}"));
+
+        AssertNone(
+            offenders,
+            "These integration tests type their own give-up time instead of using TestWaits.StuckAfter:");
+    }
+
+    [Fact]
     public void LockedFilesList_EachEntry_NamesAFileInTheRepository()
     {
         // An entry that names no file matches nothing, so a moved or renamed file would quietly

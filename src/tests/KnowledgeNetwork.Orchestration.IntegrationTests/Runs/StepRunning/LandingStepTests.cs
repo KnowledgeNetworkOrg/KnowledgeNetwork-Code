@@ -559,11 +559,11 @@ public sealed class LandingStepTests
             options: new RunOptions { LandLimitMinutes = 45 },
             time: clock);
 
-        await readying.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        await readying.Task.WaitAsync(TestWaits.StuckAfter);
 
         clock.Advance(TimeSpan.FromMinutes(45));
 
-        var result = await landing.WaitAsync(TimeSpan.FromSeconds(10));
+        var result = await landing.WaitAsync(TestWaits.StuckAfter);
 
         result.Succeeded.ShouldBeFalse();
         result.Detail.ShouldBe("Landing ran out of time after 45 minutes. Retry it to try again.");

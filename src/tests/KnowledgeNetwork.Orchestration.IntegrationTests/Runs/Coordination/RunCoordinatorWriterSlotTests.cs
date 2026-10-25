@@ -35,7 +35,7 @@ public sealed class RunCoordinatorWriterSlotTests : RunCoordinatorTestsBase
 
             var answering = coordinator.AnswerAsync(started.Id, "Go again.", DecideAnswer.ContinueWithFeedback);
 
-            await start.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            await start.Task.WaitAsync(TestWaits.StuckAfter);
 
             var refused = await Press(button, coordinator, started.Id);
 

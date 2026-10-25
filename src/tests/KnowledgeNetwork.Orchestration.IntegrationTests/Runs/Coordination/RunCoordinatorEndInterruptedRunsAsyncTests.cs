@@ -425,7 +425,7 @@ public sealed class RunCoordinatorEndInterruptedRunsAsyncTests : RunCoordinatorT
                 .Build();
 
             await coordinator.EndInterruptedRunsAsync();
-            await steps.Holding.WaitAsync(TimeSpan.FromSeconds(10));
+            await steps.Holding.WaitAsync(TestWaits.StuckAfter);
 
             store.Find(queued.Id)!.State.ShouldBe(RunState.Working);
 
@@ -475,7 +475,7 @@ public sealed class RunCoordinatorEndInterruptedRunsAsyncTests : RunCoordinatorT
             // A queued run records its folder only once Prepare finishes, so a sweep that ran after
             // it started could delete the folder it is making.
             var visit = coordinator.EndInterruptedRunsAsync();
-            await workspaces.Sweeping.WaitAsync(TimeSpan.FromSeconds(10));
+            await workspaces.Sweeping.WaitAsync(TestWaits.StuckAfter);
 
             store.Moves(queued.Id).ShouldBeEmpty();
 
@@ -528,7 +528,7 @@ public sealed class RunCoordinatorEndInterruptedRunsAsyncTests : RunCoordinatorT
 
             var visit = coordinator.EndInterruptedRunsAsync();
 
-            await sweep.Started.WaitAsync(TimeSpan.FromSeconds(10));
+            await sweep.Started.WaitAsync(TestWaits.StuckAfter);
 
             clock.Advance(TimeSpan.FromMinutes(9));
 
@@ -539,7 +539,7 @@ public sealed class RunCoordinatorEndInterruptedRunsAsyncTests : RunCoordinatorT
             sweep.Token.IsCancellationRequested.ShouldBeTrue("the sweep should be stopped at its limit");
 
             // The ceiling makes a lost limit fail the test rather than hang the suite.
-            await visit.WaitAsync(TimeSpan.FromSeconds(10));
+            await visit.WaitAsync(TestWaits.StuckAfter);
 
             store.Moves(queued.Id).ShouldNotBeEmpty();
 

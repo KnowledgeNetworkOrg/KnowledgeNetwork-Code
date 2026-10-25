@@ -153,7 +153,7 @@ public sealed class RunCoordinatorStartAsyncPowerTests : RunCoordinatorTestsBase
                 .Build();
 
             var started = await coordinator.StartAsync(Request());
-            await steps.Running.WaitAsync(TimeSpan.FromSeconds(10));
+            await steps.Running.WaitAsync(TestWaits.StuckAfter);
 
             power.Sleep(TimeSpan.FromMinutes(2));
             clock.Advance(WellPastALook);

@@ -55,7 +55,7 @@ public sealed class RunCoordinatorStartAsyncQueueTests : RunCoordinatorTestsBase
                 .Build();
 
             var first = await coordinator.StartAsync(Request());
-            await steps.Holding.WaitAsync(TimeSpan.FromSeconds(10));
+            await steps.Holding.WaitAsync(TestWaits.StuckAfter);
 
             var second = await coordinator.StartAsync(Request());
 
@@ -85,7 +85,7 @@ public sealed class RunCoordinatorStartAsyncQueueTests : RunCoordinatorTestsBase
                 .Build();
 
             var first = await coordinator.StartAsync(Request());
-            await steps.Holding.WaitAsync(TimeSpan.FromSeconds(10));
+            await steps.Holding.WaitAsync(TestWaits.StuckAfter);
 
             var second = await coordinator.StartAsync(Request());
 
@@ -116,7 +116,7 @@ public sealed class RunCoordinatorStartAsyncQueueTests : RunCoordinatorTestsBase
                 .Build();
 
             var first = await coordinator.StartAsync(Request());
-            await steps.Holding.WaitAsync(TimeSpan.FromSeconds(10));
+            await steps.Holding.WaitAsync(TestWaits.StuckAfter);
 
             var second = await coordinator.StartAsync(Request());
             var third = await coordinator.StartAsync(Request());
@@ -209,7 +209,7 @@ public sealed class RunCoordinatorStartAsyncQueueTests : RunCoordinatorTestsBase
                 .Build();
 
             var first = await coordinator.StartAsync(Request());
-            await steps.Holding.WaitAsync(TimeSpan.FromSeconds(10));
+            await steps.Holding.WaitAsync(TestWaits.StuckAfter);
 
             var second = await coordinator.StartAsync(Request());
 
@@ -246,7 +246,7 @@ public sealed class RunCoordinatorStartAsyncQueueTests : RunCoordinatorTestsBase
                 .Build();
 
             var first = await coordinator.StartAsync(Request());
-            await steps.Holding.WaitAsync(TimeSpan.FromSeconds(10));
+            await steps.Holding.WaitAsync(TestWaits.StuckAfter);
 
             var second = await coordinator.StartAsync(Request());
 
@@ -301,7 +301,7 @@ public sealed class RunCoordinatorStartAsyncQueueTests : RunCoordinatorTestsBase
                 .Build();
 
             var first = await coordinator.StartAsync(Request());
-            await steps.Holding.WaitAsync(TimeSpan.FromSeconds(10));
+            await steps.Holding.WaitAsync(TestWaits.StuckAfter);
 
             var second = await coordinator.StartAsync(Request());
 

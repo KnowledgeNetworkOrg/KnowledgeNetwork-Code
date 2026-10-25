@@ -172,7 +172,7 @@ public sealed class RunCoordinatorRetryAsyncTests : RunCoordinatorTestsBase
 
             // A second run starts and holds the one place, held at its Edit.
             var second = await coordinator.StartAsync(Request());
-            await steps.Holding.WaitAsync(TimeSpan.FromSeconds(10));
+            await steps.Holding.WaitAsync(TestWaits.StuckAfter);
 
             // The failed run's retry starts anyway, and its Edit is held too.
             (await coordinator.RetryAsync(run.Id))!.Succeeded.ShouldBeTrue();
@@ -882,7 +882,7 @@ public sealed class RunCoordinatorRetryAsyncTests : RunCoordinatorTestsBase
             var started = await coordinator.StartAsync(Request());
 
             await WaitUntil(store, started.Id, run => run.State is RunState.Failed);
-            await updating.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            await updating.Task.WaitAsync(TestWaits.StuckAfter);
 
             var retrying = coordinator.RetryAsync(started.Id);
 
@@ -933,7 +933,7 @@ public sealed class RunCoordinatorRetryAsyncTests : RunCoordinatorTestsBase
             var started = await coordinator.StartAsync(Request());
 
             await WaitUntil(store, started.Id, run => run.State is RunState.Failed);
-            await updating.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            await updating.Task.WaitAsync(TestWaits.StuckAfter);
 
             var before = Step(store.Find(started.Id)!, "Review").Attempt;
 
@@ -942,7 +942,7 @@ public sealed class RunCoordinatorRetryAsyncTests : RunCoordinatorTestsBase
             // The retry's ten-second wait ends only when the fake clock moves past it.
             clock.Advance(TimeSpan.FromSeconds(11));
 
-            var refused = await retrying.WaitAsync(TimeSpan.FromSeconds(10));
+            var refused = await retrying.WaitAsync(TestWaits.StuckAfter);
 
             refused.ShouldNotBeNull();
             refused.Succeeded.ShouldBeFalse();
@@ -983,13 +983,13 @@ public sealed class RunCoordinatorRetryAsyncTests : RunCoordinatorTestsBase
             var started = await coordinator.StartAsync(Request());
 
             await WaitUntil(store, started.Id, run => run.State is RunState.Failed);
-            await updating.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            await updating.Task.WaitAsync(TestWaits.StuckAfter);
 
             var before = Step(store.Find(started.Id)!, "Review").Attempt;
 
             using var givingUp = new CancellationTokenSource(TimeSpan.FromMilliseconds(100));
 
-            var refused = await coordinator.RetryAsync(started.Id, givingUp.Token).WaitAsync(TimeSpan.FromSeconds(5));
+            var refused = await coordinator.RetryAsync(started.Id, givingUp.Token).WaitAsync(TestWaits.StuckAfter);
 
             refused.ShouldNotBeNull();
             refused.Succeeded.ShouldBeFalse();

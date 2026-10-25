@@ -974,7 +974,7 @@ public sealed class RunCoordinatorAnswerAsyncReadingTests : RunCoordinatorTestsB
             (await coordinator.AnswerAsync(started.Id, "Stay inside the card.", DecideAnswer.ContinueWithFeedback))!
                 .Succeeded.ShouldBeTrue();
 
-            await judge.Started.WaitAsync(TimeSpan.FromSeconds(10));
+            await judge.Started.WaitAsync(TestWaits.StuckAfter);
 
             var refused = await coordinator.AnswerAsync(started.Id, "Again.", DecideAnswer.ContinueWithFeedback);
 
@@ -1008,7 +1008,7 @@ public sealed class RunCoordinatorAnswerAsyncReadingTests : RunCoordinatorTestsB
             (await coordinator.AnswerAsync(started.Id, "Stay inside the card.", DecideAnswer.ContinueWithFeedback))!
                 .Succeeded.ShouldBeTrue();
 
-            await judge.Started.WaitAsync(TimeSpan.FromSeconds(10));
+            await judge.Started.WaitAsync(TestWaits.StuckAfter);
 
             (await coordinator.CancelAsync(started.Id))!.Succeeded.ShouldBeTrue();
 

@@ -21,7 +21,7 @@ public sealed class RunCoordinatorStartAsyncLimitsTests : RunCoordinatorTestsBas
                 .Build();
 
             var started = await coordinator.StartAsync(Request());
-            await workspaces.Creating.WaitAsync(TimeSpan.FromSeconds(10));
+            await workspaces.Creating.WaitAsync(TestWaits.StuckAfter);
 
             clock.Advance(TimeSpan.FromMinutes(30));
 
@@ -73,7 +73,7 @@ public sealed class RunCoordinatorStartAsyncLimitsTests : RunCoordinatorTestsBas
                 .Build();
 
             var started = await coordinator.StartAsync(Request());
-            await holding.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            await holding.Task.WaitAsync(TestWaits.StuckAfter);
 
             clock.Advance(TimeSpan.FromMinutes(30));
 
@@ -102,7 +102,7 @@ public sealed class RunCoordinatorStartAsyncLimitsTests : RunCoordinatorTestsBas
                 .Build();
 
             var started = await coordinator.StartAsync(Request());
-            await workspaces.Creating.WaitAsync(TimeSpan.FromSeconds(10));
+            await workspaces.Creating.WaitAsync(TestWaits.StuckAfter);
 
             clock.Advance(TimeSpan.FromMinutes(1));
             await Task.Delay(200);

@@ -394,10 +394,10 @@ public sealed class AgentStepRunnerRunAsyncResolveTests : AgentStepRunnerTestsBa
 
         var running = runner.RunAsync(ResolveRun(repository), 1, Brief);
 
-        await holding.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        await holding.Task.WaitAsync(TestWaits.StuckAfter);
         clock.Advance(TimeSpan.FromMinutes(30));
 
-        var result = await running.WaitAsync(TimeSpan.FromSeconds(10));
+        var result = await running.WaitAsync(TestWaits.StuckAfter);
 
         result.Succeeded.ShouldBeFalse();
         result.Detail.ShouldContain("ran out of time", Case.Sensitive);

@@ -126,7 +126,7 @@ public sealed class RunCoordinatorDiscardAsyncTests : RunCoordinatorTestsBase
 
             var started = await coordinator.StartAsync(Request());
 
-            await steps.Holding.WaitAsync(TimeSpan.FromSeconds(10));
+            await steps.Holding.WaitAsync(TestWaits.StuckAfter);
 
             var refused = await coordinator.DiscardAsync(started.Id);
 
@@ -219,7 +219,7 @@ public sealed class RunCoordinatorDiscardAsyncTests : RunCoordinatorTestsBase
             var started = await coordinator.StartAsync(Request());
 
             await WaitUntil(store, started.Id, run => run.State is RunState.Failed);
-            await updating.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            await updating.Task.WaitAsync(TestWaits.StuckAfter);
 
             var discarding = coordinator.DiscardAsync(started.Id);
 
@@ -255,7 +255,7 @@ public sealed class RunCoordinatorDiscardAsyncTests : RunCoordinatorTestsBase
 
             var answering = coordinator.AnswerAsync(started.Id, "Go again.", DecideAnswer.ContinueWithFeedback);
 
-            await start.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            await start.Task.WaitAsync(TestWaits.StuckAfter);
 
             var refused = await coordinator.DiscardAsync(started.Id);
 
@@ -299,11 +299,11 @@ public sealed class RunCoordinatorDiscardAsyncTests : RunCoordinatorTestsBase
 
             var started = await coordinator.StartAsync(Request());
 
-            await steps.Holding.WaitAsync(TimeSpan.FromSeconds(10));
+            await steps.Holding.WaitAsync(TestWaits.StuckAfter);
 
             var cancelling = coordinator.CancelAsync(started.Id);
 
-            await recording.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            await recording.Task.WaitAsync(TestWaits.StuckAfter);
 
             var refused = await coordinator.DiscardAsync(started.Id);
 
@@ -355,7 +355,7 @@ public sealed class RunCoordinatorDiscardAsyncTests : RunCoordinatorTestsBase
 
             var merge = coordinator.MergeAsync(run.Id);
 
-            await merging.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            await merging.Task.WaitAsync(TestWaits.StuckAfter);
 
             var refused = await coordinator.DiscardAsync(run.Id);
 
@@ -406,7 +406,7 @@ public sealed class RunCoordinatorDiscardAsyncTests : RunCoordinatorTestsBase
 
             var discarding = coordinator.DiscardAsync(run.Id);
 
-            await asked.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            await asked.Task.WaitAsync(TestWaits.StuckAfter);
 
             coordinator.Dispose();
             release.SetResult();
