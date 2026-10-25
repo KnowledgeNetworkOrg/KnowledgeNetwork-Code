@@ -465,7 +465,7 @@ export function OpenedCard({
   const doDiscard = (run: Run) =>
     act('Could not discard the run', async () => {
       try {
-        await discardRun(run.id)
+        await discardRun(run.id, { localOnly: isClosed })
       } finally {
         // Also after a refusal: a run another tab discarded is gone, and should leave the board.
         onChanged(true)
@@ -502,6 +502,9 @@ export function OpenedCard({
   }
 
   const keepWarning = () => setWarning(null)
+
+  // A done card's run is forgotten here only: its pull request, branch and column are not undone.
+  const localDiscard = warning?.act === 'discard' && isClosed
 
   // The same two writes as a drag out of Done: the card goes back first, then its issue reopens.
   const reopen = () =>
@@ -562,13 +565,36 @@ export function OpenedCard({
     )
   }
 
+  // A done card's run is forgotten on this computer only, so it needs no GitHub and is not held back offline.
+  const discardButton = (run: Run) => {
+    const waits = offline && !isClosed
+    const number = numberedRuns.find((one) => one.run.id === run.id)?.n
+    const forgets = `Forget run ${number} on this computer. GitHub is left as it is.`
+
+    return (
+      <PillButton
+        tone="danger"
+        disabled={busy || waits}
+        title={waits ? CARD_DROP_REASONS.offline : isClosed ? forgets : undefined}
+        onClick={() => void discard(run)}
+      >
+        discard
+      </PillButton>
+    )
+  }
+
   function footerOf(): ReactNode {
     if (isClosed) {
+      // A run the server no longer stores, such as one just merged here, has nothing left to discard.
+      const discardable =
+        latest !== undefined && canDiscard(latest) && storedRuns.some((one) => one.id === latest.id)
+
       return (
         <>
           {/* An issue closed on GitHub does not stop a run on it. A closed card cannot answer a
               decision, so cancel is offered there too, which the open card's footer never does. */}
           {latest !== undefined && cancellable(latest) && cancelButton(latest)}
+          {discardable && discardButton(latest)}
           {!card.isPullRequest && card.number !== null && card.repository !== null && (
             <PillButton
               disabled={busy || saving || reopenRefusal !== null}
@@ -623,17 +649,6 @@ export function OpenedCard({
         </>
       )
     }
-
-    const discardButton = canDiscard(latest) && (
-      <PillButton
-        tone="danger"
-        disabled={busy || offline}
-        title={offline ? CARD_DROP_REASONS.offline : undefined}
-        onClick={() => void discard(latest)}
-      >
-        discard
-      </PillButton>
-    )
 
     switch (state) {
       case 'running':
@@ -696,7 +711,7 @@ export function OpenedCard({
 
         return (
           <>
-            {discardButton}
+            {canDiscard(latest) && discardButton(latest)}
             {configured ? (
               <PillButton
                 glyph="▶"
@@ -731,7 +746,7 @@ export function OpenedCard({
 
         return (
           <>
-            {discardButton}
+            {canDiscard(latest) && discardButton(latest)}
             {(!retryable || refused) &&
               (configured ? (
                 <PillButton
@@ -1014,10 +1029,10 @@ export function OpenedCard({
       {warning !== null && (
         <RunWarning
           act={warning.act}
-          pr={warning.run.pullRequestNumber}
+          pr={localDiscard ? null : warning.run.pullRequestNumber}
           into={warning.run.baseBranch}
-          branch={warning.run.branch}
-          backTo={warning.run.itemId ? warning.run.startedFromStatus : null}
+          branch={localDiscard ? null : warning.run.branch}
+          backTo={!localDiscard && warning.run.itemId ? warning.run.startedFromStatus : null}
           heldByOtherRun={cardHeldByOtherRun(warning.run, runs)}
           onConfirm={confirmWarning}
           onCancel={keepWarning}

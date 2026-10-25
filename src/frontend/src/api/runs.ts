@@ -423,8 +423,12 @@ export const fetchRuns = (signal?: AbortSignal) => request<Run[]>('/api/runs', {
 export const startRun = (body: StartRunRequest, signal?: AbortSignal) =>
   postJson<Run>('/api/runs', body, signal)
 
-export const discardRun = (id: string, signal?: AbortSignal) =>
-  request<void>(`/api/runs/${id}`, { method: 'DELETE', signal })
+/**
+ * `localOnly` forgets the run on this computer and leaves its pull request, branch and card on
+ * GitHub as they are, which is what a done card's leftover run wants.
+ */
+export const discardRun = (id: string, { localOnly = false, signal }: { localOnly?: boolean; signal?: AbortSignal } = {}) =>
+  request<void>(`/api/runs/${id}${localOnly ? '?localOnly=true' : ''}`, { method: 'DELETE', signal })
 
 /**
  * Cancels a run that is working, or waiting at a person's step.

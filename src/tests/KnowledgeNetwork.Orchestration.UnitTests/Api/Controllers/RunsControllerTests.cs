@@ -87,6 +87,33 @@ public sealed class RunsControllerTests
     }
 
     [Fact]
+    public async Task Discard_LocalOnly_PassesItOnToTheCoordinator()
+    {
+        // Dropped on the way, the default would run the full undo on a done card: close its pull request and move it.
+        var (controller, runs, _) = New(refusing: false);
+        runs.DiscardAsync("0badcafe", Arg.Any<CancellationToken>(), true)
+            .Returns(new PersonActionResult { Succeeded = true, Detail = "The run was discarded." });
+
+        var result = await controller.Discard("0badcafe", localOnly: true);
+
+        result.ShouldBeOfType<NoContentResult>();
+        await runs.Received(1).DiscardAsync("0badcafe", Arg.Any<CancellationToken>(), true);
+    }
+
+    [Fact]
+    public async Task Discard_NoOption_UndoesWhatTheRunPublished()
+    {
+        var (controller, runs, _) = New(refusing: false);
+        runs.DiscardAsync("0badcafe", Arg.Any<CancellationToken>(), false)
+            .Returns(new PersonActionResult { Succeeded = true, Detail = "The run was discarded." });
+
+        var result = await controller.Discard("0badcafe");
+
+        result.ShouldBeOfType<NoContentResult>();
+        await runs.Received(1).DiscardAsync("0badcafe", Arg.Any<CancellationToken>(), false);
+    }
+
+    [Fact]
     public async Task Merge_ResultCarriesANotice_AnswersOkWithIt()
     {
         var (controller, runs, _) = New(refusing: false);

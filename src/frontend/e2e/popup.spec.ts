@@ -680,6 +680,91 @@ test('A closed card whose run waits at a decision still offers cancel run in its
   await expect(dialog(page).getByRole('button', { name: 'pause run' })).toHaveCount(0)
 })
 
+test('A done card’s leftover run offers discard, which asks in words that leave GitHub alone and sends local only', async ({
+  page,
+  app,
+}) => {
+  // The run is only a leftover on this computer, so discarding it must not close the card's pull request or move the card out of Done.
+  app.board = board({ Ready: [], 'In progress': [], Done: [card({ status: 'Done', state: 'CLOSED' })] })
+  app.runs = [{ ...failedRun(), pullRequestNumber: 12, branch: 'run/101-the-agent-steps' }]
+  await app.open()
+  await openPopup(page)
+
+  await dialog(page).getByRole('button', { name: 'discard', exact: true }).click()
+
+  const warning = page.getByRole('alertdialog')
+  await expect(warning).toContainText('remove the run from the app and delete its working copy')
+  await expect(warning).not.toContainText('PR #12')
+  await expect(warning).not.toContainText('move the card back')
+
+  await warning.getByRole('button', { name: 'discard' }).click()
+
+  await expect.poll(() => app.sent('DELETE', '/api/runs/run-1')).toHaveLength(1)
+  expect(app.sent('DELETE', '/api/runs/run-1')[0].query).toBe('?localOnly=true')
+})
+
+test('A done card’s popup offers no discard while an older run is on screen', async ({ page, app }) => {
+  // An older run is read-only, so the discard that acts on the newest run must not sit beside it.
+  app.board = board({ Ready: [], 'In progress': [], Done: [card({ status: 'Done', state: 'CLOSED' })] })
+  app.runs = [{ ...failedRun(), id: 'run-0' }, mergeableRun()]
+  app.answer('GET', '/api/board/cards/acme/shop/101/pull-request-run', {
+    json: { ...pullRequestRun('done'), pullRequest: 31 },
+  })
+  await app.open()
+  await openPopup(page)
+
+  // The pull request's run is shown first and the footer, with this computer's newest run to discard, is drawn.
+  await expect(dialog(page).getByRole('button', { name: 'discard', exact: true })).toBeVisible()
+
+  await dialog(page).getByRole('button', { name: /run 3 of 3/ }).click()
+  await dialog(page).getByRole('option', { name: /failed/ }).click()
+
+  await expect(dialog(page).getByRole('button', { name: 'back to the latest run' })).toBeVisible()
+  await expect(dialog(page).getByRole('button', { name: 'discard', exact: true })).toHaveCount(0)
+})
+
+test('A card merged from its popup offers no discard for the run the server has already let go', async ({
+  page,
+  app,
+}) => {
+  // The server discards a run at its merge, so a discard sent for it would only be refused as unknown.
+  app.runs = [mergeableRun()]
+  app.answer('GET', '/api/board/cards/acme/shop/101/pull-request-run', {
+    json: { ...pullRequestRun('done'), pullRequest: 12 },
+  })
+  await app.open()
+  await openPopup(page)
+  app.runs = []
+
+  await dialog(page).getByRole('button', { name: /merge PR #12/ }).click()
+  await page.getByRole('alertdialog').getByRole('button', { name: /merge PR #12/ }).click()
+
+  await expect(dialog(page).getByRole('tab', { name: /^land/ })).toBeVisible()
+  await expect(dialog(page).getByRole('button', { name: 'discard', exact: true })).toHaveCount(0)
+})
+
+test('A done card’s run still working offers cancel run and no discard', async ({ page, app }) => {
+  app.board = board({ Ready: [], 'In progress': [], Done: [card({ status: 'Done', state: 'CLOSED' })] })
+  app.runs = [decidingRun()]
+  await app.open()
+  await openPopup(page)
+
+  await expect(dialog(page).getByRole('button', { name: 'cancel run' })).toBeVisible()
+  await expect(dialog(page).getByRole('button', { name: 'discard', exact: true })).toHaveCount(0)
+})
+
+test('An open card’s discard still sends the whole undo', async ({ page, app }) => {
+  app.runs = [failedRun()]
+  await app.open()
+  await openPopup(page)
+
+  await dialog(page).getByRole('button', { name: 'discard', exact: true }).click()
+  await page.getByRole('alertdialog').getByRole('button', { name: 'discard' }).click()
+
+  await expect.poll(() => app.sent('DELETE', '/api/runs/run-1')).toHaveLength(1)
+  expect(app.sent('DELETE', '/api/runs/run-1')[0].query).toBe('')
+})
+
 for (const { word, ended } of [
   { word: 'cancelled', ended: cancelledRun },
   { word: 'interrupted', ended: interruptedRun },

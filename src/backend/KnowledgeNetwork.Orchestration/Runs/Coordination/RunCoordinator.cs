@@ -68,21 +68,30 @@ public interface IRunCoordinator
     Task<IReadOnlyList<StepWords>?> WordsAsync(string id, CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Forgets a run, undoes what it published, and deletes its working copy.
+    /// Forgets a run, undoes what it published, and deletes its working copy. Undoing what it
+    /// published is skipped for a local-only discard.
     /// </summary>
     /// <remarks>
     /// Refused until the run has come to rest (#89), and refused while its pull request may still be
     /// open on GitHub (#513), so the run is kept to discard again. Takes no caller token for the
     /// undo, for the reason <see cref="MergeAsync"/> takes none: a browser hanging up mid-undo must
-    /// not leave the run forgotten with its pull request still open.
+    /// not leave the run forgotten with its pull request still open. A local-only discard leaves the
+    /// pull request open on purpose, so it is never refused for one that could not be closed; a run
+    /// that has not ended or is not yet at rest is refused as for any discard.
     /// </remarks>
     /// <param name="stopWaiting">Ends only the wait for a pass to unwind, before anything is undone.</param>
+    /// <param name="localOnly">
+    /// Forgets the run and its working copy and leaves GitHub as it is: the pull request stays open,
+    /// the branch stays, and the card stays in its column. For a card already done, where the run
+    /// is only a leftover on this computer and the person did not ask to undo the card.
+    /// </param>
     /// <returns>
     /// Null if there is no such run; otherwise whether it was discarded. A run that cannot be
     /// discarded yet — it is still working, or its pass is still coming to rest — is a refusal rather
     /// than a failure: the discard did not apply, and the run is left exactly as it was.
     /// </returns>
-    Task<PersonActionResult?> DiscardAsync(string id, CancellationToken stopWaiting = default);
+    Task<PersonActionResult?> DiscardAsync(
+        string id, CancellationToken stopWaiting = default, bool localOnly = false);
 
     /// <summary>
     /// Answers a run waiting at a person's step: writes the words into that step's file, commits
@@ -560,13 +569,15 @@ public sealed class RunCoordinator(
         return words;
     }
 
-    public Task<PersonActionResult?> DiscardAsync(string id, CancellationToken stopWaiting = default) =>
-        WithWriterSlotAsync(id, () => DiscardHeldAsync(id, undoPublished: true, stopWaiting));
+    public Task<PersonActionResult?> DiscardAsync(
+        string id, CancellationToken stopWaiting = default, bool localOnly = false) =>
+        WithWriterSlotAsync(id, () => DiscardHeldAsync(id, undoPublished: !localOnly, stopWaiting));
 
     /// <summary>The discard itself, with the run's one-writer slot already held by the caller.</summary>
     /// <param name="undoPublished">
-    /// False only for <see cref="MergeAsync"/>, which has just merged the pull request or read it as
-    /// merged, so there is nothing to undo and no need to read its state again.
+    /// False for <see cref="MergeAsync"/>, which has just merged the pull request or read it as
+    /// merged, so there is nothing to undo and no need to read its state again, and for a
+    /// local-only discard, which leaves what the run published alone.
     /// </param>
     private async Task<PersonActionResult?> DiscardHeldAsync(
         string id, bool undoPublished, CancellationToken stopWaiting = default)

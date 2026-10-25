@@ -29,6 +29,8 @@ export { expect }
 export interface ApiCall {
   method: string
   path: string
+  /** The part after `?`, with it, or an empty string. */
+  query: string
   body: unknown
 }
 
@@ -228,10 +230,10 @@ export const test = base.extend<{ app: App }>({
       (url) => url.pathname.startsWith('/api/'),
       async (route) => {
         const request = route.request()
-        const path = new URL(request.url()).pathname
+        const { pathname: path, search: query } = new URL(request.url())
         if (path === SETTLE_PATH) return route.fulfill(NO_CONTENT)
 
-        const call: ApiCall = { method: request.method(), path, body: bodyOf(request) }
+        const call: ApiCall = { method: request.method(), path, query, body: bodyOf(request) }
         app.calls.push(call)
 
         const chosen = answers.get(`${call.method} ${call.path}`)

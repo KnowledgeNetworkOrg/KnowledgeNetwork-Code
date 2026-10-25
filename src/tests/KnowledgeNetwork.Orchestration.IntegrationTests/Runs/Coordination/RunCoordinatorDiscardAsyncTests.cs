@@ -179,6 +179,35 @@ public sealed class RunCoordinatorDiscardAsyncTests : RunCoordinatorTestsBase
         });
     }
 
+    /// <summary>A local-only discard refuses a run that has not ended, exactly as a full one does.</summary>
+    [Fact]
+    public async Task DiscardAsync_LocalOnlyWaitingAtAPersonsStep_RefusesAndKeepsTheRun()
+    {
+        await WithFreshStore(async store =>
+        {
+            var workspaces = new PretendWorkspaces();
+
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(FlaggingOnce())
+                .WithWorkspaces(workspaces)
+                .Build();
+
+            var started = await coordinator.StartAsync(Request());
+
+            await WaitForDecide(store, started.Id);
+
+            var refused = await coordinator.DiscardAsync(started.Id, localOnly: true);
+
+            refused.ShouldNotBeNull();
+            refused.Succeeded.ShouldBeFalse();
+            refused.Detail.ShouldContain("has not ended", Case.Sensitive);
+            store.Find(started.Id).ShouldNotBeNull();
+            workspaces.Released.ShouldBeEmpty();
+
+            await Cleared(coordinator, started.Id);
+        });
+    }
+
     /// <summary>
     /// A failure is recorded before its pass has finished, and a Discard then would race the pass's
     /// tail, so it waits for the pass. The rebuild of the draft after the failure is held.
@@ -451,6 +480,42 @@ public sealed class RunCoordinatorDiscardAsyncTests : RunCoordinatorTestsBase
             pullRequests.Closed.ShouldBe(("someone/some-repo", 50));
             branches.Deleted.ShouldHaveSingleItem().ShouldBe(("someone/some-repo", run.Branch!));
             board.Moves.ShouldHaveSingleItem().ShouldBe(("PVTI_abc123", "In progress"));
+            store.Find(run.Id).ShouldBeNull();
+        });
+    }
+
+    /// <summary>
+    /// A done card's leftover run is forgotten on this computer alone: its pull request is not read
+    /// or closed, its branch stays, and the card is not moved out of its column.
+    /// </summary>
+    [Fact]
+    public async Task DiscardAsync_LocalOnly_ForgetsTheRunAndLeavesGitHubAlone()
+    {
+        await WithFreshStore(async store =>
+        {
+            var pullRequests = new PretendPullRequests();
+            var branches = new PretendBranches();
+            var board = new PretendBoardWriter();
+            var workspaces = new PretendWorkspaces();
+
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithPullRequests(pullRequests)
+                .WithBranches(branches)
+                .WithBoard(board)
+                .WithWorkspaces(workspaces)
+                .Build();
+
+            var run = FinishedRunWithCard();
+
+            StoredRuns.AddWithMoves(store, run);
+
+            var result = await coordinator.DiscardAsync(run.Id, localOnly: true);
+
+            result!.Succeeded.ShouldBeTrue();
+            workspaces.Released.ShouldHaveSingleItem().Directory.ShouldBe(run.Directory);
+            pullRequests.Calls.ShouldBeEmpty();
+            branches.Deleted.ShouldBeEmpty();
+            board.Moves.ShouldBeEmpty();
             store.Find(run.Id).ShouldBeNull();
         });
     }

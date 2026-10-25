@@ -220,16 +220,19 @@ public class RunsController(
         return AcceptedAtAction(nameof(Get), new { id = run.Id }, run);
     }
 
-    /// <summary>Forgets a run, undoes what it published, and deletes its working copy.</summary>
+    /// <summary>
+    /// Forgets a run, undoes what it published, and deletes its working copy. With
+    /// <paramref name="localOnly"/> it leaves what the run published alone.
+    /// </summary>
     [HttpDelete("{id}")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     [ProducesResponseType(StatusCodes.Status409Conflict)]
-    public async Task<IActionResult> Discard(string id)
+    public async Task<IActionResult> Discard(string id, [FromQuery] bool localOnly = false)
     {
         using var stopWaiting = StopWaiting();
 
-        var result = await runs.DiscardAsync(id, stopWaiting.Token);
+        var result = await runs.DiscardAsync(id, stopWaiting.Token, localOnly);
 
         if (result is null)
         {
