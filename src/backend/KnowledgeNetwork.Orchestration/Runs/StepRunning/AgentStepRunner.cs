@@ -65,17 +65,16 @@ public sealed class AgentStepRunner(
     ILogger<AgentStepRunner> logger,
     ILoggerFactory loggerFactory,
     ResolveStep resolveStep,
-    IStepCosts? costs = null,
-    IOptions<DiagnosticsOptions>? diagnostics = null,
-    ILockedFilesGuard? lockedFiles = null,
-    IOptionsMonitor<RunOptions>? runOptions = null,
-    TimeProvider? time = null,
-    ButtonServer? buttons = null) : IAgentStepRunner
+    StepSeal seal,
+    IStepCosts costs,
+    IOptions<DiagnosticsOptions> diagnostics,
+    ILockedFilesGuard lockedFiles,
+    IOptionsMonitor<RunOptions> runOptions,
+    TimeProvider time,
+    ButtonServer buttons) : IAgentStepRunner
 {
     /// <summary>Far shorter than the first run's limit: the work is done, and only a press is missing.</summary>
     internal static readonly TimeSpan AskAgainLimit = TimeSpan.FromMinutes(10);
-
-    private readonly TimeProvider _time = time ?? TimeProvider.System;
 
     private readonly StepInstructions instructions = new(commits, loggerFactory.CreateLogger<StepInstructions>());
 
@@ -202,7 +201,7 @@ public sealed class AgentStepRunner(
 
                 if (buttonSet is { } set)
                 {
-                    if (buttons?.EngineAddress is null)
+                    if (buttons.EngineAddress is null)
                     {
                         return new AgentStepResult
                         {
@@ -273,9 +272,9 @@ public sealed class AgentStepRunner(
             };
         }
 
-        var limit = (runOptions?.CurrentValue ?? new RunOptions()).AfterStepLimit;
+        var limit = runOptions.CurrentValue.AfterStepLimit;
 
-        using var timed = new CancellationTokenSource(TimeSpan.FromMinutes(limit), _time);
+        using var timed = new CancellationTokenSource(TimeSpan.FromMinutes(limit), time);
         using var after = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken, timed.Token);
 
         // Filled in once the agent is described, so a step cut off after that still records which
@@ -319,8 +318,7 @@ public sealed class AgentStepRunner(
             ranWithOnceKnown = ranWith;
 
             // A step that failed, timed out or ran out of allowance still spent (#197).
-            if (diagnostics?.Value.RecordRunActivity == true
-                && costs is not null
+            if (diagnostics.Value.RecordRunActivity
                 && watched.Outcome != AgentOutcome.CouldNotRun)
             {
                 costRecording.RecordCost(run, position, step, ranWith, watched);
@@ -405,7 +403,7 @@ public sealed class AgentStepRunner(
                 : null;
 
             await record.WriteAsync(
-                Marked(run, position, outcome, ranWith, recordDetail, _time.GetUtcNow()),
+                Marked(run, position, outcome, ranWith, recordDetail, time.GetUtcNow()),
                 directory,
                 afterToken);
 
@@ -438,9 +436,9 @@ public sealed class AgentStepRunner(
             // nothing to push, and a push that fails does not fail the step — it is only logged, inside
             // the push method itself, and the next push carries what this one could not. A held commit
             // is pushed like any other: Land is the gate that keeps it out of the person's code.
-            if (commit is not null && run.Branch is { Length: > 0 } branch)
+            if (commit is not null)
             {
-                await commits.PushAsync(directory, branch, afterToken);
+                await seal.PushAsync(run, directory, afterToken);
             }
 
             var size = commit is null
@@ -646,11 +644,6 @@ public sealed class AgentStepRunner(
         string directory,
         CancellationToken cancellationToken)
     {
-        if (lockedFiles is null)
-        {
-            return [];
-        }
-
         try
         {
             return await lockedFiles.HeldAsync(directory, run, $"{brief.Title}\n{brief.Body}", cancellationToken);
@@ -683,44 +676,28 @@ public sealed class AgentStepRunner(
         // says so in its subject and its outcome trailer, exactly as a cancel says cancelled.
         var ranOutOfAllowance = watched.Outcome == AgentOutcome.OutOfAllowance;
 
-        try
-        {
-            return await commits.WriteAsync(
-                new StepCommitRequest
-                {
-                    Directory = directory,
-                    Subject = ranOutOfAllowance
-                        ? $"Interrupted {name} {Card(run)}"
-                        : Subject(run, step.Kind, verdict.Succeeded, checkVerdict),
-                    StageEverything = verdict.StageEverything,
+        return await seal.CommitAsync(
+            new StepSealRequest
+            {
+                Run = run,
+                Step = step,
+                Position = position,
+                StepBase = stepBase,
+                Directory = directory,
+                Verb = ranOutOfAllowance ? $"Interrupted {name}" : Subject(step.Kind, verdict.Succeeded, checkVerdict),
+                Outcome = ranOutOfAllowance ? StepOutcome.Interrupted
+                    : verdict.Succeeded ? StepOutcome.Succeeded : StepOutcome.Failed,
+                StageEverything = verdict.StageEverything,
 
-                    // The step's words file as well as the record: the commit is the seal on both,
-                    // and the file has to ride in it or it is not read back from anywhere.
-                    AlsoStage = [record.PathOf(run), wordsFile],
-                    Trailers = StepTrailers.For(
-                        run,
-                        name,
-                        step.Id,
-                        position,
-                        stepBase,
-                        ranOutOfAllowance ? StepOutcome.Interrupted
-                            : verdict.Succeeded ? StepOutcome.Succeeded : StepOutcome.Failed,
-                        description,
-                        watched.SessionId,
-                        step.Attempt,
-                        StepTrailers.CauseOf(step.Attempt),
-                        held),
-                },
-                cancellationToken);
-        }
-        catch (GitCommandException ex)
-        {
-            // The step happened; only the record of it failed. Saying so is better than losing
-            // both, and the working copy still holds whatever the agent did.
-            logger.LogWarning(ex, "Run {RunId} could not commit its {Step} step", run.Id, name);
-
-            return null;
-        }
+                // The step's words file rides beside the record, which the seal stages by default:
+                // the commit is the seal on both, and the file has to be in it to be read back.
+                WordsFile = wordsFile,
+                Agent = description,
+                Session = watched.SessionId,
+                Attempt = step.Attempt,
+                Held = held,
+            },
+            cancellationToken);
     }
 
     /// <summary>
@@ -769,39 +746,30 @@ public sealed class AgentStepRunner(
         var name = step.Name.ToLowerInvariant();
         var left = await HeldAsync(run, brief, directory, cancellationToken);
 
-        try
-        {
-            var apart = await commits.WriteAsync(
-                new StepCommitRequest
-                {
-                    Directory = directory,
-                    Subject = $"Files left by the {name} {Card(run)}",
-                    StageEverything = false,
-                    AlsoStage = stray,
-                    Trailers = StepTrailers.For(
-                        run,
-                        name,
-                        step.Id,
-                        position,
-                        stepBase,
-                        watched.Outcome == AgentOutcome.OutOfAllowance ? StepOutcome.Interrupted
-                            : verdict.Succeeded ? StepOutcome.Succeeded : StepOutcome.Failed,
-                        description,
-                        watched.SessionId,
-                        step.Attempt,
-                        StepTrailers.CauseOf(step.Attempt),
-                        left),
-                },
-                cancellationToken);
+        var apart = await seal.CommitAsync(
+            new StepSealRequest
+            {
+                Run = run,
+                Step = step,
+                Position = position,
+                StepBase = stepBase,
+                Directory = directory,
+                Verb = $"Files left by the {name}",
+                Outcome = watched.Outcome == AgentOutcome.OutOfAllowance ? StepOutcome.Interrupted
+                    : verdict.Succeeded ? StepOutcome.Succeeded : StepOutcome.Failed,
+                StageEverything = false,
+                WithRecord = false,
+                AlsoStage = stray,
+                Agent = description,
+                Session = watched.SessionId,
+                Attempt = step.Attempt,
+                Held = left,
+            },
+            cancellationToken);
 
-            return (apart, left, stray);
-        }
-        catch (GitCommandException ex)
-        {
-            logger.LogWarning(ex, "Run {RunId} could not commit what its {Step} step left behind", run.Id, name);
-
-            return (commit, held, Array.Empty<string>());
-        }
+        return apart is not null
+            ? (apart, left, stray)
+            : (commit, held, Array.Empty<string>());
     }
 
     public async Task<string?> RecordCancelAsync(
@@ -819,7 +787,7 @@ public sealed class AgentStepRunner(
 
         var step = run.Steps[position];
         var name = step.Name.ToLowerInvariant();
-        string commit;
+        string? commit;
 
         try
         {
@@ -838,31 +806,27 @@ public sealed class AgentStepRunner(
             // after it waiting, drawn as skipped, so the branch and the board agree once the row
             // catches up.
             await record.WriteAsync(
-                run.Cancelled(position, RunEdits.CancelledByAPerson, _time.GetUtcNow()),
+                run.Cancelled(position, RunEdits.CancelledByAPerson, time.GetUtcNow()),
                 directory,
                 cancellationToken);
 
             // Everything staged, whatever the kind: the agent was ended part-way, so what it left
             // is the attempt's only evidence. No words file and no session trailer, because an
             // agent that was killed never finished its reply.
-            commit = await commits.WriteAsync(
-                new StepCommitRequest
+            commit = await seal.CommitAsync(
+                new StepSealRequest
                 {
+                    Run = run,
+                    Step = step,
+                    Position = position,
+                    StepBase = stepBase,
                     Directory = directory,
-                    Subject = $"Cancelled {name} {Card(run)}",
+                    Verb = $"Cancelled {name}",
                     Body = RunEdits.CancelledByAPerson,
+                    Outcome = StepOutcome.Cancelled,
                     StageEverything = true,
-                    AlsoStage = [record.PathOf(run)],
-                    Trailers = StepTrailers.For(
-                        run,
-                        name,
-                        step.Id,
-                        position,
-                        stepBase,
-                        StepOutcome.Cancelled,
-                        description,
-                        attempt: step.Attempt,
-                        cause: StepTrailers.CauseOf(step.Attempt)),
+                    Agent = description,
+                    Attempt = step.Attempt,
                 },
                 cancellationToken);
         }
@@ -873,40 +837,23 @@ public sealed class AgentStepRunner(
             return null;
         }
 
-        // A push that fails is logged inside the push itself and changes nothing about the cancel.
-        if (run.Branch is { Length: > 0 } branch)
+        if (commit is null)
         {
-            await commits.PushAsync(directory, branch, cancellationToken);
+            return null;
         }
+
+        // A push that fails is logged inside the push itself and changes nothing about the cancel.
+        await seal.PushAsync(run, directory, cancellationToken);
 
         return commit;
     }
 
-    private static string Subject(Run run, RunStepKind kind, bool succeeded, CheckVerdict? checkVerdict)
-    {
-        var verb = kind switch
+    private static string Subject(RunStepKind kind, bool succeeded, CheckVerdict? checkVerdict) =>
+        kind switch
         {
             RunStepKind.Plan => succeeded ? "Plan" : "Failed to plan",
             RunStepKind.Edit => succeeded ? "Change" : "Failed to change",
             RunStepKind.Review => succeeded ? "Review" : "Failed review",
             _ => succeeded ? "Check" : checkVerdict == CheckVerdict.Blocked ? "Blocked check" : "Failed check",
         };
-
-        return $"{verb} {Card(run)}";
-    }
-
-    /// <summary>
-    /// The card as a subject names it: <c>#31 — The agent steps</c>, or <c>card</c>.
-    /// </summary>
-    /// <remarks>
-    /// Shared with the coordinator so a retry's "left behind" and "Retry" commits name the card
-    /// the way a step's own subject does, rather than a second wording that could drift from it.
-    /// </remarks>
-    internal static string Card(Run run)
-    {
-        var card = run.CardNumber is { } number ? $"#{number}" : "card";
-        var title = run.CardTitle.Length > 0 ? $" — {run.CardTitle}" : "";
-
-        return $"{card}{title}";
-    }
 }

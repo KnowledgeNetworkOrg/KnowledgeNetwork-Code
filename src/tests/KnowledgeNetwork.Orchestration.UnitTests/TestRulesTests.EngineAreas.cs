@@ -164,6 +164,35 @@ public sealed partial class TestRulesTests
     }
 
     [Fact]
+    public void StepEndings_Always_SealedByStepSeal()
+    {
+        var root = RepositoryRoot();
+        var engine = Path.Combine(root, "src/backend/KnowledgeNetwork.Orchestration/Runs");
+        const string runs = "src/backend/KnowledgeNetwork.Orchestration/Runs/";
+
+        // The seal itself, and the three commits that are no step's ending: the run's own commit at
+        // landing, a retry's go-back, and what a conflict judge's session left behind.
+        string[] named =
+        [
+            "BranchRecord/StepSeal.cs",
+            "StepRunning/LandingStep.cs",
+            "Coordination/RetryCommits.cs",
+            "Coordination/ConflictJudge.cs",
+        ];
+
+        // Built from two pieces so this file does not hold the text it searches for.
+        var taken = "new " + "StepCommitRequest";
+
+        var offenders = RepositoryFiles(root, engine)
+            .Where(path => path.EndsWith(".cs", StringComparison.Ordinal))
+            .Where(path => !named.Contains(path[runs.Length..]))
+            .Where(path => File.ReadAllText(Path.Combine(root, path)).Contains(taken, StringComparison.Ordinal))
+            .Select(path => $"{path}: writes a step's commit outside StepSeal");
+
+        AssertNone(offenders, "A step's ending is committed through StepSeal alone. These write one themselves:");
+    }
+
+    [Fact]
     public void EngineFiles_Always_UseOnlyTheAreasBelowTheirOwn()
     {
         var root = RepositoryRoot();

@@ -942,20 +942,13 @@ public sealed class ConflictJudge(
 
         if (left.Count > 0)
         {
-            var card = run.CardNumber is { } cardNumber ? $"#{cardNumber} {run.CardTitle}" : run.CardTitle;
-
             await commits.WriteAsync(
                 new StepCommitRequest
                 {
                     Directory = directory,
-                    Subject = $"Left by the conflict judge, session {number} {card}".TrimEnd(),
+                    Subject = $"Left by the conflict judge, session {number} {StepSeal.CardWords(run)}",
                     AlsoStage = left,
-                    Trailers =
-                    [
-                        new KeyValuePair<string, string>("Run-Id", run.Id),
-                        new KeyValuePair<string, string>("Judge-Session", number.ToString(CultureInfo.InvariantCulture)),
-                        new KeyValuePair<string, string>("Outcome", "succeeded"),
-                    ],
+                    Trailers = StepTrailers.ForJudgeSession(run, number),
                 },
                 cancellationToken);
         }

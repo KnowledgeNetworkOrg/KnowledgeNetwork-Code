@@ -33,6 +33,7 @@ public sealed class CoordinatorParts
         IPullRequestClient pullRequests,
         IBranchClient branches,
         IStepCommits commits,
+        StepSeal seal,
         PullRequestWords pullRequestWords,
         IRunStatusReporter reporter,
         IBoardStatusWriter board,
@@ -63,7 +64,7 @@ public sealed class CoordinatorParts
         PublishedWork = new(
             runs, pullRequests, branches, board, loggerFactory.CreateLogger<PublishedWorkUndo>());
 
-        RetryCommits = new(commits, baseMerge);
+        RetryCommits = new(commits, baseMerge, seal);
 
         LoopLog = new(loggerFactory.CreateLogger<LoopDecisionLog>());
 

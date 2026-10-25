@@ -126,6 +126,21 @@ public sealed class StepTrailersTests
     }
 
     [Fact]
+    public void ForJudgeSession_Always_GivesRunIdSessionAndOutcomeInOrder()
+    {
+        KeyValuePair<string, string>[] expected =
+        [
+            new("Run-Id", "a3f21b9c"),
+            new("Judge-Session", "3"),
+            new("Outcome", "succeeded"),
+        ];
+
+        var trailers = StepTrailers.ForJudgeSession(RunBuilder.Usual().Build(), 3);
+
+        trailers.ShouldBe(expected);
+    }
+
+    [Fact]
     public void ForRunCommit_Always_ListsRunIdAndSucceeded()
     {
         KeyValuePair<string, string>[] expected =

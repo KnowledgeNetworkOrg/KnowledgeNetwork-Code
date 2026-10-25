@@ -191,10 +191,12 @@ public sealed class PersonStepRunnerTests
         using var repository = await TempRepository.NewAsync();
 
         var time = new FakeTimeProvider(new DateTimeOffset(2026, 1, 2, 3, 4, 5, TimeSpan.Zero));
+        var runRecord = new RunRecordFile(NullLogger<RunRecordFile>.Instance);
         var runner = new PersonStepRunner(
             repository.Commits,
-            new RunRecordFile(NullLogger<RunRecordFile>.Instance),
+            runRecord,
             NullLogger<PersonStepRunner>.Instance,
+            new StepSeal(repository.Commits, runRecord, NullLogger<StepSeal>.Instance),
             time: time);
 
         var run = WaitingRun(repository.Path).WithStep(2, step => step with { StartedAt = time.GetUtcNow() });
@@ -214,10 +216,13 @@ public sealed class PersonStepRunnerTests
     {
         // A run waiting at a person's step always has one — prepare made it — so this is a refusal
         // rather than a failure, and git is never asked anything.
+        var commits = new PretendCommits();
+        var record = new RunRecordFile(NullLogger<RunRecordFile>.Instance);
         var runner = new PersonStepRunner(
-            new PretendCommits(),
-            new RunRecordFile(NullLogger<RunRecordFile>.Instance),
-            NullLogger<PersonStepRunner>.Instance);
+            commits,
+            record,
+            NullLogger<PersonStepRunner>.Instance,
+            new StepSeal(commits, record, NullLogger<StepSeal>.Instance));
 
         var result = await runner.AnswerAsync(WaitingRun(null), 2, "Go ahead.", CancellationToken.None);
 
@@ -499,12 +504,17 @@ public sealed class PersonStepRunnerTests
         parent.StandardOutput.Trim().ShouldBe(own);
     }
 
-    private static PersonStepRunner NewGuarded(TempRepository repository) =>
-        new(
+    private static PersonStepRunner NewGuarded(TempRepository repository)
+    {
+        var record = new RunRecordFile(NullLogger<RunRecordFile>.Instance);
+
+        return new(
             repository.Commits,
-            new RunRecordFile(NullLogger<RunRecordFile>.Instance),
+            record,
             NullLogger<PersonStepRunner>.Instance,
+            new StepSeal(repository.Commits, record, NullLogger<StepSeal>.Instance),
             new LockedFilesGuard(repository.Git));
+    }
 
     /// <summary>Prepare, Plan, an Edit whose commit held locked files, its locked-files decision at 3, then Land.</summary>
     /// <remarks>
@@ -548,11 +558,16 @@ public sealed class PersonStepRunnerTests
         return WaitingRun(directory) with { Steps = steps, NextStepId = 6, BaseCommit = baseCommit };
     }
 
-    private static PersonStepRunner New(TempRepository repository) =>
-        new(
+    private static PersonStepRunner New(TempRepository repository)
+    {
+        var record = new RunRecordFile(NullLogger<RunRecordFile>.Instance);
+
+        return new(
             repository.Commits,
-            new RunRecordFile(NullLogger<RunRecordFile>.Instance),
-            NullLogger<PersonStepRunner>.Instance);
+            record,
+            NullLogger<PersonStepRunner>.Instance,
+            new StepSeal(repository.Commits, record, NullLogger<StepSeal>.Instance));
+    }
 
     /// <summary>
     /// A run sitting at its approve step: prepare, plan, the gate at position 2, then the rest. No

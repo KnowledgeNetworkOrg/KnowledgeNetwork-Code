@@ -254,6 +254,55 @@ public sealed class RunCoordinatorRetryAsyncTests : RunCoordinatorTestsBase
     }
 
     [NeedsGitFact]
+    public async Task RetryAsync_LeftBehindCommitRefusedByGit_RefusesTheRetryAndKeepsWhatWasLeft()
+    {
+        // A commit that could not be written must stop the retry before the go-back resets the
+        // working copy over what the ended attempt left.
+        using var repository = await TempRepository.NewAsync();
+
+        var start = await RevAsync(repository, "HEAD");
+
+        var run = TempRun(repository) with { BaseCommit = start };
+
+        run = run
+            .Succeeded(0, "Copied the repository and cut a branch.")
+            .Succeeded(1, "Wrote a plan.")
+            .Interrupted(2, "The tool was stopped before this step finished.")
+            .WithStep(2, step => step with { StartedAt = DateTimeOffset.UtcNow, StartCommit = start });
+
+        await WithFreshStore(async store =>
+        {
+            StoredRuns.AddWithMoves(store, run);
+
+            await repository.WriteAsync("src/Left.cs", "unfinished\n");
+
+            var commits = new FailingCommits(repository.Commits)
+            {
+                FailWrite = request => request.Subject.StartsWith("Left behind", StringComparison.Ordinal),
+            };
+
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(new PretendSteps(PretendSteps.Fine))
+                .WithCommits(commits)
+                .Build();
+
+            var head = await RevAsync(repository, "HEAD");
+            var before = store.Moves(run.Id).Count;
+
+            var refused = await coordinator.RetryAsync(run.Id);
+
+            refused!.Succeeded.ShouldBeFalse();
+            refused.Detail.ShouldContain("could not be committed", Case.Sensitive);
+            store.Moves(run.Id).Count.ShouldBe(before);
+            (await RevAsync(repository, "HEAD")).ShouldBe(head);
+            File.Exists(Path.Combine(repository.Path, "src", "Left.cs")).ShouldBeTrue();
+            (await repository.Commits.AnythingChangedAsync(repository.Path)).ShouldBeTrue();
+
+            await coordinator.DiscardAsync(run.Id);
+        });
+    }
+
+    [NeedsGitFact]
     public async Task RetryAsync_SecondReviewerStoppedWithItsPartnersWordsMoved_CommitsWhatItLeftWithoutThem()
     {
         // The tool stopped while the second reviewer ran: its partner's words file was moved out of the

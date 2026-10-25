@@ -749,7 +749,7 @@ public abstract partial class RunCoordinatorTestsBase
         public override Task<string> WriteAsync(
             StepCommitRequest request, CancellationToken cancellationToken = default) =>
             FailWrite?.Invoke(request) == true
-                ? throw new InvalidOperationException("git could not commit.")
+                ? throw new GitCommandException("git could not commit.")
                 : Inner.WriteAsync(request, cancellationToken);
     }
 

@@ -59,6 +59,7 @@ public sealed class PersonStepRunner(
     IStepCommits commits,
     IRunRecordFile record,
     ILogger<PersonStepRunner> logger,
+    StepSeal seal,
     ILockedFilesGuard? lockedFiles = null,
     TimeProvider? time = null) : IPersonStepRunner
 {
@@ -157,26 +158,20 @@ public sealed class PersonStepRunner(
 
         try
         {
-            commit = await commits.WriteAsync(
-                new StepCommitRequest
+            // No agent and no session: a person's step has neither, and leaving an empty trailer
+            // behind would record a fact that never happened.
+            commit = await seal.CommitOrThrowAsync(
+                new StepSealRequest
                 {
+                    Run = run,
+                    Step = step,
+                    Position = position,
+                    StepBase = stepBase,
                     Directory = directory,
-                    Subject = Subject(run, step.Kind),
+                    Verb = step.Kind.ToString(),
+                    Outcome = StepOutcome.Succeeded,
                     StageEverything = false,
-
-                    // The step's file as well as the record: the commit is the seal on both, and the
-                    // file has to ride in it or it is not read back from anywhere.
-                    AlsoStage = [record.PathOf(run), wordsFile],
-
-                    // No agent and no session: a person's step has neither, and leaving an empty
-                    // trailer behind would record a fact that never happened.
-                    Trailers = StepTrailers.For(
-                        run,
-                        step.Name.ToLowerInvariant(),
-                        step.Id,
-                        position,
-                        stepBase,
-                        StepOutcome.Succeeded),
+                    WordsFile = wordsFile,
                 },
                 cancellationToken);
         }
@@ -200,10 +195,7 @@ public sealed class PersonStepRunner(
 
         // Whether the commit succeeded or not is the question above; this is only about GitHub
         // seeing it. A push that fails does not fail the step, and the next push carries it.
-        if (run.Branch is { Length: > 0 } branch)
-        {
-            await commits.PushAsync(directory, branch, cancellationToken);
-        }
+        await seal.PushAsync(run, directory, cancellationToken);
 
         return new PersonStepResult
         {
@@ -258,22 +250,6 @@ public sealed class PersonStepRunner(
 
             return false;
         }
-    }
-
-    /// <summary>
-    /// The one line a person scanning the branch reads: what the step was, and the card.
-    /// </summary>
-    /// <remarks>
-    /// The kind's own word rather than the step's name, exactly as the agent runner writes its
-    /// subjects — the step's name is free text a person can edit, while the word the engine
-    /// dispatches on is fixed.
-    /// </remarks>
-    private static string Subject(Run run, RunStepKind kind)
-    {
-        var card = run.CardNumber is { } number ? $"#{number}" : "card";
-        var title = run.CardTitle.Length > 0 ? $" — {run.CardTitle}" : "";
-
-        return $"{kind} {card}{title}";
     }
 
     private static PersonStepResult Refused(string detail) => new() { Succeeded = false, Detail = detail };

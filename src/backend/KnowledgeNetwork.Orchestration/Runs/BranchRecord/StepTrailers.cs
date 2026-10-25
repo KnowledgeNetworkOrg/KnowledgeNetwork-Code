@@ -36,9 +36,9 @@ public enum StepOutcome
 /// fact invented rather than recorded (<c>ADR-007-step-words-live-in-files.md</c> §6).
 /// </para>
 /// <para>
-/// Two of the commits it builds are no step's: <see cref="ForRetry"/> marks a fresh start rather
-/// than a step's ending, and <see cref="ForRunCommit"/> is the run's own record-clearing commit at
-/// landing.
+/// Three of the commits it builds are no step's ending: <see cref="ForRetry"/> marks a fresh start
+/// rather than a step's ending, <see cref="ForRunCommit"/> is the run's own record-clearing commit
+/// at landing, and <see cref="ForJudgeSession"/> is what a conflict judge's session left behind.
 /// </para>
 /// </remarks>
 public static class StepTrailers
@@ -110,6 +110,17 @@ public static class StepTrailers
 
         return trailers;
     }
+
+    /// <summary>
+    /// The trailers on the commit for what a conflict judge's session left behind: the run, the
+    /// session and an outcome, since the judge is no step.
+    /// </summary>
+    public static IReadOnlyList<KeyValuePair<string, string>> ForJudgeSession(Run run, int session) =>
+    [
+        new("Run-Id", run.Id),
+        new("Judge-Session", session.ToString(CultureInfo.InvariantCulture)),
+        new("Outcome", OutcomeOf(StepOutcome.Succeeded)),
+    ];
 
     /// <summary>
     /// The trailers on a commit the tool makes for the run as a whole, outside every step. It has no

@@ -142,7 +142,7 @@ public sealed class ConflictJudgeTests : IDisposable
         await judge.RunAsync(run.Id, JudgeMoment.AfterRound, 3, null);
 
         commits.Written.ShouldNotBeNull();
-        commits.Written!.Subject.ShouldContain("Left by the conflict judge, session 1", Case.Sensitive);
+        commits.Written!.Subject.ShouldBe("Left by the conflict judge, session 1 #31 — The agent steps");
         commits.Written.Trailers.ShouldContain(pair => pair.Key == "Judge-Session" && pair.Value == "1");
         commits.Written.Trailers.ShouldNotContain(pair => pair.Key == "Step-Id");
         guard.PutBack.ShouldBe(["CLAUDE.md"]);

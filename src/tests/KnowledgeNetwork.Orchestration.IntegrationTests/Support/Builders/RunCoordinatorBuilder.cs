@@ -250,6 +250,12 @@ internal sealed class RunCoordinatorBuilder(IRunStore store)
         var givenSessions = judgeSessions;
         var givenLockedFiles = lockedFiles;
 
+        // Over the commits the test set, so a FailingCommits reaches the seal too.
+        var seal = new StepSeal(
+            stepCommits,
+            new RunRecordFile(NullLogger<RunRecordFile>.Instance),
+            NullLogger<StepSeal>.Instance);
+
         var coordinator = new RunCoordinator(
             store,
             workspaces ?? new PretendWorkspaces(),
@@ -263,6 +269,7 @@ internal sealed class RunCoordinatorBuilder(IRunStore store)
             pullRequests ?? new PretendPullRequests(),
             branches ?? new PretendBranches(),
             stepCommits,
+            seal,
             new PullRequestWords(
                 stepCommits,
                 NullLogger<PullRequestWords>.Instance,

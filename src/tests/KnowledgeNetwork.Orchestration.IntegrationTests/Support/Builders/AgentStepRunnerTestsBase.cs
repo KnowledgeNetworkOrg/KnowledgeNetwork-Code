@@ -81,7 +81,11 @@ public abstract partial class AgentStepRunnerTestsBase
         string words,
         DecideAnswer? choice = DecideAnswer.ContinueWithFeedback)
     {
-        var answered = await new PersonStepRunner(repository.Commits, Record, NullLogger<PersonStepRunner>.Instance)
+        var answered = await new PersonStepRunner(
+                repository.Commits,
+                Record,
+                NullLogger<PersonStepRunner>.Instance,
+                new StepSeal(repository.Commits, Record, NullLogger<StepSeal>.Instance))
             .AnswerAsync(run, position, words);
 
         answered.Succeeded.ShouldBeTrue();

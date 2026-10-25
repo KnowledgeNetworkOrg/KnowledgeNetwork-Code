@@ -128,6 +128,10 @@ public static class OrchestrationServiceCollectionExtensions
         // GitHub reads as one page while the run is still working, and cleared away at the end.
         services.AddSingleton<IRunRecordFile, RunRecordFile>();
 
+        // Sealing a step: one writer for the commit that ends it, over the commits and the record
+        // it needs, so the six endings cannot grow six wordings.
+        services.AddSingleton<StepSeal>();
+
         // Holds each run's narration for browser tabs to watch, live or caught up. One instance
         // for the process, same reason as the run store: every watcher has to see the same thing.
         services.AddSingleton<IRunEventHub, RunEventHub>();

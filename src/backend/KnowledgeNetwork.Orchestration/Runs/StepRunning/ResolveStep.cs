@@ -18,7 +18,7 @@ namespace KnowledgeNetwork.Orchestration.Runs.StepRunning;
 public sealed class ResolveStep(
     IBaseMerge baseMerge,
     IStepCommits commits,
-    IRunRecordFile record,
+    StepSeal seal,
     ILogger<ResolveStep> logger)
 {
     /// <summary>Runs the ordinary step, handed the conflicted files and a check before its commit.</summary>
@@ -165,37 +165,25 @@ public sealed class ResolveStep(
         var wroteWords = await StepFiles.WriteWordsAsync(
             directory, wordsFile, detail, null, logger, run.Id, stoppingToken);
 
-        string? commit = null;
+        var commit = await seal.CommitAsync(
+            new StepSealRequest
+            {
+                Run = run,
+                Step = step,
+                Position = position,
+                StepBase = stepBase,
+                Directory = directory,
+                Verb = $"Merge {run.BaseBranch}",
+                Outcome = StepOutcome.Succeeded,
+                StageEverything = true,
+                WordsFile = wordsFile,
+                Attempt = step.Attempt,
+            },
+            stoppingToken);
 
-        try
+        if (commit is not null)
         {
-            commit = await commits.WriteAsync(
-                new StepCommitRequest
-                {
-                    Directory = directory,
-                    Subject = $"Merge {run.BaseBranch} {Card(run)}",
-                    StageEverything = true,
-                    AlsoStage = [record.PathOf(run), wordsFile],
-                    Trailers = StepTrailers.For(
-                        run,
-                        step.Name.ToLowerInvariant(),
-                        step.Id,
-                        position,
-                        stepBase,
-                        StepOutcome.Succeeded,
-                        attempt: step.Attempt,
-                        cause: StepTrailers.CauseOf(step.Attempt)),
-                },
-                stoppingToken);
-        }
-        catch (GitCommandException ex)
-        {
-            logger.LogWarning(ex, "Run {RunId} could not commit its {Step} step", run.Id, step.Name);
-        }
-
-        if (commit is not null && run.Branch is { Length: > 0 } branch)
-        {
-            await commits.PushAsync(directory, branch, stoppingToken);
+            await seal.PushAsync(run, directory, stoppingToken);
         }
 
         if (commit is null)
@@ -216,16 +204,5 @@ public sealed class ResolveStep(
             Commit = commit,
             Outcome = AgentOutcome.Succeeded,
         };
-    }
-
-    /// <summary>
-    /// The card as a subject names it: <c>#31 — The agent steps</c>, or <c>card</c>.
-    /// </summary>
-    private static string Card(Run run)
-    {
-        var card = run.CardNumber is { } number ? $"#{number}" : "card";
-        var title = run.CardTitle.Length > 0 ? $" — {run.CardTitle}" : "";
-
-        return $"{card}{title}";
     }
 }

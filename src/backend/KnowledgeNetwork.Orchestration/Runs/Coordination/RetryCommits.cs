@@ -7,7 +7,8 @@ namespace KnowledgeNetwork.Orchestration.Runs.Coordination;
 /// <summary>The commits a retry writes: what the ended attempt left, and the go-back.</summary>
 public sealed class RetryCommits(
     IStepCommits commits,
-    IBaseMerge baseMerge)
+    IBaseMerge baseMerge,
+    StepSeal seal)
 {
     /// <summary>
     /// Restores the starting point's files and marks the go-back with a commit whose tree equals it.
@@ -25,7 +26,7 @@ public sealed class RetryCommits(
                 new StepCommitRequest
                 {
                     Directory = directory,
-                    Subject = $"Retry {name} {AgentStepRunner.Card(run)} — attempt {attempt + 1}",
+                    Subject = $"Retry {name} {StepSeal.CardWords(run)} — attempt {attempt + 1}",
                     StageEverything = true,
                     Trailers = StepTrailers.ForRetry(run, name, step.Id, position, step.StartCommit!, attempt + 1),
                 },
@@ -40,11 +41,8 @@ public sealed class RetryCommits(
             throw;
         }
 
-        if (run.Branch is { Length: > 0 } branch)
-        {
-            // A push that fails is logged inside PushAsync and does not stop the retry.
-            await commits.PushAsync(directory, branch, token);
-        }
+        // A push that fails is logged inside PushAsync and does not stop the retry.
+        await seal.PushAsync(run, directory, token);
     }
 
     /// <summary>
@@ -81,27 +79,23 @@ public sealed class RetryCommits(
 
         var stepBase = await commits.HeadAsync(directory, token);
 
-        await commits.WriteAsync(
-            new StepCommitRequest
+        await seal.CommitOrThrowAsync(
+            new StepSealRequest
             {
+                Run = run,
+                Step = step,
+                Position = position,
+                StepBase = stepBase,
                 Directory = directory,
-                Subject = $"Left behind by {name} {AgentStepRunner.Card(run)} — attempt {attempt}",
+                Verb = $"Left behind by {name}",
+                Ending = $" — attempt {attempt}",
+                Outcome = outcome,
                 StageEverything = true,
-                Trailers = StepTrailers.For(
-                    run,
-                    name,
-                    step.Id,
-                    position,
-                    stepBase,
-                    outcome,
-                    attempt: attempt,
-                    cause: StepTrailers.CauseOf(attempt)),
+                WithRecord = false,
+                Attempt = attempt,
             },
             token);
 
-        if (run.Branch is { Length: > 0 } branch)
-        {
-            await commits.PushAsync(directory, branch, token);
-        }
+        await seal.PushAsync(run, directory, token);
     }
 }

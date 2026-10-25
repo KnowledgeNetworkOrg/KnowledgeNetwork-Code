@@ -6,18 +6,16 @@ namespace KnowledgeNetwork.Orchestration.Runs.StepRunning;
 
 /// <summary>Writing one cost row for the step.</summary>
 public sealed class StepCostRecording(
-    IStepCosts? costs,
+    IStepCosts costs,
     ILogger<StepCostRecording> logger,
-    TimeProvider? time = null)
+    TimeProvider time)
 {
-    private readonly TimeProvider _time = time ?? TimeProvider.System;
-
     /// <summary>Never throws but for cancellation: a bookkeeping row must not change what a step did.</summary>
     internal void RecordCost(Run run, int position, RunStep step, StepRanWith ranWith, WatchedAgent watched)
     {
         try
         {
-            costs!.Record(new StepCost
+            costs.Record(new StepCost
             {
                 RunId = run.Id,
                 PositionWhenWritten = position,
@@ -32,7 +30,7 @@ public sealed class StepCostRecording(
                 Model = ranWith.Model,
                 Effort = ranWith.Effort,
                 Outcome = watched.Outcome,
-                FinishedAt = _time.GetUtcNow(),
+                FinishedAt = time.GetUtcNow(),
                 Duration = watched.Duration,
                 Turns = watched.Turns,
                 SizeInDollars = watched.SizeInDollars,

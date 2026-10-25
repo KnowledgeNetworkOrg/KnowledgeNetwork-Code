@@ -29,19 +29,19 @@ internal sealed class AgentStepRunnerBuilder(IAgentHarnessRegistry agents, IStep
 
     private ILoggerFactory loggerFactory = NullLoggerFactory.Instance;
 
-    private IStepCosts? costs;
+    private IStepCosts costs = new PretendStepCosts();
 
-    private IOptions<DiagnosticsOptions>? diagnostics;
+    private IOptions<DiagnosticsOptions> diagnostics = Options.Create(new DiagnosticsOptions());
 
     private IBaseMerge? baseMerge;
 
-    private ILockedFilesGuard? lockedFilesGuard;
+    private ILockedFilesGuard lockedFilesGuard = new PretendLockedFiles();
 
     private IOptionsMonitor<RunOptions> runOptions = new FixedOptions<RunOptions>(new RunOptions());
 
     private TimeProvider time = TimeProvider.System;
 
-    private ButtonServer? buttons = Buttons;
+    private ButtonServer buttons = Buttons;
 
     /// <summary>
     /// The buttons a built runner offers and a scripted reviewer presses through, at a made-up
@@ -58,10 +58,10 @@ internal sealed class AgentStepRunnerBuilder(IAgentHarnessRegistry agents, IStep
         return this;
     }
 
-    /// <summary>Builds a runner with no button server, the way a step with no buttons sees it.</summary>
+    /// <summary>Builds a runner whose button server does not know its address yet.</summary>
     public AgentStepRunnerBuilder WithoutButtons()
     {
-        buttons = null;
+        buttons = new ButtonServer(NullLogger<ButtonServer>.Instance);
 
         return this;
     }
@@ -136,8 +136,13 @@ internal sealed class AgentStepRunnerBuilder(IAgentHarnessRegistry agents, IStep
         return this;
     }
 
-    public AgentStepRunner Build() =>
-        new(
+    public AgentStepRunner Build()
+    {
+        // A real seal over the builder's commits and record, because what a step commits is part of
+        // what the runner's tests check.
+        var seal = new StepSeal(commits, record, NullLogger<StepSeal>.Instance);
+
+        return new(
             agents,
             commits,
             record,
@@ -147,12 +152,14 @@ internal sealed class AgentStepRunnerBuilder(IAgentHarnessRegistry agents, IStep
             new ResolveStep(
                 baseMerge ?? new PretendBaseMerge(),
                 commits,
-                record,
+                seal,
                 NullLogger<ResolveStep>.Instance),
+            seal,
             costs,
             diagnostics,
             lockedFilesGuard,
             runOptions,
             time,
             buttons);
+    }
 }
