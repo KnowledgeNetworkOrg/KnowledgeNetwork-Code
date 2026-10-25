@@ -1,6 +1,7 @@
 using KnowledgeNetwork.Orchestration.Git;
 using KnowledgeNetwork.Orchestration.Processes;
 using KnowledgeNetwork.Orchestration.Runs.BranchRecord;
+using KnowledgeNetwork.Orchestration.TestSupport.Rules;
 using KnowledgeNetwork.Orchestration.Workspaces;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -19,8 +20,20 @@ namespace KnowledgeNetwork.Orchestration.IntegrationTests.Runs.BranchRecord;
 /// convention this project invented; git parses them, and a stray blank line breaks the block
 /// silently, which is exactly the failure this suite exists to catch.
 /// </remarks>
-public sealed class StepCommitsTests
+public sealed class StepCommitsTests : StepCommitsContract
 {
+    protected override async Task<(string Folder, IStepCommits Commits, IDisposable Repository)> NewRepositoryAsync()
+    {
+        if (!Toolchain.HasGit)
+        {
+            throw Xunit.Sdk.SkipException.ForSkip("git is not on PATH, and these tests write real commits.");
+        }
+
+        var repository = await TempRepository.NewAsync();
+
+        return (repository.Path, repository.Commits, repository);
+    }
+
     [NeedsGitFact]
     public async Task WriteAsync_Always_WritesTrailersGitCanRead()
     {
@@ -73,70 +86,6 @@ public sealed class StepCommitsTests
     }
 
     [NeedsGitFact]
-    public async Task WriteAsync_NothingChanged_StillCommits()
-    {
-        // The step that only thinks still has to leave something behind: its words live in a file
-        // sealed by this commit, and a step that leaves nothing behind cannot be examined.
-        using var repository = await TempRepository.NewAsync();
-
-        await repository.Commits.WriteAsync(new StepCommitRequest
-        {
-            Directory = repository.Path,
-            Subject = "Plan #31",
-            Body = "A plan and nothing else.",
-            StageEverything = false,
-        });
-
-        (await repository.CommitCountAsync()).ShouldBe(2);
-    }
-
-    [NeedsGitFact]
-    public async Task WriteAsync_StageEverythingOff_LeavesWorkingCopyAlone()
-    {
-        // Understand is told not to edit. If it swept up files anyway, the fact that it disobeyed
-        // would vanish into the next step's commit.
-        using var repository = await TempRepository.NewAsync();
-
-        await repository.WriteAsync("stray.txt", "the agent should not have written this");
-
-        await repository.Commits.WriteAsync(new StepCommitRequest
-        {
-            Directory = repository.Path,
-            Subject = "Plan #31",
-            Body = "A plan.",
-            StageEverything = false,
-        });
-
-        (await repository.Commits.AnythingChangedAsync(repository.Path)).ShouldBeTrue();
-    }
-
-    [NeedsGitFact]
-    public async Task WriteAsync_StageEverythingOn_CommitsWorkingCopy()
-    {
-        using var repository = await TempRepository.NewAsync();
-
-        var before = await repository.Commits.HeadAsync(repository.Path);
-
-        await repository.WriteAsync("src/added.cs", "one\ntwo\nthree\n");
-
-        var after = await repository.Commits.WriteAsync(new StepCommitRequest
-        {
-            Directory = repository.Path,
-            Subject = "Change #31",
-            Body = "Added a file.",
-            StageEverything = true,
-        });
-
-        (await repository.Commits.AnythingChangedAsync(repository.Path)).ShouldBeFalse();
-
-        var size = await repository.Commits.MeasureAsync(repository.Path, before, after);
-
-        size.Files.ShouldBe(1);
-        size.Added.ShouldBe(3);
-        size.Removed.ShouldBe(0);
-    }
-
-    [NeedsGitFact]
     public async Task MeasureAsync_TwoFilesChanged_DescribesInWords()
     {
         using var repository = await TempRepository.NewAsync();
@@ -160,27 +109,26 @@ public sealed class StepCommitsTests
     }
 
     [NeedsGitFact]
-    public async Task PushAsync_NoRemote_ReportsFailure()
+    public async Task MeasureAsync_AddedFile_CountsFilesAndLines()
     {
-        // A run's working copy always has a remote in production, but the push method must never
-        // assume that: a step that otherwise succeeded must not crash because the network is the
-        // one thing that did not cooperate.
         using var repository = await TempRepository.NewAsync();
 
-        var pushed = await repository.Commits.PushAsync(repository.Path, "main");
+        var before = await repository.Commits.HeadAsync(repository.Path);
 
-        pushed.ShouldBeFalse();
-    }
+        await repository.WriteAsync("src/added.cs", "one\ntwo\nthree\n");
 
-    [NeedsGitFact]
-    public async Task PushOrThrowAsync_NoRemote_Throws()
-    {
-        // The partner of PushAsync_NoRemote_ReportsFailure: landing needs the failure raised, not
-        // swallowed, because a push that did not happen means nothing was published.
-        using var repository = await TempRepository.NewAsync();
+        var after = await repository.Commits.WriteAsync(new StepCommitRequest
+        {
+            Directory = repository.Path,
+            Subject = "Plan #31",
+            StageEverything = true,
+        });
 
-        await Should.ThrowAsync<GitCommandException>(
-            () => repository.Commits.PushOrThrowAsync(repository.Path, "main"));
+        var size = await repository.Commits.MeasureAsync(repository.Path, before, after);
+
+        size.Files.ShouldBe(1);
+        size.Added.ShouldBe(3);
+        size.Removed.ShouldBe(0);
     }
 
     [Fact]
@@ -209,19 +157,6 @@ public sealed class StepCommitsTests
                 new[] { "push", "--set-upstream", "origin", "run/31-the-agent-steps-0badcafe" })),
             TimeSpan.FromSeconds(123),
             Arg.Any<CancellationToken>());
-    }
-
-    [NeedsGitFact]
-    public async Task AnythingChangedAsync_OnlyBookkeepingChanged_ReturnsFalse()
-    {
-        // The run writes its own record into the working copy and commits it on purpose. Without
-        // the path filter, a run whose agent changed nothing would look as though it had changed
-        // one file, and would open a pointless pull request rather than saying it changed nothing.
-        using var repository = await TempRepository.NewAsync();
-
-        await repository.WriteAsync(".kncode/runs/a3f21b9c.md", "# Run a3f21b9c\n");
-
-        (await repository.Commits.AnythingChangedAsync(repository.Path)).ShouldBeFalse();
     }
 
     [NeedsGitFact]
@@ -340,33 +275,6 @@ public sealed class StepCommitsTests
     }
 
     [NeedsGitFact]
-    public async Task WriteAsync_AlsoStageWithEverythingOff_CommitsOnlyThatPath()
-    {
-        // The step that is only supposed to have thought still has to carry the run's record
-        // forward, and that record cannot ride on the flag which exists to stop such a step
-        // committing files. Everything else it finds must still be left where it is.
-        using var repository = await TempRepository.NewAsync();
-
-        await repository.WriteAsync(".kncode/runs/a3f21b9c.md", "# Run a3f21b9c\n");
-        await repository.WriteAsync("stray.txt", "the agent should not have written this");
-
-        await repository.Commits.WriteAsync(new StepCommitRequest
-        {
-            Directory = repository.Path,
-            Subject = "Plan #31",
-            Body = "A plan.",
-            StageEverything = false,
-            AlsoStage = [".kncode/runs/a3f21b9c.md"],
-        });
-
-        var committed = await repository.Git.RunAsync(
-            repository.Path, ["show", "--name-only", "--format=", "HEAD"]);
-
-        committed.StandardOutput.ShouldContain(".kncode/runs/a3f21b9c.md", Case.Sensitive);
-        committed.StandardOutput.ShouldNotContain("stray.txt", Case.Sensitive);
-    }
-
-    [NeedsGitFact]
     public async Task DiffAsync_CommittedChange_NamesTheFileAndWhatChanged()
     {
         using var repository = await TempRepository.NewAsync();
@@ -481,55 +389,6 @@ public sealed class StepCommitsTests
     }
 
     [NeedsGitFact]
-    public async Task FileAsync_CommittedFile_ReturnsItsText()
-    {
-        // A step's words live in its own file, sealed by its commit, so this is how a later step
-        // reads them back — and how landing finds the assumptions.
-        using var repository = await TempRepository.NewAsync();
-
-        await repository.WriteAsync(
-            ".kncode/runs/a3f21b9c/002-plan-claude.md", "1. Read the card.\n2. Change the reader.\n");
-
-        var commit = await repository.Commits.WriteAsync(new StepCommitRequest
-        {
-            Directory = repository.Path,
-            Subject = "Plan #31",
-            StageEverything = true,
-            Trailers = [new("Outcome", "succeeded")],
-        });
-
-        var file = await repository.Commits.FileAsync(
-            repository.Path, commit, ".kncode/runs/a3f21b9c/002-plan-claude.md");
-
-        file.ShouldContain("1. Read the card.", Case.Sensitive);
-        file.ShouldContain("2. Change the reader.", Case.Sensitive);
-    }
-
-    [NeedsGitFact]
-    public async Task FileAsync_PathNotInCommit_ReturnsEmpty()
-    {
-        // An old run has no files; absence is normal and means the words are wherever they always
-        // were, never an error for the step that went looking.
-        using var repository = await TempRepository.NewAsync();
-
-        var commit = await repository.Commits.HeadAsync(repository.Path);
-
-        (await repository.Commits.FileAsync(
-                repository.Path, commit, ".kncode/runs/a3f21b9c/002-plan-claude.md")).ShouldBe("");
-    }
-
-    [NeedsGitFact]
-    public async Task FileAsync_CommitNotInRepository_ReturnsEmpty()
-    {
-        using var repository = await TempRepository.NewAsync();
-
-        (await repository.Commits.FileAsync(
-                repository.Path,
-                "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef",
-                ".kncode/runs/a3f21b9c/002-plan-claude.md")).ShouldBe("");
-    }
-
-    [NeedsGitFact]
     public async Task WriteAsync_AlsoStagePathMissing_CommitsAndLogsWarning()
     {
         // A path named here is something carried alongside the step rather than the step's own
@@ -601,21 +460,6 @@ public sealed class StepCommitsTests
     }
 
     [NeedsGitFact]
-    public async Task AnythingChangedAsync_CleanThenUntrackedFile_FalseThenTrue()
-    {
-        // Only the working copy can answer "did this run change anything": whether a model edits
-        // through the shell or through the file tools is the model's own habit, so the agent's
-        // own account of itself cannot be trusted for this.
-        using var repository = await TempRepository.NewAsync();
-
-        (await repository.Commits.AnythingChangedAsync(repository.Path)).ShouldBeFalse();
-
-        await repository.WriteAsync("untracked.txt", "git has never heard of this file");
-
-        (await repository.Commits.AnythingChangedAsync(repository.Path)).ShouldBeTrue();
-    }
-
-    [NeedsGitFact]
     public async Task RestoreAsync_ChangedAndAddedFiles_MatchesTheCommitAndLeavesHeadAlone()
     {
         // A retry moves files only: HEAD stays, so the branch keeps every attempt, and ignored folders survive.
@@ -661,37 +505,6 @@ public sealed class StepCommitsTests
         restored.Replace("\r\n", "\n").ShouldBe("before\n");
         (await repository.Commits.HeadAsync(repository.Path)).ShouldBe(head);
         Directory.Exists(Path.Combine(repository.Path, "ignored")).ShouldBeTrue();
-    }
-
-    [NeedsGitFact]
-    public async Task RestoreFilesAsync_MissingAndChangedFiles_PutsBackOnlyThoseNamed()
-    {
-        using var repository = await TempRepository.NewAsync();
-
-        await repository.WriteAsync("gone.txt", "gone\n");
-        await repository.WriteAsync("changed.txt", "before\n");
-        await repository.WriteAsync("other.txt", "other\n");
-        await repository.Commits.WriteAsync(new StepCommitRequest
-        {
-            Directory = repository.Path,
-            Subject = "The starting point",
-            StageEverything = true,
-        });
-
-        var head = await repository.Commits.HeadAsync(repository.Path);
-
-        File.Delete(Path.Combine(repository.Path, "gone.txt"));
-        await repository.WriteAsync("changed.txt", "after\n");
-        await repository.WriteAsync("other.txt", "other, edited\n");
-
-        // A path the commit does not hold is refused by git, and the others still go back.
-        await repository.Commits.RestoreFilesAsync(
-            repository.Path, head, ["never-committed.txt", "gone.txt", "changed.txt"]);
-
-        (await File.ReadAllTextAsync(Path.Combine(repository.Path, "gone.txt"))).Replace("\r\n", "\n").ShouldBe("gone\n");
-        (await File.ReadAllTextAsync(Path.Combine(repository.Path, "changed.txt"))).Replace("\r\n", "\n").ShouldBe("before\n");
-        (await File.ReadAllTextAsync(Path.Combine(repository.Path, "other.txt"))).Replace("\r\n", "\n").ShouldBe("other, edited\n");
-        (await repository.Commits.HeadAsync(repository.Path)).ShouldBe(head);
     }
 
     [NeedsGitFact]
@@ -760,21 +573,6 @@ public sealed class StepCommitsTests
         });
 
         (await repository.Commits.AnythingChangedAsync(repository.Path)).ShouldBeFalse();
-    }
-
-    [NeedsGitFact]
-    public async Task ChangedPathsAsync_RunRecordAndLockedList_LeavesOutOnlyTheRecord()
-    {
-        // The locked-files list sits beside the runs' records, but a change to it is a stray edit
-        // like any other: it must be committed apart so the Held trailer that names it is true.
-        using var repository = await TempRepository.NewAsync();
-
-        await repository.WriteAsync(".kncode/runs/a3f21b9c.md", "# Run a3f21b9c\n");
-        await repository.WriteAsync(".kncode/locked-files", "CLAUDE.md\n");
-
-        var paths = await repository.Commits.ChangedPathsAsync(repository.Path);
-
-        paths.ShouldBe([".kncode/locked-files"]);
     }
 
     [NeedsGitFact]

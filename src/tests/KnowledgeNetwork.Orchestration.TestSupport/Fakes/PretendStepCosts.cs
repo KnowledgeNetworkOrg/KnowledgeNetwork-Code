@@ -1,6 +1,6 @@
 using KnowledgeNetwork.Orchestration.Runs.Storage;
 
-namespace KnowledgeNetwork.Orchestration.IntegrationTests.Support.Fakes;
+namespace KnowledgeNetwork.Orchestration.TestSupport.Fakes;
 
 /// <summary>Keeps every cost it is given, or throws, standing in for a store that cannot be written.</summary>
 internal sealed class PretendStepCosts : IStepCosts

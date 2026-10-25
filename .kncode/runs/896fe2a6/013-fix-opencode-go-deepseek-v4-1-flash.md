@@ -1,0 +1,15 @@
+**Must fix / Optional**
+- R2-7: fixed. Planted `FileAsync` returning untrimmed text (`InMemoryStepCommits.cs:142`). `InMemoryStepCommitsTests` went red (6 failed: `FileAsync_CommittedFile_ReturnsItsText`, `FileAsync_LaterCommitChangedTheFile_StillReturnsTheOlderText`, `WriteAsync_StageEverythingOff_LeavesWorkingCopyAlone`, `WriteAsync_StageEverythingOn_CommitsWorkingCopy`, `WriteAsync_AlsoStageWithEverythingOff_CommitsOnlyThatPath`, `WriteAsync_AlsoStagedPathDeleted_NextCommitDoesNotHoldIt`), while real-git `StepCommitsTests` stayed green (47 passed). Reverted; unit run green again (21 passed).
+
+**Nits (left alone, not named by the person)**
+- R0-4: not fixed. Unused `var key` at `InMemoryStepCommits.cs:151`, `Pushed.Add` outside the lock at `:227`/`:242`; housekeeping only.
+- R0-5: not fixed. Ragged wraps at `CONTRIBUTING.md:92`, `:198` and the Builders bullet at `:180`; locked file, wording only.
+
+**Person's answer (deletion gate)**
+- fixed. Gate table and planted prompt/seal bugs are in the previous fixing step's reply; converted tests are at `UnitTests/Runs/StepRunning/AgentStepRunnerTests.cs` (originals removed from `AgentStepRunnerRunAsyncThreadTests.cs`), and `RunAsync_SecondReview_SendsTheEarlierReviewsFile` plus `StepSealTests.CommitAsync_RecordAndWordsFile_AreBothInTheCommitGitReads` remain.
+
+Assumptions: none beyond the earlier readings ("all three" = the two test projects here, "ten facts" = the ten numbered behaviours).
+
+<!-- kncode-findings
+{"reports":[],"answers":[{"id":"R2-7","answer":"Fixed","because":"Planted \u0060FileAsync\u0060 returning its text untrimmed in \u0060TestSupport/Fakes/InMemoryStepCommits.cs:142\u0060, then ran the narrow tests. InMemoryStepCommitsTests went red: 6 failed, 15 passed (FileAsync_CommittedFile_ReturnsItsText, FileAsync_LaterCommitChangedTheFile_StillReturnsTheOlderText, WriteAsync_StageEverythingOff_LeavesWorkingCopyAlone, WriteAsync_StageEverythingOn_CommitsWorkingCopy, WriteAsync_AlsoStageWithEverythingOff_CommitsOnlyThatPath, WriteAsync_AlsoStagedPathDeleted_NextCommitDoesNotHoldIt). StepCommitsTests stayed green against real git: 47 passed, 0 failed. Reverted the plant, and InMemoryStepCommitsTests is green again: 21 passed. The plant touched only the in-memory store, so the actions\u0027 run was restored to the checked-in text.","duplicateOf":null},{"id":"R0-4","answer":"NotFixed","because":"A Nit, and the person\u0027s answer names only the deletion gate. The unused \u0060var key\u0060 at \u0060InMemoryStepCommits.cs:151\u0060 and the \u0060Pushed.Add\u0060 calls outside the lock at \u0060:227\u0060 and \u0060:242\u0060 are housekeeping only; no test or behaviour depends on them.","duplicateOf":null},{"id":"R0-5","answer":"NotFixed","because":"A Nit in the locked \u0060CONTRIBUTING.md\u0060, and the person\u0027s answer names only the deletion gate. The ragged wraps at \u0060CONTRIBUTING.md:92\u0060 and \u0060:198\u0060 and the Builders bullet at \u0060:180\u0060 are wording only; the card\u0027s permitted edits are already in place.","duplicateOf":null}]}
+-->

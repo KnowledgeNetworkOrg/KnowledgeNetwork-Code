@@ -2,7 +2,7 @@ using KnowledgeNetwork.Orchestration.Git;
 using KnowledgeNetwork.Orchestration.Runs.RunModel;
 using KnowledgeNetwork.Orchestration.Runs.StepRunning;
 
-namespace KnowledgeNetwork.Orchestration.IntegrationTests.Support.Fakes;
+namespace KnowledgeNetwork.Orchestration.TestSupport.Fakes;
 
 /// <summary>
 /// A base merge that reports a scripted list of conflicts per trial and touches no git.

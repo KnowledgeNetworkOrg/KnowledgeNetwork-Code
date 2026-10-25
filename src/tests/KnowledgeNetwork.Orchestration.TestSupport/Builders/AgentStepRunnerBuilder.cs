@@ -9,7 +9,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 
-namespace KnowledgeNetwork.Orchestration.IntegrationTests.Support.Builders;
+namespace KnowledgeNetwork.Orchestration.TestSupport.Builders;
 
 /// <summary>
 /// An <see cref="AgentStepRunner"/> over the usual stand-ins, so a test replaces only the one it is

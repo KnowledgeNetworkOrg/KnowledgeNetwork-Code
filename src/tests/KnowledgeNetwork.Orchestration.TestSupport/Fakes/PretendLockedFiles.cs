@@ -1,7 +1,7 @@
 using KnowledgeNetwork.Orchestration.Runs.BranchRecord;
 using KnowledgeNetwork.Orchestration.Runs.RunModel;
 
-namespace KnowledgeNetwork.Orchestration.IntegrationTests.Support.Fakes;
+namespace KnowledgeNetwork.Orchestration.TestSupport.Fakes;
 
 /// <summary>A locked-files guard with nothing locked, so a judge session holds back no file.</summary>
 internal sealed class PretendLockedFiles : ILockedFilesGuard

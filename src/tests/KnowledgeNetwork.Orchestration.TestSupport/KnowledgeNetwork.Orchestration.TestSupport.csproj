@@ -2,7 +2,8 @@
 
   <!-- Helpers both test projects use: builders, pretend services, throwaway folders, and the test
        rules each project runs against itself. Nothing here touches git, a database file, a started
-       program or a network port; those helpers live in the integration project. -->
+       program or a network port; those helpers live in the integration project. A throwaway folder
+       (TempFolder) is allowed. -->
 
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>

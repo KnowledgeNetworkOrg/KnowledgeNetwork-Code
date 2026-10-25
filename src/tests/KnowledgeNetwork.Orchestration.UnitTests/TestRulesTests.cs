@@ -21,8 +21,8 @@ public sealed partial class TestRulesTests : TestRules
     [Fact]
     public void SupportFiles_Always_KeepTheFileRules()
     {
-        // The shared helpers make no step runner or coordinator at all: those builders, and the
-        // runs they start, belong to the integration project.
+        // The shared helpers keep the file rules too, the one about a hand-made step runner or
+        // coordinator included.
         var folder = SupportFolder();
         var library = Path.GetFileName(folder);
 

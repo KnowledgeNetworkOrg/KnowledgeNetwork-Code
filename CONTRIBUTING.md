@@ -82,14 +82,15 @@ of that date):
   for real: commits in a throwaway repository, a real SQLite file, a stand-in program actually
   started, a real local port, or a run walking its steps in the background.
 - **`src/tests/KnowledgeNetwork.Orchestration.TestSupport`** is the library of helpers both use.
-  It holds no tests.
+  It holds no tests of its own, except `StepCommitsContract`, whose facts each test project runs
+  against its own store.
 
 A new test goes where what it touches puts it: a rule or a decision is a unit test; a step that
 really commits, a run that really walks, or a program that really starts is an integration test.
 The helpers that touch the real world (`TempRepository`, the `Needs…Fact` attributes, the
-coordinator's and step runner's builders, `LocalAddresses`…) live only in the integration
-project, so a unit test that reaches for one does not compile. A test class whose tests are of
-both kinds keeps its name in both projects, each holding its own kind.
+coordinator's builder, `LocalAddresses`…) live only in the integration project, so a unit test
+that reaches for one does not compile. A test class whose tests are of both kinds keeps its name
+in both projects, each holding its own kind.
 
 ## What each test is for
 
@@ -177,7 +178,7 @@ suite to it, so every test, old or new, is written this way.
   `Support/` above it (`TestSupport/Builders/`); a helper only integration tests use is in the
   integration project's `Support/`:
   - `Builders/` makes what a test starts from: a run, a step, a run part-way through, a
-    workflow's steps; and, in the integration project, the step runner and the coordinator;
+    workflow's steps, and the step runner; and, in the integration project, the coordinator;
   - `Fakes/` stands in for a part of the tool, and holds the "no other calls" helper that checks
     an NSubstitute fake;
   - `Files/` makes throwaway folders; and, in the integration project, throwaway repositories and
@@ -186,14 +187,16 @@ suite to it, so every test, old or new, is written this way.
     (the `Needs…Fact` attributes), the local addresses it may use, which tests run alone because
     they empty every SQLite connection pool, and turning git's background tidy-up off for the
     test process; and, in `TestSupport`, how long a test waits before it gives up (`TestWaits`);
-  - `Rules/`, in `TestSupport` only, holds the test rules each project runs against itself.
+  - `Rules/`, in `TestSupport` only, holds the test rules each project runs against itself, and
+    `StepCommitsContract`, the facts each project runs against its own step-commit store.
 
   A helper's name says what it does, in as many words as that takes. A helper has no tests of
   its own: the tests that use it fail when it breaks. The exceptions are `DelegatingRunStore`
   and `DelegatingStepCommits`, which pass each call on to what they wrap: a call one of them
   drops may break no other test, so `Runs/Storage/IRunStoreTests` and `Runs/BranchRecord/IStepCommitsTests`, named
-  after the interface each wraps, check every member (#404). And `SqliteFiles`: a test
-  folder it fails to let go of is only left undeleted, so `SqliteRunStoreTests` checks it. `StandIns/` (the integration
+  after the interface each wraps, check every member (#404). `StepCommitsContract` is another:
+  its facts run against both the real store and `InMemoryStepCommits`, so the two stay in step.
+  And `SqliteFiles`: a test folder it fails to let go of is only left undeleted, so `SqliteRunStoreTests` checks it. `StandIns/` (the integration
   project's) and `Recordings/` (the unit project's) stay where they are: they hold files the tests
   run or read, not C# types.
 - **Builders first.** A run, a step, the step runner and the coordinator are made by the shared

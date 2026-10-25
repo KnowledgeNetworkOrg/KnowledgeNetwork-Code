@@ -3,7 +3,7 @@ using System.Text.Json;
 using KnowledgeNetwork.Orchestration.Agents;
 using KnowledgeNetwork.Orchestration.Buttons;
 
-namespace KnowledgeNetwork.Orchestration.IntegrationTests.Support.Fakes;
+namespace KnowledgeNetwork.Orchestration.TestSupport.Fakes;
 
 /// <summary>
 /// An agent that does whatever the test tells it to, including editing the working copy.

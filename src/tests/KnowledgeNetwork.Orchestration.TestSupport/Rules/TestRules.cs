@@ -66,6 +66,7 @@ public abstract partial class TestRules
     public void TestClasses_Always_NamedAfterClassUnderTest()
     {
         var offenders = TestClasses()
+            .Where(testClass => !IsContractTest(testClass))
             .Where(testClass => ClassesUnderTest(testClass).Count == 0)
             .Select(testClass => testClass.Name);
 
@@ -229,7 +230,7 @@ public abstract partial class TestRules
         // new( is not seen here and is left to review.
         AssertNone(
             HandMade(ProjectFolder(), HandMadeStepRunner),
-            "These files make a step runner by hand, not with its builder in Support/Builders/:");
+            "These files make a step runner by hand, not with its builder in its Builders/ folder:");
     }
 
     [Fact]
@@ -237,7 +238,7 @@ public abstract partial class TestRules
     {
         AssertNone(
             HandMade(ProjectFolder(), HandMadeCoordinator),
-            "These files make a coordinator by hand, not with its builder in Support/Builders/:");
+            "These files make a coordinator by hand, not with its builder in its Builders/ folder:");
     }
 
     /// <summary>A step runner made by hand, in two pieces so this file does not hold the text.</summary>
@@ -246,11 +247,14 @@ public abstract partial class TestRules
     /// <summary>A coordinator made by hand, in two pieces so this file does not hold the text.</summary>
     protected static readonly string HandMadeCoordinator = "new " + nameof(RunCoordinator) + "(";
 
+    /// <summary>The folders a builder may sit in: a test project's <c>Support/</c>, or the shared helpers' own.</summary>
+    private static readonly string[] BuilderFolders = ["Support/Builders/", "Builders/"];
+
     /// <summary>The files below <paramref name="folder"/>, outside its builders, that hold <paramref name="handMade"/>.</summary>
     protected static IEnumerable<string> HandMade(string folder, string handMade) =>
         SourceFiles(folder)
             .Select(path => (Full: path, Relative: RelativePath(folder, path)))
-            .Where(file => !file.Relative.StartsWith("Support/Builders/", StringComparison.Ordinal))
+            .Where(file => !BuilderFolders.Any(found => file.Relative.StartsWith(found, StringComparison.Ordinal)))
             .Where(file => File.ReadAllText(file.Full).Contains(handMade, StringComparison.Ordinal))
             .Select(file => file.Relative);
 
@@ -268,7 +272,7 @@ public abstract partial class TestRules
         Suite
             .GetTypes()
             .Where(type => type != GetType())
-            .Where(HoldsTest);
+            .Where(type => HoldsTest(type) || IsContractTest(type));
 
     private static bool HoldsTest(Type type) =>
         type
@@ -280,7 +284,25 @@ public abstract partial class TestRules
     /// class, not a helper.
     /// </summary>
     private static bool HoldsOrInheritsTest(Type type) =>
-        BaseClassesInProject(type).Prepend(type).Any(HoldsTest);
+        IsContractTest(type) || BaseClassesInProject(type).Prepend(type).Any(HoldsTest);
+
+    /// <summary>
+    /// A class built on a <c>*Contract</c> in this library runs that contract's facts in its own
+    /// project, so it is a test class even though every fact it runs is declared elsewhere.
+    /// </summary>
+    private static bool IsContractTest(Type type)
+    {
+        for (var next = type.BaseType; next is not null; next = next.BaseType)
+        {
+            if (next.Assembly == typeof(TestRules).Assembly
+                && next.Name.EndsWith("Contract", StringComparison.Ordinal))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
 
     /// <summary>
     /// The classes in the tool with the name a test class is named for — usually one, but two

@@ -609,28 +609,6 @@ public sealed class AgentStepRunnerRunAsyncThreadTests : AgentStepRunnerTestsBas
     }
 
     [NeedsGitFact]
-    public async Task RunAsync_FirstRoundFix_SendsNoThread()
-    {
-        // The loop's first Fix answers the only review there is, which it is already handed, so its
-        // prompt is exactly the one it was before the thread existed.
-        using var repository = await TempRepository.NewAsync();
-        var baseCommit = await repository.Commits.HeadAsync(repository.Path);
-        var run = RunWithALoop(repository.Path, baseCommit, (RunStepOrigin.ReviewLoop, 1));
-
-        var reviewed = await BeforeTheFixAsync(repository, run);
-
-        var fixer = ScriptedAgent.Saying("1. fixed\nAssumptions: none");
-        await new AgentStepRunnerBuilder(new TestAgentRegistry(fixer), repository.Commits)
-            .Build()
-            .RunAsync(reviewed, 4, Brief);
-
-        fixer.Prompts.ShouldHaveSingleItem().ShouldBe(AgentPrompts.Fix(
-                Brief,
-                "1. Buffer the reads.\nAssumptions: none",
-                "Must fix:\n1. src/Reader.cs:2 does not buffer."));
-    }
-
-    [NeedsGitFact]
     public async Task RunAsync_AfterADecision_SendsTheDecisionsChoice()
     {
         // A person's Continue with feedback reaches every later round, not only the step directly
@@ -770,48 +748,6 @@ public sealed class AgentStepRunnerRunAsyncThreadTests : AgentStepRunnerTestsBas
         prompt.ShouldContain("<entry step=\"Review, round 0 (the workflow's own)\">", Case.Sensitive);
         prompt.ShouldContain("The second loop's finding.", Case.Sensitive);
         prompt.ShouldNotContain("src/Reader.cs:2 does not buffer.", Case.Sensitive);
-    }
-
-    [NeedsGitFact]
-    public async Task RunAsync_EditAfterApprove_SendsThePersonsAnswerBesideThePlan()
-    {
-        // The card's own Done when: a Plan → Approve → Edit list, an answer that says something the
-        // plan does not, and the edit's agent handed the person's words beside the plan rather than
-        // in its place. Both are read out of the commits that sealed them.
-        using var repository = await TempRepository.NewAsync();
-        var run = RunBuilder.WithSteps(
-                StepBuilder.Prepare(),
-                StepBuilder.Plan(),
-                StepBuilder.Approve(),
-                StepBuilder.Edit(),
-                StepBuilder.Check(),
-                StepBuilder.Land())
-            .InDirectory(repository.Path)
-            .OnBranch(RunBranch)
-            .Build();
-
-        var planner = ScriptedAgent.Saying("1. Buffer the reads.\nAssumptions: none");
-        var planned = await new AgentStepRunnerBuilder(new TestAgentRegistry(planner), repository.Commits)
-            .Build()
-            .RunAsync(run, 1, Brief);
-
-        planned.Succeeded.ShouldBeTrue();
-
-        var answer = "Do not buffer. The files are tiny; keep the old reader.";
-        var approved = await AnsweredAsync(repository, After(run, (1, planned)), 2, answer);
-
-        var editor = ScriptedAgent.Editing("src/Reader.cs", "one\n", "Done.");
-        var edited = await new AgentStepRunnerBuilder(new TestAgentRegistry(editor), repository.Commits)
-            .Build()
-            .RunAsync(approved, 3, Brief);
-
-        edited.Succeeded.ShouldBeTrue();
-
-        var prompt = editor.Prompts.ShouldHaveSingleItem();
-
-        prompt.ShouldBe(AgentPrompts.Edit(Brief, "1. Buffer the reads.\nAssumptions: none", answer));
-        prompt.ShouldContain("1. Buffer the reads.", Case.Sensitive);
-        prompt.ShouldContain(answer, Case.Sensitive);
     }
 
     [NeedsGitFact]
