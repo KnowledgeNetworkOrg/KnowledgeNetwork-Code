@@ -91,6 +91,54 @@ coordinator's and step runner's builders, `LocalAddresses`…) live only in the 
 project, so a unit test that reaches for one does not compile. A test class whose tests are of
 both kinds keeps its name in both projects, each holding its own kind.
 
+## What each test is for
+
+A test earns its place by proving something no other test proves, at the cheapest level that can
+prove it (decided 2026-10-24, #645; the Lean tests epic, #658). In the heaviest integration test
+classes most of the time went on tests that replay a whole run through real git to check one rule
+that another test, or a unit test, could check alone. These rules keep that from coming back:
+
+- **A rule is proven once, by a unit test on the code that decides it.** A prompt's wording, the
+  verdict read from a reply, a sentence on the board, the buttons a step offers: each is tested
+  where it is decided. Several cases of one rule are rows of one `[Theory]`, not copies of a test.
+- **An integration test proves that real parts fit together:** a commit really written, a merge
+  really made, a push, a program really started and stopped, a run really walking its steps. Its
+  name's Context part, or a comment above it, says which fit it proves. It checks that a rule's
+  answer arrives where it is used, not the rule's cases again.
+- **A test sets up only what it checks.** Where a step reads what an earlier step wrote, the test
+  writes those words in directly; it does not run the earlier steps to produce them.
+- **No test repeats another test's deciding check.** Two tests of the same member that differ only
+  in their input are one test with two rows.
+- **A test waits on a signal, never on real time,** as "How tests are written" sets out below.
+- **A test's cost is the work it does:** the git commands and other programs it starts, counted on
+  a machine doing nothing else; a pull request that gives a cost says how it was counted. Its
+  seconds in a full run say little: on a busy machine they have been six to nineteen times what
+  they are on a quiet one (#647).
+
+A test is removed, folded into another, or moved to a unit test only when its pull request shows,
+for each rule those tests proved:
+
+- the test that now proves it;
+- two or three bugs planted by hand in the code that decides it, each turned red by the remaining
+  tests, then put back (listed under the audit table: each planted change and the tests that
+  failed);
+- the integration test that still drives it through the real parts, or a line saying the rule
+  reaches no real parts.
+
+A card that audits a group of tests puts one table in its pull request, a row for each test:
+
+| Test | What it proves | Kind | Action | Now proven by |
+| --- | --- | --- | --- | --- |
+| `<Class>.<Test>` | `<one line>` | one of: wiring, rule, duplicate | one of: keep, slim, move to a unit test, merge, delete | `<Class>.<Test>`, or blank when kept or slimmed |
+
+Under it, one line for each planted bug: `<the change>`, red in `<Class>.<Test>`.
+
+*Wiring* is a fit of real parts that only an integration test can show, and is kept or slimmed;
+*rule* is a decision a unit test can prove, and moves to one; *duplicate* is a check another test
+already makes, and is merged or deleted. *Slim* keeps a test but cuts its setup to what it checks.
+
+Checked in review.
+
 ## Test classes and files
 
 - **A test class is named after the class it tests, plus `Tests`**: `RunEditsTests` tests
@@ -103,9 +151,10 @@ both kinds keeps its name in both projects, each holding its own kind.
 - **A test class too long to read in one file is a `partial` class split by subject into
   `<Type>.<Subject>.cs` files.** The file name up to its first dot names the type, and every such
   file holds a part of that `partial` type.
-- **A class whose tests are slow is several classes instead.** xUnit runs one class's tests one
-  after another and only separate classes side by side, so a slow class is the whole suite's
-  longest wait. Its shared helpers go in an `abstract partial` base named `<Class>TestsBase`, in
+- **A class whose tests are slow is made leaner first** (see "What each test is for"). xUnit runs
+  one class's tests one after another and only separate classes side by side, so splitting a class
+  shortens the wait but not the work. A class still the suite's longest wait once lean may be
+  several classes: its shared helpers go in an `abstract partial` base named `<Class>TestsBase`, in
   `Support/Builders/` (members `private protected`), and each subject is a `sealed` class built on
   it, named `<Class><Subject>Tests` in its own file (`RunCoordinatorCancelAsyncTests :
   RunCoordinatorTestsBase`); such a class tests the class its base names. The run coordinator's
