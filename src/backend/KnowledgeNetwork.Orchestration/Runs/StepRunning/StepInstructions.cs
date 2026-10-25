@@ -308,8 +308,9 @@ public sealed class StepInstructions(IStepCommits commits, ILogger<StepInstructi
         {
             var walk = position - 1;
 
-            // A locked-files or judge's decision between two of the loop's steps is not part of the thread.
-            for (; walk >= 0 && run.Steps[walk].Origin is RunStepOrigin.ReviewLoop or RunStepOrigin.LockedFiles or RunStepOrigin.ConflictJudge; walk--)
+            // A locked-files, judge's or outside-card decision between two of the loop's steps is not
+            // part of the thread.
+            for (; walk >= 0 && run.Steps[walk].Origin is RunStepOrigin.ReviewLoop or RunStepOrigin.LockedFiles or RunStepOrigin.ConflictJudge or RunStepOrigin.OutsideCard; walk--)
             {
                 if (run.Steps[walk].Origin == RunStepOrigin.ReviewLoop)
                 {
@@ -604,10 +605,10 @@ public sealed class StepInstructions(IStepCommits commits, ILogger<StepInstructi
 
             var words = await AnswerAsync(run, (at, earlier), directory, cancellationToken);
 
-            // A pause carrying only held files, answered with no words, says nothing about the work,
-            // so the words of the decision before it still reach this step.
+            // A pause carrying only held files or an outside card, answered with no words, says
+            // nothing about the work, so the words of the decision before it still reach this step.
             if ((earlier is { Kind: RunStepKind.Approve, Decision: DecideAnswer.ContinueWithoutResolution }
-                    || earlier.Origin == RunStepOrigin.LockedFiles)
+                    || earlier.Origin is RunStepOrigin.LockedFiles or RunStepOrigin.OutsideCard)
                 && words.Length == 0)
             {
                 continue;

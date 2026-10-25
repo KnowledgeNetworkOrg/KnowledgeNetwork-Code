@@ -317,6 +317,52 @@ public sealed class ConflictJudgeTests : IDisposable
     }
 
     [Fact]
+    public async Task RunAsync_OutsideCardEditedAfterAllow_HandsTheJudgeNoCardText()
+    {
+        using var folder = new TempFolder("kn-judge-");
+        AgentRunRequest? asked = null;
+        string? card = null;
+        var briefs = new PretendBriefs("The new text.", writtenByTrustedWriter: false, cardWriter: "stranger");
+
+        var (judge, store, _, _) = Make(folder, _ => new ScriptedAgent(request =>
+        {
+            asked = request;
+            card = File.ReadAllText(Path.Combine(request.WorkingDirectory, "card.md"));
+
+            return Task.FromResult<IReadOnlyList<AgentEvent>>(
+                [new AgentRunFinished(AgentOutcome.Succeeded, "judged", TimeSpan.FromSeconds(2), 3, 0.1m, "session")]);
+        }), briefs: briefs);
+        var run = StoredRun(
+            store,
+            folder,
+            finished: true,
+            extra: StepBuilder.Decide(RunStepOrigin.OutsideCard).Build() with
+            {
+                Concerns =
+                [
+                    new PauseConcern
+                    {
+                        Id = "6.1",
+                        Kind = PauseConcernKind.OutsideCard,
+                        Sentence = "A card from outside.",
+                        CardVersion = "an-earlier-version",
+                        Answer = DecideAnswer.Allow,
+                    },
+                ],
+            });
+
+        await judge.RunAsync(run.Id, JudgeMoment.AfterRound, 3, null);
+
+        asked.ShouldNotBeNull();
+        asked.Prompt.ShouldNotContain("The new text.", Case.Sensitive);
+        asked.Prompt.ShouldContain("(withheld)", Case.Sensitive);
+
+        card.ShouldNotBeNull();
+        card.ShouldNotContain("The new text.", Case.Sensitive);
+        card.ShouldContain("(withheld)", Case.Sensitive);
+    }
+
+    [Fact]
     public async Task RunAsync_TwoReportsAndDone_WritesBothSituationsAndMarksThemUnasked()
     {
         using var folder = new TempFolder("kn-judge-");
@@ -1678,7 +1724,8 @@ public sealed class ConflictJudgeTests : IDisposable
         IStepCommits? commits = null,
         ILockedFilesGuard? guard = null,
         IAgentModels? agentModels = null,
-        IGitRunner? git = null)
+        IGitRunner? git = null,
+        ITaskBriefBuilder? briefs = null)
     {
         _storeFolder = folder;
 
@@ -1692,7 +1739,7 @@ public sealed class ConflictJudgeTests : IDisposable
         var judge = new ConflictJudge(
             store,
             new RunRecordFile(NullLogger<RunRecordFile>.Instance),
-            new PretendBriefs(),
+            briefs ?? new PretendBriefs(),
             commits ?? new PretendCommits(),
             guard ?? new HeldFiles([]),
             store,

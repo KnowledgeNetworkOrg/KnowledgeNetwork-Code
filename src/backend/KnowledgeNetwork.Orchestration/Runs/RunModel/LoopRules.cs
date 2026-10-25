@@ -528,7 +528,7 @@ public static class LoopRules
     {
         var at = position - 1;
 
-        while (at >= 0 && run.Steps[at].Origin is RunStepOrigin.LockedFiles or RunStepOrigin.ConflictJudge)
+        while (at >= 0 && run.Steps[at].Origin is RunStepOrigin.LockedFiles or RunStepOrigin.ConflictJudge or RunStepOrigin.OutsideCard)
         {
             at--;
         }
@@ -537,7 +537,7 @@ public static class LoopRules
     }
 
     private static bool IsPauseOutsideALoop(RunStep step) =>
-        step.Origin is RunStepOrigin.LockedFiles or RunStepOrigin.ConflictJudge;
+        step.Origin is RunStepOrigin.LockedFiles or RunStepOrigin.ConflictJudge or RunStepOrigin.OutsideCard;
 
     /// <summary>Every decision in a run, in order, with what a person reads and chose at each.</summary>
     public static IReadOnlyList<PauseFacts> PausesOf(Run run)
@@ -648,9 +648,11 @@ public static class LoopRules
     public static PauseConcernKind ConcernKindOf(RunStep step) =>
         step.Origin == RunStepOrigin.LockedFiles
             ? PauseConcernKind.LockedFiles
-            : step.ReviewerQuestion
-                ? PauseConcernKind.ReviewerQuestion
-                : PauseConcernKind.LoopReason;
+            : step.Origin == RunStepOrigin.OutsideCard
+                ? PauseConcernKind.OutsideCard
+                : step.ReviewerQuestion
+                    ? PauseConcernKind.ReviewerQuestion
+                    : PauseConcernKind.LoopReason;
 
     private static string ReasonOf(RunStep step) => TrimEnding(step.Detail ?? "", EndingOf(AnswerAt(step)));
 

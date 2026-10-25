@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Text;
 using KnowledgeNetwork.Orchestration.Runs.RunModel;
 
 namespace KnowledgeNetwork.Orchestration.Agents;
@@ -30,6 +32,17 @@ public sealed record TaskBrief
 
     /// <summary>The issue's text. Empty for a card with no issue behind it.</summary>
     public string Body { get; init; } = "";
+
+    /// <summary>The login of the person who opened the issue; null for a draft card and when the
+    /// issue could not be read.</summary>
+    public string? CardWriter { get; init; }
+
+    /// <summary>
+    /// The card's version: the SHA-256 of <see cref="CardText"/>, in lower-case hexadecimal. Computed
+    /// rather than stored, so it cannot differ from the text an agent is handed.
+    /// </summary>
+    public string CardVersion =>
+        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(CardText))).ToLowerInvariant();
 
     /// <summary>Whether GitHub reports the card's writer as trusted on the repository. A draft has
     /// no writer but the owner, so it is trusted.</summary>
@@ -75,6 +88,7 @@ public sealed class TaskBriefBuilder(IGitHubIssueReader issues) : ITaskBriefBuil
                 Title = issue.Title.Length > 0 ? issue.Title : brief.Title,
                 Url = issue.Url.Length > 0 ? issue.Url : brief.Url,
                 Body = issue.Body,
+                CardWriter = issue.Writer,
                 WrittenByTrustedWriter = issue.WrittenByTrustedWriter,
                 OutsideCommentsNotShown = issue.Comments.Count(comment => !comment.IsTrusted),
                 Comments = [.. issue.Comments.Where(comment => comment.IsTrusted)],

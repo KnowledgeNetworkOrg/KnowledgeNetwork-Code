@@ -2535,6 +2535,55 @@ public sealed partial class LoopRulesTests
         State = answer is null ? RunStepState.Waiting : RunStepState.Succeeded,
     };
 
+    [Fact]
+    public void ConcernKindOf_OutsideCardDecision_IsOutsideCard() =>
+        LoopRules.ConcernKindOf(StepBuilder.Decide(RunStepOrigin.OutsideCard).Build())
+            .ShouldBe(PauseConcernKind.OutsideCard);
+
+    [Fact]
+    public void Before_OutsideCardPauseBetweenSteps_IsPassedOver()
+    {
+        var run = Run(
+            StepBuilder.Plan().Build(),
+            StepBuilder.Decide(RunStepOrigin.OutsideCard).Build(),
+            StepBuilder.Edit().Build());
+
+        LoopRules.Before(run, 2).ShouldBe(0);
+    }
+
+    [Fact]
+    public void AskedAgainFrom_OutsideCardAskedAgain_NamesTheFirstPause()
+    {
+        var first = StepBuilder.Decide(RunStepOrigin.OutsideCard).Build() with
+        {
+            Id = 5,
+            Concerns =
+            [
+                new PauseConcern
+                {
+                    Id = "5.1",
+                    Kind = PauseConcernKind.OutsideCard,
+                    Sentence = "A card from outside.",
+                },
+            ],
+        };
+        var second = StepBuilder.Decide(RunStepOrigin.OutsideCard).Build() with
+        {
+            Id = 8,
+            Concerns =
+            [
+                new PauseConcern
+                {
+                    Id = "5.1",
+                    Kind = PauseConcernKind.OutsideCard,
+                    Sentence = "A card from outside.",
+                },
+            ],
+        };
+
+        LoopRules.AskedAgainFrom(Run(first, second), 1).ShouldBe([0]);
+    }
+
     /// <summary>Prepare 0, Plan 1 and Edit 2, then the steps given from position 3, then Land.</summary>
     private static Run Around(params RunStep[] steps) => Run(
     [

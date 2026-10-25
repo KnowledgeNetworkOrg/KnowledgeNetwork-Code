@@ -998,6 +998,63 @@ public sealed partial class PullRequestWordsTests
         body.ShouldContain("Asked again from pause 3.", Case.Sensitive);
     }
 
+    [Fact]
+    public async Task BodyAsync_OutsideCardAskedAgainAndAllowed_NamesTheKindTheAnswerAndTheEarlierPause()
+    {
+        var run = BareRun(
+                RunStepKind.Prepare,
+                RunStepKind.Plan,
+                RunStepKind.Approve,
+                RunStepKind.Approve,
+                RunStepKind.Land)
+            .WithStep(2, step => step with
+            {
+                Origin = RunStepOrigin.OutsideCard,
+                Decision = DecideAnswer.Allow,
+                Detail = "This card was opened by stranger.",
+                Concerns =
+                [
+                    new PauseConcern
+                    {
+                        Id = "3.1",
+                        Kind = PauseConcernKind.OutsideCard,
+                        Sentence = "This card was opened by stranger.",
+                        CardVersion = "first-version",
+                        Answer = DecideAnswer.Allow,
+                    },
+                ],
+            })
+            .WithStep(3, step => step with
+            {
+                Origin = RunStepOrigin.OutsideCard,
+                Decision = DecideAnswer.Allow,
+                Detail = "This card was opened by stranger.",
+                Concerns =
+                [
+                    new PauseConcern
+                    {
+                        Id = "3.1",
+                        Kind = PauseConcernKind.OutsideCard,
+                        Sentence = "This card was opened by stranger.",
+                        CardVersion = "second-version",
+                        Answer = DecideAnswer.Allow,
+                    },
+                ],
+            }) with
+        {
+            Directory = "C:\\does-not-exist",
+            BaseBranch = "main",
+            BaseCommit = "basecafe0",
+        };
+
+        var body = await new PullRequestWords(new BodyCommits("Must fix: none."), NullLogger<PullRequestWords>.Instance)
+            .BodyAsync(run, DiffSize.Nothing);
+
+        body.ShouldContain("a card from outside", Case.Sensitive);
+        body.ShouldContain("allowed", Case.Sensitive);
+        body.ShouldContain("Asked again from pause 3.", Case.Sensitive);
+    }
+
     /// <summary>
     /// A run whose pause 5 asked the judge's question and was answered with feedback, and whose pause
     /// 6 asks it again under the id pause 5 gave it.

@@ -18,6 +18,9 @@ internal sealed class PretendSteps(Func<Run, int, AgentStepResult> answer) : IAg
 
     public ConcurrentQueue<int> RanAt { get; } = new();
 
+    /// <summary>Each brief a step was handed, in order, so a test can read the text it saw.</summary>
+    public ConcurrentQueue<TaskBrief> Briefs { get; } = new();
+
     public Task<AgentStepResult> RunAsync(
         Run run,
         int position,
@@ -29,6 +32,7 @@ internal sealed class PretendSteps(Func<Run, int, AgentStepResult> answer) : IAg
 
         Ran.Enqueue(step);
         RanAt.Enqueue(position);
+        Briefs.Enqueue(brief);
 
         return Task.FromResult(answer(run, position));
     }

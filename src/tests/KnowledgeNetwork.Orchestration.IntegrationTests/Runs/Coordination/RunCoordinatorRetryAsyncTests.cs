@@ -1931,4 +1931,87 @@ public sealed class RunCoordinatorRetryAsyncTests : RunCoordinatorTestsBase
             await coordinator.DiscardAsync(run.Id);
         });
     }
+
+    [Fact]
+    public async Task RetryAsync_OutsideCardEndedByDrop_StopsTheSameWayAndAsksNothing()
+    {
+        await WithFreshStore(async store =>
+        {
+            var steps = new PretendSteps(PretendSteps.Fine);
+
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(steps)
+                .WithWorkflows(NoBlockList())
+                .WithBriefs(new PretendBriefs("Make it real.", writtenByTrustedWriter: false, cardWriter: "stranger"))
+                .Build();
+
+            var started = await coordinator.StartAsync(Request());
+            await WaitForDecide(store, started.Id);
+
+            (await coordinator.AnswerAsync(
+                started.Id,
+                "",
+                DecideAnswer.ContinueWithFeedback,
+                cardAnswer: DecideAnswer.Drop))!.Succeeded.ShouldBeTrue();
+
+            var dropped = await WaitForEnd(store, started.Id);
+            var pauses = dropped.Steps.Count(step => step.Origin == RunStepOrigin.OutsideCard);
+
+            (await coordinator.RetryAsync(started.Id))!.Succeeded.ShouldBeTrue();
+
+            var retried = await WaitForEnd(store, started.Id);
+
+            retried.State.ShouldBe(RunState.Failed);
+            Step(retried, "Plan").State.ShouldBe(RunStepState.Failed);
+            Step(retried, "Plan").Detail.ShouldStartWith(
+                "The person chose not to run a card written by someone outside the repository.");
+            retried.Steps.Count(step => step.Origin == RunStepOrigin.OutsideCard).ShouldBe(pauses);
+            steps.Ran.ShouldBeEmpty();
+
+            await coordinator.DiscardAsync(started.Id);
+        });
+    }
+
+    [Fact]
+    public async Task RetryAsync_OutsideCardEditedSinceItWasAllowed_StopsWithTheRunTheCardAgainSentence()
+    {
+        await WithFreshStore(async store =>
+        {
+            var steps = new PretendSteps(step => step == "Plan"
+                ? new AgentStepResult { Succeeded = false, Detail = "The plan step failed." }
+                : PretendSteps.Fine(step));
+            var briefs = new PretendBriefs("Make it real.", writtenByTrustedWriter: false, cardWriter: "stranger");
+
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(steps)
+                .WithWorkflows(NoBlockList())
+                .WithBriefs(briefs)
+                .Build();
+
+            var started = await coordinator.StartAsync(Request());
+            await WaitForDecide(store, started.Id);
+
+            (await coordinator.AnswerAsync(
+                started.Id,
+                "",
+                DecideAnswer.ContinueWithFeedback,
+                cardAnswer: DecideAnswer.Allow))!.Succeeded.ShouldBeTrue();
+
+            var failed = await WaitForEnd(store, started.Id);
+            Step(failed, "Plan").State.ShouldBe(RunStepState.Failed);
+
+            briefs.Body = "Edited after it was allowed.";
+
+            (await coordinator.RetryAsync(started.Id))!.Succeeded.ShouldBeTrue();
+
+            var retried = await WaitForEnd(store, started.Id);
+
+            retried.State.ShouldBe(RunState.Failed);
+            Step(retried, "Plan").Detail.ShouldStartWith(
+                "This card was written by someone outside the repository, and you have not allowed it as it reads now. Run the card again to be asked.");
+            steps.Ran.Count(step => step == "Plan").ShouldBe(1);
+
+            await coordinator.DiscardAsync(started.Id);
+        });
+    }
 }

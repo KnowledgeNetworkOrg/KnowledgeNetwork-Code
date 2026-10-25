@@ -195,13 +195,20 @@ function pausesOf(steps: RunStep[], at: number | null): RunPause[] {
         [
           {
             id: `${one.id}.1`,
-            kind: one.origin === 'LockedFiles' ? 'LockedFiles' : 'LoopReason',
+            kind:
+              one.origin === 'LockedFiles'
+                ? 'LockedFiles'
+                : one.origin === 'OutsideCard'
+                  ? 'OutsideCard'
+                  : 'LoopReason',
             sentence: reasonOf(one.detail ?? '', one.decision),
             seen: null,
             reason: null,
             session: null,
             place: null,
             file: null,
+            cardVersion: null,
+            cardText: null,
             earlierAllowNoLongerApplies: false,
             answer: null,
             missing: null,
@@ -325,6 +332,8 @@ export const judgeAskingRun = (over: Partial<Run> = {}) => {
           session: 1,
           place: 0,
           file: null,
+          cardVersion: null,
+          cardText: null,
           earlierAllowNoLongerApplies: false,
           answer: null,
           missing: null,
@@ -338,6 +347,8 @@ export const judgeAskingRun = (over: Partial<Run> = {}) => {
           session: 1,
           place: 1,
           file: null,
+          cardVersion: null,
+          cardText: null,
           earlierAllowNoLongerApplies: false,
           answer: null,
           missing: null,
@@ -370,6 +381,8 @@ export const judgeAskedAgainRun = (over: Partial<Run> = {}) => {
           session: 1,
           place: 1,
           file: null,
+          cardVersion: null,
+          cardText: null,
           earlierAllowNoLongerApplies: false,
           answer: null,
           missing: 'Say whether the reader stays unbuffered.',
@@ -434,6 +447,8 @@ export const heldFilesRun = (over: Partial<Run> = {}) => {
           session: null,
           place: null,
           file: 'CLAUDE.md',
+          cardVersion: null,
+          cardText: null,
           earlierAllowNoLongerApplies: true,
           answer: null,
           missing: null,
@@ -444,6 +459,49 @@ export const heldFilesRun = (over: Partial<Run> = {}) => {
   ]
 
   return run('Idle', progress(steps, 4, 'Waiting'), { ...DRAFT, ...over })
+}
+
+/**
+ * The card an outside writer opened, as the run stored it: the title, a newline, and the body. Kept
+ * apart from the live card so a test can say the popup shows this text, not the live one.
+ */
+export const OUTSIDE_CARD_TEXT = `${CARD_TITLE}
+A report from outside: <script>alert('not run')</script>, [the docs](https://example.test) and **bold**.`
+
+/** A run waiting at an outside-card pause, with Allow and Drop to choose beside it. */
+export const outsideCardRun = (over: Partial<Run> = {}) => {
+  const steps = [
+    step('Prepare', 'Prepare', 'Plan', 'Tool'),
+    step('Decide', 'Approve', 'Plan', 'Person', {
+      origin: 'OutsideCard',
+      detail:
+        'This card was opened by stranger, who is outside the repository. Allow runs it as it reads now. Drop ends the run.',
+      concerns: [
+        {
+          id: '2.1',
+          kind: 'OutsideCard',
+          sentence:
+            'This card was opened by stranger, who is outside the repository. Allow runs it as it reads now. Drop ends the run.',
+          seen: null,
+          reason: null,
+          session: null,
+          place: null,
+          file: null,
+          cardVersion: '0123456789abcdef',
+          cardText: OUTSIDE_CARD_TEXT,
+          earlierAllowNoLongerApplies: false,
+          answer: null,
+          missing: null,
+        },
+      ],
+    }),
+    step('Plan', 'Plan', 'Plan', 'Agent'),
+    step('Edit', 'Edit', 'Implementation', 'Agent'),
+    step('Check', 'Check', 'Review', 'Agent'),
+    step('Land', 'Land', 'Delivery', 'Tool'),
+  ]
+
+  return run('Idle', progress(steps, 1, 'Waiting'), over)
 }
 
 /** A run a person cancelled while its edit was working. */

@@ -578,7 +578,10 @@ public sealed class ConflictJudge(
         _ => null,
     };
 
-    private async Task<TaskBrief> SafeBriefAsync(Run run, CancellationToken cancellationToken)
+    private async Task<TaskBrief> SafeBriefAsync(Run run, CancellationToken cancellationToken) =>
+        OutsideCardApproval.ForAgents(run, await ReadBriefAsync(run, cancellationToken));
+
+    private async Task<TaskBrief> ReadBriefAsync(Run run, CancellationToken cancellationToken)
     {
         try
         {
@@ -783,7 +786,7 @@ public sealed class ConflictJudge(
 
         try
         {
-            var brief = await briefs.BuildAsync(run, cancellationToken);
+            var brief = OutsideCardApproval.ForAgents(run, await briefs.BuildAsync(run, cancellationToken));
             text = $"# {brief.Title}\n\n{brief.Body}";
         }
         catch (Exception ex)
@@ -825,7 +828,7 @@ public sealed class ConflictJudge(
 
         try
         {
-            var card = (await SafeBriefAsync(run, cancellationToken)).CardText;
+            var card = (await ReadBriefAsync(run, cancellationToken)).CardText;
 
             held = await lockedFiles.UnallowedAsync(directory, run, card, cancellationToken);
         }

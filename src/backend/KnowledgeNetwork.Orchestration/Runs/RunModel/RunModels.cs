@@ -52,6 +52,13 @@ public enum RunStepOrigin
     /// loop's walk passes over it, and it leaves no round in a review thread.
     /// </summary>
     ConflictJudge,
+
+    /// <summary>
+    /// The Decide step the tool inserts before a card written by someone outside the repository is
+    /// run, until the person allows the version it holds. Not a loop: every loop's walk passes over
+    /// it.
+    /// </summary>
+    OutsideCard,
 }
 
 /// <summary>Who performs a step. The trust boundary, made visible.</summary>
@@ -290,6 +297,9 @@ public enum PauseConcernKind
 
     /// <summary>A locked file the person must Allow or Drop.</summary>
     LockedFiles,
+
+    /// <summary>A card written by someone outside the repository the person must Allow or Drop.</summary>
+    OutsideCard,
 }
 
 /// <summary>One thing a pause asks the person about, with its own lasting id.</summary>
@@ -320,6 +330,12 @@ public sealed record PauseConcern
 
     /// <summary>The locked file this concern holds, for a <see cref="PauseConcernKind.LockedFiles"/> one.</summary>
     public string? File { get; init; }
+
+    /// <summary>The card's version this concern asks about, for an <see cref="PauseConcernKind.OutsideCard"/> one.</summary>
+    public string? CardVersion { get; init; }
+
+    /// <summary>The card's text this concern asks about, kept whole, for an <see cref="PauseConcernKind.OutsideCard"/> one.</summary>
+    public string? CardText { get; init; }
 
     /// <summary>Whether an earlier Allow no longer applies to this file.</summary>
     public bool EarlierAllowNoLongerApplies { get; init; }

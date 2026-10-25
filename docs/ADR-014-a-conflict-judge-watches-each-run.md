@@ -480,3 +480,64 @@ commit is pushed as it finishes.
   a gate at merging; publishing is where this tool has one, as the owner merges.
 - **A held change through a failure, a cancel and a Retry.**
 - **The pull request lists every asking.**
+
+## Addendum, 2026-10-25 — a card from outside the repository is one more concern in a pause
+
+Decided by the owner on 2026-10-24, in answer to the review of card #628, which asked that a card
+written by someone outside the repository ask the person before a run reads it, where it had been
+refused at the start (`STEP_MOVES_SPEC.md`, B9). The owner chose that the pause stores the exact
+text it asked about, so the person's Allow can never cover text they did not read, and that this
+addendum is hand-written in the card's pull request, as for #570 and #576. It adds one kind of
+concern to the addendum of 2026-10-14, "one pause, every concern", and changes nothing else in it.
+
+- **What a card from outside is.** A card whose writer GitHub does not report as trusted on the
+  repository, a deleted account included. Its text is the writer's, not the person's, and every
+  agent a run starts reads it as its task. Before this addendum a run on such a card stopped at the start with
+  a refusal; now it asks.
+- **The pause comes before the first agent step,** as its own pause with one concern, of the kind
+  `outside card`, and the run goes no further until the person answers. It is a pause of its own
+  and never joins another: the first time it is asked nothing else falls there, and a repeat asking
+  (below) may sit beside another pause. The concern names the writer's login, or says the account
+  no longer exists. It is the tool's, found in deterministic code on every pass over the card, and
+  never an agent's or the judge's: like a held file, the lock does not rest on an agent.
+- **What the answer covers: this text and no other.** The concern stores the card's title and
+  body exactly as the tool asked, kept whole in the step list, together with the card's version, a
+  SHA-256 of that same text, the text the agents are handed. The popup shows the stored text, as
+  plain text and never as rendered markdown, so a writer cannot show the person one thing while
+  the run reads another. If the live card now differs from it, the popup says so in one sentence.
+  Allow means "run this version", and Drop means "do not run this card". Any difference counts as a
+  change, a trailing space included; nothing is tidied before the comparison.
+- **Every pass checks it again.** At the start of each pass over the run, the tool rebuilds the
+  card, computes its version and compares it with the newest answered outside-card concern, by its
+  position in the list; the steps of that pass all use that one copy. A card edited after an Allow,
+  or between the question and the Allow, is asked again under the same concern ID with the new
+  text, before the step the pass is about to take. A card put back to a version the person allowed
+  runs, since only allowed text is run, unless a later answer, such as a Drop given to the edited
+  text, is now the newest. An agent, and the conflict judge's own brief and its copy of
+  the card, are handed the card's text only while the newest Allow matches its version; otherwise
+  the card is withheld from them.
+- **The choices.** Allow or Drop travels beside the choice, as a held file's does. Continue with
+  feedback with neither asks again; Continue without resolution is refused until the card has one
+  of them, since a card from outside is never run unanswered; Pause run takes nothing from the
+  answer, and Resume brings the same pause back. Drop ends the run with a sentence saying so, as
+  a refusal did. When the first asking is dropped, no draft pull request has been opened: the
+  draft opens only after the person's Allow, so the point at which it opens leaves this pause out.
+  A Drop at a repeat asking, after an edit, may end a run whose draft is already open, which is
+  closed as for any run that ends (ADR-011).
+- **A step already running cannot have a pause put before it.** A Retry of a step already under
+  way, when the card is not allowed as it reads now, stops with a sentence telling the person to
+  run the card again, which is when they are asked. A Retry of a card still allowed as it reads
+  goes on.
+- **Stored with the run, no migration.** The concern, its version and its text are fields of the
+  step list's JSON, optional on read. A run stored before this addendum holds no such concern and
+  shows no text block, and a Retry of one stops as above.
+- **What it costs, honestly.** The full text of the card is stored at each asking. The writer's
+  login appears in the pull request's words and in the run record the judge's working folder
+  receives. The card's body does not, but its title does: the title kept when the run started,
+  which is not the approved one, becomes the pull request's title and the record's "Card" row, and
+  the judge's brief falls back to it when the card cannot be read. Two reads still use the live card's text to decide
+  which locked files it names, never to hand it to an agent: the draft pull request's description,
+  and the judge's list of held files. A writer could edit the card to name a locked file and change
+  what those say is held; Land's own check reads the approved text. Closing this is left to a later
+  card, as card #628 puts the draft's read outside its scope.
+- **Built today.** Card #628, pull request #666.

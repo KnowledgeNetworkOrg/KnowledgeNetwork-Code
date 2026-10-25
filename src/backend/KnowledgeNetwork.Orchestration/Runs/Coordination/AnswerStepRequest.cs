@@ -24,4 +24,9 @@ public sealed record AnswerStepRequest
     /// one the decision does not carry, is refused.
     /// </summary>
     public IReadOnlyList<HeldFileAnswer>? HeldFiles { get; init; }
+
+    /// <summary>
+    /// Allow or Drop for an outside-written card the decision asks about, sent beside the choice.
+    /// </summary>
+    public DecideAnswer? CardAnswer { get; init; }
 }

@@ -947,6 +947,14 @@ public sealed class PullRequestWords(
                     continue;
                 }
 
+                if (concern.Kind == PauseConcernKind.OutsideCard)
+                {
+                    section.AppendLine(
+                        $"  - {concern.Id} ({ConcernWord(concern.Kind)}): {concern.Sentence} — {AnswerWord(concern.Answer)}.");
+
+                    continue;
+                }
+
                 var seen = concern.Seen is { Length: > 0 } value ? $" It saw: {value}" : "";
 
                 section.AppendLine($"  - {concern.Id} ({ConcernWord(concern.Kind)}): {concern.Sentence}{seen}");
@@ -1002,6 +1010,7 @@ public sealed class PullRequestWords(
         PauseConcernKind.LoopReason => "the loop's reason",
         PauseConcernKind.ReviewerQuestion => "a reviewer's question",
         PauseConcernKind.JudgeQuestion => "the judge's question",
+        PauseConcernKind.OutsideCard => "a card from outside",
         _ => "locked files",
     };
 
@@ -1016,6 +1025,7 @@ public sealed class PullRequestWords(
         RunStepOrigin.LandLoop => "Land loop",
         RunStepOrigin.ConflictJudge => "conflict judge",
         RunStepOrigin.LockedFiles => "locked files",
+        RunStepOrigin.OutsideCard => "outside card",
         _ => "workflow",
     };
 

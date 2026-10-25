@@ -121,9 +121,10 @@ Everything else is refused. *(The `Waiting | Allow, Drop | Succeeded` row was re
   not a Decide step the tool inserted, so a workflow's approve step cannot rest a run *(2026-10-06,
   #305)*.
   *(ADR-013 §8, not built yet: also the Decide steps of the pauses outside a loop.)*
-- **Every decision takes the same answers** *(2026-10-13; changed 2026-10-23, #591)*. Every
-  decision takes `ContinueWithFeedback`, `ContinueWithoutResolution` and `Pause`, with each held
-  file's own Allow or Drop travelling beside the choice rather than as an event.
+- **Every decision takes the same answers** *(2026-10-13; changed 2026-10-23, #591; changed
+  2026-10-24, #628)*. Every decision takes `ContinueWithFeedback`, `ContinueWithoutResolution` and
+  `Pause`, with each held file's own Allow or Drop travelling beside the choice rather than as an
+  event. An outside-written card's Allow or Drop travels beside the choice the same way.
 - **Only a person's step is answered, and only a Check asks for a fix.** `Answer`,
   `ContinueWithFeedback`, `ContinueWithoutResolution` and `Pause` move only a person's step, `Start`
   and `Interrupt` never do, and `RequestFix` moves only a Check. The "When" column says so; the
@@ -208,7 +209,7 @@ was started, or reached, and what it left is committed with `Outcome: failed` �
 | B6 | Anything else the tool did not expect while running the step, or no working copy to run in | Waiting `Start` Running `Fail` Failed | "The *step* step could not be run: …", or "There is no working copy to run in." |
 | B7 | A Fix had nothing to answer: the Review or Check before it left no words — **no longer reached since #196 (2026-10-08):** the Review or Check that loses its words fails as A3. The guard stays in the code | Waiting `Start` Running `Fail` Failed | "The review this step answers left no words, so there was nothing to fix. This step did not run." (or "check") |
 | B8 | A Review's verdict button could not be offered: the step runner has no button server, or the engine's address is not known yet *(2026-10-19, #251)* | Waiting `Start` Running `Fail` Failed | "The review's verdict button could not be offered, so the review did not run." |
-| B9 | The card was written by someone outside the repository *(2026-10-23, #608)* | Waiting `Fail` Failed (Running `Fail` Failed on a retry of a tool's or an agent's step) — charged to the step the run was about to take; no agent starts, and the conflict judge is not asked | "This card was written by someone outside the repository. Copy its text into a card of your own to run it." |
+| B9 | A card written by someone outside the repository, and its exact text is not allowed *(2026-10-23, #608; changed 2026-10-24, #628)* | A Drop for the version the run holds: Waiting `Fail` Failed (Running `Fail` Failed on a retry) — charged to the step the run was about to take; no agent starts, and the conflict judge is not asked. A retry that cannot have a pause put before it stops the same way. | "The person chose not to run a card written by someone outside the repository.", or "This card was written by someone outside the repository, and you have not allowed it as it reads now. Run the card again to be asked." |
 
 - **B2 is not a GitHub error.** When GitHub cannot be reached or answers with something unreadable,
   the card reader logs it and the run carries on with the card's title alone. Nothing retries the
@@ -349,7 +350,7 @@ remedy is outside anything the tool can do.
 | B6 | Retry, when the cause was passing | can recover | no |
 | B7 | Not reached since #196. A3's Retry re-runs the Review or Check that lost its words | no longer reached *(2026-10-08, #196)* | no |
 | B8 | Retry: the address is known once the engine's web server has started *(2026-10-19, #251)* | can recover | perhaps: a retry |
-| B9 | Run again on a card written by a trusted writer: a retry reads the same card and stops the same way *(2026-10-23, #608)* | does not recover, by design: only a new card does | no: the card is not the owner's to run |
+| B9 | Run again on a card written by an outside writer: asked again *(2026-10-24, #628)*; a retry of a Dropped card stops the same way, a retry after an edit says to run the card again | recovers by running the card again | no: the person decides, and a new run asks again |
 | C1, C2 on Prepare | Run again: the working copy is recorded only when Prepare succeeds, so there is none to retry | can recover | perhaps: a new run at the next start |
 | C1, C2 on any other step; C3 on a tool's or an agent's step | Retry | can recover | **the first candidate:** nothing was wrong with the work, so retrying at the next start is always right |
 | C3 on a person's step | Not an ending: the step is marked reached, and the person answers it | — | — |

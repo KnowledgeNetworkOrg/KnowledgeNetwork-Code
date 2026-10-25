@@ -100,6 +100,11 @@ public interface IRunCoordinator
     /// Each open held file's Allow or Drop, when the decision carries them. A file named twice, or one
     /// the decision does not carry, is refused.
     /// </param>
+    /// <param name="cardAnswer">
+    /// Allow or Drop for an outside-written card the decision asks about, beside the decision's own
+    /// choice. A card concern without it is asked again by Continue with feedback, and refuses
+    /// Continue without resolution.
+    /// </param>
     /// <returns>
     /// Null if there is no such run; otherwise whether the answer was taken. A run that is not
     /// waiting at a person's step is a refusal rather than a failure: the answer did not apply, and
@@ -110,7 +115,8 @@ public interface IRunCoordinator
         string id,
         string words,
         DecideAnswer? answer = null,
-        IReadOnlyList<HeldFileAnswer>? heldFiles = null);
+        IReadOnlyList<HeldFileAnswer>? heldFiles = null,
+        DecideAnswer? cardAnswer = null);
 
     /// <summary>
     /// Cancels a run that is working, waiting at a person's step, or paused at a decision: ends its
@@ -640,14 +646,16 @@ public sealed class RunCoordinator(
         string id,
         string words,
         DecideAnswer? answer = null,
-        IReadOnlyList<HeldFileAnswer>? heldFiles = null) =>
-        WithWriterSlotAsync(id, () => AnswerHeldAsync(id, words, answer, heldFiles));
+        IReadOnlyList<HeldFileAnswer>? heldFiles = null,
+        DecideAnswer? cardAnswer = null) =>
+        WithWriterSlotAsync(id, () => AnswerHeldAsync(id, words, answer, heldFiles, cardAnswer));
 
     private async Task<PersonActionResult?> AnswerHeldAsync(
         string id,
         string words,
         DecideAnswer? answer,
-        IReadOnlyList<HeldFileAnswer>? heldFiles)
+        IReadOnlyList<HeldFileAnswer>? heldFiles,
+        DecideAnswer? cardAnswer)
     {
         // Held under the run's one writer slot, so a second answer or a cancel cannot race this one
         // in the same working copy. Read only with the lock held. A request that read the run
@@ -670,6 +678,9 @@ public sealed class RunCoordinator(
             .Where(concern => concern.Kind == PauseConcernKind.LockedFiles
                 && concern.Answer is null
                 && concern.File is { Length: > 0 })
+            .ToList() ?? [];
+        var openCards = step.Concerns?
+            .Where(concern => concern.Kind == PauseConcernKind.OutsideCard && concern.Answer is null)
             .ToList() ?? [];
         var sent = heldFiles ?? [];
 
@@ -707,6 +718,20 @@ public sealed class RunCoordinator(
 
         var answers = new Dictionary<string, DecideAnswer>(StringComparer.Ordinal);
 
+        if (cardAnswer is { } cardChoice)
+        {
+            if (cardChoice is not (DecideAnswer.Allow or DecideAnswer.Drop))
+            {
+                return PersonActionResult.Refused("A card written by someone outside the repository may only be allowed or dropped.");
+            }
+
+            if (openCards.Count == 0)
+            {
+                return PersonActionResult.Refused(
+                    "This decision does not ask about a card written by someone outside the repository.");
+            }
+        }
+
         foreach (var one in sent)
         {
             if (!answers.TryAdd(one.File, one.Answer))
@@ -736,6 +761,13 @@ public sealed class RunCoordinator(
             return PersonActionResult.Refused(
                 $"Continue without resolution is refused while `{unanswered[0].File}` has neither "
                     + "Allow nor Drop: a held file is never published unanswered.");
+        }
+
+        if (deciding && answer == DecideAnswer.ContinueWithoutResolution && openCards.Count > 0 && cardAnswer is null)
+        {
+            return PersonActionResult.Refused(
+                "Continue without resolution is refused while the card written by someone outside the "
+                    + "repository has neither Allow nor Drop: it is never run unanswered.");
         }
 
         var attempt = _parts.Live.AttemptFor(id, _stopping.Token);
@@ -813,12 +845,16 @@ public sealed class RunCoordinator(
                         {
                             Decision = choice ?? step.Decision,
                             Concerns = step.Concerns is { } concerns
-                                ? [.. concerns.Select(concern =>
-                                    concern.Kind == PauseConcernKind.LockedFiles
-                                        && concern.File is { } file
-                                        && answers.TryGetValue(file, out var one)
-                                            ? concern with { Answer = one }
-                                            : concern)]
+                                ? [.. concerns.Select(concern => concern switch
+                                {
+                                    { Kind: PauseConcernKind.LockedFiles, File: { } file }
+                                        when answers.TryGetValue(file, out var one) =>
+                                        concern with { Answer = one },
+                                    { Kind: PauseConcernKind.OutsideCard, Answer: null }
+                                        when cardAnswer is not null =>
+                                        concern with { Answer = cardAnswer },
+                                    _ => concern,
+                                })]
                                 : null,
                         });
 

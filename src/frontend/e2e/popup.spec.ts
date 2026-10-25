@@ -14,6 +14,8 @@ import {
   judgeAskingRun,
   manyJudgeSessions,
   mergeableRun,
+  outsideCardRun,
+  OUTSIDE_CARD_TEXT,
   pausedRun,
   reviewedRun,
 } from './support/data'
@@ -491,6 +493,109 @@ test('A pause carrying a locked file shows the server\'s refusal when the file i
   await expect(dialog(page)).toContainText(
     'Continue without resolution is refused while `CLAUDE.md` has neither Allow nor Drop',
   )
+})
+
+test('At an outside-card pause, the popup names the writer and sends Allow beside the choice', async ({
+  page,
+  app,
+}) => {
+  app.runs = [outsideCardRun()]
+  await app.open()
+  await openPopup(page)
+
+  await expect(dialog(page)).toContainText('This card was opened by stranger')
+  await expect(dialog(page)).toContainText(OUTSIDE_CARD_TEXT)
+
+  // The stored text is shown as it was, never rendered: markup stays visible.
+  await expect(dialog(page).locator('script')).toHaveCount(0)
+  await expect(dialog(page)).toContainText("<script>alert('not run')</script>")
+  await expect(dialog(page)).toContainText('[the docs](https://example.test)')
+  await expect(dialog(page)).toContainText('**bold**')
+
+  // The live card's body differs, and it is the stored text that is shown in its place.
+  await expect(dialog(page)).not.toContainText('Opening /login?next=/cart drops the query string')
+
+  // The live card's body differs from the stored text, so the popup says so.
+  await expect(dialog(page)).toContainText('The card has changed on GitHub since the run asked.')
+
+  await dialog(page).getByRole('button', { name: 'allow', exact: true }).click()
+  await dialog(page).getByRole('button', { name: 'continue without resolution', exact: true }).click()
+
+  await expect
+    .poll(() => app.sent('POST', '/api/runs/run-1/answer').map(({ body }) => body))
+    .toEqual([
+      {
+        words: '',
+        answer: 'ContinueWithoutResolution',
+        cardAnswer: 'Allow',
+      },
+    ])
+})
+
+test('At an outside-card pause, Drop then Send sends the card answer with the choice', async ({
+  page,
+  app,
+}) => {
+  app.runs = [outsideCardRun()]
+  await app.open()
+  await openPopup(page)
+
+  await dialog(page).getByRole('button', { name: 'drop', exact: true }).click()
+  await dialog(page).getByRole('textbox', { name: 'Your answer' }).fill('Please run it.')
+  await dialog(page).getByRole('button', { name: 'continue with feedback', exact: true }).click()
+
+  await expect
+    .poll(() => app.sent('POST', '/api/runs/run-1/answer').map(({ body }) => body))
+    .toEqual([
+      {
+        words: 'Please run it.',
+        answer: 'ContinueWithFeedback',
+        cardAnswer: 'Drop',
+      },
+    ])
+})
+
+test("An outside-card pause shows the server's refusal when Continue without resolution has no answer", async ({
+  page,
+  app,
+}) => {
+  app.runs = [outsideCardRun()]
+  app.answer('POST', '/api/runs/run-1/answer', {
+    status: 409,
+    json: {
+      error:
+        'Continue without resolution is refused while the card written by someone outside the repository has neither Allow nor Drop: it is never run unanswered.',
+    },
+  })
+  await app.open()
+  await openPopup(page)
+
+  await dialog(page).getByRole('button', { name: 'continue without resolution', exact: true }).click()
+
+  await expect(dialog(page)).toContainText(
+    'Continue without resolution is refused while the card written by someone outside the repository',
+  )
+})
+
+test('An outside-card pause says nothing about a change when the live card is the stored text', async ({
+  page,
+  app,
+}) => {
+  app.runs = [outsideCardRun()]
+  app.answer('GET', '/api/board/issues/acme/shop/101', {
+    json: {
+      body: OUTSIDE_CARD_TEXT.slice(OUTSIDE_CARD_TEXT.indexOf('\n') + 1),
+      author: 'stranger',
+      createdAt: '2026-10-05T09:00:00Z',
+      commentCount: 0,
+      comments: [],
+    },
+  })
+  await app.open()
+  await openPopup(page)
+
+  await expect(dialog(page)).toContainText(OUTSIDE_CARD_TEXT)
+  await expect(dialog(page)).not.toContainText('The card has changed on GitHub since the run asked.')
 })
 
 test("A loop's own decision with no concerns joined shows as before, with no concern list", async ({

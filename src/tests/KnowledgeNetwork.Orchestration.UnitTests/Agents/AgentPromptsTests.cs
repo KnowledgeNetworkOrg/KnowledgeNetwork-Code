@@ -198,6 +198,24 @@ public sealed class AgentPromptsTests
         }
     }
 
+    [Fact]
+    public void For_BriefWithACardWriter_NeverShowsTheLogin()
+    {
+        // Who wrote the card is the run's business, not something an agent is told.
+        var brief = Brief with { CardWriter = "stranger" };
+
+        foreach (var role in Enum.GetValues<StepRole>())
+        {
+            AgentPrompts.For(role, brief, new AgentPrompts.PromptInput("the plan", "the check"))
+                .ShouldNotContain("stranger", Case.Sensitive);
+        }
+
+        foreach (var moment in Enum.GetValues<JudgeMoment>())
+        {
+            AgentPrompts.Judge(brief, moment).ShouldNotContain("stranger", Case.Sensitive);
+        }
+    }
+
     [Theory]
     [InlineData(ReviewLevels.ExhaustiveName)]
     [InlineData(ReviewLevels.StrictName)]

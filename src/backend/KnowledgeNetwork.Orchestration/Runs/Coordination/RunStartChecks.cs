@@ -103,4 +103,30 @@ public static class RunStartChecks
 
         return null;
     }
+
+    /// <summary>
+    /// Where a stored run's first review or approve step sits, or null when its list has no such
+    /// step besides an outside-card decision.
+    /// </summary>
+    /// <remarks>
+    /// The outside-card decision asks before anything has been pushed, so it is not a place a draft
+    /// pull request can open. Leaving it out keeps a card the person drops from opening one.
+    /// </remarks>
+    internal static int? BoundaryIn(IEnumerable<RunStep> steps)
+    {
+        var position = 0;
+
+        foreach (var step in steps)
+        {
+            if (step.Origin != RunStepOrigin.OutsideCard
+                && (step.Kind is RunStepKind.Review or RunStepKind.Approve))
+            {
+                return position;
+            }
+
+            position++;
+        }
+
+        return null;
+    }
 }

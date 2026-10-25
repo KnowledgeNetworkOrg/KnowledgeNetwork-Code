@@ -56,6 +56,7 @@ import { RunStartNote } from './board/RunPanelCard'
 import { StepStop } from './StepStop'
 import {
   ago,
+  cardAnswerOf,
   chipOf,
   currentStop,
   hasItsRecord,
@@ -337,6 +338,15 @@ export function OpenedCard({
   const chooseHeld = (concern: string, answer: 'Allow' | 'Drop') =>
     setHeldChoices((chosen) => ({ ...chosen, [concern]: answer }))
 
+  const cardAnswerAtGate = (run: Run) => {
+    const gate = gateOf(run)
+
+    return cardAnswerOf(
+      gate === null ? undefined : run.pauses.find((one) => one.position === gate),
+      heldChoices,
+    )
+  }
+
   const attempts = viewed === undefined ? 0 : attemptsOf(viewed)
   const events = useRunEvents(viewed?.id ?? null, attempts)
   // The words of a step that has just ended are new, so a step ending is what reads them again. A
@@ -509,7 +519,7 @@ export function OpenedCard({
     answer: Extract<DecideAnswer, 'Pause' | 'ContinueWithoutResolution'>,
   ) =>
     act(DECIDE_REFUSED[answer], async () => {
-      await answerRun(run.id, '', answer, heldAnswersAtGate(run))
+      await answerRun(run.id, '', answer, heldAnswersAtGate(run), cardAnswerAtGate(run))
       setHeldChoices({})
       onChanged(false)
     })
@@ -984,6 +994,8 @@ export function OpenedCard({
             offline={offline}
             heldChoices={heldChoices}
             onHeldChoice={chooseHeld}
+            liveTitle={card.title}
+            liveBody={issue.card?.body ?? null}
             onAnswered={() => {
               setHeldChoices({})
               onChanged(false)

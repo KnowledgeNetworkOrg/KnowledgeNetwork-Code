@@ -15,6 +15,7 @@ import {
   type PullRequestRunStep,
   type Run,
   type RunBlockStepState,
+  type RunPauseConcern,
   type RunStep,
   type RunStepKind,
   type WorkflowStepApi,
@@ -288,4 +289,39 @@ export function heldAnswers(
         choices[concern.id] !== undefined,
     )
     .map((concern) => ({ file: concern.file as string, answer: choices[concern.id] }))
+}
+
+/**
+ * The Allow or Drop chosen for an outside-card concern left unanswered, sent beside the pause's own
+ * choice. A choice made at another pause never rides along, because it is kept by concern id.
+ */
+export function cardAnswerOf(
+  pause: Run['pauses'][number] | undefined,
+  choices: Record<string, 'Allow' | 'Drop'>,
+): 'Allow' | 'Drop' | undefined {
+  if (pause === undefined) return undefined
+
+  const concern = pause.concerns.find(
+    (one) => one.kind === 'OutsideCard' && one.answer === null && choices[one.id] !== undefined,
+  )
+
+  return concern === undefined ? undefined : choices[concern.id]
+}
+
+/**
+ * Whether the live card differs from the text an outside-card concern stored. The stored text is the
+ * title, a newline, and the body; a GitHub title has no newline, so the first one splits them.
+ */
+export function cardChangedSince(
+  concern: RunPauseConcern,
+  liveTitle: string,
+  liveBody: string,
+): boolean {
+  if (concern.cardText === null) return false
+
+  const newline = concern.cardText.indexOf('\n')
+  const title = newline < 0 ? concern.cardText : concern.cardText.slice(0, newline)
+  const body = newline < 0 ? '' : concern.cardText.slice(newline + 1)
+
+  return title !== liveTitle || body !== liveBody
 }

@@ -3071,6 +3071,15 @@ public sealed class SqliteRunStoreTests : IDisposable
                     Session = 2,
                     Place = 0,
                 },
+                new PauseConcern
+                {
+                    Id = "3.3",
+                    Kind = PauseConcernKind.OutsideCard,
+                    Sentence = "A card from outside.",
+                    CardVersion = "0123456789abcdef",
+                    CardText = "A title\nA body with \"quotes\", a café and a newline.\nSecond line.",
+                    Answer = DecideAnswer.Allow,
+                },
             ],
         };
 
@@ -3082,6 +3091,11 @@ public sealed class SqliteRunStoreTests : IDisposable
         restarted.Steps[2].Concerns![1].Kind.ShouldBe(PauseConcernKind.JudgeQuestion);
         restarted.Steps[2].Concerns![1].Id.ShouldBe("3.2");
         restarted.Steps[2].Concerns![1].Session.ShouldBe(2);
+        restarted.Steps[2].Concerns![2].Kind.ShouldBe(PauseConcernKind.OutsideCard);
+        restarted.Steps[2].Concerns![2].CardVersion.ShouldBe("0123456789abcdef");
+        restarted.Steps[2].Concerns![2].CardText.ShouldBe(
+            "A title\nA body with \"quotes\", a café and a newline.\nSecond line.");
+        restarted.Steps[2].Concerns![2].Answer.ShouldBe(DecideAnswer.Allow);
     }
 
     [Fact]

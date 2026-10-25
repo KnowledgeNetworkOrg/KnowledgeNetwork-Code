@@ -4,6 +4,8 @@ import type { RunEvent } from '../api/runEvents'
 import { messageOf } from '../api/http'
 import { answerRun, type Run, type StepWords } from '../api/runs'
 import {
+  cardAnswerOf,
+  cardChangedSince,
   chipOf,
   eventsOf,
   factsOf,
@@ -40,6 +42,8 @@ export function StepStop({
   heldChoices,
   onHeldChoice,
   onAnswered,
+  liveTitle,
+  liveBody,
 }: {
   run: Run
   position: number
@@ -57,6 +61,10 @@ export function StepStop({
   heldChoices: Record<string, 'Allow' | 'Drop'>
   onHeldChoice: (concern: string, answer: 'Allow' | 'Drop') => void
   onAnswered: () => void
+  /** The live card's title, as the board holds it. */
+  liveTitle: string
+  /** The live card's issue body, or null until it has loaded. */
+  liveBody: string | null
 }) {
   const step = run.steps[position]
   const state = stopState(run, position)
@@ -93,6 +101,7 @@ export function StepStop({
         text,
         decision ? 'ContinueWithFeedback' : undefined,
         decision ? heldAnswers(pause, heldChoices) : undefined,
+        decision ? cardAnswerOf(pause, heldChoices) : undefined,
       )
       onAnswered()
     } catch (caught) {
@@ -178,7 +187,22 @@ export function StepStop({
                   {concern.missing !== null && concern.missing.length > 0 && (
                     <span className="mt-1 block text-[12.5px] text-ink-2">What is missing: {concern.missing}</span>
                   )}
-                  {concern.kind === 'LockedFiles' && concern.file !== null && (
+                  {concern.kind === 'OutsideCard' && concern.cardText !== null && concern.answer === null && (
+                    <>
+                      <span className={`${LABEL} mt-2 block`}>the card as the run asked about it</span>
+                      <div className="mt-1 max-h-64 overflow-auto rounded border border-rule bg-raised px-3 py-2 text-[12.5px] leading-relaxed break-words whitespace-pre-wrap text-ink-1">
+                        {concern.cardText}
+                      </div>
+                      {liveBody !== null && cardChangedSince(concern, liveTitle, liveBody) && (
+                        <span className="mt-1 block text-[12.5px] text-ink-2">
+                          The card has changed on GitHub since the run asked. This is the text you would
+                          be approving; the run will ask again about the new text.
+                        </span>
+                      )}
+                    </>
+                  )}
+                  {((concern.kind === 'LockedFiles' && concern.file !== null) ||
+                    concern.kind === 'OutsideCard') && (
                     <span className="mt-2 flex gap-2">
                       {(['Allow', 'Drop'] as const).map((one) => (
                         <button

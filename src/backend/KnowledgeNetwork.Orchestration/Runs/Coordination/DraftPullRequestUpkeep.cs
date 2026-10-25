@@ -43,7 +43,7 @@ public sealed class DraftPullRequestUpkeep(
             return;
         }
 
-        if (RunStartChecks.BoundaryIn(run.Steps.Select(step => step.Kind)) is not { } boundary
+        if (RunStartChecks.BoundaryIn(run.Steps) is not { } boundary
             || position + 1 < boundary)
         {
             return;
@@ -242,7 +242,7 @@ public sealed class DraftPullRequestUpkeep(
     /// </remarks>
     internal static bool MayHoldUnrecordedPullRequest(Run run, int position) =>
         run.PullRequestNumber is null
-        && (RunStartChecks.BoundaryIn(run.Steps.Select(step => step.Kind)) is { } boundary
+        && (RunStartChecks.BoundaryIn(run.Steps) is { } boundary
             ? position >= boundary
             : run.Steps[^1].Attempt > 1);
 

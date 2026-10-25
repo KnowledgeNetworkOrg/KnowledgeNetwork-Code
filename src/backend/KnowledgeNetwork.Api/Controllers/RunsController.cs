@@ -259,7 +259,7 @@ public class RunsController(
     [ProducesResponseType(StatusCodes.Status409Conflict)]
     public async Task<IActionResult> Answer(string id, [FromBody] AnswerStepRequest request)
     {
-        var result = await runs.AnswerAsync(id, request.Words ?? "", request.Answer, request.HeldFiles);
+        var result = await runs.AnswerAsync(id, request.Words ?? "", request.Answer, request.HeldFiles, request.CardAnswer);
 
         if (result is null)
         {

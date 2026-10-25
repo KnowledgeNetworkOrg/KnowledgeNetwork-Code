@@ -45,6 +45,7 @@ export type RunStepOrigin =
   | 'LandLoop'
   | 'LockedFiles'
   | 'ConflictJudge'
+  | 'OutsideCard'
 
 /**
  * Who does a step. The tool's steps are deterministic git and GitHub calls; the agent's edit
@@ -189,7 +190,7 @@ export interface RunStep {
   durationSeconds: number | null
 }
 
-export type PauseConcernKind = 'LoopReason' | 'ReviewerQuestion' | 'JudgeQuestion' | 'LockedFiles'
+export type PauseConcernKind = 'LoopReason' | 'ReviewerQuestion' | 'JudgeQuestion' | 'LockedFiles' | 'OutsideCard'
 
 /** One thing a pause asks the person about, with its own lasting id. */
 export interface RunPauseConcern {
@@ -203,6 +204,10 @@ export interface RunPauseConcern {
   place: number | null
   /** The locked file this concern holds, on a locked-file concern; null on every other kind. */
   file: string | null
+  /** The card's version an outside-card concern asks about; null on every other kind. */
+  cardVersion: string | null
+  /** The card's text an outside-card concern asks about; null on every other kind. */
+  cardText: string | null
   /** Whether an earlier Allow no longer applies to this file. */
   earlierAllowNoLongerApplies: boolean
   /** This file's Allow or Drop once answered; null while it waits. */
@@ -543,11 +548,17 @@ export const answerRun = (
   words: string,
   answer?: DecideAnswer,
   heldFiles?: HeldFileAnswer[],
+  cardAnswer?: 'Allow' | 'Drop',
   signal?: AbortSignal,
 ) =>
   postJson<Run>(
     `/api/runs/${id}/answer`,
-    heldFiles !== undefined && heldFiles.length > 0 ? { words, answer, heldFiles } : { words, answer },
+    {
+      words,
+      answer,
+      ...(heldFiles !== undefined && heldFiles.length > 0 ? { heldFiles } : {}),
+      ...(cardAnswer !== undefined ? { cardAnswer } : {}),
+    },
     signal,
   )
 

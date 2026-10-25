@@ -159,17 +159,59 @@ public sealed class RunWalking(
 
         if (!brief.WrittenByTrustedWriter)
         {
-            await stepStopping.StopAsync(
-                runId,
-                from,
-                "This card was written by someone outside the repository. Copy its text into a card of your own to run it.",
-                stopping,
-                judgeFailure: false);
+            var approval = OutsideCardApproval.Of(run, brief.CardVersion);
 
-            return;
+            if (approval == OutsideCardApprovalResult.Dropped)
+            {
+                await stepStopping.StopAsync(
+                    runId,
+                    from,
+                    "The person chose not to run a card written by someone outside the repository.",
+                    stopping,
+                    judgeFailure: false);
+
+                return;
+            }
+
+            if (approval != OutsideCardApprovalResult.Allowed)
+            {
+                // A pause can only be put before a step that has not begun. A retried step is already
+                // running, so it stops instead and tells the person to run the card again.
+                if (from >= run.Steps.Count || run.Steps[from].State != RunStepState.Waiting)
+                {
+                    await stepStopping.StopAsync(
+                        runId,
+                        from,
+                        "This card was written by someone outside the repository, and you have not allowed it as it reads now. Run the card again to be asked.",
+                        stopping,
+                        judgeFailure: false);
+
+                    return;
+                }
+
+                var sentence = OutsideCardSentence(brief, approval == OutsideCardApprovalResult.EditedSinceAllowed);
+
+                if (judgePauses.BeforeStep(runId, run, from, sentence, brief.CardVersion, brief.CardText) is not { } pause)
+                {
+                    return;
+                }
+
+                await roundEnding.ReachAsync(runId, pause, stopping, brief.CardText);
+
+                return;
+            }
         }
 
         await RunStepsAsync(runId, from, brief, attempt, stopping);
+    }
+
+    private static string OutsideCardSentence(TaskBrief brief, bool edited)
+    {
+        var writer = brief.CardWriter is { Length: > 0 } login ? login : "an account that no longer exists";
+
+        return edited
+            ? $"This card was opened by {writer}, who is outside the repository, and its text changed after you allowed it. Allow runs it as it reads now. Drop ends the run."
+            : $"This card was opened by {writer}, who is outside the repository. Allow runs it as it reads now. Drop ends the run.";
     }
 
     /// <summary>

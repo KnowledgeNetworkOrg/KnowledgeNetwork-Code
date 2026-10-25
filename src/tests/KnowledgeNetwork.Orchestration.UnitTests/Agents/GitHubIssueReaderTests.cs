@@ -258,6 +258,52 @@ public sealed class GitHubIssueReaderTests
     }
 
     [Fact]
+    public async Task ReadAsync_OutsideWriter_CarriesTheLogin()
+    {
+        var gh = new PretendGh(
+            """
+            {"data":{"repository":{"issueOrPullRequest":{
+              "number":31,
+              "title":"The agent steps",
+              "body":"Make it real.",
+              "url":"https://github.com/someone/some-repo/issues/31",
+              "author":{"login":"stranger"},
+              "authorAssociation":"NONE",
+              "comments":{"nodes":[]}
+            }}}}
+            """);
+
+        var issue = await Reader(gh).ReadAsync("someone/some-repo", 31);
+
+        issue.ShouldNotBeNull();
+        issue.Writer.ShouldBe("stranger");
+        issue.WrittenByTrustedWriter.ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task ReadAsync_DeletedAuthor_CarriesAnEmptyWriter()
+    {
+        var gh = new PretendGh(
+            """
+            {"data":{"repository":{"issueOrPullRequest":{
+              "number":31,
+              "title":"The agent steps",
+              "body":"Make it real.",
+              "url":"https://github.com/someone/some-repo/issues/31",
+              "author":null,
+              "authorAssociation":"OWNER",
+              "comments":{"nodes":[]}
+            }}}}
+            """);
+
+        var issue = await Reader(gh).ReadAsync("someone/some-repo", 31);
+
+        issue.ShouldNotBeNull();
+        issue.Writer.ShouldBe("");
+        issue.WrittenByTrustedWriter.ShouldBeFalse();
+    }
+
+    [Fact]
     public async Task ReadAsync_OutsideWritersCardWithEarlierPages_ReadsNoFurther()
     {
         // The run stops on the card's writer alone, and an older page that failed to read would

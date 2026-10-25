@@ -119,6 +119,49 @@ public sealed class JudgePauses(IRunStore runs, IJudgeSessions sessions)
     }
 
     /// <summary>
+    /// Writes a new decision directly before <paramref name="position"/>, asking whether a card
+    /// written outside the repository may be run as it reads now.
+    /// </summary>
+    /// <remarks>
+    /// A concern asked again keeps the id its first asking gave it, so a re-ask names the first pause.
+    /// </remarks>
+    public JudgePause? BeforeStep(
+        string runId,
+        Run run,
+        int position,
+        string sentence,
+        string cardVersion,
+        string cardText)
+    {
+        if (position <= 0 || position >= run.Steps.Count)
+        {
+            return null;
+        }
+
+        var first = run.Steps
+            .SelectMany(step => step.Concerns ?? [])
+            .FirstOrDefault(concern => concern.Kind == PauseConcernKind.OutsideCard)?.Id;
+
+        return Insert(
+            runId,
+            run,
+            position - 1,
+            run.Steps[position - 1].Stage,
+            [],
+            [],
+            origin: RunStepOrigin.OutsideCard,
+            detail: sentence,
+            concern: id => new PauseConcern
+            {
+                Id = first ?? $"{id}.1",
+                Kind = PauseConcernKind.OutsideCard,
+                Sentence = sentence,
+                CardVersion = cardVersion,
+                CardText = cardText,
+            });
+    }
+
+    /// <summary>
     /// Asks again the questions a person's answer left open, in one pause directly after the
     /// answered one: the held-file pause that same answer added, when it did, otherwise a new
     /// decision. Null when no open question names a question of the answered pause.
@@ -185,9 +228,13 @@ public sealed class JudgePauses(IRunStore runs, IJudgeSessions sessions)
         int insertAfter,
         RunStage stage,
         IReadOnlyList<JudgeQuestion> questions,
-        IReadOnlyList<HeldFileFact> held)
+        IReadOnlyList<HeldFileFact> held,
+        RunStepOrigin? origin = null,
+        string? detail = null,
+        Func<int, PauseConcern>? concern = null)
     {
-        var origin = questions.Count > 0 ? RunStepOrigin.ConflictJudge : RunStepOrigin.LockedFiles;
+        var stepOrigin = origin
+            ?? (questions.Count > 0 ? RunStepOrigin.ConflictJudge : RunStepOrigin.LockedFiles);
 
         var change = new LoopChange
         {
@@ -202,10 +249,10 @@ public sealed class JudgePauses(IRunStore runs, IJudgeSessions sessions)
                     Name = LoopRules.DecisionName,
                     Kind = RunStepKind.Approve,
                     Performer = RunPerformer.Person,
-                    Origin = origin,
-                    Detail = questions.Count > 0 ? DecisionSentence : HeldSentence(held),
+                    Origin = stepOrigin,
+                    Detail = detail ?? (questions.Count > 0 ? DecisionSentence : HeldSentence(held)),
                     Stage = stage,
-                    BlockPart = origin == RunStepOrigin.ConflictJudge ? PartHeldBack(run, insertAfter) : null,
+                    BlockPart = stepOrigin == RunStepOrigin.ConflictJudge ? PartHeldBack(run, insertAfter) : null,
                 },
             ],
             AddsADecision = true,
@@ -218,7 +265,10 @@ public sealed class JudgePauses(IRunStore runs, IJudgeSessions sessions)
             var applied = current.Applying(change);
             var id = applied.Steps[position].Id;
 
-            return applied.WithStep(position, step => step with { Concerns = Built(id, questions, held) });
+            return applied.WithStep(position, step => step with
+            {
+                Concerns = concern is null ? Built(id, questions, held) : [concern(id)],
+            });
         });
 
         return new JudgePause(position);

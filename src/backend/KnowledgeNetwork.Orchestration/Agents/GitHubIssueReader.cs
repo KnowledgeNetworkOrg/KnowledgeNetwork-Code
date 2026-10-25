@@ -15,7 +15,8 @@ public sealed record IssueDetail(
     string Body,
     string Url,
     bool WrittenByTrustedWriter,
-    IReadOnlyList<IssueComment> Comments);
+    IReadOnlyList<IssueComment> Comments,
+    string Writer = "");
 
 /// <summary>One comment on an issue, as the popup draws it: the node's id, the author's login (null
 /// for a deleted account), when it was written, and its unrendered markdown.</summary>
@@ -218,7 +219,8 @@ public sealed class GitHubIssueReader(IGhCliRunner gh, ILogger<GitHubIssueReader
                 card.GetProperty("body").GetString() ?? "",
                 card.GetProperty("url").GetString() ?? "",
                 writtenByTrustedWriter,
-                comments);
+                comments,
+                Author(card));
         }
         catch (GitHubCliException ex)
         {

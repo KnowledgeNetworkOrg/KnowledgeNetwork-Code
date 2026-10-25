@@ -72,6 +72,32 @@ public sealed class TaskBriefBuilderTests
         brief.WrittenByTrustedWriter.ShouldBeFalse();
     }
 
+    [Fact]
+    public async Task BuildAsync_CardWrittenByAnOutsideWriter_CarriesTheLogin()
+    {
+        var brief = await Build(new IssueDetail(
+            31,
+            "The agent steps",
+            "Make it real.",
+            "https://github.com/someone/some-repo/issues/31",
+            false,
+            [],
+            "stranger"));
+
+        brief.CardWriter.ShouldBe("stranger");
+    }
+
+    [Fact]
+    public async Task BuildAsync_DraftCard_CarriesNoWriter()
+    {
+        var issues = Substitute.For<IGitHubIssueReader>();
+        var draft = RunBuilder.Usual().Build() with { CardNumber = null };
+
+        var brief = await new TaskBriefBuilder(issues).BuildAsync(draft);
+
+        brief.CardWriter.ShouldBeNull();
+    }
+
     private static async Task<TaskBrief> Build(IssueDetail issue)
     {
         var issues = Substitute.For<IGitHubIssueReader>();
