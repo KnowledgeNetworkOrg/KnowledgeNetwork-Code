@@ -137,8 +137,13 @@ export function BoardFrame(props: BoardFrameProps): JSX.Element
  *  - `projects`: every project board the app can show, in order; `detail` an optional second line
  *    (the owner, or the repository it reads).
  *  - `project`: the shown one's `key`; unknown or omitted, the first is ticked.
- *  - `onProject(key)`: called after the menu starts closing, never for the one already shown. Set
- *    `project` to the new key AT ONCE, then load that board; the frame's columns follow when the read
+ *  - `onProject(key)`: called after the menu starts closing, FOR EVERY PICK, THE SHOWN BOARD'S TOO
+ *    (owner 2026-10-26; until then it skipped the shown one, which left Settings with no way back once
+ *    the brand link and the board tab were gone). So the handler MUST: go to the board when it is not
+ *    on screen (Settings, any later page), whichever board was picked; and on the board, RETURN before
+ *    storing a pick of the shown board (no `ProjectStore.write`), or re-picking the ticked board pins
+ *    a board the person never chose.
+ *    Set `project` to the new key AT ONCE, then load that board; the frame's columns follow when the read
  *    lands. Remember it with `ProjectStore.write(key)`; read it back with `ProjectStore.read()` on start.
  *  ITS WIDTH IS THE PERSON'S, AND BUILT IN (owner 2026-10-20): the menu's right border drags
  *  (`PaneDivider`; keyboard ← → on it too, double-click or Enter resets to 320), 260 to 560 and never

@@ -486,7 +486,9 @@ export function ProjectMenu({ projects = [], project, onProject, name = 'Knowled
     onReset: () => { setChosen(M.width); setDrag(null); ProjectStore.writeWidth(null) },
     now: drawn, min: M.minWidth, max: Math.min(cap, M.maxWidth),
   }
-  const pick = (key) => { close(true); if (key !== shown && onProject) onProject(key) }
+  /* EVERY pick reaches the host, the shown board's too (owner 2026-10-26): off the board (Settings),
+     picking the board you are on is the way back to it */
+  const pick = (key) => { close(true); if (onProject) onProject(key) }
   const slideIn = 'transform var(' + M.enter + ') var(' + M.enterEase + ')'
   const slideOut = 'transform var(' + M.leave + ') var(' + M.leaveEase + ')'
   const fadeIn = 'opacity var(' + M.enter + ') var(' + M.enterEase + ')'
