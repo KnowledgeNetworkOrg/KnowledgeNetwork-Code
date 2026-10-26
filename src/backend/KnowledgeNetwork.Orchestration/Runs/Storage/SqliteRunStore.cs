@@ -948,7 +948,7 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts, IJudgeSessions
     /// So a loop may add or drop its waiting steps, and a person's step may be marked reached, while
     /// no state moves (ADR-009 §1).
     /// </remarks>
-    private static bool SameStates(Run before, Run after)
+    internal static bool SameStates(Run before, Run after)
     {
         var anchor = LastLeftWaiting(before);
 
@@ -978,7 +978,7 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts, IJudgeSessions
     /// place, yet puts <c>M</c> deeper in the tail. Read from the end, such a change drops <c>X</c>
     /// and adds it back, so a step both dropped and added is the sign.
     /// </remarks>
-    private static bool StepsAddedOrDroppedOnlyDirectlyAfterTheLastFinished(Run before, Run after)
+    internal static bool StepsAddedOrDroppedOnlyDirectlyAfterTheLastFinished(Run before, Run after)
     {
         if (FirstShapeDifference(before.Steps, after.Steps) is not { } changed)
         {
@@ -1036,7 +1036,7 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts, IJudgeSessions
     /// step a loop inserted may go, and only while it still waits (ADR-009 §1; #269). A pure add
     /// drops nothing and always passes.
     /// </remarks>
-    private static bool DropsOnlyWaitingLoopSteps(Run before, Run after)
+    internal static bool DropsOnlyWaitingLoopSteps(Run before, Run after)
     {
         var anchor = ChangeAnchor(before, after);
 
@@ -1059,7 +1059,7 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts, IJudgeSessions
     }
 
     /// <summary>Whether the two lists hold a different step, or a different length, at any position.</summary>
-    private static int? FirstShapeDifference(IReadOnlyList<RunStep> before, IReadOnlyList<RunStep> after)
+    internal static int? FirstShapeDifference(IReadOnlyList<RunStep> before, IReadOnlyList<RunStep> after)
     {
         var count = Math.Max(before.Count, after.Count);
 
@@ -1094,7 +1094,7 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts, IJudgeSessions
     /// still shares with the after list taken off. Additions and drops both land directly after the
     /// anchor, so comparing from the end tells a dropped step from one that only moved up.
     /// </summary>
-    private static IReadOnlyList<RunStep> DroppedAfter(Run before, Run after, int anchor) =>
+    internal static IReadOnlyList<RunStep> DroppedAfter(Run before, Run after, int anchor) =>
         TailNotShared(before, after, anchor);
 
     /// <summary>
@@ -1132,14 +1132,14 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts, IJudgeSessions
     /// Any change in a step's shape is the signal, not only the count: replacing a reached gate in
     /// place is the same redraw of the list as inserting one (ADR-009 §1; #269).
     /// </remarks>
-    private static bool StepListChanged(Run before, Run after) =>
+    internal static bool StepListChanged(Run before, Run after) =>
         FirstShapeDifference(before.Steps, after.Steps) is not null;
 
     /// <summary>
     /// Whether nothing is running and the next step has not begun, which is the only moment an
     /// update may redraw the list.
     /// </summary>
-    private static bool BetweenSteps(Run run)
+    internal static bool BetweenSteps(Run run)
     {
         if (run.Steps.Any(step => step.State == RunStepState.Running))
         {
@@ -1155,7 +1155,7 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts, IJudgeSessions
     /// Why a new run's step identities are wrong, or null when each step has its own number from 1,
     /// the run's next number is past them all, and nothing has been dropped yet (#373).
     /// </summary>
-    private static string? NewRunIdentityProblem(Run run)
+    internal static string? NewRunIdentityProblem(Run run)
     {
         if (run.DroppedSteps.Count > 0)
         {
@@ -1174,7 +1174,7 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts, IJudgeSessions
     /// shape is refused as a changed identity; no loop does that today, since an added step takes the
     /// next round.
     /// </remarks>
-    private static string? IdentityProblem(Run before, Run after)
+    internal static string? IdentityProblem(Run before, Run after)
     {
         if (after.NextStepId < before.NextStepId)
         {
@@ -1257,7 +1257,7 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts, IJudgeSessions
     /// lists. A waiting step is left free, because a person's step is marked reached by setting its
     /// start time, without a move.
     /// </remarks>
-    private static bool SameStartedSteps(Run before, Run after)
+    internal static bool SameStartedSteps(Run before, Run after)
     {
         for (var position = 0; position < before.Steps.Count; position++)
         {

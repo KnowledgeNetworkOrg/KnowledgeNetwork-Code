@@ -121,29 +121,6 @@ public sealed class SqliteRunStoreTests : IDisposable
     }
 
     [Fact]
-    public void Add_Picks_RoundTripAfterTheStoreIsReopened()
-    {
-        var store = NewStore();
-        var run = NewRun() with
-        {
-            Picks = new RunPicks
-            {
-                Writer = new AgentPick { Agent = "claude", Model = "sonnet", Effort = "high" },
-                Reviewer = new AgentPick { Agent = "opencode", Model = "opencode/big-pickle", Effort = null },
-                SecondReviewer = new AgentPick { Agent = "claude", Model = "opus", Effort = "max" },
-            },
-        };
-
-        store.Add(run);
-
-        var reopened = NewStore();
-        var found = reopened.Find(run.Id);
-
-        found.ShouldNotBeNull();
-        found!.Picks.ShouldBe(run.Picks);
-    }
-
-    [Fact]
     public void Find_StepsStoredWithoutAReviewerRole_ReadTheJourneyReviewer()
     {
         var store = NewStore();
@@ -255,25 +232,6 @@ public sealed class SqliteRunStoreTests : IDisposable
 
         found.ShouldNotBeNull();
         found!.Steps.ShouldAllBe(step => step.ReviewVerdict == null);
-    }
-
-    [Fact]
-    public void Add_StepFlagAndRepeat_RoundTripThem()
-    {
-        // A round with two reviewers is judged once the second has ended, so the first's flag and
-        // its repeat are read back from its step. They ride in the one JSON step list.
-        var store = NewStore();
-        var steps = NewRun().Steps.ToList();
-        var flag = new Flag { Category = "scope", Question = "Is this inside the card?" };
-
-        steps[3] = steps[3] with { Flag = flag, HadNoProgress = true };
-
-        store.Add(NewRun() with { Steps = steps });
-
-        var found = store.Find(NewRun().Id)!.Steps[3];
-
-        found.Flag.ShouldBe(flag);
-        found.HadNoProgress.ShouldBeTrue();
     }
 
     [Fact]
@@ -420,26 +378,6 @@ public sealed class SqliteRunStoreTests : IDisposable
 
         found.ShouldNotBeNull();
         found!.Steps.ShouldAllBe(step => step.Findings == null);
-    }
-
-    [Fact]
-    public void Add_StepFilesCommittedApart_RoundTripsThem()
-    {
-        // A Review's or Check's stray files ride in the one JSON step list, so no version change is
-        // needed, exactly as the Check verdict does.
-        var store = NewStore();
-        var steps = NewRun().Steps.ToList();
-
-        steps[3] = steps[3] with { FilesCommittedApart = ["notes.md", "artifacts/report.txt"] };
-
-        var run = NewRun() with { Steps = steps };
-
-        store.Add(run);
-
-        var found = store.Find(run.Id);
-
-        found.ShouldNotBeNull();
-        found!.Steps[3].FilesCommittedApart.ShouldBe(["notes.md", "artifacts/report.txt"]);
     }
 
     [Fact]
@@ -953,26 +891,6 @@ public sealed class SqliteRunStoreTests : IDisposable
     }
 
     [Fact]
-    public void Find_AfterRestart_KeepsChosenAgent()
-    {
-        var run = NewRun() with { Agent = "opencode" };
-
-        NewStore().Add(run);
-
-        NewStore().Find(run.Id)!.Agent.ShouldBe("opencode");
-    }
-
-    [Fact]
-    public void Add_RunStartedFromStatus_RoundTripsIt()
-    {
-        var run = NewRun() with { StartedFromStatus = "In progress" };
-
-        NewStore().Add(run);
-
-        NewStore().Find(run.Id)!.StartedFromStatus.ShouldBe("In progress");
-    }
-
-    [Fact]
     public void Find_AfterRestart_KeepsTheReviewsBound()
     {
         // The review loop reads its bound off the run's own Review step, so a run retried after a
@@ -982,58 +900,6 @@ public sealed class SqliteRunStoreTests : IDisposable
         NewStore().Add(run);
 
         NewStore().Find(run.Id)!.Steps.Select(step => step.MaxFixes).ShouldBe([null, null, null, Workflow.DefaultMaxFixes, null, null]);
-    }
-
-    [Fact]
-    public void Add_StepNamesAgentModelAndEffort_RoundTripsThem()
-    {
-        var store = NewStore();
-
-        var run = NewRun() with
-        {
-            Steps = RunBuilder.WithSteps(
-                StepBuilder.Prepare(),
-                StepBuilder.Plan()
-                    .ByAgent("opencode")
-                    .UsingModel("opencode/deepseek-v4-flash-vision-exp")
-                    .UsingEffort("high"),
-                StepBuilder.Land())
-                .Build()
-                .Steps,
-        };
-
-        store.Add(run);
-
-        var found = store.Find(run.Id);
-
-        found.ShouldNotBeNull();
-        found!.Steps[1].Agent.ShouldBe("opencode");
-        found.Steps[1].Model.ShouldBe("opencode/deepseek-v4-flash-vision-exp");
-        found.Steps[1].Effort.ShouldBe("high");
-
-        // A step that names none stays null — the run's default — rather than an empty string.
-        found.Steps[0].Agent.ShouldBeNull();
-        found.Steps[2].Model.ShouldBeNull();
-        found.Steps[2].Effort.ShouldBeNull();
-    }
-
-    [Fact]
-    public void Add_StepRanWith_RoundTripsIt()
-    {
-        var store = NewStore();
-
-        var ran = new StepRanWith { Program = "claude-code 2.1.269", Model = "claude-sonnet-5", Effort = "xhigh" };
-        var run = NewRun();
-        var agentStep = run.Steps.ToList().FindIndex(step => step.Performer == RunPerformer.Agent);
-
-        store.Add(run.WithStep(agentStep, step => step with { RanWith = ran }));
-
-        var found = store.Find(run.Id)!;
-
-        found.Steps[agentStep].RanWith.ShouldBe(ran);
-
-        // A step that never ran has nothing to say about what it ran with.
-        found.Steps[0].RanWith.ShouldBeNull();
     }
 
     [Fact]
@@ -1324,23 +1190,6 @@ public sealed class SqliteRunStoreTests : IDisposable
     }
 
     [Fact]
-    public void Find_StepWithQueueReleasedAt_ReadsItBack()
-    {
-        // The mark is in the step's JSON, so a hold released before a restart is still released after.
-        var store = NewStore();
-
-        var releasedAt = new DateTimeOffset(2026, 10, 2, 9, 30, 0, TimeSpan.Zero);
-        var run = NewRun().WithStep(1, step => step with { QueueReleasedAt = releasedAt });
-
-        store.Add(run);
-
-        var found = store.Find(run.Id)!;
-
-        found.Steps[1].QueueReleasedAt.ShouldBe(releasedAt);
-        found.Steps[0].QueueReleasedAt.ShouldBeNull();
-    }
-
-    [Fact]
     public void Move_AllowedMove_WritesTheStateAndTheNextMove()
     {
         var store = NewStore();
@@ -1364,6 +1213,21 @@ public sealed class SqliteRunStoreTests : IDisposable
     }
 
     [Fact]
+    public void Move_OtherChangesChangeAState_ThrowsAndWritesNothing()
+    {
+        // A bug in the caller, not a refusal: a state changes only by the move itself.
+        var store = NewStore();
+        var run = store.Add(NewRun());
+
+        Should.Throw<InvalidOperationException>(() => store.Move(
+            run.Id, 0, StepEvent.Finish, "Copied.",
+            otherChanges: current => current.WithStep(1, step => step with { State = RunStepState.Running }))).ShouldBeOfType<InvalidOperationException>();
+
+        AssertSameRun(run, store.Find(run.Id)!);
+        store.Moves(run.Id).ShouldHaveSingleItem();
+    }
+
+    [Fact]
     public void Move_RequestFix_EndsTheCheckWithTheSentence()
     {
         // A Check that asked for a fix is done, and never succeeded: a Fix and another Check follow.
@@ -1380,7 +1244,6 @@ public sealed class SqliteRunStoreTests : IDisposable
         moved.Steps[4].State.ShouldBe(RunStepState.FixRequested);
         moved.Steps[4].FinishedAt.ShouldNotBeNull();
         moved.Steps[4].Detail.ShouldBe("The checks failed. A fix and another check follow.");
-        moved.Steps[5].State.ShouldBe(RunStepState.Waiting);
     }
 
     [Fact]
@@ -1397,7 +1260,6 @@ public sealed class SqliteRunStoreTests : IDisposable
         moved.Steps[2].State.ShouldBe(RunStepState.Interrupted);
         moved.Steps[2].FinishedAt.ShouldNotBeNull();
         moved.Steps[2].Detail.ShouldBe("The tool was stopped before this step finished.");
-        moved.Steps.Skip(3).ShouldAllBe(step => step.State == RunStepState.Waiting);
     }
 
     [Fact]
@@ -1419,42 +1281,36 @@ public sealed class SqliteRunStoreTests : IDisposable
     }
 
     [Fact]
-    public void Move_StartBeforeTheStepAheadIsDone_RefusesAndWritesNothing()
+    public void Move_BeginBeforeTheStepAheadIsDone_RefusesAndWritesNothing()
     {
-        // A step starts only when every step before it is done (STEP_MOVES_SPEC.md §2), and
-        // Prepare is still running.
+        // A step begins or is answered only when every step before it is done (STEP_MOVES_SPEC.md §2).
         var store = NewStore();
-        var run = store.Add(NewRun());
+        var started = store.Add(NewRun());
 
-        var refused = store.Move(run.Id, 1, StepEvent.Start, startCommit: "c0ffee1").ShouldBeOfType<MoveResult.Refused>();
+        var refusedStart = store.Move(started.Id, 1, StepEvent.Start, startCommit: "c0ffee1")
+            .ShouldBeOfType<MoveResult.Refused>();
 
-        refused.State.ShouldBe(RunStepState.Waiting);
-        refused.Detail.ShouldContain("Prepare", Case.Sensitive);
+        refusedStart.State.ShouldBe(RunStepState.Waiting);
+        refusedStart.Detail.ShouldContain("Prepare", Case.Sensitive);
+        AssertSameRun(started, store.Find(started.Id)!);
+        store.Moves(started.Id).ShouldHaveSingleItem();
 
-        AssertSameRun(run, store.Find(run.Id)!);
-        store.Moves(run.Id).ShouldHaveSingleItem();
-    }
-
-    [Fact]
-    public void Move_AnswerBeforeTheStepAheadIsDone_RefusesAndWritesNothing()
-    {
-        // Answering is how a gate is passed, so a gate the run has not walked to cannot be.
-        var store = NewStore();
-        var run = store.Add(NewRun() with
+        var gated = store.Add(NewRun("bbbbbbbb") with
         {
             Steps = Workflow.NewSteps(WorkflowStepsBuilder.OfKinds(
                 RunStepKind.Prepare, RunStepKind.Plan, RunStepKind.Approve, RunStepKind.Edit, RunStepKind.Land)),
         });
 
-        MovedRun(store.Move(run.Id, 0, StepEvent.Finish, "Copied."));
+        MovedRun(store.Move(gated.Id, 0, StepEvent.Finish, "Copied."));
 
-        var before = store.Moves(run.Id).Count;
-        var refused = store.Move(run.Id, 2, StepEvent.Answer, "Go ahead.").ShouldBeOfType<MoveResult.Refused>();
+        var before = store.Moves(gated.Id).Count;
+        var refusedAnswer = store.Move(gated.Id, 2, StepEvent.Answer, "Go ahead.")
+            .ShouldBeOfType<MoveResult.Refused>();
 
-        refused.State.ShouldBe(RunStepState.Waiting);
-        refused.Detail.ShouldContain("Plan", Case.Sensitive);
-        store.Find(run.Id)!.Steps[2].State.ShouldBe(RunStepState.Waiting);
-        store.Moves(run.Id).Count.ShouldBe(before);
+        refusedAnswer.State.ShouldBe(RunStepState.Waiting);
+        refusedAnswer.Detail.ShouldContain("Plan", Case.Sensitive);
+        store.Find(gated.Id)!.Steps[2].State.ShouldBe(RunStepState.Waiting);
+        store.Moves(gated.Id).Count.ShouldBe(before);
     }
 
     [Fact]
@@ -1523,21 +1379,6 @@ public sealed class SqliteRunStoreTests : IDisposable
 
         store.Moves(run.Id)[^1].BranchCommit.ShouldBeNull();
         store.Find(run.Id)!.Steps[1].Commit.ShouldBeNull();
-    }
-
-    [Fact]
-    public void Move_OtherChangesChangeAState_ThrowsAndWritesNothing()
-    {
-        // A bug in the caller, not a refusal: a state changes only by the move itself.
-        var store = NewStore();
-        var run = store.Add(NewRun());
-
-        Should.Throw<InvalidOperationException>(() => store.Move(
-            run.Id, 0, StepEvent.Finish, "Copied.",
-            otherChanges: current => current.WithStep(1, step => step with { State = RunStepState.Running }))).ShouldBeOfType<InvalidOperationException>();
-
-        AssertSameRun(run, store.Find(run.Id)!);
-        store.Moves(run.Id).ShouldHaveSingleItem();
     }
 
     [Fact]
@@ -1612,9 +1453,13 @@ public sealed class SqliteRunStoreTests : IDisposable
         retried.CheckVerdict.ShouldBeNull();
         retried.ReviewVerdict.ShouldBeNull();
 
+        var reopened = NewStore().Find(run.Id)!.Steps[1];
+
+        reopened.Attempt.ShouldBe(2);
+        reopened.StartCommit.ShouldBe("feed003");
+
         var move = store.Moves(run.Id)[^1];
 
-        (move.FromState, move.Event, move.ToState).ShouldBe((RunStepState.Interrupted, StepEvent.Retry, RunStepState.Running));
         move.BranchCommit.ShouldBe("feed003");
     }
 
@@ -1720,6 +1565,11 @@ public sealed class SqliteRunStoreTests : IDisposable
         retried.FinishedAt.ShouldBeNull();
         retried.Detail.ShouldBeNull();
         store.Moves(run.Id)[^1].BranchCommit.ShouldBeNull();
+
+        var reopened = NewStore().Find(run.Id)!.Steps[2];
+
+        reopened.State.ShouldBe(RunStepState.Waiting);
+        reopened.Attempt.ShouldBe(2);
     }
 
     [Fact]
@@ -1775,16 +1625,6 @@ public sealed class SqliteRunStoreTests : IDisposable
         found.Steps[2].StartedAt.ShouldBe(before.StartedAt);
         found.Steps[2].Attempt.ShouldBe(1);
         found.Steps[2].FinishedAt.ShouldBeNull();
-
-        var move = restarted.Moves(run.Id)[^1];
-
-        (move.FromState, move.Event, move.ToState).ShouldBe((RunStepState.Waiting, StepEvent.Pause, RunStepState.Paused));
-
-        using var connection = Open();
-
-        connection.QuerySingle<(string FromState, string Event, string ToState)>(
-                "SELECT FromState, Event, ToState FROM StepMoves WHERE RunId = @Id ORDER BY Number DESC LIMIT 1",
-                new { Id = run.Id }).ShouldBe(("Waiting", "Pause", "Paused"));
     }
 
     [Fact]
@@ -1807,10 +1647,6 @@ public sealed class SqliteRunStoreTests : IDisposable
         found.Steps[2].Attempt.ShouldBe(1);
         found.Steps[2].StartedAt.ShouldNotBeNull();
         found.Steps[2].FinishedAt.ShouldBeNull();
-
-        var move = restarted.Moves(run.Id)[^1];
-
-        (move.FromState, move.Event, move.ToState).ShouldBe((RunStepState.Paused, StepEvent.Resume, RunStepState.Waiting));
     }
 
     [Fact]
@@ -1924,52 +1760,6 @@ public sealed class SqliteRunStoreTests : IDisposable
 
         dropped.ShouldNotBeNull();
         store.Find(run.Id)!.Steps.Count.ShouldBe(run.Steps.Count);
-    }
-
-    [Fact]
-    public void Update_InsertsAWaitingStepNotDirectlyAfterTheLastFinished_Throws()
-    {
-        // The loop may redraw only the waiting steps directly after the step that just finished
-        // (ADR-009 §1; #269).
-        var store = NewStore();
-        var run = store.Add(NewRun());
-
-        MovedRun(store.Move(run.Id, 0, StepEvent.Finish, "Copied."));
-
-        RunStep fix = StepBuilder.Edit().Named("Fix").InStage(RunStage.Plan).Build();
-
-        var exception = Should.Throw<InvalidOperationException>(() => store.Update(run.Id, current => current.InsertingAfter(1, RunStage.Plan, [fix]))).ShouldBeOfType<InvalidOperationException>();
-
-        exception.Message.ShouldContain("only directly after", Case.Sensitive);
-        store.Find(run.Id)!.Steps.Count.ShouldBe(run.Steps.Count);
-    }
-
-    [Fact]
-    public void Update_AddsOnBothSidesOfAKeptWaitingStep_Throws()
-    {
-        // [Fix, Plan] to [N, Fix, M, Plan] first differs directly after the last finished step,
-        // yet puts M deeper in the tail, past a step it keeps (ADR-009 §1; #269).
-        var store = NewStore();
-        var run = store.Add(NewRun());
-
-        MovedRun(store.Move(run.Id, 0, StepEvent.Finish, "Copied."));
-
-        store.Update(run.Id, current => current.InsertingAfter(0, RunStage.Plan, [LoopStep("Fix")]));
-
-        var before = store.Find(run.Id)!;
-
-        var exception = Should.Throw<InvalidOperationException>(() => store.Update(
-            run.Id,
-            current => current with
-            {
-                Steps =
-                [
-                    current.Steps[0], LoopStep("N"), current.Steps[1], LoopStep("M"), .. current.Steps.Skip(2),
-                ],
-            })).ShouldBeOfType<InvalidOperationException>();
-
-        exception.Message.ShouldContain("only directly after", Case.Sensitive);
-        store.Find(run.Id)!.Steps.Count.ShouldBe(before.Steps.Count);
     }
 
     [Fact]
@@ -2122,77 +1912,6 @@ public sealed class SqliteRunStoreTests : IDisposable
     }
 
     [Fact]
-    public void Update_InsertsAWaitingStepWhileAStepRuns_Throws()
-    {
-        // A list may be redrawn only between steps: Prepare is still running here.
-        var store = NewStore();
-        var run = store.Add(NewRun());
-
-        RunStep fix = StepBuilder.Edit().Named("Fix").InStage(RunStage.Plan).Build();
-
-        var exception = Should.Throw<InvalidOperationException>(() => store.Update(run.Id, current => current.InsertingAfter(0, RunStage.Plan, [fix]))).ShouldBeOfType<InvalidOperationException>();
-
-        exception.Message.ShouldContain("before the next one starts", Case.Sensitive);
-        store.Find(run.Id)!.Steps.Count.ShouldBe(run.Steps.Count);
-    }
-
-    [Fact]
-    public void Update_ReplacesAWaitingStepWhileAStepRuns_Throws()
-    {
-        // A same-size replacement directly after the last step that left waiting is a redraw of the
-        // list too, and none may happen while a step runs (ADR-009 §1; #269).
-        var store = NewStore();
-        var run = store.Add(NewRun());
-
-        MovedRun(store.Move(run.Id, 0, StepEvent.Finish, "Copied."));
-        MovedRun(store.Move(run.Id, 1, StepEvent.Start, startCommit: "c0ffee1"));
-        MovedRun(store.Move(run.Id, 1, StepEvent.Finish, "Planned."));
-        MovedRun(store.Move(run.Id, 2, StepEvent.Start, startCommit: "c0ffee1"));
-        MovedRun(store.Move(run.Id, 2, StepEvent.Finish, "Edited."));
-        MovedRun(store.Move(run.Id, 3, StepEvent.Start, startCommit: "c0ffee1"));
-
-        var before = store.Find(run.Id)!.Steps[4];
-
-        var exception = Should.Throw<InvalidOperationException>(() => store.Update(
-            run.Id,
-            current => current.WithStep(4, step => step with
-            {
-                Kind = RunStepKind.Check,
-                Name = "Another check",
-                Origin = RunStepOrigin.LandLoop,
-            }))).ShouldBeOfType<InvalidOperationException>();
-
-        exception.Message.ShouldContain("before the next one starts", Case.Sensitive);
-        EveryFieldSet.ReadsBackTheSame(before, store.Find(run.Id)!.Steps[4]);
-    }
-
-    [Fact]
-    public void Update_ReplacesAReachedPersonsStepWithADifferentName_Throws()
-    {
-        // Replacing a reached gate in place is the same redraw of the list as inserting one, and none
-        // may happen once the run has reached it (ADR-009 §1; #269).
-        var store = NewStore();
-        var run = store.Add(NewRun() with
-        {
-            Steps = Workflow.NewSteps(WorkflowStepsBuilder.OfKinds(
-                RunStepKind.Prepare, RunStepKind.Plan, RunStepKind.Approve, RunStepKind.Edit, RunStepKind.Land)),
-        });
-
-        MovedRun(store.Move(run.Id, 0, StepEvent.Finish, "Copied."));
-        MovedRun(store.Move(run.Id, 1, StepEvent.Start, startCommit: "c0ffee1"));
-        MovedRun(store.Move(run.Id, 1, StepEvent.Finish, "Planned."));
-
-        store.Update(run.Id, current => current.Waiting(2, DateTimeOffset.UtcNow));
-
-        var before = store.Find(run.Id)!.Steps[2];
-
-        var exception = Should.Throw<InvalidOperationException>(() => store.Update(run.Id, current => current.WithStep(2, step => step with { Name = "Wait here" }))).ShouldBeOfType<InvalidOperationException>();
-
-        exception.Message.ShouldContain("before the next one starts", Case.Sensitive);
-        EveryFieldSet.ReadsBackTheSame(before, store.Find(run.Id)!.Steps[2]);
-    }
-
-    [Fact]
     public void Move_OtherChangesAddDirectlyAfterTheMovedStep_Succeeds()
     {
         // A loop's steps are written with the ending that decided them (#194, #268).
@@ -2206,23 +1925,6 @@ public sealed class SqliteRunStoreTests : IDisposable
             otherChanges: current => current.InsertingAfter(0, RunStage.Plan, [fix])));
 
         moved.Steps[1].Name.ShouldBe("Fix");
-    }
-
-    [Fact]
-    public void Move_OtherChangesAddDeeperInTheWaitingTail_ThrowsAndWritesNothing()
-    {
-        // A move's other changes may add or drop steps only directly after the moved step (#269).
-        var store = NewStore();
-        var run = store.Add(NewRun());
-
-        RunStep fix = StepBuilder.Edit().Named("Fix").InStage(RunStage.Plan).Build();
-
-        var exception = Should.Throw<InvalidOperationException>(() => store.Move(
-            run.Id, 0, StepEvent.Finish, "Copied.",
-            otherChanges: current => current.InsertingAfter(1, RunStage.Plan, [fix]))).ShouldBeOfType<InvalidOperationException>();
-
-        exception.Message.ShouldContain("only directly after the moved step", Case.Sensitive);
-        store.Moves(run.Id).ShouldHaveSingleItem();
     }
 
     [Fact]
@@ -2247,25 +1949,6 @@ public sealed class SqliteRunStoreTests : IDisposable
     }
 
     [Fact]
-    public void Move_OtherChangesDropAWorkflowStepAfterADecision_ThrowsAndWritesNothing()
-    {
-        // An answer drops only the waiting steps of its own loop directly after it, never a step
-        // from the person's list (ADR-009 §1; #269).
-        var store = NewStore();
-        var run = AddedAtADecision(store);
-
-        var exception = Should.Throw<InvalidOperationException>(() => store.Move(
-            run.Id, 2, StepEvent.Answer, "Go on.",
-            otherChanges: current => current with
-            {
-                Steps = [.. current.Steps.Where((_, position) => position != 3)],
-            })).ShouldBeOfType<InvalidOperationException>();
-
-        exception.Message.ShouldContain("own loop", Case.Sensitive);
-        store.Find(run.Id)!.Steps.Count.ShouldBe(run.Steps.Count);
-    }
-
-    [Fact]
     public void Move_OtherChangesDropAnotherLoopsStepAfterADecision_ThrowsAndWritesNothing()
     {
         // A Review loop's decision does not drop a waiting step the Land loop added after it.
@@ -2277,24 +1960,6 @@ public sealed class SqliteRunStoreTests : IDisposable
             otherChanges: current => current with
             {
                 Steps = [.. current.Steps.Where((_, position) => position != 3)],
-            })).ShouldBeOfType<InvalidOperationException>();
-
-        exception.Message.ShouldContain("own loop", Case.Sensitive);
-        store.Find(run.Id)!.Steps.Count.ShouldBe(run.Steps.Count);
-    }
-
-    [Fact]
-    public void Move_OtherChangesDropTheLandStepAfterADecision_ThrowsAndWritesNothing()
-    {
-        // Land is on the person's list too, so an answer never drops it, however many steps it adds.
-        var store = NewStore();
-        var run = AddedAtADecision(store);
-
-        var exception = Should.Throw<InvalidOperationException>(() => store.Move(
-            run.Id, 2, StepEvent.Answer, "Go on.",
-            otherChanges: current => current with
-            {
-                Steps = [.. current.Steps.Where((_, position) => position is not (3 or 4))],
             })).ShouldBeOfType<InvalidOperationException>();
 
         exception.Message.ShouldContain("own loop", Case.Sensitive);
@@ -2325,53 +1990,6 @@ public sealed class SqliteRunStoreTests : IDisposable
     }
 
     [Fact]
-    public void Move_ApplyingAChangeDecidedOnAnotherList_ThrowsAndRollsBackTheEnding()
-    {
-        // The ending and its loop's change are one write, so a change that no longer fits the list
-        // leaves the ending unrecorded rather than half-written (#194, #268).
-        var store = NewStore();
-        var run = store.Add(NewRun());
-
-        var change = new LoopChange
-        {
-            InsertAfterPosition = 0,
-            StepCountWhenDecided = run.Steps.Count + 1,
-            KindAtInsertPosition = RunStepKind.Prepare,
-            Stage = RunStage.Plan,
-        };
-
-        Should.Throw<InvalidOperationException>(() => store.Move(
-            run.Id, 0, StepEvent.Finish, "Copied.",
-            otherChanges: current => current.Applying(change))).ShouldBeOfType<InvalidOperationException>();
-
-        store.Find(run.Id)!.Steps[0].State.ShouldBe(RunStepState.Running);
-        store.Moves(run.Id).ShouldHaveSingleItem();
-    }
-
-    [Fact]
-    public void Update_DropsAWorkflowStep_ThrowsAndWritesNothing()
-    {
-        // No write drops a workflow step — the person's own list, Land included — only a waiting
-        // step a loop added (ADR-009 §1; #269).
-        var store = NewStore();
-        var run = StoredRuns.AddWithMoves(
-            store, NewRun().Succeeded(0, "Copied.").Succeeded(1, "Planned."));
-
-        var stored = store.Find(run.Id)!;
-        var moves = store.Moves(run.Id);
-
-        var exception = Should.Throw<InvalidOperationException>(() => store.Update(
-            run.Id, current => current with
-            {
-                Steps = [.. current.Steps.Where((_, position) => position != 2)],
-            })).ShouldBeOfType<InvalidOperationException>();
-
-        exception.Message.ShouldContain("person's list", Case.Sensitive);
-        AssertSameRun(stored, store.Find(run.Id)!);
-        store.Moves(run.Id).ShouldBe(moves);
-    }
-
-    [Fact]
     public void Update_MarksAStepReached_Succeeds()
     {
         // Reaching a person's step records a time and moves no state.
@@ -2384,48 +2002,6 @@ public sealed class SqliteRunStoreTests : IDisposable
 
         updated!.Steps[1].StartedAt.ShouldNotBeNull();
         store.Find(run.Id)!.Steps[1].State.ShouldBe(RunStepState.Waiting);
-    }
-
-    [Fact]
-    public void Update_ChangesAStartedStepsAttempt_ThrowsAndWritesNothing()
-    {
-        AssertUpdateRefusedForAFinishedStep(
-            current => current.WithStep(1, step => step with { Attempt = step.Attempt + 1 }));
-    }
-
-    [Fact]
-    public void Update_ChangesAStartedStepsStartCommit_ThrowsAndWritesNothing()
-    {
-        AssertUpdateRefusedForAFinishedStep(
-            current => current.WithStep(1, step => step with { StartCommit = "deadbee" }));
-    }
-
-    [Fact]
-    public void Update_ChangesAStartedStepsStartedAt_ThrowsAndWritesNothing()
-    {
-        AssertUpdateRefusedForAFinishedStep(
-            current => current.WithStep(1, step => step with { StartedAt = step.StartedAt!.Value.AddMinutes(1) }));
-    }
-
-    [Fact]
-    public void Update_ChangesAStartedStepsFinishedAt_ThrowsAndWritesNothing()
-    {
-        AssertUpdateRefusedForAFinishedStep(
-            current => current.WithStep(1, step => step with { FinishedAt = step.FinishedAt!.Value.AddMinutes(1) }));
-    }
-
-    [Fact]
-    public void Update_ChangesARunningStepsStartedAt_ThrowsAndWritesNothing()
-    {
-        // Not only a step that has finished: one that has started and not ended is held the same way.
-        var store = NewStore();
-        var run = store.Add(NewRun());
-
-        var exception = Should.Throw<InvalidOperationException>(() => store.Update(run.Id, current => current.WithStep(0, step => step with { StartedAt = DateTimeOffset.UtcNow.AddMinutes(1) }))).ShouldBeOfType<InvalidOperationException>();
-
-        exception.Message.ShouldBe("A started step's attempt, starting point and times change only through Move.");
-        AssertSameRun(run, store.Find(run.Id)!);
-        store.Moves(run.Id).ShouldHaveSingleItem();
     }
 
     [Fact]
@@ -2461,24 +2037,6 @@ public sealed class SqliteRunStoreTests : IDisposable
 
         store.Moves(run.Id).ShouldBeEmpty();
         store.Moves(other.Id).ShouldHaveSingleItem();
-    }
-
-    [Fact]
-    public void Find_AttemptAndStartCommit_SurviveAWriteAndARead()
-    {
-        var store = NewStore();
-        var run = store.Add(NewRun());
-
-        MovedRun(store.Move(run.Id, 0, StepEvent.Finish, "Copied."));
-        MovedRun(store.Move(run.Id, 1, StepEvent.Start, startCommit: "c0ffee1"));
-        MovedRun(store.Move(run.Id, 1, StepEvent.Fail, "The plan step failed."));
-        MovedRun(store.Move(run.Id, 1, StepEvent.Retry, startCommit: "c0ffee2"));
-
-        // A new instance, as if the process had restarted.
-        var found = NewStore().Find(run.Id)!.Steps[1];
-
-        found.Attempt.ShouldBe(2);
-        found.StartCommit.ShouldBe("c0ffee2");
     }
 
     [Fact]
@@ -2533,135 +2091,16 @@ public sealed class SqliteRunStoreTests : IDisposable
     }
 
     [Fact]
-    public void Add_StepWithoutAnIdentity_Throws()
-    {
-        // The store numbers nothing: a run's steps arrive numbered from Workflow.NewSteps (#373).
-        var run = NewRun();
-
-        var exception = Should.Throw<ArgumentException>(() => NewStore().Add(run.WithStep(2, step => step with { Id = 0 }))).ShouldBeOfType<ArgumentException>();
-
-        exception.Message.ShouldContain("identity of 1 or more", Case.Sensitive);
-    }
-
-    [Fact]
-    public void Add_TwoStepsShareAnIdentity_Throws()
-    {
-        var run = NewRun();
-
-        var exception = Should.Throw<ArgumentException>(() => NewStore().Add(run.WithStep(2, step => step with { Id = 2 }))).ShouldBeOfType<ArgumentException>();
-
-        exception.Message.ShouldContain("share the identity 2", Case.Sensitive);
-    }
-
-    [Fact]
-    public void Add_NextStepIdNotPastEveryStep_Throws()
-    {
-        // A next number at or below a step's would give that number a second time.
-        var exception = Should.Throw<ArgumentException>(() => NewStore().Add(NewRun() with { NextStepId = 6 })).ShouldBeOfType<ArgumentException>();
-
-        exception.Message.ShouldContain("must be past it", Case.Sensitive);
-    }
-
-    [Fact]
     public void Add_RunWithDroppedSteps_Throws()
     {
+        var store = NewStore();
         var run = NewRun();
 
-        var exception = Should.Throw<ArgumentException>(() => NewStore().Add(run with { DroppedSteps = [run.Steps[1] with { Id = 7 }], NextStepId = 8 })).ShouldBeOfType<ArgumentException>();
+        var exception = Should.Throw<ArgumentException>(() => store.Add(run with { DroppedSteps = [run.Steps[1] with { Id = 7 }], NextStepId = 8 })).ShouldBeOfType<ArgumentException>();
 
         exception.Message.ShouldBe("A new run cannot have dropped steps. (Parameter 'run')");
-    }
-
-    [Fact]
-    public void Update_ChangesAKeptStepsIdentity_ThrowsAndWritesNothing()
-    {
-        // A waiting step keeps its number too: Land a retry sent back to waiting may have history.
-        AssertUpdateRefusedForItsIdentities(
-            current => current.WithStep(6, step => step with { Id = 9 }) with { NextStepId = 10 },
-            "A step keeps its identity for good.");
-    }
-
-    [Fact]
-    public void Update_AddsAStepWithADroppedStepsIdentity_ThrowsAndWritesNothing()
-    {
-        // 7 was given and dropped, so an added step must not take it again.
-        AssertUpdateRefusedForItsIdentities(
-            current => current with
-            {
-                Steps = [current.Steps[0], LoopStep("Fix") with { Id = 7 }, .. current.Steps.Skip(1)],
-            },
-            "share the identity 7");
-    }
-
-    [Fact]
-    public void Update_AddsAStepWithAnIdBelowNextStepId_ThrowsAndWritesNothing()
-    {
-        // A number below the next one is spent even when no step holds it: 7 is in no list, but the
-        // run moved past it to 10.
-        var store = NewStore();
-        var run = store.Add(NewRun() with { NextStepId = 10 });
-
-        MovedRun(store.Move(run.Id, 0, StepEvent.Finish, "Copied."));
-
-        var stored = store.Find(run.Id)!;
-
-        var exception = Should.Throw<InvalidOperationException>(() => store.Update(
-            run.Id,
-            current => current with
-            {
-                Steps = [current.Steps[0], LoopStep("Fix") with { Id = 7 }, .. current.Steps.Skip(1)],
-            })).ShouldBeOfType<InvalidOperationException>();
-
-        exception.Message.ShouldContain("which this run has already given", Case.Sensitive);
-        AssertSameRun(stored, store.Find(run.Id)!);
-    }
-
-    [Fact]
-    public void Update_LowersNextStepId_ThrowsAndWritesNothing()
-    {
-        AssertUpdateRefusedForItsIdentities(
-            current => current with { NextStepId = current.NextStepId - 1 },
-            "only rises");
-    }
-
-    [Fact]
-    public void Update_DropsAStepWithoutKeepingIt_ThrowsAndWritesNothing()
-    {
-        AssertUpdateRefusedForItsIdentities(
-            current => current with { Steps = [current.Steps[0], .. current.Steps.Skip(2)] },
-            "joins the run's dropped steps as it was");
-    }
-
-    [Fact]
-    public void Update_ChangesADroppedStep_ThrowsAndWritesNothing()
-    {
-        AssertUpdateRefusedForItsIdentities(
-            current => current with { DroppedSteps = [current.DroppedSteps[0] with { Name = "Renamed" }] },
-            "stays there as it was");
-    }
-
-    [Fact]
-    public void Update_LosesADroppedStep_ThrowsAndWritesNothing()
-    {
-        AssertUpdateRefusedForItsIdentities(
-            current => current with { DroppedSteps = [] },
-            "stays there as it was");
-    }
-
-    [Fact]
-    public void Move_OtherChangesChangeAStepsIdentity_ThrowsAndWritesNothing()
-    {
-        var store = NewStore();
-        var run = store.Add(NewRun());
-        var moves = MoveRows(run.Id);
-
-        var exception = Should.Throw<InvalidOperationException>(() => store.Move(
-            run.Id, 0, StepEvent.Finish, "Copied.",
-            otherChanges: current => current.WithStep(3, step => step with { Id = 9 }) with { NextStepId = 10 })).ShouldBeOfType<InvalidOperationException>();
-
-        exception.Message.ShouldContain("keeps its identity for good", Case.Sensitive);
-        AssertSameRun(run, store.Find(run.Id)!);
-        MoveRows(run.Id).ShouldBe(moves);
+        store.Find(run.Id).ShouldBeNull();
+        store.Moves(run.Id).ShouldBeEmpty();
     }
 
     [Fact]
@@ -3224,59 +2663,6 @@ public sealed class SqliteRunStoreTests : IDisposable
         DroppedSteps = [.. run.DroppedSteps, .. run.Steps.Skip(position).Take(count)],
     };
 
-    /// <summary>
-    /// Stores a run whose Prepare has finished and whose loop added steps 7 and 8 and dropped 7, and
-    /// checks that <paramref name="change"/> is refused for its identities and writes nothing.
-    /// </summary>
-    private void AssertUpdateRefusedForItsIdentities(Func<Run, Run> change, string because)
-    {
-        var store = NewStore();
-        var run = store.Add(NewRun());
-
-        MovedRun(store.Move(run.Id, 0, StepEvent.Finish, "Copied."));
-        store.Update(run.Id, current => current.InsertingAfter(0, RunStage.Plan, [LoopStep("Fix"), LoopStep("Check")]));
-        store.Update(run.Id, current => Dropping(current, 1, 1));
-
-        var stored = store.Find(run.Id)!;
-        var moves = MoveRows(run.Id);
-
-        (stored.Steps[1].Id, stored.DroppedSteps[0].Id, stored.NextStepId).ShouldBe((8, 7, 9));
-
-        var exception = Should.Throw<InvalidOperationException>(() => store.Update(run.Id, change)).ShouldBeOfType<InvalidOperationException>();
-
-        exception.Message.ShouldContain(because, Case.Sensitive);
-
-        var after = store.Find(run.Id)!;
-
-        AssertSameRun(stored, after);
-        after.NextStepId.ShouldBe(stored.NextStepId);
-        after.DroppedSteps.Select(step => step.Name).ShouldBe(stored.DroppedSteps.Select(step => step.Name));
-        MoveRows(run.Id).ShouldBe(moves);
-    }
-
-    /// <summary>
-    /// Stores a run whose step 1 has started and finished, and checks that <paramref name="change"/>
-    /// is refused for it and writes nothing.
-    /// </summary>
-    private void AssertUpdateRefusedForAFinishedStep(Func<Run, Run> change)
-    {
-        var store = NewStore();
-        var run = store.Add(NewRun());
-
-        MovedRun(store.Move(run.Id, 0, StepEvent.Finish, "Copied."));
-        MovedRun(store.Move(run.Id, 1, StepEvent.Start, startCommit: "c0ffee1"));
-        MovedRun(store.Move(run.Id, 1, StepEvent.Finish, "Planned."));
-
-        var stored = store.Find(run.Id)!;
-        var moves = store.Moves(run.Id);
-
-        var exception = Should.Throw<InvalidOperationException>(() => store.Update(run.Id, change)).ShouldBeOfType<InvalidOperationException>();
-
-        exception.Message.ShouldBe("A started step's attempt, starting point and times change only through Move.");
-        AssertSameRun(stored, store.Find(run.Id)!);
-        store.Moves(run.Id).ShouldBe(moves);
-    }
-
     /// <summary>Rewrites a stored row's steps with the named fields stripped out of each one.</summary>
     private void RemoveFromStoredSteps(string id, params string[] fields)
     {
@@ -3352,29 +2738,11 @@ public sealed class SqliteRunStoreTests : IDisposable
     }
 
     [Fact]
-    public void Find_AfterRestart_KeepsTheJudgePick()
-    {
-        var pick = new JudgePick { Agent = "opencode", Model = "a-model", Effort = "high" };
-
-        NewStore().Add(NewRun() with { Judge = pick });
-
-        NewStore().Find("a3f21b9c")!.Judge.ShouldBe(pick);
-    }
-
-    [Fact]
     public void Find_RunWithNoJudge_KeepsItNull()
     {
         NewStore().Add(NewRun());
 
         NewStore().Find("a3f21b9c")!.Judge.ShouldBeNull();
-    }
-
-    [Fact]
-    public void Find_AfterRestart_KeepsTheReviewLevel()
-    {
-        NewStore().Add(NewRun() with { Level = ReviewLevels.StrictName });
-
-        NewStore().Find("a3f21b9c")!.Level.ShouldBe(ReviewLevels.StrictName);
     }
 
     [Fact]

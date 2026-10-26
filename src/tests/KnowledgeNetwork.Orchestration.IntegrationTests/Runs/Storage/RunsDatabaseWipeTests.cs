@@ -544,7 +544,7 @@ public sealed class RunsDatabaseWipeTests : IDisposable
         after.ExecuteScalar<long>("PRAGMA user_version").ShouldBe(RunsDatabaseLayout.Version);
     }
 
-    [Fact]
+    [NeedsGitFact]
     public async Task WipeAsync_RealWorktree_LeavesNoStaleEntryInTheSharedClone()
     {
         var real = RealGitRunnerBuilder.Build();

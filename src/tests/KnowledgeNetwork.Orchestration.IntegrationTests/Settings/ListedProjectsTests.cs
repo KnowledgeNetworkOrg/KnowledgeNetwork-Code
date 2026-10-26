@@ -10,26 +10,12 @@ public sealed class ListedProjectsTests
     [NeedsGitFact]
     public async Task RepositoryAsync_HttpsOrigin_GivesOwnerAndName()
     {
+        // Both origin forms are read by one rule, proved in the unit tests; this is the real git
+        // remote that reaches it.
         using var repo = await TempRepository.NewAsync();
         await repo.Git.RunAsync(
             repo.Path,
             ["remote", "add", "origin", "https://github.com/owner/name.git"]);
-
-        var (projects, project) = Projects(repo);
-
-        var repository = await projects.RepositoryAsync(project);
-
-        repository.Repository.ShouldBe("owner/name");
-        repository.Problem.ShouldBeNull();
-    }
-
-    [NeedsGitFact]
-    public async Task RepositoryAsync_SshOrigin_GivesOwnerAndName()
-    {
-        using var repo = await TempRepository.NewAsync();
-        await repo.Git.RunAsync(
-            repo.Path,
-            ["remote", "add", "origin", "git@github.com:owner/name.git"]);
 
         var (projects, project) = Projects(repo);
 
