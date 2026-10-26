@@ -5,7 +5,7 @@ using Shouldly;
 
 namespace KnowledgeNetwork.Orchestration.UnitTests.Runs.StepRunning;
 
-public sealed class ReplyJudgeTests
+public sealed partial class ReplyJudgeTests
 {
     public static TheoryData<StepRole> Roles
     {
