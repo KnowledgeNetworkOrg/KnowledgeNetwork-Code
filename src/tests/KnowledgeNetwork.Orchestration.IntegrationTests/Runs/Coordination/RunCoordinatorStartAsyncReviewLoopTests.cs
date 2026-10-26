@@ -109,7 +109,7 @@ public sealed class RunCoordinatorStartAsyncReviewLoopTests : RunCoordinatorTest
                     ("Check", RL, 1), ("Land", W, null),
                 ]);
 
-            await coordinator.DiscardAsync(started.Id);
+            await Cleared(coordinator, started.Id);
         });
     }
 

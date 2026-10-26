@@ -305,6 +305,7 @@ internal sealed class RunCoordinatorBuilder(IRunStore store)
 
             // A working copy the test never discards is still that test's to clear away, whether the
             // provider is the stand-in or one wrapping it.
+            // Only a watched store has this test-end hook; over any other, nothing disposes it then.
             if (workspaceProvider is IDisposable leftover)
             {
                 watched.DisposeWhenTestEnds(leftover);

@@ -46,7 +46,7 @@ public sealed class RunCoordinatorAnswerAsyncOutsideCardTests : RunCoordinatorTe
             answered.CardVersion.ShouldBe(asked.CardVersion);
             steps.Ran.First().ShouldBe("Plan");
 
-            await coordinator.DiscardAsync(started.Id);
+            await Cleared(coordinator, started.Id);
         });
     }
 
@@ -124,7 +124,7 @@ public sealed class RunCoordinatorAnswerAsyncOutsideCardTests : RunCoordinatorTe
             steps.Ran.ShouldBeEmpty();
             judge.Calls.ShouldBeEmpty();
 
-            await coordinator.DiscardAsync(started.Id);
+            await Cleared(coordinator, started.Id);
         });
     }
 
@@ -162,7 +162,7 @@ public sealed class RunCoordinatorAnswerAsyncOutsideCardTests : RunCoordinatorTe
             pullRequests.Asked.ShouldBeNull();
             pullRequests.Calls.ShouldNotContain("open");
 
-            await coordinator.DiscardAsync(started.Id);
+            await Cleared(coordinator, started.Id);
         });
     }
 

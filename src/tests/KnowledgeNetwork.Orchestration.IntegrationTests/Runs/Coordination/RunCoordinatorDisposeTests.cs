@@ -45,7 +45,7 @@ public sealed class RunCoordinatorDisposeTests : RunCoordinatorTestsBase
             Step(stopped, "Edit").Detail.ShouldBe("The application stopped before the step finished.");
             steps.CancelledAt.ShouldBeEmpty();
 
-            await coordinator.DiscardAsync(started.Id);
+            await Rested(store.AllWorkUnderWay());
         });
     }
 

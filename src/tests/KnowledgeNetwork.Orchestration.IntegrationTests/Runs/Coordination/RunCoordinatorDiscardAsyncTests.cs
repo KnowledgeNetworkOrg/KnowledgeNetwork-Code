@@ -70,6 +70,8 @@ public sealed class RunCoordinatorDiscardAsyncTests : RunCoordinatorTestsBase
 
             (await after.DiscardAsync(run.Id))!.Succeeded.ShouldBeTrue();
 
+            await Rested(after.AllWorkUnderWay());
+
             var released = workspaces.Released.ShouldHaveSingleItem();
 
             released.Directory.ShouldBe(run.Directory);

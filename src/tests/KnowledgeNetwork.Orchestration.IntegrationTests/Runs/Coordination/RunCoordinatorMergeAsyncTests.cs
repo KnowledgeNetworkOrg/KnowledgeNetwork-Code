@@ -279,6 +279,8 @@ public sealed class RunCoordinatorMergeAsyncTests : RunCoordinatorTestsBase
             (await merging)!.Succeeded.ShouldBeTrue();
             pullRequests.Merged.ShouldNotBeNull();
             store.Find(started.Id).ShouldBeNull();
+
+            await Rested(store.AllWorkUnderWay());
         });
     }
 

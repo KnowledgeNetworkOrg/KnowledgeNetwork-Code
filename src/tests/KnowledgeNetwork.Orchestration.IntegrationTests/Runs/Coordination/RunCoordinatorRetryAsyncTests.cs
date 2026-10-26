@@ -143,7 +143,7 @@ public sealed class RunCoordinatorRetryAsyncTests : RunCoordinatorTestsBase
             (move.PositionWhenWritten, move.FromState, move.Event, move.ToState).ShouldBe((2, RunStepState.Failed, StepEvent.Retry, RunStepState.Running));
             move.BranchCommit.ShouldBe(retry);
 
-            await coordinator.DiscardAsync(run.Id);
+            await Cleared(coordinator, run.Id);
         });
     }
 
@@ -249,7 +249,7 @@ public sealed class RunCoordinatorRetryAsyncTests : RunCoordinatorTestsBase
 
             (await SubjectOfAsync(repository, "HEAD^")).ShouldBe("Left behind by edit #31 — The agent steps — attempt 1");
 
-            await coordinator.DiscardAsync(run.Id);
+            await Cleared(coordinator, run.Id);
         });
     }
 
@@ -298,7 +298,7 @@ public sealed class RunCoordinatorRetryAsyncTests : RunCoordinatorTestsBase
             File.Exists(Path.Combine(repository.Path, "src", "Left.cs")).ShouldBeTrue();
             (await repository.Commits.AnythingChangedAsync(repository.Path)).ShouldBeTrue();
 
-            await coordinator.DiscardAsync(run.Id);
+            await Cleared(coordinator, run.Id);
         });
     }
 
@@ -411,7 +411,7 @@ public sealed class RunCoordinatorRetryAsyncTests : RunCoordinatorTestsBase
             steps.RanAt.ShouldNotContain(2);
             Step(store.Find(run.Id)!, "Check").Attempt.ShouldBe(2);
 
-            await coordinator.DiscardAsync(run.Id);
+            await Cleared(coordinator, run.Id);
         });
     }
 
@@ -484,7 +484,7 @@ public sealed class RunCoordinatorRetryAsyncTests : RunCoordinatorTestsBase
 
             (retriedFix.Name, retriedFix.Origin, retriedFix.Round, retriedFix.Attempt).ShouldBe(("Fix", RunStepOrigin.ReviewLoop, (int?)1, 2));
 
-            await coordinator.DiscardAsync(run.Id);
+            await Cleared(coordinator, run.Id);
         });
     }
 
@@ -604,7 +604,7 @@ public sealed class RunCoordinatorRetryAsyncTests : RunCoordinatorTestsBase
             steps.Ran.ShouldBeEmpty();
             Step(store.Find(run.Id)!, "Land").Attempt.ShouldBe(2);
 
-            await coordinator.DiscardAsync(run.Id);
+            await Cleared(coordinator, run.Id);
         });
     }
 
@@ -649,7 +649,7 @@ public sealed class RunCoordinatorRetryAsyncTests : RunCoordinatorTestsBase
 
             steps.RanAt.ShouldContain(2);
 
-            await coordinator.DiscardAsync(run.Id);
+            await Cleared(coordinator, run.Id);
         });
     }
 
@@ -733,7 +733,7 @@ public sealed class RunCoordinatorRetryAsyncTests : RunCoordinatorTestsBase
 
             person.Answered.ShouldNotBeEmpty();
 
-            await coordinator.DiscardAsync(run.Id);
+            await Cleared(coordinator, run.Id);
         });
     }
 
@@ -770,7 +770,7 @@ public sealed class RunCoordinatorRetryAsyncTests : RunCoordinatorTestsBase
 
             ended.State.ShouldBe(RunState.Finished);
 
-            await coordinator.DiscardAsync(run.Id);
+            await Cleared(coordinator, run.Id);
         });
     }
 
@@ -816,7 +816,7 @@ public sealed class RunCoordinatorRetryAsyncTests : RunCoordinatorTestsBase
 
             ended.State.ShouldBe(RunState.Finished);
 
-            await coordinator.DiscardAsync(run.Id);
+            await Cleared(coordinator, run.Id);
         });
     }
 
@@ -847,7 +847,7 @@ public sealed class RunCoordinatorRetryAsyncTests : RunCoordinatorTestsBase
             pullRequests.Asked.ShouldBeNull();
 
             await coordinator.CancelAsync(run.Id);
-            await coordinator.DiscardAsync(run.Id);
+            await Cleared(coordinator, run.Id);
         });
     }
 
@@ -883,7 +883,7 @@ public sealed class RunCoordinatorRetryAsyncTests : RunCoordinatorTestsBase
 
             ended.State.ShouldBe(RunState.Finished);
 
-            await coordinator.DiscardAsync(run.Id);
+            await Cleared(coordinator, run.Id);
         });
     }
 
@@ -1314,7 +1314,7 @@ public sealed class RunCoordinatorRetryAsyncTests : RunCoordinatorTestsBase
             ended.State.ShouldBe(RunState.Finished);
             (await RevAsync(repository, "HEAD^")).ShouldBe(failed);
 
-            await coordinator.DiscardAsync(run.Id);
+            await Cleared(coordinator, run.Id);
         });
     }
 
@@ -1376,7 +1376,7 @@ public sealed class RunCoordinatorRetryAsyncTests : RunCoordinatorTestsBase
 
             ended.State.ShouldBe(RunState.Finished);
 
-            await coordinator.DiscardAsync(run.Id);
+            await Cleared(coordinator, run.Id);
         });
     }
 
@@ -1443,7 +1443,7 @@ public sealed class RunCoordinatorRetryAsyncTests : RunCoordinatorTestsBase
             pullRequests.Closed.ShouldNotBeNull();
             landing.WasAsked.ShouldBeFalse();
 
-            await coordinator.DiscardAsync(started.Id);
+            await Cleared(coordinator, started.Id);
         });
     }
 
@@ -1559,7 +1559,7 @@ public sealed class RunCoordinatorRetryAsyncTests : RunCoordinatorTestsBase
             landing.WasAsked.ShouldBeFalse();
             pullRequests.Calls.ShouldNotContain("ready");
 
-            await coordinator.DiscardAsync(started.Id);
+            await Cleared(coordinator, started.Id);
         });
     }
 
@@ -1782,7 +1782,7 @@ public sealed class RunCoordinatorRetryAsyncTests : RunCoordinatorTestsBase
             landing.WasAsked.ShouldBeTrue();
             ended.Steps.ShouldNotContain(step => step.Name == "Resolve");
 
-            await coordinator.DiscardAsync(run.Id);
+            await Cleared(coordinator, run.Id);
         });
     }
 
@@ -1835,7 +1835,7 @@ public sealed class RunCoordinatorRetryAsyncTests : RunCoordinatorTestsBase
             store.Moves(run.Id).Where(one => one.Event == StepEvent.Fail).ShouldHaveSingleItem();
             landing.WasAsked.ShouldBeTrue();
 
-            await coordinator.DiscardAsync(run.Id);
+            await Cleared(coordinator, run.Id);
         });
     }
 
@@ -1877,7 +1877,7 @@ public sealed class RunCoordinatorRetryAsyncTests : RunCoordinatorTestsBase
             pullRequests.Asked.ShouldBeNull();
             pullRequests.Reopened.ShouldBe(("someone/some-repo", 50));
 
-            await coordinator.DiscardAsync(run.Id);
+            await Cleared(coordinator, run.Id);
         });
     }
 
@@ -1928,7 +1928,7 @@ public sealed class RunCoordinatorRetryAsyncTests : RunCoordinatorTestsBase
                 .Select(session => session.StepAttempt)
                 .ShouldBe([1, 2]);
 
-            await coordinator.DiscardAsync(run.Id);
+            await Cleared(coordinator, run.Id);
         });
     }
 
@@ -1968,7 +1968,7 @@ public sealed class RunCoordinatorRetryAsyncTests : RunCoordinatorTestsBase
             retried.Steps.Count(step => step.Origin == RunStepOrigin.OutsideCard).ShouldBe(pauses);
             steps.Ran.ShouldBeEmpty();
 
-            await coordinator.DiscardAsync(started.Id);
+            await Cleared(coordinator, started.Id);
         });
     }
 
@@ -2011,7 +2011,7 @@ public sealed class RunCoordinatorRetryAsyncTests : RunCoordinatorTestsBase
                 "This card was written by someone outside the repository, and you have not allowed it as it reads now. Run the card again to be asked.");
             steps.Ran.Count(step => step == "Plan").ShouldBe(1);
 
-            await coordinator.DiscardAsync(started.Id);
+            await Cleared(coordinator, started.Id);
         });
     }
 }

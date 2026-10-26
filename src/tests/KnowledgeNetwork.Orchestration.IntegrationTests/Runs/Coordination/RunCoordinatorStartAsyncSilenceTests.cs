@@ -259,8 +259,8 @@ public sealed class RunCoordinatorStartAsyncSilenceTests : RunCoordinatorTestsBa
             (started.State == RunState.Working).ShouldBeTrue();
             coordinator.Queue().Held.ShouldBeFalse();
 
-            await Discarded(coordinator, first.Id);
             await Cleared(coordinator, second.Id);
+            await Discarded(coordinator, first.Id);
         });
     }
 }

@@ -472,7 +472,7 @@ public sealed class RunCoordinatorStartAsyncDraftTests : RunCoordinatorTestsBase
 
             var started = await coordinator.StartAsync(Request());
 
-            await WaitUntil(store, started.Id, run => run.State is RunState.Failed);
+            (await WaitForEnd(store, started.Id)).State.ShouldBe(RunState.Failed);
 
             pullRequests.Updated.ShouldNotBeEmpty();
             updatedWhileStopping.ShouldBeFalse();
@@ -515,7 +515,9 @@ public sealed class RunCoordinatorStartAsyncDraftTests : RunCoordinatorTestsBase
 
             var started = await coordinator.StartAsync(Request());
 
-            var stopped = await WaitUntil(store, started.Id, run => run.State is RunState.Interrupted);
+            var stopped = await WaitForEnd(store, started.Id);
+
+            stopped.State.ShouldBe(RunState.Interrupted);
 
             // A close attempted now could only be cancelled on the way to GitHub and recorded as a
             // close that failed, so the run says the draft was left open instead.

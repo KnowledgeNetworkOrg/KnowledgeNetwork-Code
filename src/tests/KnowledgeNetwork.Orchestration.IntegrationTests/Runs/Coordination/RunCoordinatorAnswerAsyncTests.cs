@@ -61,7 +61,7 @@ public sealed class RunCoordinatorAnswerAsyncTests : RunCoordinatorTestsBase
             finished.Steps[decideAt + 2].Kind.ShouldBe(RunStepKind.Review);
             landing.WasAsked.ShouldBeTrue();
 
-            await coordinator.DiscardAsync(started.Id);
+            await Cleared(coordinator, started.Id);
         });
     }
 
@@ -153,7 +153,7 @@ public sealed class RunCoordinatorAnswerAsyncTests : RunCoordinatorTestsBase
             var decideAt = finished.Steps.ToList().FindIndex(step => step.Name == "Decide");
             finished.Steps[decideAt + 1].Kind.ShouldBe(RunStepKind.Land);
 
-            await coordinator.DiscardAsync(started.Id);
+            await Cleared(coordinator, started.Id);
         });
     }
 
@@ -195,7 +195,7 @@ public sealed class RunCoordinatorAnswerAsyncTests : RunCoordinatorTestsBase
             finished.Steps[decideAt + 2].Kind.ShouldBe(RunStepKind.Review);
             landing.WasAsked.ShouldBeTrue();
 
-            await coordinator.DiscardAsync(started.Id);
+            await Cleared(coordinator, started.Id);
         });
     }
 
@@ -236,7 +236,7 @@ public sealed class RunCoordinatorAnswerAsyncTests : RunCoordinatorTestsBase
             finished.Steps[decideAt + 1].Kind.ShouldBe(RunStepKind.Check);
             landing.WasAsked.ShouldBeTrue();
 
-            await coordinator.DiscardAsync(started.Id);
+            await Cleared(coordinator, started.Id);
         });
     }
 
@@ -269,7 +269,7 @@ public sealed class RunCoordinatorAnswerAsyncTests : RunCoordinatorTestsBase
             finished.Steps.ShouldNotContain(step => step.Id == review.Id);
             EveryFieldSet.ReadsBackTheSame(review, finished.DroppedSteps.ShouldHaveSingleItem());
 
-            await coordinator.DiscardAsync(started.Id);
+            await Cleared(coordinator, started.Id);
         });
     }
 
@@ -317,7 +317,7 @@ public sealed class RunCoordinatorAnswerAsyncTests : RunCoordinatorTestsBase
             refused.Succeeded.ShouldBeFalse();
 
             await coordinator.CancelAsync(started.Id);
-            await coordinator.DiscardAsync(started.Id);
+            await Cleared(coordinator, started.Id);
         });
     }
 
@@ -348,7 +348,7 @@ public sealed class RunCoordinatorAnswerAsyncTests : RunCoordinatorTestsBase
 
             (await coordinator.AnswerAsync(started.Id, "Go again.", DecideAnswer.ContinueWithFeedback))!.Succeeded.ShouldBeTrue();
 
-            await coordinator.DiscardAsync(started.Id);
+            await Cleared(coordinator, started.Id);
         });
     }
 
@@ -491,7 +491,7 @@ public sealed class RunCoordinatorAnswerAsyncTests : RunCoordinatorTestsBase
             finished.Steps[decideAt].Decision.ShouldBe(DecideAnswer.ContinueWithoutResolution);
             landing.WasAsked.ShouldBeTrue();
 
-            await coordinator.DiscardAsync(started.Id);
+            await Cleared(coordinator, started.Id);
         });
     }
 
@@ -523,7 +523,7 @@ public sealed class RunCoordinatorAnswerAsyncTests : RunCoordinatorTestsBase
             finished.Steps.Count.ShouldBe(count);
             landing.WasAsked.ShouldBeTrue();
 
-            await coordinator.DiscardAsync(started.Id);
+            await Cleared(coordinator, started.Id);
         });
     }
 
@@ -569,7 +569,7 @@ public sealed class RunCoordinatorAnswerAsyncTests : RunCoordinatorTestsBase
             refused.Succeeded.ShouldBeFalse();
 
             await coordinator.CancelAsync(started.Id);
-            await coordinator.DiscardAsync(started.Id);
+            await Cleared(coordinator, started.Id);
         });
     }
 
@@ -644,7 +644,7 @@ public sealed class RunCoordinatorAnswerAsyncTests : RunCoordinatorTestsBase
                     ("Land", W, null),
                 ]);
 
-            await coordinator.DiscardAsync(started.Id);
+            await Cleared(coordinator, started.Id);
         });
     }
 
@@ -672,7 +672,7 @@ public sealed class RunCoordinatorAnswerAsyncTests : RunCoordinatorTestsBase
 
             Step(finished, "Decide").Decision.ShouldBe(DecideAnswer.ContinueWithFeedback);
 
-            await coordinator.DiscardAsync(started.Id);
+            await Cleared(coordinator, started.Id);
         });
     }
 
@@ -702,7 +702,7 @@ public sealed class RunCoordinatorAnswerAsyncTests : RunCoordinatorTestsBase
             pause.Reason.ShouldBe("scope: Is this too broad?");
             pause.Answer.ShouldBe(DecideAnswer.ContinueWithFeedback);
 
-            await coordinator.DiscardAsync(started.Id);
+            await Cleared(coordinator, started.Id);
         });
     }
 
@@ -731,7 +731,7 @@ public sealed class RunCoordinatorAnswerAsyncTests : RunCoordinatorTestsBase
             pause.Reason.ShouldBe("scope: Is this too broad?");
             pause.Answer.ShouldBe(DecideAnswer.ContinueWithoutResolution);
 
-            await coordinator.DiscardAsync(started.Id);
+            await Cleared(coordinator, started.Id);
         });
     }
 
@@ -760,7 +760,7 @@ public sealed class RunCoordinatorAnswerAsyncTests : RunCoordinatorTestsBase
 
             Step(finished, "Approve").Detail.ShouldBe(PretendPersonSteps.Detail);
 
-            await coordinator.DiscardAsync(started.Id);
+            await Cleared(coordinator, started.Id);
         });
     }
 
@@ -789,7 +789,7 @@ public sealed class RunCoordinatorAnswerAsyncTests : RunCoordinatorTestsBase
             Step(finished, "Decide").Decision.ShouldBe(DecideAnswer.ContinueWithoutResolution);
             steps.Ran.ToArray().ShouldBe(["Plan", "Edit", "Check", "Review"]);
 
-            await coordinator.DiscardAsync(started.Id);
+            await Cleared(coordinator, started.Id);
         });
     }
 
@@ -826,7 +826,7 @@ public sealed class RunCoordinatorAnswerAsyncTests : RunCoordinatorTestsBase
             steps.Ran.ToArray().ShouldBe(["Plan", "Edit", "Check", "Review", "Fix", "Check"]);
             landing.WasAsked.ShouldBeTrue();
 
-            await coordinator.DiscardAsync(started.Id);
+            await Cleared(coordinator, started.Id);
         });
     }
 
@@ -864,7 +864,7 @@ public sealed class RunCoordinatorAnswerAsyncTests : RunCoordinatorTestsBase
             Step(finished, "Decide").Decision.ShouldBeNull();
             finished.Steps.Count.ShouldBe(7);
 
-            await coordinator.DiscardAsync(started.Id);
+            await Cleared(coordinator, started.Id);
         });
     }
 
@@ -899,7 +899,7 @@ public sealed class RunCoordinatorAnswerAsyncTests : RunCoordinatorTestsBase
             pause.Answer.ShouldBe(DecideAnswer.ContinueWithFeedback);
             pause.Reason.ShouldNotContain(LoopRules.ContinueWithFeedbackEnding, Case.Sensitive);
 
-            await coordinator.DiscardAsync(started.Id);
+            await Cleared(coordinator, started.Id);
         });
     }
 
@@ -947,7 +947,7 @@ public sealed class RunCoordinatorAnswerAsyncTests : RunCoordinatorTestsBase
             steps.Ran.ToArray().ShouldBe(["Plan", "Edit", "Check", "Review"]);
             landing.WasAsked.ShouldBeTrue();
 
-            await coordinator.DiscardAsync(started.Id);
+            await Cleared(coordinator, started.Id);
         });
     }
 
@@ -1016,7 +1016,7 @@ public sealed class RunCoordinatorAnswerAsyncTests : RunCoordinatorTestsBase
                 ]);
 
             await WaitUntil(store, started.Id, run => run.State is RunState.Finished);
-            await coordinator.DiscardAsync(started.Id);
+            await Cleared(coordinator, started.Id);
         });
     }
 
@@ -1276,7 +1276,7 @@ public sealed class RunCoordinatorAnswerAsyncTests : RunCoordinatorTestsBase
 
             pullRequests.Updated[0].Body.ShouldContain("The person answered", Case.Sensitive);
 
-            await coordinator.DiscardAsync(started.Id);
+            await Cleared(coordinator, started.Id);
         });
     }
 
@@ -1317,7 +1317,7 @@ public sealed class RunCoordinatorAnswerAsyncTests : RunCoordinatorTestsBase
             finished.State.ShouldBe(RunState.Finished);
             pullRequests.Updated[0].Body.ShouldContain("The person answered", Case.Sensitive);
 
-            await coordinator.DiscardAsync(started.Id);
+            await Cleared(coordinator, started.Id);
         });
     }
 
@@ -1422,7 +1422,7 @@ public sealed class RunCoordinatorAnswerAsyncTests : RunCoordinatorTestsBase
             // Reopened before the Fix the answer asked for ran, not after it.
             reopenedWhenTheFixRan.ShouldBe(1);
 
-            await coordinator.DiscardAsync(started.Id);
+            await Cleared(coordinator, started.Id);
         });
     }
 
@@ -1450,7 +1450,7 @@ public sealed class RunCoordinatorAnswerAsyncTests : RunCoordinatorTestsBase
             // The answer's own commit is where it ended.
             move.BranchCommit.ShouldBe(PretendPersonSteps.Commit);
 
-            await coordinator.DiscardAsync(started.Id);
+            await Cleared(coordinator, started.Id);
         });
     }
 
@@ -1478,7 +1478,7 @@ public sealed class RunCoordinatorAnswerAsyncTests : RunCoordinatorTestsBase
             Tuples(store.Moves(started.Id)).Where(move => move.PositionWhenWritten == decideAt).ShouldBe([(decideAt, RunStepState.Waiting, recorded, to)]);
 
             await coordinator.CancelAsync(started.Id);
-            await coordinator.DiscardAsync(started.Id);
+            await Cleared(coordinator, started.Id);
         });
     }
 
@@ -1604,7 +1604,7 @@ public sealed class RunCoordinatorAnswerAsyncTests : RunCoordinatorTestsBase
             await WaitForEnd(store, first.Id);
             await WaitForApprove(store, second.Id);
 
-            await coordinator.DiscardAsync(first.Id);
+            await Cleared(coordinator, first.Id);
             await Cleared(coordinator, second.Id);
         });
     }

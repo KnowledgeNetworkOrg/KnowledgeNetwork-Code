@@ -117,7 +117,7 @@ public sealed class RunCoordinatorStartAsyncBlockCheckTests : RunCoordinatorTest
                 step.FilesCommittedApart.ShouldBeEmpty();
             }
 
-            await coordinator.DiscardAsync(started.Id);
+            await Cleared(coordinator, started.Id);
         });
     }
 
@@ -151,7 +151,7 @@ public sealed class RunCoordinatorStartAsyncBlockCheckTests : RunCoordinatorTest
             plan.State.ShouldBe(RunStepState.Failed);
             plan.FilesCommittedApart.ShouldBe(["notes.md"]);
 
-            await coordinator.DiscardAsync(started.Id);
+            await Cleared(coordinator, started.Id);
         });
     }
 }

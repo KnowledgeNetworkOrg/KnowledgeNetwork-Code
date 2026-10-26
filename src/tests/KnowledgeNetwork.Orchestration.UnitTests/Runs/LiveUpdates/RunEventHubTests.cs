@@ -281,8 +281,9 @@ public sealed class RunEventHubTests
         }
         catch (NotSupportedException)
         {
-            // A move still suspended cannot be disposed; swallowing that leaves the stuck message
-            // as the failure a person sees.
+            // TestState arrives only after the test has finished, too late for this tidy-up. A move
+            // still suspended means the test did not await it, so it failed and the stuck message is
+            // already the failure a person sees; the move waits on a stream this hub forgets anyway.
         }
     }
 

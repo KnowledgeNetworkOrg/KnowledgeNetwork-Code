@@ -45,7 +45,7 @@ public sealed class RunCoordinatorStartAsyncOutsideCardTests : RunCoordinatorTes
             steps.Ran.ShouldBeEmpty();
             judge.Calls.ShouldBeEmpty();
 
-            await coordinator.DiscardAsync(started.Id);
+            await Cleared(coordinator, started.Id);
         });
     }
 
@@ -67,7 +67,7 @@ public sealed class RunCoordinatorStartAsyncOutsideCardTests : RunCoordinatorTes
             finished.Steps.ShouldNotContain(step => step.Origin == RunStepOrigin.OutsideCard);
             steps.Ran.ShouldContain("Plan");
 
-            await coordinator.DiscardAsync(started.Id);
+            await Cleared(coordinator, started.Id);
         });
     }
 
@@ -89,7 +89,7 @@ public sealed class RunCoordinatorStartAsyncOutsideCardTests : RunCoordinatorTes
             finished.Steps.ShouldNotContain(step => step.Origin == RunStepOrigin.OutsideCard);
             steps.Ran.ShouldContain("Plan");
 
-            await coordinator.DiscardAsync(started.Id);
+            await Cleared(coordinator, started.Id);
         });
     }
 
@@ -116,7 +116,7 @@ public sealed class RunCoordinatorStartAsyncOutsideCardTests : RunCoordinatorTes
             concern.CardText.ShouldBe(briefs.Last.CardText);
             concern.CardVersion.ShouldBe(Sha256(concern.CardText!));
 
-            await coordinator.DiscardAsync(started.Id);
+            await Cleared(coordinator, started.Id);
         });
     }
 
@@ -151,7 +151,7 @@ public sealed class RunCoordinatorStartAsyncOutsideCardTests : RunCoordinatorTes
             steps.Briefs.ShouldNotBeEmpty();
             steps.Briefs.ShouldAllBe(brief => brief.CardText == stored);
 
-            await coordinator.DiscardAsync(started.Id);
+            await Cleared(coordinator, started.Id);
         });
     }
 

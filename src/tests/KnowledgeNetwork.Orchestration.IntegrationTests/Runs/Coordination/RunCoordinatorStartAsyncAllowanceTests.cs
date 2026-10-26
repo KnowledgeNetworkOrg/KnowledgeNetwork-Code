@@ -56,7 +56,7 @@ public sealed class RunCoordinatorStartAsyncAllowanceTests : RunCoordinatorTests
             store.Moves(started.Id).ShouldNotContain(move => move.PositionWhenWritten > 2);
             steps.Ran.ShouldNotContain("Check");
 
-            await coordinator.DiscardAsync(started.Id);
+            await Cleared(coordinator, started.Id);
         });
     }
 
@@ -95,7 +95,7 @@ public sealed class RunCoordinatorStartAsyncAllowanceTests : RunCoordinatorTests
             factory.EntriesOf<StepStopping>().ShouldContain(entry => entry.Message.Contains("ran out of allowance at")
                     && entry.Message.Contains("so the board was not told"));
 
-            await coordinator.DiscardAsync(started.Id);
+            await Cleared(coordinator, started.Id);
         });
     }
 
@@ -137,7 +137,7 @@ public sealed class RunCoordinatorStartAsyncAllowanceTests : RunCoordinatorTests
             Step(stopped, "Edit").Detail.ShouldEndWith("Its draft pull request was left open.", Case.Sensitive);
             events.Closed.ShouldContain(stopped.Id);
 
-            await coordinator.DiscardAsync(started.Id);
+            await Cleared(coordinator, started.Id);
         });
     }
 }

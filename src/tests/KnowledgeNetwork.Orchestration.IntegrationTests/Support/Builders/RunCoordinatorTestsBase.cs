@@ -288,6 +288,10 @@ public abstract partial class RunCoordinatorTestsBase
         }
         finally
         {
+            // Leftover clean-up and the pool release are safe only once nothing is still writing
+            // to runs.db.
+            await WaitForBackgroundWork(store);
+
             try
             {
                 // A run the test never discarded still holds a pretend working copy.
@@ -300,6 +304,64 @@ public abstract partial class RunCoordinatorTestsBase
 
                 folder.Dispose();
             }
+        }
+    }
+
+    /// <summary>
+    /// Waits for the store's background run work, naming the test it outlived: work still writing
+    /// would otherwise fail the delete or leave a write for a test that never sees it.
+    /// </summary>
+    private static async Task WaitForBackgroundWork(WatchedRunStore store)
+    {
+        var name = TestName();
+
+        try
+        {
+            var work = store.AllWorkUnderWay();
+
+            if (work.IsCompleted)
+            {
+                return;
+            }
+
+            Say($"Background run work outlived the test: {name}");
+
+            try
+            {
+                await work.WaitAsync(TestWaits.StuckAfter);
+            }
+            catch (TimeoutException)
+            {
+                Say($"Background run work did not finish within {TestWaits.StuckAfter}: {name}");
+            }
+        }
+        catch (Exception)
+        {
+            // A wait that throws here would hide the test's own failure.
+        }
+    }
+
+    private static string TestName()
+    {
+        try
+        {
+            return TestContext.Current.Test?.TestDisplayName ?? "(unknown test)";
+        }
+        catch
+        {
+            return "(unknown test)";
+        }
+    }
+
+    private static void Say(string message)
+    {
+        try
+        {
+            TestContext.Current.SendDiagnosticMessage(message);
+        }
+        catch
+        {
+            // Reporting is a courtesy; it must not be what fails a test.
         }
     }
 
@@ -542,6 +604,9 @@ public abstract partial class RunCoordinatorTestsBase
     {
         await WaitUntil(store, id, _ => events.Closed.Contains(id), clock);
 
+        // The close records how the run stopped; the pass's tail may still be writing.
+        await Rested(store.AllWorkUnderWay(), $"Run {id} closed");
+
         return store.Find(id) ?? throw new ShouldAssertException($"Run {id} is gone.");
     }
 
@@ -608,6 +673,28 @@ public abstract partial class RunCoordinatorTestsBase
         {
             throw new ShouldAssertException($"Run {id} was not discarded: {result.Detail}");
         }
+
+        // A discard can start what waits in the queue, so this waits for all of the coordinator.
+        await Rested(coordinator.AllWorkUnderWay(), $"Run {id} was discarded");
+    }
+
+    /// <summary>
+    /// Waits for all of a coordinator's or a store's work, failing the test rather than hanging it: a
+    /// run a stand-in still holds never comes to rest by itself, and an endless wait stops the whole
+    /// suite.
+    /// </summary>
+    private protected static async Task Rested(Task allWork, string what = "The test waited for its runs")
+    {
+        try
+        {
+            await allWork.WaitAsync(TestWaits.StuckAfter);
+        }
+        catch (TimeoutException)
+        {
+            throw new ShouldAssertException(
+                $"{what}, but run work did not come to rest within {TestWaits.StuckAfter}: "
+                + "clear any run still held, such as one the queue started, before this.");
+        }
     }
 
     /// <summary>Clears away a run a test is done with, cancelling it first if it has not ended.</summary>
@@ -618,7 +705,8 @@ public abstract partial class RunCoordinatorTestsBase
     /// finishes, and the coordinator counts a run that offer starts before the pass that started it
     /// stops counting, so a test that expects nothing to start can look the moment this returns.
     /// </summary>
-    private protected static Task WaitUntilNoPassUnderWay(RunCoordinator coordinator) => coordinator.AllWorkUnderWay();
+    private protected static Task WaitUntilNoPassUnderWay(RunCoordinator coordinator) =>
+        Rested(coordinator.AllWorkUnderWay(), "The test waited until no pass was under way");
 
     /// <summary>
     /// A run stored as the coordinator leaves one whose Plan ran out of the account's allowance: the

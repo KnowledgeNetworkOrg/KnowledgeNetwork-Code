@@ -55,7 +55,7 @@ public sealed class RunCoordinatorAnswerAsyncLockedFilesTests : RunCoordinatorTe
             landing.WasAsked.ShouldBeTrue();
             baseMerge.Trials.ShouldBe(1);
 
-            await coordinator.DiscardAsync(started.Id);
+            await Cleared(coordinator, started.Id);
         });
     }
 
@@ -81,7 +81,7 @@ public sealed class RunCoordinatorAnswerAsyncLockedFilesTests : RunCoordinatorTe
             finished.Steps.ShouldContain(step => step.Kind == RunStepKind.Check);
             commits.Pushed.ShouldNotBeEmpty();
 
-            await coordinator.DiscardAsync(started.Id);
+            await Cleared(coordinator, started.Id);
         });
     }
 
@@ -119,7 +119,7 @@ public sealed class RunCoordinatorAnswerAsyncLockedFilesTests : RunCoordinatorTe
                 && step.Concerns.Any(concern => concern.File == "CLAUDE.md" && concern.Answer == DecideAnswer.Drop));
             landing.WasAsked.ShouldBeTrue();
 
-            await coordinator.DiscardAsync(started.Id);
+            await Cleared(coordinator, started.Id);
         });
     }
 
@@ -159,7 +159,7 @@ public sealed class RunCoordinatorAnswerAsyncLockedFilesTests : RunCoordinatorTe
             decision.Concerns!.ShouldContain(concern =>
                 concern.File == "docs/ADR-099.md" && concern.Answer == DecideAnswer.Drop);
 
-            await coordinator.DiscardAsync(started.Id);
+            await Cleared(coordinator, started.Id);
         });
     }
 
@@ -185,7 +185,7 @@ public sealed class RunCoordinatorAnswerAsyncLockedFilesTests : RunCoordinatorTe
                 && concern.File == "CLAUDE.md"
                 && concern.EarlierAllowNoLongerApplies);
 
-            await coordinator.DiscardAsync(started.Id);
+            await Cleared(coordinator, started.Id);
         });
     }
 
@@ -210,7 +210,7 @@ public sealed class RunCoordinatorAnswerAsyncLockedFilesTests : RunCoordinatorTe
             locked.Cards.ShouldNotBeEmpty();
             locked.Cards.ShouldAllBe(card => card.Contains("This card names start.cmd."));
 
-            await coordinator.DiscardAsync(started.Id);
+            await Cleared(coordinator, started.Id);
         });
     }
 
@@ -248,7 +248,7 @@ public sealed class RunCoordinatorAnswerAsyncLockedFilesTests : RunCoordinatorTe
             locked.Cards.ShouldNotBeEmpty();
             locked.Cards.ShouldAllBe(card => card.Contains("This card names start.cmd."));
 
-            await coordinator.DiscardAsync(started.Id);
+            await Cleared(coordinator, started.Id);
         });
     }
 
@@ -284,7 +284,7 @@ public sealed class RunCoordinatorAnswerAsyncLockedFilesTests : RunCoordinatorTe
             locked.Cards.ShouldNotBeEmpty();
             locked.Cards.ShouldAllBe(card => card.Contains("This card names start.cmd."));
 
-            await coordinator.DiscardAsync(started.Id);
+            await Cleared(coordinator, started.Id);
         });
     }
 
@@ -308,7 +308,7 @@ public sealed class RunCoordinatorAnswerAsyncLockedFilesTests : RunCoordinatorTe
             refused.Detail.ShouldContain("`CLAUDE.md`");
             store.Find(started.Id)!.CurrentPosition.ShouldBe(waiting.CurrentPosition);
 
-            await coordinator.DiscardAsync(started.Id);
+            await Cleared(coordinator, started.Id);
         });
     }
 
@@ -340,7 +340,7 @@ public sealed class RunCoordinatorAnswerAsyncLockedFilesTests : RunCoordinatorTe
             second.File.ShouldBe("CLAUDE.md");
             second.Answer.ShouldBeNull();
 
-            await coordinator.DiscardAsync(started.Id);
+            await Cleared(coordinator, started.Id);
         });
     }
 
@@ -385,7 +385,7 @@ public sealed class RunCoordinatorAnswerAsyncLockedFilesTests : RunCoordinatorTe
             again.State.ShouldBe(RunStepState.Waiting);
             again.Concerns!.ShouldContain(concern => concern.File == "CLAUDE.md" && concern.Answer == null);
 
-            await coordinator.DiscardAsync(started.Id);
+            await Cleared(coordinator, started.Id);
         });
     }
 
@@ -423,7 +423,7 @@ public sealed class RunCoordinatorAnswerAsyncLockedFilesTests : RunCoordinatorTe
             repeated!.Succeeded.ShouldBeFalse();
             repeated.Detail.ShouldContain("CLAUDE.md");
 
-            await coordinator.DiscardAsync(started.Id);
+            await Cleared(coordinator, started.Id);
         });
     }
 
@@ -522,7 +522,7 @@ public sealed class RunCoordinatorAnswerAsyncLockedFilesTests : RunCoordinatorTe
                 && !concern.EarlierAllowNoLongerApplies);
             landing.WasAsked.ShouldBeFalse();
 
-            await coordinator.DiscardAsync(started.Id);
+            await Cleared(coordinator, started.Id);
         });
     }
 
@@ -684,7 +684,7 @@ public sealed class RunCoordinatorAnswerAsyncLockedFilesTests : RunCoordinatorTe
             steps.Ran.ShouldContain("Review");
             landing.WasAsked.ShouldBeTrue();
 
-            await coordinator.DiscardAsync(started.Id);
+            await Cleared(coordinator, started.Id);
         });
     }
 }

@@ -112,7 +112,7 @@ public sealed class RunCoordinatorStartAsyncMovesTests : RunCoordinatorTestsBase
             moves[3].BranchCommit.ShouldBe("abcdef1234567890");
             moves[^1].BranchCommit.ShouldBe("head-6");
 
-            await coordinator.DiscardAsync(started.Id);
+            await Cleared(coordinator, started.Id);
         });
     }
 
@@ -280,7 +280,7 @@ public sealed class RunCoordinatorStartAsyncMovesTests : RunCoordinatorTestsBase
             finished.Steps[3].State.ShouldBe(RunStepState.FixRequested);
             Tuples(store.Moves(started.Id)).ShouldContain((3, RunStepState.Running, StepEvent.RequestFix, RunStepState.FixRequested));
 
-            await coordinator.DiscardAsync(started.Id);
+            await Cleared(coordinator, started.Id);
         });
     }
 
@@ -349,7 +349,7 @@ public sealed class RunCoordinatorStartAsyncMovesTests : RunCoordinatorTestsBase
             // What it asked for came next: a Fix, then a new Review.
             finished.Steps.Skip(5).Take(2).Select(step => step.Name).ShouldBe(["Fix", "Review"]);
 
-            await coordinator.DiscardAsync(started.Id);
+            await Cleared(coordinator, started.Id);
         });
     }
 

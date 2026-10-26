@@ -127,7 +127,7 @@ public sealed class RunCoordinatorStartAsyncWalkTests : RunCoordinatorTestsBase
             finished.State.ShouldBe(RunState.Finished);
             steps.Ran.ToArray().ShouldBe(["Plan", "Edit", "Check", "Review", "Fix", "Review", "Check"]);
 
-            await coordinator.DiscardAsync(started.Id);
+            await Cleared(coordinator, started.Id);
         });
     }
 
@@ -159,7 +159,7 @@ public sealed class RunCoordinatorStartAsyncWalkTests : RunCoordinatorTestsBase
             logger.Entries.ShouldContain(entry => entry.Message.Contains(sentence, StringComparison.Ordinal));
 
             await WaitForEnd(store, waiting.Id);
-            await coordinator.DiscardAsync(waiting.Id);
+            await Cleared(coordinator, waiting.Id);
         });
     }
 

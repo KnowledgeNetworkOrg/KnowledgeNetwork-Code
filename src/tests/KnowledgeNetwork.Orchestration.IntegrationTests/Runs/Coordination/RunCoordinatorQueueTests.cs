@@ -101,7 +101,7 @@ public sealed class RunCoordinatorQueueTests : RunCoordinatorTestsBase
     }
 
     [Fact]
-    public void ReleaseQueue_Always_StampsTheReleaseFromTheCoordinatorsClock()
+    public async Task ReleaseQueue_Always_StampsTheReleaseFromTheCoordinatorsClock()
     {
         // The queue compares the release with the move that held it, so the store and the coordinator
         // must be reading the same clock.
@@ -122,6 +122,8 @@ public sealed class RunCoordinatorQueueTests : RunCoordinatorTestsBase
             coordinator.ReleaseQueue().ShouldBeTrue();
 
             store.Find(holder.Id)!.Steps[1].QueueReleasedAt.ShouldBe(clock.GetUtcNow());
+
+            await Rested(coordinator.AllWorkUnderWay());
         }
         finally
         {

@@ -50,7 +50,7 @@ public sealed class RunCoordinatorCancelAsyncTests : RunCoordinatorTestsBase
             Tuples(store.Moves(run.Id))[^1].ShouldBe((decideAt, RunStepState.Paused, StepEvent.Cancel, RunStepState.Cancelled));
             pullRequests.Closed.ShouldNotBeNull();
 
-            await coordinator.DiscardAsync(run.Id);
+            await Cleared(coordinator, run.Id);
         });
     }
 
@@ -96,7 +96,7 @@ public sealed class RunCoordinatorCancelAsyncTests : RunCoordinatorTestsBase
             answer.ShouldNotBeNull();
             answer.Succeeded.ShouldBeFalse();
 
-            await coordinator.DiscardAsync(started.Id);
+            await Cleared(coordinator, started.Id);
         });
     }
 
@@ -142,7 +142,7 @@ public sealed class RunCoordinatorCancelAsyncTests : RunCoordinatorTestsBase
             Tuples(store.Moves(run.Id))[^1].ShouldBe((2, RunStepState.Running, StepEvent.Cancel, RunStepState.Cancelled));
             store.Moves(run.Id)[^1].BranchCommit.ShouldBe(WaitingSteps.CancelCommit);
 
-            await coordinator.DiscardAsync(run.Id);
+            await Cleared(coordinator, run.Id);
         });
     }
 
@@ -164,7 +164,7 @@ public sealed class RunCoordinatorCancelAsyncTests : RunCoordinatorTestsBase
             steps.Handed.IsCancellationRequested.ShouldBeTrue();
             steps.Rested.ShouldBeTrue();
 
-            await coordinator.DiscardAsync(run.Id);
+            await Cleared(coordinator, run.Id);
         });
     }
 
@@ -187,7 +187,7 @@ public sealed class RunCoordinatorCancelAsyncTests : RunCoordinatorTestsBase
             steps.RestedWhenAskedToRecord.ShouldBeTrue();
             State(run, "Edit").ShouldBe(RunStepState.Cancelled);
 
-            await coordinator.DiscardAsync(run.Id);
+            await Cleared(coordinator, run.Id);
         });
     }
 
@@ -210,7 +210,7 @@ public sealed class RunCoordinatorCancelAsyncTests : RunCoordinatorTestsBase
             steps.StoredWhenAskedToRecord.ShouldBe(RunStepState.Running);
             Step(run, "Edit").Commit.ShouldBe(WaitingSteps.CancelCommit);
 
-            await coordinator.DiscardAsync(run.Id);
+            await Cleared(coordinator, run.Id);
         });
     }
 
@@ -232,7 +232,7 @@ public sealed class RunCoordinatorCancelAsyncTests : RunCoordinatorTestsBase
 
             reporter.Told.ShouldBe([RunMoment.Started]);
 
-            await coordinator.DiscardAsync(run.Id);
+            await Cleared(coordinator, run.Id);
         });
     }
 
@@ -260,7 +260,7 @@ public sealed class RunCoordinatorCancelAsyncTests : RunCoordinatorTestsBase
             State(run, "Edit").ShouldBe(RunStepState.Cancelled);
             Step(run, "Edit").Detail.ShouldNotBeNull().ShouldContain("The draft pull request was closed.", Case.Sensitive);
 
-            await coordinator.DiscardAsync(run.Id);
+            await Cleared(coordinator, run.Id);
         });
     }
 
@@ -312,7 +312,7 @@ public sealed class RunCoordinatorCancelAsyncTests : RunCoordinatorTestsBase
             Step(run, "Review").Detail.ShouldStartWith(RunEdits.CancelledBeforeItStarted, Case.Sensitive);
             steps.CancelledAt.ShouldBeEmpty();
 
-            await coordinator.DiscardAsync(run.Id);
+            await Cleared(coordinator, run.Id);
         });
     }
 
@@ -346,7 +346,7 @@ public sealed class RunCoordinatorCancelAsyncTests : RunCoordinatorTestsBase
             State(run, "Land").ShouldBe(RunStepState.Waiting);
             steps.CancelledAt.ShouldBeEmpty();
 
-            await coordinator.DiscardAsync(run.Id);
+            await Cleared(coordinator, run.Id);
         });
     }
 
@@ -378,7 +378,7 @@ public sealed class RunCoordinatorCancelAsyncTests : RunCoordinatorTestsBase
             steps.CancelledAt.ShouldBeEmpty();
             pullRequests.Closed.ShouldBe(("someone/some-repo", 50));
 
-            await coordinator.DiscardAsync(run.Id);
+            await Cleared(coordinator, run.Id);
         });
     }
 
@@ -413,7 +413,7 @@ public sealed class RunCoordinatorCancelAsyncTests : RunCoordinatorTestsBase
             Step(run, "Edit").Detail.ShouldStartWith(RunEdits.CancelledByAPerson, Case.Sensitive);
             steps.CancelledAt.ToArray().ShouldBe([3]);
 
-            await coordinator.DiscardAsync(run.Id);
+            await Cleared(coordinator, run.Id);
         });
     }
 
@@ -455,7 +455,7 @@ public sealed class RunCoordinatorCancelAsyncTests : RunCoordinatorTestsBase
             steps.CancelledAt.ShouldBeEmpty();
             workspaces.Released.ShouldBeEmpty();
 
-            await coordinator.DiscardAsync(run.Id);
+            await Cleared(coordinator, run.Id);
         });
     }
 
@@ -485,7 +485,7 @@ public sealed class RunCoordinatorCancelAsyncTests : RunCoordinatorTestsBase
             steps.CancelledAt.ToArray().ShouldBe([2]);
             store.Find(started.Id)!.State.ShouldBe(RunState.Cancelled);
 
-            await coordinator.DiscardAsync(started.Id);
+            await Cleared(coordinator, started.Id);
         });
     }
 
@@ -566,6 +566,8 @@ public sealed class RunCoordinatorCancelAsyncTests : RunCoordinatorTestsBase
             ended.State.ShouldBe(RunState.Failed);
             Tuples(store.Moves(started.Id))[^1].ShouldBe((2, RunStepState.Running, StepEvent.Fail, RunStepState.Failed));
             store.Moves(started.Id).ShouldNotContain(move => move.Event == StepEvent.Cancel);
+
+            await Rested(store.AllWorkUnderWay());
         });
     }
 
@@ -812,7 +814,7 @@ public sealed class RunCoordinatorCancelAsyncTests : RunCoordinatorTestsBase
 
             (await coordinator.CancelAsync(started.Id))!.Succeeded.ShouldBeTrue();
 
-            var cancelled = await WaitUntil(store, started.Id, run => run.State.IsEnded());
+            var cancelled = await WaitForEnd(store, started.Id);
 
             cancelled.State.ShouldBe(RunState.Cancelled);
             factory.Entries.ShouldNotContain(entry => entry.Level == LogLevel.Error);
@@ -853,7 +855,7 @@ public sealed class RunCoordinatorCancelAsyncTests : RunCoordinatorTestsBase
 
             (await coordinator.CancelAsync(started.Id))!.Succeeded.ShouldBeTrue();
 
-            var cancelled = await WaitUntil(store, started.Id, run => run.State.IsEnded());
+            var cancelled = await WaitForEnd(store, started.Id);
 
             // A person's cancel is not a failure to read: the read stops rather than reporting the
             // file's allowed version unreadable or pausing without it.
@@ -969,6 +971,8 @@ public sealed class RunCoordinatorCancelAsyncTests : RunCoordinatorTestsBase
             (await coordinator.CancelAsync(stuck.Id))!.Succeeded.ShouldBeTrue();
             (await coordinator.DiscardAsync(stuck.Id))!.Succeeded.ShouldBeTrue();
             store.Find(stuck.Id).ShouldBeNull();
+
+            await Rested(store.AllWorkUnderWay());
         });
     }
 
@@ -996,7 +1000,7 @@ public sealed class RunCoordinatorCancelAsyncTests : RunCoordinatorTestsBase
             Step(run, "Check").Detail.ShouldBe(RunEdits.CancelledBeforeItStarted);
             Tuples(store.Moves(run.Id))[^1].ShouldBe((3, RunStepState.Waiting, StepEvent.Cancel, RunStepState.Cancelled));
 
-            await coordinator.DiscardAsync(run.Id);
+            await Cleared(coordinator, run.Id);
         });
     }
 
@@ -1021,7 +1025,7 @@ public sealed class RunCoordinatorCancelAsyncTests : RunCoordinatorTestsBase
             Step(run, "Approve").Detail.ShouldStartWith(RunEdits.CancelledByAPerson, Case.Sensitive);
             Tuples(store.Moves(run.Id))[^1].ShouldBe((2, RunStepState.Waiting, StepEvent.Cancel, RunStepState.Cancelled));
 
-            await coordinator.DiscardAsync(run.Id);
+            await Cleared(coordinator, run.Id);
         });
     }
 
@@ -1119,7 +1123,7 @@ public sealed class RunCoordinatorCancelAsyncTests : RunCoordinatorTestsBase
             workspaces.Released.ShouldBeEmpty();
             Tuples(store.Moves(run.Id))[^1].ShouldBe((1, RunStepState.Waiting, StepEvent.Cancel, RunStepState.Cancelled));
 
-            await coordinator.DiscardAsync(run.Id);
+            await Cleared(coordinator, run.Id);
         });
     }
 
@@ -1160,7 +1164,7 @@ public sealed class RunCoordinatorCancelAsyncTests : RunCoordinatorTestsBase
 
             store.Moves(run.Id).Count(move => move.Event == StepEvent.Cancel).ShouldBe(1);
 
-            await coordinator.DiscardAsync(run.Id);
+            await Cleared(coordinator, run.Id);
         });
     }
 
@@ -1196,7 +1200,7 @@ public sealed class RunCoordinatorCancelAsyncTests : RunCoordinatorTestsBase
 
             await WaitUntil(store, started.Id, current => current.State == RunState.Cancelled);
 
-            await coordinator.DiscardAsync(started.Id);
+            await Cleared(coordinator, started.Id);
         });
     }
 
@@ -1250,7 +1254,7 @@ public sealed class RunCoordinatorCancelAsyncTests : RunCoordinatorTestsBase
 
             Step(run, "Edit").Detail.ShouldNotBeNull().ShouldContain("close it on GitHub", Case.Sensitive);
 
-            await coordinator.DiscardAsync(run.Id);
+            await Cleared(coordinator, run.Id);
         });
     }
 }

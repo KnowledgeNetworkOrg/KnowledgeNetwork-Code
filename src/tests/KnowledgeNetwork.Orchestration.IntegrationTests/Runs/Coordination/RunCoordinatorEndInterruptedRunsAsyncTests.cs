@@ -182,7 +182,7 @@ public sealed class RunCoordinatorEndInterruptedRunsAsyncTests : RunCoordinatorT
             {
                 var started = await coordinator.StartAsync(Request() with { Repository = "not-a-repository" });
 
-                failed = await WaitUntil(first, started.Id, run => run.State == RunState.Failed);
+                failed = await WaitForEnd(first, started.Id);
             }
 
             // Read from the run rather than typed here, or this would test the provider's wording
@@ -200,6 +200,7 @@ public sealed class RunCoordinatorEndInterruptedRunsAsyncTests : RunCoordinatorT
                 .Build();
 
             await after.EndInterruptedRunsAsync();
+            await Rested(after.AllWorkUnderWay());
 
             var kept = after.Find(failed.Id)!;
 
@@ -653,6 +654,8 @@ public sealed class RunCoordinatorEndInterruptedRunsAsyncTests : RunCoordinatorT
                     started.Id,
                     current => current.Steps[0].State == RunStepState.Succeeded
                         && current.Steps[1].State == RunStepState.Waiting);
+
+                await Rested(first.AllWorkUnderWay());
             }
 
             var id = store.All().ShouldHaveSingleItem().Id;

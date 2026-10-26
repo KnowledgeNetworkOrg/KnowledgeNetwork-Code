@@ -943,7 +943,8 @@ public sealed class RunCoordinatorAnswerAsyncReadingTests : RunCoordinatorTestsB
 
             (await coordinator.CancelAsync(started.Id))!.Succeeded.ShouldBeTrue();
 
-            var cancelled = await WaitUntil(store, started.Id, run => run.State.IsEnded());
+            var cancelled = await WaitForEnd(store, started.Id);
+            await WaitUntilNoPassUnderWay(coordinator);
 
             cancelled.State.ShouldBe(RunState.Cancelled);
             judge.Cancelled.ShouldBeTrue();

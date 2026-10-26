@@ -6,7 +6,8 @@
 
     Nothing is deleted by default: it lists each folder it would remove, then the count
     and total size, and stops. Pass -Delete to remove them. Pass -Quiet to see only the
-    count and total, which is what a pull request comment needs.
+    count and total, which is what a pull request comment needs; a folder skipped because
+    it holds a link is still named, since it is left for a person to look at.
 
     Run it by hand with:
         powershell -NoProfile -ExecutionPolicy Bypass -File clean-test-folders.ps1
@@ -95,6 +96,20 @@ function Test-TestName {
     return $false
 }
 
+# A link inside could take a recursive delete outside the test folder, so such a folder is left for
+# a person to look at. Listing does not follow links, so this sees the link itself.
+function Test-HoldsLink {
+    param([System.IO.DirectoryInfo]$Folder)
+
+    if ($Folder.Attributes -band [System.IO.FileAttributes]::ReparsePoint) {
+        return $true
+    }
+
+    $links = @(Get-ChildItem -LiteralPath $Folder.FullName -Recurse -Force -Attributes ReparsePoint -ErrorAction SilentlyContinue)
+
+    return $links.Count -gt 0
+}
+
 function Get-FolderSize {
     param([string]$Path)
 
@@ -123,6 +138,12 @@ if (Test-Path -LiteralPath $TestRoot) {
     foreach ($folder in Get-ChildItem -LiteralPath $TestRoot -Directory -Force) {
         if ($folder.LastWriteTime -ge $Cutoff) { continue }
         if (Test-RefusedName $folder.Name) { continue }
+
+        if (Test-HoldsLink $folder) {
+            Write-Output ('Skipped {0}: it holds a link to somewhere else.' -f $folder.FullName)
+            continue
+        }
+
         $stale.Add($folder)
     }
 }
@@ -132,6 +153,12 @@ foreach ($folder in Get-ChildItem -LiteralPath $TempRoot -Directory -Force) {
     if ($folder.LastWriteTime -ge $Cutoff) { continue }
     if (Test-RefusedName $folder.Name) { continue }
     if (-not (Test-TestName $folder.Name)) { continue }
+
+    if (Test-HoldsLink $folder) {
+        Write-Output ('Skipped {0}: it holds a link to somewhere else.' -f $folder.FullName)
+        continue
+    }
+
     $stale.Add($folder)
 }
 
@@ -146,7 +173,7 @@ foreach ($folder in $stale) {
 }
 
 if ($stale.Count -eq 0) {
-    Write-Output 'No test folders older than a day.'
+    Write-Output 'No test folders older than a day to remove.'
     return
 }
 
@@ -159,15 +186,6 @@ if (-not $Delete) {
 }
 
 foreach ($folder in $stale) {
-    # A link inside could take a recursive delete outside the test folder, so such a folder is
-    # left for a person to look at. Listing does not follow links, so this sees the link itself.
-    $links = @(Get-ChildItem -LiteralPath $folder.FullName -Recurse -Force -Attributes ReparsePoint -ErrorAction SilentlyContinue)
-
-    if (($folder.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -or $links.Count -gt 0) {
-        Write-Output ('Skipped {0}: it holds a link to somewhere else.' -f $folder.FullName)
-        continue
-    }
-
     try {
         Remove-Item -LiteralPath $folder.FullName -Recurse -Force -ErrorAction Stop
 

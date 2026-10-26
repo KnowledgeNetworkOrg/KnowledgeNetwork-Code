@@ -58,7 +58,7 @@ public sealed class RunCoordinatorOneWriteTests : RunCoordinatorTestsBase
             changes.MovesThatChangedTheList.ShouldContain(StepEvent.Finish);
             changes.UpdatesThatChangedTheList.ShouldBe(0);
 
-            await coordinator.DiscardAsync(started.Id);
+            await Cleared(coordinator, started.Id);
         });
     }
 
@@ -88,7 +88,7 @@ public sealed class RunCoordinatorOneWriteTests : RunCoordinatorTestsBase
             // there is no ending for it to go with.
             changes.UpdatesThatChangedTheList.ShouldBe(1);
 
-            await coordinator.DiscardAsync(started.Id);
+            await Cleared(coordinator, started.Id);
         });
     }
 
@@ -116,7 +116,7 @@ public sealed class RunCoordinatorOneWriteTests : RunCoordinatorTestsBase
             failed.Steps.ShouldNotContain(step => step.Name == "Fix");
             store.Moves(started.Id).ShouldNotContain(move => move.Event == StepEvent.RequestFix);
 
-            await coordinator.DiscardAsync(started.Id);
+            await Cleared(coordinator, started.Id);
         });
     }
 
@@ -143,7 +143,7 @@ public sealed class RunCoordinatorOneWriteTests : RunCoordinatorTestsBase
             failed.Steps.ShouldNotContain(step => step.Name == "Resolve");
             landing.WasAsked.ShouldBeFalse();
 
-            await coordinator.DiscardAsync(started.Id);
+            await Cleared(coordinator, started.Id);
         });
     }
 
@@ -173,7 +173,7 @@ public sealed class RunCoordinatorOneWriteTests : RunCoordinatorTestsBase
             changes.MovesThatChangedTheList.ShouldContain(StepEvent.ContinueWithFeedback);
             changes.UpdatesThatChangedTheList.ShouldBe(0);
 
-            await coordinator.DiscardAsync(started.Id);
+            await Cleared(coordinator, started.Id);
         });
     }
 

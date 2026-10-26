@@ -464,6 +464,7 @@ public sealed class RunCoordinatorJudgeTests : RunCoordinatorTestsBase
             steps.Release();
 
             await WaitForEnd(store, started.Id);
+            await WaitUntilNoPassUnderWay(coordinator);
 
             judge.Calls.ShouldBeEmpty();
         });
@@ -519,7 +520,7 @@ public sealed class RunCoordinatorJudgeTests : RunCoordinatorTestsBase
             stopped.State.ShouldBe(RunState.Interrupted);
             judge.Calls.ShouldNotContain(call => call.Moment == JudgeMoment.AfterFailure);
 
-            await coordinator.DiscardAsync(started.Id);
+            await Rested(store.AllWorkUnderWay());
         });
     }
 
@@ -589,7 +590,7 @@ public sealed class RunCoordinatorJudgeTests : RunCoordinatorTestsBase
             stopped.State.ShouldBe(RunState.Interrupted);
             judge.Calls.ShouldNotContain(call => call.Moment == JudgeMoment.AfterFailure);
 
-            await coordinator.DiscardAsync(started.Id);
+            await Cleared(coordinator, started.Id);
         });
     }
 
@@ -608,7 +609,7 @@ public sealed class RunCoordinatorJudgeTests : RunCoordinatorTestsBase
 
             var started = await coordinator.StartAsync(Request());
 
-            var failed = await WaitUntil(store, started.Id, run => run.State == RunState.Failed);
+            var failed = await WaitForEnd(store, started.Id);
 
             failed.State.ShouldBe(RunState.Failed);
             judge.Calls.ShouldBeEmpty();
@@ -790,7 +791,8 @@ public sealed class RunCoordinatorJudgeTests : RunCoordinatorTestsBase
 
             (await coordinator.CancelAsync(started.Id))!.Succeeded.ShouldBeTrue();
 
-            var cancelled = await WaitUntil(store, started.Id, run => run.State.IsEnded());
+            var cancelled = await WaitForEnd(store, started.Id);
+            await WaitUntilNoPassUnderWay(coordinator);
 
             cancelled.State.ShouldBe(RunState.Cancelled);
             judge.Cancelled.ShouldBeTrue();
@@ -827,6 +829,8 @@ public sealed class RunCoordinatorJudgeTests : RunCoordinatorTestsBase
             judge.Cancelled.ShouldBeTrue();
 
             judge.Release();
+
+            await Rested(store.AllWorkUnderWay());
         });
     }
 
@@ -877,6 +881,8 @@ public sealed class RunCoordinatorJudgeTests : RunCoordinatorTestsBase
 
             judge.Cancelled.ShouldBeTrue();
             store.Find(started.Id).ShouldBeNull();
+
+            await Rested(store.AllWorkUnderWay());
         });
     }
 
