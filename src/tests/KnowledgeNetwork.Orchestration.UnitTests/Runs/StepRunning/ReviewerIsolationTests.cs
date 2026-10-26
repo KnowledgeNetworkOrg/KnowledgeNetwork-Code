@@ -243,4 +243,60 @@ public sealed class ReviewerIsolationTests
 
         File.ReadAllText(words).ShouldBe("the partner's words");
     }
+
+    [Fact]
+    public async Task RestoreAsync_EndedPartnerWithNoWordsFile_PutsThePageAndTheWordsBack()
+    {
+        using var folder = new TempFolder();
+
+        var run = AfterThePartner(folder.Path);
+        var commits = Substitute.For<IStepCommits>();
+        commits.HeadAsync(folder.Path, Arg.Any<CancellationToken>()).Returns("head-commit");
+
+        await ReviewerIsolation.RestoreAsync(run, 4, folder.Path, commits, CancellationToken.None);
+
+        await commits.Received(1).RestoreFilesAsync(
+            folder.Path,
+            "head-commit",
+            Arg.Is<IReadOnlyList<string>>(paths => paths.SequenceEqual(new[] { RecordOf(run), WordsOf(run) })),
+            Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task RestoreAsync_EndedPartnerWithItsWordsFileThere_PutsOnlyThePageBack()
+    {
+        using var folder = new TempFolder();
+
+        var run = AfterThePartner(folder.Path);
+        await StepFiles.WriteAsync(folder.Path, WordsOf(run), "the partner's words", CancellationToken.None);
+
+        var commits = Substitute.For<IStepCommits>();
+        commits.HeadAsync(folder.Path, Arg.Any<CancellationToken>()).Returns("head-commit");
+
+        await ReviewerIsolation.RestoreAsync(run, 4, folder.Path, commits, CancellationToken.None);
+
+        await commits.Received(1).RestoreFilesAsync(
+            folder.Path,
+            "head-commit",
+            Arg.Is<IReadOnlyList<string>>(paths => paths.SequenceEqual(new[] { RecordOf(run) })),
+            Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task RestoreAsync_NoEndedPartner_PutsNothingBack()
+    {
+        using var folder = new TempFolder();
+
+        var run = AfterThePartner(folder.Path, partnerEnded: false);
+        var commits = Substitute.For<IStepCommits>();
+
+        await ReviewerIsolation.RestoreAsync(run, 4, folder.Path, commits, CancellationToken.None);
+        await ReviewerIsolation.RestoreAsync(run, 2, folder.Path, commits, CancellationToken.None);
+
+        await commits.DidNotReceive().RestoreFilesAsync(
+            Arg.Any<string>(),
+            Arg.Any<string>(),
+            Arg.Any<IReadOnlyList<string>>(),
+            Arg.Any<CancellationToken>());
+    }
 }

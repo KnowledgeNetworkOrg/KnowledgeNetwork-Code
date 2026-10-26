@@ -417,7 +417,16 @@ public sealed partial class StepInstructionsTests
     {
         private readonly Dictionary<string, Func<Task<string>>> _reads = new(StringComparer.Ordinal);
 
+        private string _diff = "";
+
         public Run Run { get; private set; } = run;
+
+        public Scenario Diff(string diff)
+        {
+            _diff = diff;
+
+            return this;
+        }
 
         public Scenario Sealed(int position, string words)
         {
@@ -461,7 +470,7 @@ public sealed partial class StepInstructionsTests
 
             commits
                 .DiffAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
-                .Returns(Task.FromResult(""));
+                .Returns(_ => Task.FromResult(_diff));
 
             foreach (var (path, read) in _reads)
             {

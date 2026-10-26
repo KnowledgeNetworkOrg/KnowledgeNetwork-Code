@@ -79,27 +79,4 @@ public sealed class ReviewerIsolationTests
 
         status.StandardOutput.Trim().ShouldBeEmpty();
     }
-
-    [NeedsGitFact]
-    public async Task RestoreAsync_NoEndedPartner_ChangesNothing()
-    {
-        using var repository = await TempRepository.NewAsync();
-
-        var run = AfterThePartner(repository.Path, partnerEnded: false);
-
-        await repository.WriteAsync(RecordOf(run), "the committed page\n");
-        await repository.Commits.WriteAsync(new StepCommitRequest
-        {
-            Directory = repository.Path,
-            Subject = "Review #31",
-            StageEverything = true,
-        });
-        await repository.WriteAsync(RecordOf(run), "a page nobody asked to restore\n");
-
-        await ReviewerIsolation.RestoreAsync(run, 4, repository.Path, repository.Commits, CancellationToken.None);
-        await ReviewerIsolation.RestoreAsync(run, 2, repository.Path, repository.Commits, CancellationToken.None);
-
-        (await File.ReadAllTextAsync(GitPaths.OnDisk(repository.Path, RecordOf(run)))).Replace("\r\n", "\n")
-            .ShouldBe("a page nobody asked to restore\n");
-    }
 }
