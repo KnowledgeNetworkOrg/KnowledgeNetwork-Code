@@ -1,0 +1,9 @@
+Implemented the card's changes.
+
+- Made `ButtonsFor`, `PressesCount`, `Subject` and `Answered` `internal`, and added the single word `partial` to `AgentStepRunnerTests`.
+- Added unit rows covering `FlagOf`, `NoProgressIn`, `Judge`, `WithUnnamedFailure`, `StepSentence.Explain` (all 11 + 4 Verify wordings, timeout, allowance, second ask, failure/success sentences), `ButtonsFor` over every role, `ButtonSets.Offered`, `PressesCount`, `Subject`, `Answered`, `WatchedAgent.ThenAsked`, and the prompt rules for plan/no-plan/older-plan/diff/earlier-edit/lost-commit.
+- Added `StepButtonsTests` for the BLOCKED-then-FAIL line-clearing row missing from `ButtonServerTests`.
+- Folded the four integration files from 100 declarations to 56: removed rules now covered by unit rows, merged same-setup variants into theories, kept the named guards, call-site and wiring tests, and moved the Blocked/Review commit-subject checks onto kept commit tests.
+- Verified: 60 tests across the four classes pass; 227 unit tests including `TestRulesTests`, the StepRunning unit tests and `StepButtonsTests` pass.
+
+Assumptions: this edit-only step does not post the 100-row audit table or plant/show/restore the bugs; those belong to the tool's later audit/check work. Merged `[Theory]` methods cannot carry `[NeedsGitFact]` (there is no `NeedsGitTheory`, and `IntegrationTests/Support` is out of scope), so the three merged theories rely on the suite's git presence. I kept one blocked Check wiring test to carry the `"Blocked check #31"` subject check as the card requires. Before/after git-launch and complete test counts were left to the check step.

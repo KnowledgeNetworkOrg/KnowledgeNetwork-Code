@@ -572,7 +572,7 @@ public sealed class AgentStepRunner(
     }
 
     /// <summary>Whether the step's own answer has been pressed: findings alone are not the answer.</summary>
-    private static bool Answered(RunStep step, StepButtons opened) =>
+    internal static bool Answered(RunStep step, StepButtons opened) =>
         step.Kind == RunStepKind.Check ? opened.CheckVerdict is not null : opened.Verdict is not null;
 
     /// <summary>
@@ -604,7 +604,7 @@ public sealed class AgentStepRunner(
     /// does not run, so a job with none is never told to press one.
     /// </summary>
 #pragma warning disable CS8524 // An unnamed role cannot reach here, but a new named one must be a warning.
-    private static ButtonSet? ButtonsFor(StepAssignment assignment) => assignment.Role switch
+    internal static ButtonSet? ButtonsFor(StepAssignment assignment) => assignment.Role switch
     {
         StepRole.Plan => null,
         StepRole.Change => null,
@@ -621,7 +621,7 @@ public sealed class AgentStepRunner(
     /// Whether a step's finding presses count: it finished, and a Check pressed PASS or FAIL while
     /// any other job's judgement passed.
     /// </summary>
-    private static bool PressesCount(
+    internal static bool PressesCount(
         StepRole role,
         WatchedAgent watched,
         CheckVerdict? checkPressed,
@@ -848,7 +848,7 @@ public sealed class AgentStepRunner(
         return commit;
     }
 
-    private static string Subject(RunStepKind kind, bool succeeded, CheckVerdict? checkVerdict) =>
+    internal static string Subject(RunStepKind kind, bool succeeded, CheckVerdict? checkVerdict) =>
         kind switch
         {
             RunStepKind.Plan => succeeded ? "Plan" : "Failed to plan",

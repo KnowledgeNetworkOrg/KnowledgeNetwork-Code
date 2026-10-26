@@ -1,10 +1,5 @@
 using KnowledgeNetwork.Orchestration.Agents;
-using KnowledgeNetwork.Orchestration.Git;
-using KnowledgeNetwork.Orchestration.Processes;
 using KnowledgeNetwork.Orchestration.Runs.RunModel;
-using Microsoft.Extensions.Logging;
-using Microsoft.Extensions.Logging.Abstractions;
-using Microsoft.Extensions.Options;
 using Shouldly;
 
 namespace KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning;
@@ -79,6 +74,7 @@ public sealed class AgentStepRunnerRunAsyncEditTests : AgentStepRunnerTestsBase
         // rather than an untracked file.
         (await Run(repository, ScriptedAgent.Saying("1. Read the card."), RunStepKind.Plan)).Succeeded.ShouldBeTrue();
 
+        var before = await repository.CommitCountAsync();
         var meddling = ScriptedAgent.Editing(
             ".kncode/runs/a3f21b9c.md",
             "the agent scribbled over the record\n",
@@ -88,23 +84,10 @@ public sealed class AgentStepRunnerRunAsyncEditTests : AgentStepRunnerTestsBase
 
         result.Succeeded.ShouldBeFalse();
         result.Detail.ShouldContain("changed no files", Case.Sensitive);
-    }
 
-    [NeedsGitFact]
-    public async Task RunAsync_EditChangesNoFiles_Fails()
-    {
-        // The one guard that cannot be taken from the agent's own account of itself. An agent
-        // reporting success having touched nothing is the most likely quiet failure there is.
-        using var repository = await TempRepository.NewAsync();
-
-        var agent = ScriptedAgent.Saying("I have made all the required changes.");
-        var result = await Run(repository, agent, RunStepKind.Edit);
-
-        result.Succeeded.ShouldBeFalse();
-        result.Detail.ShouldContain("changed no files", Case.Sensitive);
-
-        // Still committed, so the failure can be looked at rather than guessed at.
-        (await repository.CommitCountAsync()).ShouldBe(2);
+        // Still committed, so the failure can be looked at.
+        (await repository.CommitCountAsync()).ShouldBe(before + 1);
+        (await repository.MessageOfHeadAsync()).Split('\n')[0].ShouldStartWith("Failed to change", Case.Sensitive);
         (await repository.TrailersOfHeadAsync())["Outcome"].ShouldBe("failed");
     }
 
@@ -126,52 +109,6 @@ public sealed class AgentStepRunnerRunAsyncEditTests : AgentStepRunnerTestsBase
     }
 
     [NeedsGitFact]
-    public async Task RunAsync_PreviousStepHasNoCommit_SendsNoneOfAnOlderStepsWords()
-    {
-        // A step whose commit could not be written still ran and still reported success, so the
-        // next step must not be handed an older step's words as though they were what just
-        // happened. The in-memory handover this replaced always carried the immediately previous
-        // step's own words; walking further back would be a regression it never had.
-        using var repository = await TempRepository.NewAsync();
-
-        // An ordinary Edit straight after the edit, because a Review and a Check are both handed
-        // the plan by design.
-        var run = RunBuilder.WithSteps(
-                StepBuilder.Prepare(),
-                StepBuilder.Plan(),
-                StepBuilder.Edit(),
-                StepBuilder.Edit(),
-                StepBuilder.Land())
-            .InDirectory(repository.Path)
-            .OnBranch(RunBranch)
-            .Build();
-
-        var planner = ScriptedAgent.Saying("1. Buffer the reads.\nAssumptions: none");
-        var planned = await new AgentStepRunnerBuilder(new TestAgentRegistry(planner), repository.Commits)
-            .Build()
-            .RunAsync(run, 1, Brief);
-
-        planned.Succeeded.ShouldBeTrue();
-
-        // The edit step ran and succeeded, but no commit was recorded for it.
-        var afterEdit = run
-            .Succeeded(1, planned.Detail)
-            .Recording(1, planned.Commit, planned.SessionId)
-            .Succeeded(2, "Changed 1 file, 1 line added and 0 removed in 4s.");
-
-        var editor = ScriptedAgent.Editing("src/Other.cs", "one\n", "Done.");
-        var editedResult = await new AgentStepRunnerBuilder(new TestAgentRegistry(editor), repository.Commits)
-            .Build()
-            .RunAsync(afterEdit, 3, Brief);
-
-        editedResult.Succeeded.ShouldBeTrue();
-
-        var prompt = editor.Prompts.ShouldHaveSingleItem();
-
-        prompt.ShouldNotContain("1. Buffer the reads.", Case.Sensitive);
-    }
-
-    [NeedsGitFact]
     public async Task RunAsync_EditCommitCannotBeWritten_StillSucceeds()
     {
         // An Edit's product is the change in the working copy, not its words, so a lost commit
@@ -188,100 +125,5 @@ public sealed class AgentStepRunnerRunAsyncEditTests : AgentStepRunnerTestsBase
         result.Succeeded.ShouldBeTrue();
         result.Commit.ShouldBeNull();
         result.Detail.ShouldNotContain("no later step could read them", Case.Sensitive);
-    }
-
-    [NeedsGitFact]
-    public async Task RunAsync_EditAfterAWorkflowEdit_SendsTheEarlierEditsWords()
-    {
-        // A workflow Edit that follows an earlier workflow Edit, with no Review or Check between
-        // them, is handed that earlier Edit's words as its previous rather than walking past it to
-        // the Plan. Only an Edit a loop added is skipped; a workflow Edit is the step before this
-        // one whatever its kind.
-        using var repository = await TempRepository.NewAsync();
-        var run = RunBuilder.WithSteps(
-                StepBuilder.Prepare(),
-                StepBuilder.Plan(),
-                StepBuilder.Edit(),
-                StepBuilder.Edit(),
-                StepBuilder.Check(),
-                StepBuilder.Land())
-            .InDirectory(repository.Path)
-            .OnBranch(RunBranch)
-            .Build();
-
-        var planner = ScriptedAgent.Saying("1. Buffer the reads.\nAssumptions: none");
-        var planned = await new AgentStepRunnerBuilder(new TestAgentRegistry(planner), repository.Commits)
-            .Build()
-            .RunAsync(run, 1, Brief);
-
-        var first = ScriptedAgent.Editing("src/Reader.cs", "one\n", "Changed the reader once.");
-        var firstEdit = await new AgentStepRunnerBuilder(new TestAgentRegistry(first), repository.Commits)
-            .Build()
-            .RunAsync(After(run, (1, planned)), 2, Brief);
-
-        var second = ScriptedAgent.Editing("src/Reader.cs", "one\ntwo\n", "Changed the reader twice.");
-        await new AgentStepRunnerBuilder(new TestAgentRegistry(second), repository.Commits)
-            .Build()
-            .RunAsync(After(run, (1, planned), (2, firstEdit)), 3, Brief);
-
-        var prompt = second.Prompts.ShouldHaveSingleItem();
-
-        prompt.ShouldBe(AgentPrompts.Edit(Brief, "Changed the reader once."));
-        prompt.ShouldContain("Changed the reader once.", Case.Sensitive);
-        prompt.ShouldNotContain("1. Buffer the reads.", Case.Sensitive);
-    }
-
-    [NeedsGitFact]
-    public async Task RunAsync_WorkflowEditAfterAnEdit_SendsTheEditPrompt()
-    {
-        // A workflow Edit directly after a Review answers it. The workflow Edit after that one is an
-        // ordinary Edit again, even when the first is named Fix: the name decides nothing. So it is
-        // handed the first Edit's words and the edit prompt, and judged as an Edit, which must change
-        // something (#183 §4).
-        using var repository = await TempRepository.NewAsync();
-        var baseCommit = await repository.Commits.HeadAsync(repository.Path);
-        var run = RunBuilder.WithSteps(
-                StepBuilder.Prepare(),
-                StepBuilder.Plan(),
-                StepBuilder.Edit(),
-                StepBuilder.Review(),
-                StepBuilder.Edit(),
-                StepBuilder.Edit(),
-                StepBuilder.Check(),
-                StepBuilder.Land())
-            .InDirectory(repository.Path)
-            .OnBranch(RunBranch)
-            .CutFrom("main", baseCommit)
-            .Build();
-
-        run = run.WithStep(4, step => step with { Name = "Fix" });
-
-        var planner = ScriptedAgent.Saying("1. Buffer the reads.\nAssumptions: none");
-        var planned = await new AgentStepRunnerBuilder(new TestAgentRegistry(planner), repository.Commits)
-            .Build()
-            .RunAsync(run, 1, Brief);
-
-        var editor = ScriptedAgent.Editing("src/Reader.cs", "one\n", "Done.");
-        var edited = await new AgentStepRunnerBuilder(new TestAgentRegistry(editor), repository.Commits)
-            .Build()
-            .RunAsync(After(run, (1, planned)), 2, Brief);
-
-        var reviewer = ScriptedAgent.Reviewing(AgentStepRunnerBuilder.Buttons, "REVISE", "Must fix:\n1. src/Reader.cs:2 does not buffer.");
-        var reviewed = await new AgentStepRunnerBuilder(new TestAgentRegistry(reviewer), repository.Commits)
-            .Build()
-            .RunAsync(After(run, (1, planned), (2, edited)), 3, Brief);
-
-        var fix = ScriptedAgent.Editing("src/Reader.cs", "one\ntwo\n", "Buffered the reader.");
-        var fixedResult = await new AgentStepRunnerBuilder(new TestAgentRegistry(fix), repository.Commits)
-            .Build()
-            .RunAsync(After(run, (1, planned), (2, edited), (3, reviewed)), 4, Brief);
-
-        var idle = ScriptedAgent.Saying("Nothing to change.");
-        var result = await new AgentStepRunnerBuilder(new TestAgentRegistry(idle), repository.Commits).Build().RunAsync(
-            After(run, (1, planned), (2, edited), (3, reviewed), (4, fixedResult)), 5, Brief);
-
-        idle.Prompts.ShouldHaveSingleItem().ShouldBe(AgentPrompts.Edit(Brief, "Buffered the reader."));
-        result.Succeeded.ShouldBeFalse();
-        result.Detail.ShouldContain("changed no files", Case.Sensitive);
     }
 }

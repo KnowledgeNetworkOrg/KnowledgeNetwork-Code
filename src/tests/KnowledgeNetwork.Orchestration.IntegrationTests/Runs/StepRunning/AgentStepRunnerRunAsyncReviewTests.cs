@@ -1,37 +1,14 @@
 using KnowledgeNetwork.Orchestration.Agents;
 using KnowledgeNetwork.Orchestration.Buttons;
-using KnowledgeNetwork.Orchestration.Git;
-using KnowledgeNetwork.Orchestration.Processes;
 using KnowledgeNetwork.Orchestration.Runs.BranchRecord;
 using KnowledgeNetwork.Orchestration.Runs.RunModel;
-using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
-using Microsoft.Extensions.Options;
 using Shouldly;
 
 namespace KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning;
 
 public sealed class AgentStepRunnerRunAsyncReviewTests : AgentStepRunnerTestsBase
 {
-    [NeedsGitFact]
-    public async Task RunAsync_ReviewGivesAVerdict_SucceedsWithItInTheDetail()
-    {
-        // A review that pressed a verdict is a successful review whichever of the three it is: a run
-        // is never stopped by a reviewer's opinion. Only a reviewer that never pressed fails the step.
-        using var repository = await TempRepository.NewAsync();
-
-        foreach (var (press, recorded, _) in ReviewVerdicts)
-        {
-            var agent = ScriptedAgent.Reviewing(AgentStepRunnerBuilder.Buttons, press, "Must fix: none.");
-            var result = await new AgentStepRunnerBuilder(new TestAgentRegistry(agent), repository.Commits)
-                .Build()
-                .RunAsync(AllKinds(repository), 3, Brief);
-
-            result.Succeeded.ShouldBeTrue(press);
-            result.Detail.ShouldContain($"{recorded}.", Case.Sensitive);
-        }
-    }
-
     [NeedsGitFact]
     public async Task RunAsync_ReviewGivesAVerdict_ReturnsIt()
     {
@@ -54,7 +31,8 @@ public sealed class AgentStepRunnerRunAsyncReviewTests : AgentStepRunnerTestsBas
     public async Task RunAsync_ReviewRaisesAFlag_ReturnsTheCategoryAndQuestion()
     {
         // A FLAG line on its own is read off the reply as before: the category it named and the one
-        // question it asked travel back so the coordinator can put them to the person.
+        // question it asked travel back so the coordinator can put them to the person. The wordings
+        // a flag may arrive in, and the ones that say there is none, are ReplyJudgeTests' rows.
         using var repository = await TempRepository.NewAsync();
 
         var agent = ScriptedAgent.Reviewing(
@@ -71,79 +49,11 @@ public sealed class AgentStepRunnerRunAsyncReviewTests : AgentStepRunnerTestsBas
     }
 
     [NeedsGitFact]
-    public async Task RunAsync_FlagWithAnUnknownCategory_ReadsAmbiguous()
-    {
-        // The category list is fixed, and a name outside it is read as ambiguous rather than
-        // inventing a new one — the question is kept.
-        using var repository = await TempRepository.NewAsync();
-
-        var agent = ScriptedAgent.Reviewing(
-            AgentStepRunnerBuilder.Buttons,
-            "REVISE",
-            "Must fix:\n1. src/Reader.cs:2.\n\nFLAG: something-else: a question?");
-        var result = await new AgentStepRunnerBuilder(new TestAgentRegistry(agent), repository.Commits)
-            .Build()
-            .RunAsync(AllKinds(repository), 3, Brief);
-
-        result.Flag.ShouldNotBeNull();
-        result.Flag.Category.ShouldBe("ambiguous");
-        result.Flag.Question.ShouldBe("a question?");
-    }
-
-    [NeedsGitFact]
-    public async Task RunAsync_FlagSaysNone_ReturnsNoFlag()
-    {
-        // The flag is one item in a numbered list of what to reply with, and a reply that fills in
-        // every item writes it even when nothing is stuck. Read as a flag, that would stop a
-        // healthy loop to ask the person a question nobody asked.
-        using var repository = await TempRepository.NewAsync();
-
-        foreach (var line in new[] { "FLAG: none", "FLAG: None.", "4. FLAG: n/a", "**FLAG:** none", "FLAG:" })
-        {
-            var agent = ScriptedAgent.Reviewing(
-                AgentStepRunnerBuilder.Buttons, "PASS", $"Must fix: none.\n\n{line}");
-            var result = await new AgentStepRunnerBuilder(new TestAgentRegistry(agent), repository.Commits)
-                .Build()
-                .RunAsync(AllKinds(repository), 3, Brief);
-
-            result.Flag.ShouldBeNull();
-        }
-    }
-
-    [NeedsGitFact]
-    public async Task RunAsync_FlagWrappedInMarkdown_ReturnsTheCategoryAndQuestion()
-    {
-        // A reply may number, bullet, bold or backtick the flag line. Those marks are not part of
-        // the flag, and missing a real flag over them would send a stuck loop round again silently.
-        using var repository = await TempRepository.NewAsync();
-
-        var lines = new[]
-        {
-            "4. FLAG: scope: Should the caller change too?",
-            "- FLAG: scope: Should the caller change too?",
-            "**FLAG:** scope: Should the caller change too?",
-            "`FLAG: scope: Should the caller change too?`",
-        };
-
-        foreach (var line in lines)
-        {
-            var agent = ScriptedAgent.Reviewing(
-                AgentStepRunnerBuilder.Buttons, "REVISE", $"Must fix:\n1. src/Reader.cs:2.\n\n{line}");
-            var result = await new AgentStepRunnerBuilder(new TestAgentRegistry(agent), repository.Commits)
-                .Build()
-                .RunAsync(AllKinds(repository), 3, Brief);
-
-            result.Flag.ShouldNotBeNull();
-            result.Flag.Category.ShouldBe("scope");
-            result.Flag.Question.ShouldBe("Should the caller change too?");
-        }
-    }
-
-    [NeedsGitFact]
     public async Task RunAsync_ReviewMarksAFindingAgain_ReadsNoProgress()
     {
         // A repeat review that marks a Must fix finding with `(again)` is reporting no progress, not
-        // a fresh finding: another round would not change it.
+        // a fresh finding: another round would not change it. This is the one runner test that the
+        // reply reaches NoProgressIn; the headings it may arrive under are ReplyJudgeTests' rows.
         using var repository = await TempRepository.NewAsync();
 
         var agent = ScriptedAgent.Reviewing(
@@ -162,7 +72,8 @@ public sealed class AgentStepRunnerRunAsyncReviewTests : AgentStepRunnerTestsBas
     public async Task RunAsync_FirstReviewMarksAFindingAgain_ReadsNoProgressFalse()
     {
         // A run's first review has no earlier finding to repeat, so an (again) mark means nothing;
-        // reading it as no progress would pause a run that never went round.
+        // reading it as no progress would pause a run that never went round. This is the guard on
+        // the reviewBefore condition written inline where the result is built.
         using var repository = await TempRepository.NewAsync();
 
         var agent = ScriptedAgent.Reviewing(
@@ -176,112 +87,6 @@ public sealed class AgentStepRunnerRunAsyncReviewTests : AgentStepRunnerTestsBas
     }
 
     [NeedsGitFact]
-    public async Task RunAsync_ReviewMarksAFindingAgainUnderADecoratedHeading_ReadsNoProgress()
-    {
-        // A reply may bold or head its Must fix list, and the mark still sits on a finding: the
-        // heading is read through the same decoration-stripping as ever.
-        using var repository = await TempRepository.NewAsync();
-
-        foreach (var heading in new[] { "**Must fix:**", "## Must fix:" })
-        {
-            var agent = ScriptedAgent.Reviewing(
-                AgentStepRunnerBuilder.Buttons, "REVISE", $"{heading}\n1. src/Reader.cs:2 does not buffer. (again)");
-            var result = await new AgentStepRunnerBuilder(new TestAgentRegistry(agent), repository.Commits)
-                .Build()
-                .RunAsync(
-                    RunWithALoop(repository.Path, null, (RunStepOrigin.ReviewLoop, 0), (RunStepOrigin.ReviewLoop, 1)),
-                    5,
-                    Brief);
-
-            result.HadNoProgress.ShouldBeTrue(result.Detail);
-        }
-    }
-
-    [NeedsGitFact]
-    public async Task RunAsync_AgainMarkOutsideTheMustFixList_ReadsNoProgressFalse()
-    {
-        // The `(again)` mark only means anything on a Must fix finding. One in the Optional list, an
-        // assumption or a scope note is the reviewer's own phrasing, not a signal the loop stalled,
-        // and a passing review carrying one must not make the loop ask as though nothing had changed.
-        using var repository = await TempRepository.NewAsync();
-
-        var agent = ScriptedAgent.Reviewing(
-            AgentStepRunnerBuilder.Buttons,
-            "MINOR",
-            "Must fix: none.\n\nOptional:\n1. Consider buffering the reader (again).");
-        var result = await new AgentStepRunnerBuilder(new TestAgentRegistry(agent), repository.Commits)
-            .Build()
-            .RunAsync(
-                RunWithALoop(repository.Path, null, (RunStepOrigin.ReviewLoop, 0), (RunStepOrigin.ReviewLoop, 1)),
-                5,
-                Brief);
-
-        result.HadNoProgress.ShouldBeFalse();
-    }
-
-    [NeedsGitFact]
-    public async Task RunAsync_AgainInAssumptionsWithNoOptional_DoesNotStopForNoProgress()
-    {
-        // The `(again)` mark counts only on a Must fix finding. With no Optional line, an earlier
-        // reading ran on into the Assumptions and stopped the loop over a guess the reviewer wrote.
-        using var repository = await TempRepository.NewAsync();
-
-        var agent = ScriptedAgent.Reviewing(
-            AgentStepRunnerBuilder.Buttons,
-            "REVISE",
-            "Must fix:\n1. src/Reader.cs:2 does not buffer.\n\nAssumptions: the cache is shared (again).");
-        var result = await new AgentStepRunnerBuilder(new TestAgentRegistry(agent), repository.Commits)
-            .Build()
-            .RunAsync(
-                RunWithALoop(repository.Path, null, (RunStepOrigin.ReviewLoop, 0), (RunStepOrigin.ReviewLoop, 1)),
-                5,
-                Brief);
-
-        result.Succeeded.ShouldBeTrue(result.Detail);
-        result.HadNoProgress.ShouldBeFalse();
-    }
-
-    [NeedsGitFact]
-    public async Task RunAsync_AgainUnderBoldMustFixWithoutColon_StopsForNoProgress()
-    {
-        // A bold Must fix heading without its colon still opens the findings, so a real `(again)`
-        // under it is read and the loop stops as it should.
-        using var repository = await TempRepository.NewAsync();
-
-        var agent = ScriptedAgent.Reviewing(
-            AgentStepRunnerBuilder.Buttons, "REVISE", "**Must fix**\n1. src/Reader.cs:2 does not buffer. (again)");
-        var result = await new AgentStepRunnerBuilder(new TestAgentRegistry(agent), repository.Commits)
-            .Build()
-            .RunAsync(
-                RunWithALoop(repository.Path, null, (RunStepOrigin.ReviewLoop, 0), (RunStepOrigin.ReviewLoop, 1)),
-                5,
-                Brief);
-
-        result.HadNoProgress.ShouldBeTrue(result.Detail);
-    }
-
-    [NeedsGitFact]
-    public async Task RunAsync_ReviewGivesNoVerdict_Fails()
-    {
-        // An agent that never pressed one of the three verdicts has not reviewed anything, and
-        // reading its thoughts as a pass is how a gap reaches a pull request.
-        using var repository = await TempRepository.NewAsync();
-
-        var agent = ScriptedAgent.Reviewing(
-            AgentStepRunnerBuilder.Buttons, null, "I had a look around the repository and it seems fine.");
-        var result = await new AgentStepRunnerBuilder(new TestAgentRegistry(agent), repository.Commits)
-            .Build()
-            .RunAsync(AllKinds(repository), 3, Brief);
-
-        result.Succeeded.ShouldBeFalse();
-        result.Detail.ShouldContain("the reviewer finished without giving a verdict", Case.Sensitive);
-
-        var subject = (await repository.MessageOfHeadAsync()).Split('\n')[0];
-
-        subject.ShouldStartWith("Failed review #31", Case.Sensitive);
-    }
-
-    [NeedsGitFact]
     public async Task RunAsync_ReviewGivesNoVerdict_RecordCarriesTheReason()
     {
         // A failed step has no later commit to fill its sentence in, so the record written before its
@@ -289,7 +94,7 @@ public sealed class AgentStepRunnerRunAsyncReviewTests : AgentStepRunnerTestsBas
         using var repository = await TempRepository.NewAsync();
 
         var agent = ScriptedAgent.Reviewing(
-            AgentStepRunnerBuilder.Buttons, null, "I had a look around the repository and it seems fine.");
+            AgentStepRunnerBuilder.Buttons, null, "PASS\n\nI had a look around the repository and it seems fine.");
         var result = await new AgentStepRunnerBuilder(new TestAgentRegistry(agent), repository.Commits)
             .Build()
             .RunAsync(AllKinds(repository), 3, Brief);
@@ -301,35 +106,6 @@ public sealed class AgentStepRunnerRunAsyncReviewTests : AgentStepRunnerTestsBas
 
         page.StandardOutput.ShouldContain(
             "The review step failed: the reviewer finished without giving a verdict.", Case.Sensitive);
-    }
-
-    [NeedsGitFact]
-    public async Task RunAsync_ReviewPressed_TakesThePressedVerdict()
-    {
-        // The press beats the prose: a reply that opens with "PASS" counts for nothing, and the
-        // verdict the reviewer pressed is the one the loop decides by.
-        using var repository = await TempRepository.NewAsync();
-
-        var agent = ScriptedAgent.Reviewing(AgentStepRunnerBuilder.Buttons, "REVISE", "PASS\n\nMust fix: none.");
-        var result = await new AgentStepRunnerBuilder(new TestAgentRegistry(agent), repository.Commits)
-            .Build()
-            .RunAsync(AllKinds(repository), 3, Brief);
-
-        result.Verdict.ShouldBe(ReviewVerdict.Revise);
-    }
-
-    [NeedsGitFact]
-    public async Task RunAsync_ReviewNotPressed_FailsWithNoVerdict()
-    {
-        using var repository = await TempRepository.NewAsync();
-
-        var agent = ScriptedAgent.Reviewing(AgentStepRunnerBuilder.Buttons, null, "PASS\n\nMust fix: none.");
-        var result = await new AgentStepRunnerBuilder(new TestAgentRegistry(agent), repository.Commits)
-            .Build()
-            .RunAsync(AllKinds(repository), 3, Brief);
-
-        result.Succeeded.ShouldBeFalse();
-        result.Detail.ShouldContain("the reviewer finished without giving a verdict", Case.Sensitive);
     }
 
     [NeedsGitFact]
@@ -416,43 +192,6 @@ public sealed class AgentStepRunnerRunAsyncReviewTests : AgentStepRunnerTestsBas
     }
 
     [NeedsGitFact]
-    public async Task RunAsync_EditStep_OffersNoButtons()
-    {
-        using var repository = await TempRepository.NewAsync();
-
-        var steps = new (RunStepKind Kind, ScriptedAgent Agent)[]
-        {
-            (RunStepKind.Plan, ScriptedAgent.Saying("1. Read the card.\nAssumptions: none")),
-            (RunStepKind.Edit, ScriptedAgent.Editing("src/Reader.cs", "one\n", "Done.")),
-        };
-
-        foreach (var (kind, agent) in steps)
-        {
-            var result = await Run(repository, agent, kind);
-
-            result.Succeeded.ShouldBeTrue($"{kind}: {result.Detail}");
-            agent.Requests.ShouldHaveSingleItem().ButtonsAddress.ShouldBeNull();
-        }
-    }
-
-    [NeedsGitFact]
-    public async Task RunAsync_ReviewSucceeds_CommitsSubjectReview()
-    {
-        using var repository = await TempRepository.NewAsync();
-
-        var agent = ScriptedAgent.Reviewing(AgentStepRunnerBuilder.Buttons, "PASS", "Must fix: none.");
-        var result = await new AgentStepRunnerBuilder(new TestAgentRegistry(agent), repository.Commits)
-            .Build()
-            .RunAsync(AllKinds(repository), 3, Brief);
-
-        result.Succeeded.ShouldBeTrue();
-
-        var subject = (await repository.MessageOfHeadAsync()).Split('\n')[0];
-
-        subject.ShouldStartWith("Review #31", Case.Sensitive);
-    }
-
-    [NeedsGitFact]
     public async Task RunAsync_ReviewWritesFiles_CommitsThemApartWithTheStepsTrailers()
     {
         // The reviewer was told to report and never to edit. Anything it wrote anyway is the step's
@@ -533,7 +272,8 @@ public sealed class AgentStepRunnerRunAsyncReviewTests : AgentStepRunnerTestsBas
     public async Task RunAsync_ReviewChangesNothing_MakesOneCommit()
     {
         // A review that leaves nothing behind makes its own single commit, as it always has: there is
-        // no stray file to commit apart.
+        // no stray file to commit apart. Its subject says Review, which is the runner handing the
+        // step's kind to Subject; the other subjects are AgentStepRunnerTests.Rules' rows.
         using var repository = await TempRepository.NewAsync();
 
         var before = await repository.CommitCountAsync();
@@ -591,173 +331,6 @@ public sealed class AgentStepRunnerRunAsyncReviewTests : AgentStepRunnerTestsBas
 
         trailers.StandardOutput.Trim().ShouldBe("CLAUDE.md");
         (await repository.OriginHasBranchAsync(repository.Branch)).ShouldBeTrue("the held change apart never reached the remote");
-    }
-
-    [NeedsGitFact]
-    public async Task RunAsync_ReviewWithAPlan_SendsThePlansText()
-    {
-        // The plan is the card restated at the front of the run, and the reviewer judges the change
-        // against it. It is read back out of the plan step's commit rather than held in memory, so
-        // a run restarted between the plan and the review still has it.
-        using var repository = await TempRepository.NewAsync();
-
-        var baseCommit = await repository.Commits.HeadAsync(repository.Path);
-        var run = RunBuilder.WithSteps(
-                StepBuilder.Prepare(),
-                StepBuilder.Plan(),
-                StepBuilder.Edit(),
-                StepBuilder.Review(),
-                StepBuilder.Check(),
-                StepBuilder.Land())
-            .InDirectory(repository.Path)
-            .OnBranch(RunBranch)
-            .CutFrom("main", baseCommit)
-            .Build();
-
-        var planner = ScriptedAgent.Saying("1. Only the reader.\nAssumptions: none");
-        var planned = await new AgentStepRunnerBuilder(new TestAgentRegistry(planner), repository.Commits)
-            .Build()
-            .RunAsync(run, 1, Brief);
-
-        planned.Succeeded.ShouldBeTrue();
-
-        var reviewer = ScriptedAgent.Reviewing(AgentStepRunnerBuilder.Buttons, "PASS", "Must fix: none.");
-        var reviewed = await new AgentStepRunnerBuilder(new TestAgentRegistry(reviewer), repository.Commits)
-            .Build()
-            .RunAsync(run.Succeeded(1, planned.Detail).Recording(1, planned.Commit, planned.SessionId), 3, Brief);
-
-        reviewed.Succeeded.ShouldBeTrue();
-
-        var prompt = reviewer.Prompts.ShouldHaveSingleItem();
-
-        prompt.ShouldContain("1. Only the reader.", Case.Sensitive);
-        prompt.ShouldContain("<plan>", Case.Sensitive);
-    }
-
-    [NeedsGitFact]
-    public async Task RunAsync_ReviewWithoutAPlan_SaysThereWasNone()
-    {
-        // A Review placed before any Plan step still runs. It is told no plan was recorded and no
-        // words came from the step before it, rather than handed empty tags to interpret.
-        using var repository = await TempRepository.NewAsync();
-
-        var baseCommit = await repository.Commits.HeadAsync(repository.Path);
-        var agent = ScriptedAgent.Reviewing(AgentStepRunnerBuilder.Buttons, "PASS", "Must fix: none.");
-        var result = await new AgentStepRunnerBuilder(new TestAgentRegistry(agent), repository.Commits)
-            .Build()
-            .RunAsync(
-                RunBuilder.WithSteps(
-                        StepBuilder.Prepare(),
-                        StepBuilder.Plan(),
-                        StepBuilder.Edit(),
-                        StepBuilder.Review(),
-                        StepBuilder.Check(),
-                        StepBuilder.Land())
-                    .InDirectory(repository.Path)
-                    .OnBranch(RunBranch)
-                    .CutFrom("main", baseCommit)
-                    .Build(),
-                3,
-                Brief);
-
-        result.Succeeded.ShouldBeTrue();
-
-        var prompt = agent.Prompts.ShouldHaveSingleItem();
-
-        prompt.ShouldContain("(No plan was recorded for this run.)", Case.Sensitive);
-        prompt.ShouldContain("(No words from the step before this one.)", Case.Sensitive);
-    }
-
-    [NeedsGitFact]
-    public async Task RunAsync_ReviewWithOnlyAnOlderPlan_SaysThereWasNone()
-    {
-        // The plan lookup walks back no further than the most recent Plan step, whether or not it
-        // left a file: an older plan is not this run's plan, and its words would be presented as
-        // though it were. The plan step that ran and left no commit is the case this pins.
-        using var repository = await TempRepository.NewAsync();
-
-        var run = RunBuilder.WithSteps(
-                StepBuilder.Prepare(),
-                StepBuilder.Plan(),
-                StepBuilder.Plan(),
-                StepBuilder.Review(),
-                StepBuilder.Land())
-            .InDirectory(repository.Path)
-            .OnBranch(RunBranch)
-            .Build();
-
-        var first = ScriptedAgent.Saying("1. Only the reader.\nAssumptions: none");
-        var planned = await new AgentStepRunnerBuilder(new TestAgentRegistry(first), repository.Commits)
-            .Build()
-            .RunAsync(run, 1, Brief);
-
-        planned.Succeeded.ShouldBeTrue();
-
-        // The premise: the first plan really left words behind, so their absence below is the
-        // lookup's doing rather than an empty file's.
-        planned.Commit.ShouldNotBeNull();
-
-        // A second plan step ran and succeeded, but its commit could not be written.
-        var afterSecondPlan = run
-            .Succeeded(1, planned.Detail)
-            .Recording(1, planned.Commit, planned.SessionId)
-            .Succeeded(2, "Read the card and wrote a plan in 9s.");
-
-        var reviewer = ScriptedAgent.Reviewing(AgentStepRunnerBuilder.Buttons, "PASS", "Must fix: none.");
-        var reviewed = await new AgentStepRunnerBuilder(new TestAgentRegistry(reviewer), repository.Commits)
-            .Build()
-            .RunAsync(afterSecondPlan, 3, Brief);
-
-        reviewed.Succeeded.ShouldBeTrue();
-
-        var prompt = reviewer.Prompts.ShouldHaveSingleItem();
-
-        prompt.ShouldNotContain("1. Only the reader.", Case.Sensitive);
-        prompt.ShouldContain("(No plan was recorded for this run.)", Case.Sensitive);
-    }
-
-    [NeedsGitFact]
-    public async Task RunAsync_ReviewWithAChange_SendsTheDiffFromTheRunsStart()
-    {
-        // The change is what the reviewer judges, so it is handed the diff from the commit the run
-        // started on. The run's own record is left out, because that is the tool's bookkeeping and
-        // not work the run did.
-        using var repository = await TempRepository.NewAsync();
-
-        var baseCommit = await repository.Commits.HeadAsync(repository.Path);
-
-        await repository.WriteAsync("src/Reader.cs", "one\ntwo\n");
-        await repository.Commits.WriteAsync(new StepCommitRequest
-        {
-            Directory = repository.Path,
-            Subject = "Change #31",
-            StageEverything = true,
-        });
-
-        var agent = ScriptedAgent.Reviewing(AgentStepRunnerBuilder.Buttons, "REVISE", "Must fix:\n1. src/Reader.cs:2 does not buffer.");
-        var result = await new AgentStepRunnerBuilder(new TestAgentRegistry(agent), repository.Commits)
-            .Build()
-            .RunAsync(
-                RunBuilder.WithSteps(
-                        StepBuilder.Prepare(),
-                        StepBuilder.Plan(),
-                        StepBuilder.Edit(),
-                        StepBuilder.Review(),
-                        StepBuilder.Check(),
-                        StepBuilder.Land())
-                    .InDirectory(repository.Path)
-                    .OnBranch(RunBranch)
-                    .CutFrom("main", baseCommit)
-                    .Build(),
-                3,
-                Brief);
-
-        result.Succeeded.ShouldBeTrue();
-
-        var prompt = agent.Prompts.ShouldHaveSingleItem();
-
-        prompt.ShouldContain("src/Reader.cs", Case.Sensitive);
-        prompt.ShouldContain("+two", Case.Sensitive);
     }
 
     [NeedsGitFact]
@@ -864,62 +437,6 @@ public sealed class AgentStepRunnerRunAsyncReviewTests : AgentStepRunnerTestsBas
         fixedResult.Succeeded.ShouldBeFalse();
         fixer.Prompts.ShouldBeEmpty();
         fixedResult.Detail.ShouldContain("left no words", Case.Sensitive);
-    }
-
-    [NeedsGitFact]
-    public async Task RunAsync_ReviewInTheLoop_OffersTheFindingButtons()
-    {
-        using var repository = await TempRepository.NewAsync();
-
-        IReadOnlyList<string>? tools = null;
-        var agent = new ScriptedAgent(request =>
-        {
-            tools = ToolsOf(request);
-            ScriptedAgent.Press(AgentStepRunnerBuilder.Buttons, request, "PASS");
-
-            return Task.FromResult<IReadOnlyList<AgentEvent>>(
-                [new AgentRunFinished(AgentOutcome.Succeeded, "Must fix: none.", TimeSpan.FromSeconds(2), 3, 0.1m, "session")]);
-        });
-
-        var run = RunBuilder.WithSteps(StepBuilder.Review().InStage(RunStage.Review).InsertedBy(RunStepOrigin.ReviewLoop, 1))
-            .InDirectory(repository.Path)
-            .OnBranch(RunBranch)
-            .Build();
-
-        var result = await new AgentStepRunnerBuilder(new TestAgentRegistry(agent), repository.Commits)
-            .Build()
-            .RunAsync(run, 0, Brief);
-
-        result.Succeeded.ShouldBeTrue(result.Detail);
-        tools.ShouldBe([VerdictButton.Name, ReportFindingButton.Name, AnswerFindingButton.Name]);
-    }
-
-    [NeedsGitFact]
-    public async Task RunAsync_ReviewOutsideAnyLoop_OffersOnlyTheVerdict()
-    {
-        using var repository = await TempRepository.NewAsync();
-
-        IReadOnlyList<string>? tools = null;
-        var agent = new ScriptedAgent(request =>
-        {
-            tools = ToolsOf(request);
-            ScriptedAgent.Press(AgentStepRunnerBuilder.Buttons, request, "PASS");
-
-            return Task.FromResult<IReadOnlyList<AgentEvent>>(
-                [new AgentRunFinished(AgentOutcome.Succeeded, "Must fix: none.", TimeSpan.FromSeconds(2), 3, 0.1m, "session")]);
-        });
-
-        var run = RunBuilder.WithSteps(StepBuilder.Review().InStage(RunStage.PlanReview))
-            .InDirectory(repository.Path)
-            .OnBranch(RunBranch)
-            .Build();
-
-        var result = await new AgentStepRunnerBuilder(new TestAgentRegistry(agent), repository.Commits)
-            .Build()
-            .RunAsync(run, 0, Brief);
-
-        result.Succeeded.ShouldBeTrue(result.Detail);
-        tools.ShouldBe([VerdictButton.Name]);
     }
 
     [NeedsGitFact]

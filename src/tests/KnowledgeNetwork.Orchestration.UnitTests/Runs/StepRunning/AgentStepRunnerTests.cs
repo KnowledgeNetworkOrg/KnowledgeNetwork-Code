@@ -10,7 +10,7 @@ namespace KnowledgeNetwork.Orchestration.UnitTests.Runs.StepRunning;
 /// The shape of the agent step runner itself, and the prompts it sends when earlier steps' words
 /// are seeded rather than run.
 /// </summary>
-public sealed class AgentStepRunnerTests
+public sealed partial class AgentStepRunnerTests
 {
     private const string RunBranch = "run/31-the-agent-steps-0badcafe";
 

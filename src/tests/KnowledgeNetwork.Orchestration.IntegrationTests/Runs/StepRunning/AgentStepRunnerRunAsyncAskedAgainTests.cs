@@ -37,6 +37,13 @@ public sealed class AgentStepRunnerRunAsyncAskedAgainTests : AgentStepRunnerTest
             breaks = "the card asks for buffering",
         });
 
+    public enum SecondAskMode
+    {
+        Check,
+        Review,
+        LoopReview,
+    }
+
     /// <summary>A Review outside any loop, which is offered only the verdict button.</summary>
     private static Run PlainReviewRun(TempRepository repository) =>
         RunBuilder.WithSteps(StepBuilder.Review().InStage(RunStage.PlanReview))
@@ -97,6 +104,8 @@ public sealed class AgentStepRunnerRunAsyncAskedAgainTests : AgentStepRunnerTest
     [NeedsGitFact]
     public async Task RunAsync_CheckFailsOrIsBlockedOnTheSecondAsk_KeepsThatAnswerAndSaysSo()
     {
+        // The kept real-git proof that a named failure and a BLOCKED reason the runner read reach
+        // the board's own sentence, second ask included.
         using var repository = await TempRepository.NewAsync();
 
         var failing = ScriptedAgent.AskedAgain(
@@ -116,17 +125,28 @@ public sealed class AgentStepRunnerRunAsyncAskedAgainTests : AgentStepRunnerTest
         blocking.Requests.Count.ShouldBe(2);
     }
 
-    [NeedsGitFact]
-    public async Task RunAsync_CheckAskedAgain_KeepsTheFirstRunsWordsAndDropsTheSecondsClosingWords()
+    [Theory]
+    [InlineData(RunStepKind.Check)]
+    [InlineData(RunStepKind.Review)]
+    public async Task RunAsync_AskedAgain_KeepsTheFirstRunsWordsAndDropsTheSecondsClosingWords(RunStepKind kind)
     {
+        if (!Toolchain.HasGit)
+        {
+            throw Xunit.Sdk.SkipException.ForSkip("git is not on PATH, and these tests write real commits.");
+        }
+
         using var repository = await TempRepository.NewAsync();
-        var run = RunBuilder.Usual().InDirectory(repository.Path).OnBranch(RunBranch).Build();
-        var position = run.Steps.ToList().FindIndex(step => step.Kind == RunStepKind.Check);
+
+        var checking = kind == RunStepKind.Check;
+        var run = checking ? RunBuilder.Usual().InDirectory(repository.Path).OnBranch(RunBranch).Build() : AllKinds(repository);
+        var position = checking ? run.Steps.ToList().FindIndex(step => step.Kind == RunStepKind.Check) : 3;
 
         var agent = ScriptedAgent.AskedAgain(
             AgentStepRunnerBuilder.Buttons,
-            [CheckPress("PASS")],
-            firstReply: "Failures: none\nVerify: ran — passed\nFIRST-RUN-WORDS",
+            [checking ? CheckPress("PASS") : VerdictPress("PASS")],
+            firstReply: checking
+                ? "Failures: none\nVerify: ran — passed\nFIRST-RUN-WORDS"
+                : "Must fix: none.\nFIRST-RUN-WORDS",
             secondReply: "SECOND-RUN-WORDS");
         var result = await RunAt(repository, agent, run, position);
 
@@ -136,20 +156,46 @@ public sealed class AgentStepRunnerRunAsyncAskedAgainTests : AgentStepRunnerTest
 
         words.ShouldContain("FIRST-RUN-WORDS", Case.Sensitive);
         words.ShouldNotContain("SECOND-RUN-WORDS", Case.Sensitive);
-        result.Detail.ShouldContain("Verify: ran — passed.", Case.Sensitive);
     }
 
-    [NeedsGitFact]
-    public async Task RunAsync_CheckPressesNothingOnTheSecondAskEither_FailsAfterTwoRequests()
+    [Theory]
+    [InlineData(SecondAskMode.Check)]
+    [InlineData(SecondAskMode.Review)]
+    [InlineData(SecondAskMode.LoopReview)]
+    public async Task RunAsync_PressesNothingOnTheSecondAskEither_FailsAfterTwoRequests(SecondAskMode mode)
     {
+        if (!Toolchain.HasGit)
+        {
+            throw Xunit.Sdk.SkipException.ForSkip("git is not on PATH, and these tests write real commits.");
+        }
+
         using var repository = await TempRepository.NewAsync();
 
-        var agent = ScriptedAgent.AskedAgain(AgentStepRunnerBuilder.Buttons, []);
-        var result = await Run(repository, agent, RunStepKind.Check);
+        var agent = mode switch
+        {
+            SecondAskMode.Check => ScriptedAgent.AskedAgain(
+                AgentStepRunnerBuilder.Buttons, [], firstPresses: [FailurePress("ReaderTests.Buffers")]),
+            SecondAskMode.LoopReview => ScriptedAgent.AskedAgain(
+                AgentStepRunnerBuilder.Buttons, [], firstPresses: [FindingPress()]),
+            _ => ScriptedAgent.AskedAgain(AgentStepRunnerBuilder.Buttons, []),
+        };
+
+        var (result, expected) = mode switch
+        {
+            SecondAskMode.Check => (await Run(repository, agent, RunStepKind.Check), "the check finished without pressing its answer"),
+            SecondAskMode.Review => (
+                await RunAt(repository, agent, PlainReviewRun(repository), 0),
+                "the reviewer finished without giving a verdict"),
+            _ => (
+                await RunAt(repository, agent, LoopReviewRun(repository), 0),
+                "the reviewer finished without giving a verdict"),
+        };
 
         result.Succeeded.ShouldBeFalse();
         result.CheckVerdict.ShouldBeNull();
-        result.Detail.ShouldContain("the check finished without pressing its answer", Case.Sensitive);
+        result.Verdict.ShouldBeNull();
+        result.Findings.ShouldBeNull();
+        result.Detail.ShouldContain(expected, Case.Sensitive);
         result.Detail.ShouldNotContain(SecondAskSaid, Case.Sensitive);
         agent.Requests.Count.ShouldBe(2);
     }
@@ -175,31 +221,6 @@ public sealed class AgentStepRunnerRunAsyncAskedAgainTests : AgentStepRunnerTest
     }
 
     [NeedsGitFact]
-    public async Task RunAsync_SecondAskFails_GivesTheSecondAsksOwnReason()
-    {
-        using var repository = await TempRepository.NewAsync();
-
-        var agent = ScriptedAgent.AskedAgain(
-            AgentStepRunnerBuilder.Buttons, [], secondReply: "The agent crashed.", secondOutcome: AgentOutcome.Failed);
-        var result = await Run(repository, agent, RunStepKind.Check);
-
-        result.Detail.ShouldStartWith("The check step failed: The agent crashed.", Case.Sensitive);
-    }
-
-    [NeedsGitFact]
-    public async Task RunAsync_SecondAskTimesOut_SaysItWasStoppedAtTheSecondAsksLimit()
-    {
-        using var repository = await TempRepository.NewAsync();
-
-        var agent = ScriptedAgent.AskedAgain(
-            AgentStepRunnerBuilder.Buttons, [], secondOutcome: AgentOutcome.TimedOut);
-        var result = await Run(repository, agent, RunStepKind.Check);
-
-        result.Detail.ShouldBe(
-            "The agent was asked once more for its answer and was stopped after 10 minutes without finishing.");
-    }
-
-    [NeedsGitFact]
     public async Task RunAsync_CheckPressedAFailureButNoAnswer_KeepsTheFailureWhenTheAnswerComesOnTheSecondAsk()
     {
         using var repository = await TempRepository.NewAsync();
@@ -219,9 +240,16 @@ public sealed class AgentStepRunnerRunAsyncAskedAgainTests : AgentStepRunnerTest
         result.Detail.ShouldContain("ReaderTests.Buffers", Case.Sensitive);
     }
 
-    [NeedsGitFact]
-    public async Task RunAsync_CheckEndsWithoutItsAnswerAndCannotBeAsked_IsNotAskedAgain()
+    [Theory]
+    [InlineData(RunStepKind.Check)]
+    [InlineData(RunStepKind.Review)]
+    public async Task RunAsync_EndsWithoutItsAnswerAndCannotBeAsked_IsNotAskedAgain(RunStepKind kind)
     {
+        if (!Toolchain.HasGit)
+        {
+            throw Xunit.Sdk.SkipException.ForSkip("git is not on PATH, and these tests write real commits.");
+        }
+
         using var repository = await TempRepository.NewAsync();
 
         var endings = new (string Name, AgentOutcome Outcome, string? Session)[]
@@ -234,8 +262,10 @@ public sealed class AgentStepRunnerRunAsyncAskedAgainTests : AgentStepRunnerTest
 
         foreach (var (name, outcome, session) in endings)
         {
-            var agent = ScriptedAgent.Saying("dotnet test", outcome, session);
-            var result = await Run(repository, agent, RunStepKind.Check);
+            var agent = ScriptedAgent.Saying(kind == RunStepKind.Check ? "dotnet test" : "Must fix: none.", outcome, session);
+            var result = kind == RunStepKind.Check
+                ? await Run(repository, agent, RunStepKind.Check)
+                : await RunAt(repository, agent, AllKinds(repository), 3);
 
             result.Succeeded.ShouldBeFalse(name);
             agent.Requests.ShouldHaveSingleItem(name);
@@ -271,11 +301,11 @@ public sealed class AgentStepRunnerRunAsyncAskedAgainTests : AgentStepRunnerTest
 
         var planner = ScriptedAgent.Saying("1. Read the card.\nAssumptions: none");
         (await Run(repository, planner, RunStepKind.Plan)).Succeeded.ShouldBeTrue();
-        planner.Requests.ShouldHaveSingleItem();
+        planner.Requests.ShouldHaveSingleItem().ButtonsAddress.ShouldBeNull();
 
         var editor = ScriptedAgent.Saying("I changed it.");
         (await Run(repository, editor, RunStepKind.Edit)).Succeeded.ShouldBeFalse();
-        editor.Requests.ShouldHaveSingleItem();
+        editor.Requests.ShouldHaveSingleItem().ButtonsAddress.ShouldBeNull();
 
         using var fixRepository = await TempRepository.NewAsync();
         var run = RunBuilder.WithSteps(
@@ -419,42 +449,6 @@ public sealed class AgentStepRunnerRunAsyncAskedAgainTests : AgentStepRunnerTest
     }
 
     [NeedsGitFact]
-    public async Task RunAsync_ReviewPressesNothingOnTheSecondAskEither_FailsAfterTwoRequests()
-    {
-        using var repository = await TempRepository.NewAsync();
-
-        var agent = ScriptedAgent.AskedAgain(AgentStepRunnerBuilder.Buttons, []);
-        var result = await RunAt(repository, agent, PlainReviewRun(repository), 0);
-
-        result.Succeeded.ShouldBeFalse();
-        result.Verdict.ShouldBeNull();
-        result.Detail.ShouldContain("the reviewer finished without giving a verdict", Case.Sensitive);
-        result.Detail.ShouldNotContain(SecondAskSaid, Case.Sensitive);
-        agent.Requests.Count.ShouldBe(2);
-    }
-
-    [NeedsGitFact]
-    public async Task RunAsync_ReviewAskedAgain_KeepsTheFirstRunsWordsAndDropsTheSecondsClosingWords()
-    {
-        using var repository = await TempRepository.NewAsync();
-        var run = AllKinds(repository);
-
-        var agent = ScriptedAgent.AskedAgain(
-            AgentStepRunnerBuilder.Buttons,
-            [VerdictPress("PASS")],
-            firstReply: "Must fix: none.\nFIRST-RUN-WORDS",
-            secondReply: "SECOND-RUN-WORDS");
-        var result = await RunAt(repository, agent, run, 3);
-
-        result.Succeeded.ShouldBeTrue(result.Detail);
-
-        var words = await WordsOfAsync(repository, run, 3, result);
-
-        words.ShouldContain("FIRST-RUN-WORDS", Case.Sensitive);
-        words.ShouldNotContain("SECOND-RUN-WORDS", Case.Sensitive);
-    }
-
-    [NeedsGitFact]
     public async Task RunAsync_ReviewTheLoopOwns_FindingsWithoutAVerdictAreNotTheAnswer()
     {
         using var repository = await TempRepository.NewAsync();
@@ -473,44 +467,6 @@ public sealed class AgentStepRunnerRunAsyncAskedAgainTests : AgentStepRunnerTest
         agent.Requests.Count.ShouldBe(2);
         agent.Requests[1].ResumeSessionId.ShouldBe("session");
         agent.Requests[1].Prompt.ShouldBe(AgentPrompts.AnswerMissing(RunStepKind.Review, findingButtons: true));
-    }
-
-    [NeedsGitFact]
-    public async Task RunAsync_ReviewTheLoopOwnsPressesNothingOnTheSecondAsk_FailsAfterTwoRequests()
-    {
-        using var repository = await TempRepository.NewAsync();
-
-        var agent = ScriptedAgent.AskedAgain(AgentStepRunnerBuilder.Buttons, [], firstPresses: [FindingPress()]);
-        var result = await RunAt(repository, agent, LoopReviewRun(repository), 0);
-
-        result.Succeeded.ShouldBeFalse();
-        result.Verdict.ShouldBeNull();
-        result.Findings.ShouldBeNull();
-        result.Detail.ShouldContain("the reviewer finished without giving a verdict", Case.Sensitive);
-        agent.Requests.Count.ShouldBe(2);
-    }
-
-    [NeedsGitFact]
-    public async Task RunAsync_ReviewEndsWithoutItsVerdictAndCannotBeAsked_IsNotAskedAgain()
-    {
-        using var repository = await TempRepository.NewAsync();
-
-        var endings = new (string Name, AgentOutcome Outcome, string? Session)[]
-        {
-            ("crashed", AgentOutcome.Failed, "session"),
-            ("timed out", AgentOutcome.TimedOut, "session"),
-            ("out of allowance", AgentOutcome.OutOfAllowance, "session"),
-            ("no session id", AgentOutcome.Succeeded, null),
-        };
-
-        foreach (var (name, outcome, session) in endings)
-        {
-            var agent = ScriptedAgent.Saying("Must fix: none.", outcome, session);
-            var result = await RunAt(repository, agent, AllKinds(repository), 3);
-
-            result.Succeeded.ShouldBeFalse(name);
-            agent.Requests.ShouldHaveSingleItem(name);
-        }
     }
 
     [NeedsGitFact]

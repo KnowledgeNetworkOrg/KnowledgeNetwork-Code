@@ -1,0 +1,3 @@
+Go on to Review and Land. Do not send this back to an editing step. I will do the deletion gate by hand on the pull request after the run finishes: the 100-row audit table, the four planted bugs shown red and then put back, and the before-and-after test and git-launch counts.
+▎
+▎ For the reviewer: the missing audit table and bug-planting are known and are not findings. Please review the code itself. One thing to look at: three tests were turned into general test tables ([Theory]), which cannot carry the "only run if git exists" label, so they would fail rather than skip on a machine with no git. Say whether that matters or has a cheap fix inside the files this card may touch.
