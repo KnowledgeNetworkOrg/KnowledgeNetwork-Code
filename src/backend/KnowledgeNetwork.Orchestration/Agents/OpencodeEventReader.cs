@@ -223,8 +223,12 @@ public sealed class OpencodeEventReader(string model, TimeProvider? time = null)
 
     private static IReadOnlyList<AgentEvent> Trouble(JsonObject? part, JsonObject o)
     {
-        var reason = AgentJson.Text(part, "message")
-            ?? AgentJson.Text(o, "message")
+        var error = o["error"] as JsonObject;
+
+        var reason = AgentJson.NotBlank(AgentJson.Text(error?["data"] as JsonObject, "message"))
+            ?? AgentJson.NotBlank(AgentJson.Text(error, "name"))
+            ?? AgentJson.NotBlank(AgentJson.Text(part, "message"))
+            ?? AgentJson.NotBlank(AgentJson.Text(o, "message"))
             ?? "opencode reported a problem.";
 
         return [new AgentTrouble(AgentJson.Shorten(reason))];

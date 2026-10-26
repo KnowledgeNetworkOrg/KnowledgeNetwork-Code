@@ -186,6 +186,52 @@ public sealed class OpencodeEventReaderTests
         events.ShouldNotContain(e => e is AgentRefused);
     }
 
+    [Fact]
+    public void Translate_ErrorLine_ReportsProvidersSentence()
+    {
+        // opencode writes its reason inside error.data, not at the top of the line, and then
+        // exits silently.
+        var line = """
+            {"type":"error","timestamp":1789749130279,"sessionID":"ses_a","error":{"name":"ContentFilterError","data":{"message":"The response was blocked by the provider's content filter"}}}
+            """;
+
+        var trouble = new OpencodeEventReader(Model).Translate(JsonNode.Parse(line))
+            .ShouldHaveSingleItem()
+            .ShouldBeOfType<AgentTrouble>();
+
+        trouble.Reason.ShouldBe("The response was blocked by the provider's content filter");
+    }
+
+    [Fact]
+    public void Translate_ErrorLineWithoutMessage_ReportsTheErrorsName()
+    {
+        // The name is what opencode itself prints in text mode when it has no sentence.
+        var line = """
+            {"type":"error","timestamp":1789749130279,"sessionID":"ses_a","error":{"name":"ProviderUnavailable"}}
+            """;
+
+        var trouble = new OpencodeEventReader(Model).Translate(JsonNode.Parse(line))
+            .ShouldHaveSingleItem()
+            .ShouldBeOfType<AgentTrouble>();
+
+        trouble.Reason.ShouldBe("ProviderUnavailable");
+    }
+
+    [Fact]
+    public void Translate_ErrorLineWithBlankMessage_ReportsTheErrorsName()
+    {
+        // An empty sentence must not hide the name opencode did provide.
+        var line = """
+            {"type":"error","timestamp":1789749130279,"sessionID":"ses_a","error":{"name":"ProviderUnavailable","data":{"message":""}}}
+            """;
+
+        var trouble = new OpencodeEventReader(Model).Translate(JsonNode.Parse(line))
+            .ShouldHaveSingleItem()
+            .ShouldBeOfType<AgentTrouble>();
+
+        trouble.Reason.ShouldBe("ProviderUnavailable");
+    }
+
     [Theory]
     [InlineData("""{"type":"something_invented_next_year","part":{}}""")]
     [InlineData("""{"type":"text","part":{"type":"text","text":"\n\n"}}""")]

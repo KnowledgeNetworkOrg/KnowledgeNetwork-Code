@@ -34,6 +34,10 @@ public static class AgentProcess
     {
         var sawFinish = false;
 
+        // A provider failure often reaches the stream as its own sentence and exits silently, so
+        // the last trouble is the only account of why a run died.
+        string? lastTrouble = null;
+
         await foreach (var next in processes.StreamAsync(launch, cancellationToken).AsJsonLines(logger, cancellationToken))
         {
             switch (next)
@@ -42,6 +46,11 @@ public static class AgentProcess
                     foreach (var translated in translate(json.Json))
                     {
                         sawFinish |= translated is AgentRunFinished;
+
+                        if (translated is AgentTrouble trouble)
+                        {
+                            lastTrouble = trouble.Reason;
+                        }
 
                         note(translated);
 
@@ -53,10 +62,13 @@ public static class AgentProcess
                 case MalformedOutputLine bad:
                     // Reported rather than dropped. A line that does not parse at the moment a run
                     // gets interesting is exactly the thing worth knowing about.
-                    yield return new AgentTrouble($"A line of agent output did not parse: {bad.Reason}");
+                    var unparsed = $"A line of agent output did not parse: {bad.Reason}";
+                    lastTrouble = unparsed;
+                    yield return new AgentTrouble(unparsed);
                     break;
 
                 case ProcessErrorLine error:
+                    lastTrouble = error.Text;
                     yield return new AgentTrouble(error.Text);
                     break;
 
@@ -66,13 +78,16 @@ public static class AgentProcess
                     break;
 
                 case ProcessEnded ended when !sawFinish:
-                    // It died without a closing record. Standard error is the only account of why.
+                    // It died without a closing record. Standard error wins when there is some;
+                    // otherwise the last trouble is the agent's own account of why.
                     yield return Stopped(
                         AgentOutcome.Failed,
                         ended,
                         ended.StandardError.Length > 0
                             ? ended.StandardError
-                            : $"The agent stopped without finishing (exit code {ended.ExitCode}).");
+                            : lastTrouble is { } reason
+                                ? $"The agent stopped: {reason} (exit code {ended.ExitCode})."
+                                : $"The agent stopped without finishing (exit code {ended.ExitCode}).");
                     break;
             }
         }

@@ -61,6 +61,39 @@ public sealed class AgentProcessTests
     }
 
     [Fact]
+    public async Task StreamAsync_TroubleThenExitSilentlyWithoutFinish_NamesTheTroublesReason()
+    {
+        // The provider's sentence reached the stream before the agent died, so the board shows it
+        // rather than the bare exit code.
+        var processes = new ScriptedStreamingProcessRunner(
+            new ProcessOutputLine("""{"trouble":true}"""),
+            new ProcessEnded(ProcessOutcome.Exited, 1, "", TimeSpan.Zero));
+
+        var events = await CollectAsync(processes, Trouble);
+
+        var finished = events.OfType<AgentRunFinished>().ShouldHaveSingleItem();
+
+        finished.Outcome.ShouldBe(AgentOutcome.Failed);
+        finished.Text.ShouldBe(
+            "The agent stopped: The response was blocked by the provider's content filter (exit code 1).");
+    }
+
+    [Fact]
+    public async Task StreamAsync_TroubleThenExitWithStandardError_PrefersTheStandardError()
+    {
+        // Standard error is the program's own account and wins over anything it said on the wire.
+        var processes = new ScriptedStreamingProcessRunner(
+            new ProcessOutputLine("""{"trouble":true}"""),
+            new ProcessEnded(ProcessOutcome.Exited, 1, "the agent crashed", TimeSpan.Zero));
+
+        var events = await CollectAsync(processes, Trouble);
+
+        var finished = events.OfType<AgentRunFinished>().ShouldHaveSingleItem();
+
+        finished.Text.ShouldBe("the agent crashed");
+    }
+
+    [Fact]
     public async Task StreamAsync_LineDoesNotParse_ReportsTrouble()
     {
         // A dropped line is indistinguishable from one never written, so it is reported instead.
@@ -163,4 +196,10 @@ public sealed class AgentProcessTests
         line is null
             ? []
             : [new AgentRunFinished(AgentOutcome.Succeeded, "done", TimeSpan.FromSeconds(1), 1, 0.01m, "ses")];
+
+    /// <summary>Stands in for a reader whose line carries the provider's failure.</summary>
+    private static IReadOnlyList<AgentEvent> Trouble(JsonNode? line) =>
+        line is null
+            ? []
+            : [new AgentTrouble("The response was blocked by the provider's content filter")];
 }
