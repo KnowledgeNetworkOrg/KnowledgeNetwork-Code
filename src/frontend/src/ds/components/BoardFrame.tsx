@@ -219,7 +219,7 @@ export function ProjectMenu({ projects = [], project, onProject, name = 'Knowled
     onReset: () => { setChosen(M.width); setDrag(null); ProjectStore.writeWidth(null) },
     now: drawn, min: M.minWidth, max: Math.min(cap, M.maxWidth),
   }
-  const pick = (key: string) => { close(true); if (key !== shown && onProject) onProject(key) }
+  const pick = (key: string) => { close(true); if (onProject) onProject(key) }
   const slideIn = 'transform var(' + M.enter + ') var(' + M.enterEase + ')'
   const slideOut = 'transform var(' + M.leave + ') var(' + M.leaveEase + ')'
   const fadeIn = 'opacity var(' + M.enter + ') var(' + M.enterEase + ')'

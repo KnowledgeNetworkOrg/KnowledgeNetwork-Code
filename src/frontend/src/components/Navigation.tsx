@@ -36,8 +36,6 @@ export function Navigation({
       <div className="ml-auto flex items-center gap-[2px]">
         <NeedsYou items={NeedsYouItems(runs)} onPick={onPick} />
 
-        {/* A toggle: pressed again it goes back to the board, now the brand and the board's tab are
-            gone and the menu ignores a pick of the board already shown. */}
         <NavLink
           to={onSettings ? '/' : '/settings'}
           title={onSettings ? 'Back to the board' : 'Which boards runs start from, and what the steps of a run mean on each'}

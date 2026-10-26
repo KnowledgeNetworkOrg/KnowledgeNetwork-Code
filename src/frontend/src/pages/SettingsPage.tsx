@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { Check, Plus, Save, Trash2 } from 'lucide-react'
 import clsx from 'clsx'
-import { LoadingLine, Notice, Select, Spinner, type SelectOption } from '../ds/components'
+import { IconButton, LoadingLine, Notice, Select, Spinner, type SelectOption } from '../ds/components'
 import { fetchAgents, type AgentEntry } from '../api/agents'
 import { afterBranchKey, branchList } from '../api/branchList'
 import { judgeEffortOptions } from '../components/judgeEffortOptions'
@@ -53,7 +53,7 @@ const withKnownLevel = (view: SettingsView): ToolSettings => ({
  * `.kncode/settings.json` on GitHub, read at the branch this computer picks; this page shows them
  * and where they came from. What it writes is this computer's file and this person's file.
  */
-export function SettingsPage() {
+export function SettingsPage({ onClose }: { onClose: () => void }) {
   const [view, setView] = useState<SettingsView | null>(null)
   const [draft, setDraft] = useState<ToolSettings | null>(null)
   const [agents, setAgents] = useState<AgentEntry[] | null>(null)
@@ -180,13 +180,16 @@ export function SettingsPage() {
 
   return (
     <div className="mx-auto max-w-3xl p-6">
-      <header className="mb-6">
-        <h2 className="text-xl font-semibold text-ink-1">Settings</h2>
-        <p className="mt-1 text-sm text-ink-2">
-          The board and its column mapping belong to each project and are committed in its
-          repository. This page names the checkouts this computer serves, and holds your own
-          settings.
-        </p>
+      <header className="mb-6 flex items-start justify-between gap-4">
+        <div>
+          <h2 className="text-xl font-semibold text-ink-1">Settings</h2>
+          <p className="mt-1 text-sm text-ink-2">
+            The board and its column mapping belong to each project and are committed in its
+            repository. This page names the checkouts this computer serves, and holds your own
+            settings.
+          </p>
+        </div>
+        <IconButton tone="chrome" size={24} title="Back to the board" onClick={onClose} />
       </header>
 
       <Notice style={{ marginBottom: 24 }}>

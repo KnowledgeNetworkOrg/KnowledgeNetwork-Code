@@ -50,6 +50,7 @@ function Shell() {
   const [project, setProject] = useState<string | null>(() => ProjectStore.read())
   const [shown, setShown] = useState<string | null>(null)
   const chooseProject = (key: string | null) => {
+    if (!onSettings && key === (project ?? shown)) return
     setProject(key)
     ProjectStore.write(key)
     // The menu is the way back to the board: the brand and the board's tab used to be.
@@ -88,7 +89,7 @@ function Shell() {
 
         {onSettings ? (
           <div className="min-h-0 flex-1 overflow-y-auto">
-            <SettingsPage />
+            <SettingsPage onClose={() => navigate(BOARD_PATH)} />
           </div>
         ) : (
           <BoardPage
