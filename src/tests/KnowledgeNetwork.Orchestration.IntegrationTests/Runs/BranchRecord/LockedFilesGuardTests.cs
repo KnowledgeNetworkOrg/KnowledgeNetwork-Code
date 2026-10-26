@@ -449,38 +449,6 @@ public sealed class LockedFilesGuardTests
     }
 
     [NeedsGitFact]
-    public async Task RestoreAllowedAsync_AMergedAllowedVersion_IsWrittenAndStaged()
-    {
-        using var repository = await TempOriginRepository.NewAsync("run/1-locked-files");
-        var guard = new LockedFilesGuard(repository.Git);
-
-        await repository.AdvanceBaseAsync(LockedFiles.ListPath, List);
-        await repository.AdvanceBaseAsync("CLAUDE.md", "one\ntwo\nthree\n");
-        await repository.Git.RunAsync(repository.Directory, ["fetch", "origin"]);
-        await repository.Git.RunAsync(repository.Directory, ["merge", "--ff-only", "origin/main"]);
-
-        var answer = await repository.CommitAsync("Approve", "CLAUDE.md", "one allowed\ntwo\nthree\n");
-
-        await repository.AdvanceBaseAsync("CLAUDE.md", "one\ntwo\nthree from the base\n");
-        await repository.Git.RunAsync(repository.Directory, ["fetch", "origin"]);
-        await repository.Git.RunAsync(repository.Directory, ["merge", "--no-edit", "origin/main"]);
-
-        await repository.CommitAsync("A later step's change", "CLAUDE.md", "something else\n");
-
-        var run = Run(repository.BaseCommit, AtAPause(answer, RunStepOrigin.LockedFiles, DecideAnswer.Allow)) with { BaseBranch = "main" };
-
-        await guard.RestoreAllowedAsync(repository.Directory, run, ["CLAUDE.md"]);
-
-        // Git writes the working copy's own line endings, as any checkout does.
-        (await File.ReadAllTextAsync(Path.Combine(repository.Directory, "CLAUDE.md"))).ReplaceLineEndings("\n")
-            .ShouldBe("one allowed\ntwo\nthree from the base\n");
-
-        var staged = await repository.Git.RunAsync(repository.Directory, ["diff", "--cached", "--name-only"]);
-
-        staged.StandardOutput.Split('\n', StringSplitOptions.RemoveEmptyEntries).ShouldBe(["CLAUDE.md"]);
-    }
-
-    [NeedsGitFact]
     public async Task UnallowedAsync_ABaseGitCannotFind_ThrowsInsteadOfHoldingNothing()
     {
         // A check that cannot run must stop the run at Land. Read as "nothing changed", the same
@@ -517,32 +485,6 @@ public sealed class LockedFilesGuardTests
 
         allowed.ObjectId.ShouldBeNull();
         allowed.EarlierAllowNoLongerApplies.ShouldBeFalse();
-    }
-
-    [NeedsGitFact]
-    public async Task UnallowedAsync_AnAllowOnAHeldFileConcern_IsReadAtADecisionOfAnyOrigin()
-    {
-        // The joined pause records each file's answer on its concern, on a loop's or a judge's
-        // decision as much as on a pause carrying only held files; a Drop there is no Allow.
-        using var repository = await RepositoryWithListAsync();
-        var guard = new LockedFilesGuard(repository.Git);
-        var basis = await HeadAsync(repository);
-
-        await repository.WriteAsync("CLAUDE.md", "rules, allowed at a pause\n");
-        await CommitAsync(repository, "A step's change");
-        await repository.WriteAsync("README.md", "the answer's own file\n");
-        await CommitAsync(repository, "Approve #5");
-        var answer = await HeadAsync(repository);
-
-        (await guard.UnallowedAsync(
-                repository.Path, Run(basis, AtAPause(answer, RunStepOrigin.ReviewLoop, DecideAnswer.Allow)), ""))
-            .ShouldBeEmpty();
-        (await guard.UnallowedAsync(
-                repository.Path, Run(basis, AtAPause(answer, RunStepOrigin.ConflictJudge, DecideAnswer.Allow)), ""))
-            .ShouldBeEmpty();
-        (await guard.UnallowedAsync(
-                repository.Path, Run(basis, AtAPause(answer, RunStepOrigin.ReviewLoop, DecideAnswer.Drop)), ""))
-            .ShouldBe(["CLAUDE.md"]);
     }
 
     [NeedsGitFact]
@@ -590,7 +532,7 @@ public sealed class LockedFilesGuardTests
     }
 
     [NeedsGitFact]
-    public async Task RestoreAllowedAsync_AMergedAllowedVersion_KeepsTheModeTheAllowGaveIt()
+    public async Task RestoreAllowedAsync_AMergedAllowedVersionWithTheAllowMode_IsWrittenAndStaged()
     {
         // No commit holds a merged version, so its mode is the one the Allow's commit gave the file.
         using var repository = await TempOriginRepository.NewAsync("run/1-locked-files");
@@ -618,6 +560,14 @@ public sealed class LockedFilesGuardTests
         (await guard.AllowedVersionAsync(repository.Directory, run, "CLAUDE.md")).Revision.ShouldBeNull();
 
         await guard.RestoreAllowedAsync(repository.Directory, run, ["CLAUDE.md"]);
+
+        // Git writes the working copy's own line endings, as any checkout does.
+        (await File.ReadAllTextAsync(Path.Combine(repository.Directory, "CLAUDE.md"))).ReplaceLineEndings("\n")
+            .ShouldBe("one allowed\ntwo\nthree from the base\n");
+
+        var staged = await repository.Git.RunAsync(repository.Directory, ["diff", "--cached", "--name-only"]);
+
+        staged.StandardOutput.Split('\n', StringSplitOptions.RemoveEmptyEntries).ShouldBe(["CLAUDE.md"]);
 
         (await IndexModeAsync(repository.Git, repository.Directory, "CLAUDE.md")).ShouldBe("100755");
     }

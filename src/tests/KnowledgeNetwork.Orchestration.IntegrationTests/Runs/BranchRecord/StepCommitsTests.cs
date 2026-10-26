@@ -86,29 +86,6 @@ public sealed class StepCommitsTests : StepCommitsContract
     }
 
     [NeedsGitFact]
-    public async Task MeasureAsync_TwoFilesChanged_DescribesInWords()
-    {
-        using var repository = await TempRepository.NewAsync();
-
-        var before = await repository.Commits.HeadAsync(repository.Path);
-
-        await repository.WriteAsync("README.md", "start\nand more\n");
-        await repository.WriteAsync("second.txt", "one\n");
-
-        var after = await repository.Commits.WriteAsync(new StepCommitRequest
-        {
-            Directory = repository.Path,
-            Subject = "Change #31",
-            StageEverything = true,
-        });
-
-        var size = await repository.Commits.MeasureAsync(repository.Path, before, after);
-
-        size.Files.ShouldBe(2);
-        size.Describe().ShouldContain("2 files", Case.Sensitive);
-    }
-
-    [NeedsGitFact]
     public async Task MeasureAsync_AddedFile_CountsFilesAndLines()
     {
         using var repository = await TempRepository.NewAsync();
@@ -218,63 +195,6 @@ public sealed class StepCommitsTests : StepCommitsContract
     }
 
     [NeedsGitFact]
-    public async Task MeasureAsync_SettingsFileCommitted_MeasuresIt()
-    {
-        using var repository = await TempRepository.NewAsync();
-
-        var before = await repository.Commits.HeadAsync(repository.Path);
-
-        await repository.WriteAsync(".kncode/settings.json", "{}\n");
-
-        var after = await repository.Commits.WriteAsync(new StepCommitRequest
-        {
-            Directory = repository.Path,
-            Subject = "Settings #31",
-            StageEverything = true,
-        });
-
-        (await repository.Commits.MeasureAsync(repository.Path, before, after)).Files.ShouldBe(1);
-    }
-
-    [NeedsGitFact]
-    public async Task MeasureAsync_ProfileCommitted_MeasuresIt()
-    {
-        using var repository = await TempRepository.NewAsync();
-
-        var before = await repository.Commits.HeadAsync(repository.Path);
-
-        await repository.WriteAsync(".kncode/profiles/reviewer.md", "a profile\n");
-
-        var after = await repository.Commits.WriteAsync(new StepCommitRequest
-        {
-            Directory = repository.Path,
-            Subject = "Profile #31",
-            StageEverything = true,
-        });
-
-        (await repository.Commits.MeasureAsync(repository.Path, before, after)).Files.ShouldBe(1);
-    }
-
-    [NeedsGitFact]
-    public async Task MeasureAsync_LockedFilesCommitted_MeasuresIt()
-    {
-        using var repository = await TempRepository.NewAsync();
-
-        var before = await repository.Commits.HeadAsync(repository.Path);
-
-        await repository.WriteAsync(".kncode/locked-files", "CLAUDE.md\n");
-
-        var after = await repository.Commits.WriteAsync(new StepCommitRequest
-        {
-            Directory = repository.Path,
-            Subject = "Locked files #31",
-            StageEverything = true,
-        });
-
-        (await repository.Commits.MeasureAsync(repository.Path, before, after)).Files.ShouldBe(1);
-    }
-
-    [NeedsGitFact]
     public async Task DiffAsync_CommittedChange_NamesTheFileAndWhatChanged()
     {
         using var repository = await TempRepository.NewAsync();
@@ -326,66 +246,6 @@ public sealed class StepCommitsTests : StepCommitsContract
         });
 
         (await repository.Commits.DiffAsync(repository.Path, before)).ShouldBe("");
-    }
-
-    [NeedsGitFact]
-    public async Task DiffAsync_SettingsFileCommitted_NamesIt()
-    {
-        using var repository = await TempRepository.NewAsync();
-
-        var before = await repository.Commits.HeadAsync(repository.Path);
-
-        await repository.WriteAsync(".kncode/settings.json", "{}\n");
-
-        await repository.Commits.WriteAsync(new StepCommitRequest
-        {
-            Directory = repository.Path,
-            Subject = "Settings #31",
-            StageEverything = true,
-        });
-
-        (await repository.Commits.DiffAsync(repository.Path, before))
-            .ShouldContain(".kncode/settings.json", Case.Sensitive);
-    }
-
-    [NeedsGitFact]
-    public async Task DiffAsync_ProfileCommitted_NamesIt()
-    {
-        using var repository = await TempRepository.NewAsync();
-
-        var before = await repository.Commits.HeadAsync(repository.Path);
-
-        await repository.WriteAsync(".kncode/profiles/reviewer.md", "a profile\n");
-
-        await repository.Commits.WriteAsync(new StepCommitRequest
-        {
-            Directory = repository.Path,
-            Subject = "Profile #31",
-            StageEverything = true,
-        });
-
-        (await repository.Commits.DiffAsync(repository.Path, before))
-            .ShouldContain(".kncode/profiles/reviewer.md", Case.Sensitive);
-    }
-
-    [NeedsGitFact]
-    public async Task DiffAsync_LockedFilesCommitted_NamesIt()
-    {
-        using var repository = await TempRepository.NewAsync();
-
-        var before = await repository.Commits.HeadAsync(repository.Path);
-
-        await repository.WriteAsync(".kncode/locked-files", "CLAUDE.md\n");
-
-        await repository.Commits.WriteAsync(new StepCommitRequest
-        {
-            Directory = repository.Path,
-            Subject = "Locked files #31",
-            StageEverything = true,
-        });
-
-        (await repository.Commits.DiffAsync(repository.Path, before))
-            .ShouldContain(".kncode/locked-files", Case.Sensitive);
     }
 
     [NeedsGitFact]

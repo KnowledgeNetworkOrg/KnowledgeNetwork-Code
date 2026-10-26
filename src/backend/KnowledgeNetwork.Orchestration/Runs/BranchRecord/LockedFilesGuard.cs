@@ -467,7 +467,7 @@ public sealed class LockedFilesGuard(IGitRunner git) : ILockedFilesGuard
     }
 
     /// <summary>The last decision whose Allow named a path, and so whose commit holds its allowed version.</summary>
-    private static RunStep? LastAllow(Run run, string path)
+    internal static RunStep? LastAllow(Run run, string path)
     {
         RunStep? last = null;
 
@@ -506,7 +506,7 @@ public sealed class LockedFilesGuard(IGitRunner git) : ILockedFilesGuard
     /// The files a decision allowed: each held-file concern answered Allow, on a decision of any
     /// origin.
     /// </summary>
-    private static IReadOnlyList<string> AllowedFilesOf(Run run, int position) =>
+    internal static IReadOnlyList<string> AllowedFilesOf(Run run, int position) =>
         [
             .. (run.Steps[position].Concerns ?? [])
                 .Where(concern => concern is

@@ -192,62 +192,23 @@ public sealed class BaseMergeTests
         File.Exists(Path.Combine(repository.Directory, "their-file.txt")).ShouldBeFalse();
     }
 
-    [Fact]
-    public void MarkersIn_ResolvedFile_ReturnsNothing()
+    [Theory]
+    [InlineData("resolved.txt", "both sides kept\n", new string[0])]
+    [InlineData("conflicted.txt", "ours\n<<<<<<< HEAD\ntheirs\n>>>>>>> origin/main\n", new[] { "conflicted.txt" })]
+    // A line of equals signs alone underlines a Markdown heading, and is not a conflict marker.
+    [InlineData("heading.md", "Title\n=======\nbody\n", new string[0])]
+    public void MarkersIn_FileContent_NamesOnlyAConflictMarker(string file, string content, string[] expected)
     {
         var folder = new TempFolder("kn-markers-");
         var directory = folder.Path;
 
         try
         {
-            File.WriteAllText(Path.Combine(directory, "resolved.txt"), "both sides kept\n");
+            File.WriteAllText(Path.Combine(directory, file), content);
 
-            var marked = Merge(null).MarkersIn(directory, ["resolved.txt"]);
+            var found = Merge(null).MarkersIn(directory, [file]);
 
-            marked.ShouldBeEmpty();
-        }
-        finally
-        {
-            folder.Dispose();
-        }
-    }
-
-    [Fact]
-    public void MarkersIn_FileWithAMarker_NamesIt()
-    {
-        var folder = new TempFolder("kn-markers-");
-        var directory = folder.Path;
-
-        try
-        {
-            File.WriteAllText(
-                Path.Combine(directory, "conflicted.txt"),
-                "ours\n<<<<<<< HEAD\ntheirs\n>>>>>>> origin/main\n");
-
-            var marked = Merge(null).MarkersIn(directory, ["conflicted.txt"]);
-
-            marked.ShouldBe(["conflicted.txt"]);
-        }
-        finally
-        {
-            folder.Dispose();
-        }
-    }
-
-    [Fact]
-    public void MarkersIn_MarkdownUnderline_IsNotAMarker()
-    {
-        // A line of equals signs alone underlines a Markdown heading, and is not a conflict marker.
-        var folder = new TempFolder("kn-markers-");
-        var directory = folder.Path;
-
-        try
-        {
-            File.WriteAllText(Path.Combine(directory, "heading.md"), "Title\n=======\nbody\n");
-
-            var marked = Merge(null).MarkersIn(directory, ["heading.md"]);
-
-            marked.ShouldBeEmpty();
+            found.ShouldBe(expected);
         }
         finally
         {
