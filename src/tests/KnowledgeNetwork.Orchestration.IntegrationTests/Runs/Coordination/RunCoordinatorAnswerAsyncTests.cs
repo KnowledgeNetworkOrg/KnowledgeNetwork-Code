@@ -409,52 +409,6 @@ public sealed class RunCoordinatorAnswerAsyncTests : RunCoordinatorTestsBase
     }
 
     [Fact]
-    public async Task AnswerAsync_ContinueWithFeedbackAtACheckDecision_InsertsAFixAndACheckOfTheNextRound()
-    {
-        // Continue with feedback at a check decision inserts a Fix and a Check of the next round
-        // after the decision, each carrying the review loop's origin and round, and copying agent and
-        // model as the loop's own insertion does.
-        await WithFreshStore(async store =>
-        {
-            var steps = Checking(
-                CheckVerdict.Fail, CheckVerdict.Fail, CheckVerdict.Fail, CheckVerdict.Fail, CheckVerdict.Pass);
-            var person = new PretendPersonSteps();
-            var landing = new PretendLanding();
-
-            using var coordinator = new RunCoordinatorBuilder(store)
-                .WithAgentSteps(steps)
-                .WithPersonSteps(person)
-                .WithLanding(landing)
-                .Build();
-
-            var started = await coordinator.StartAsync(Request());
-            var waiting = await WaitForDecide(store, started.Id);
-            var decideAt = waiting.Steps.ToList().FindIndex(step => step.Name == "Decide");
-
-            (await coordinator.AnswerAsync(started.Id, "Keep going.", DecideAnswer.ContinueWithFeedback))!.Succeeded.ShouldBeTrue();
-
-            var finished = await WaitForEnd(store, started.Id);
-
-            finished.State.ShouldBe(RunState.Finished);
-
-            var fix = finished.Steps[decideAt + 1];
-            var check = finished.Steps[decideAt + 2];
-            var failingCheck = waiting.Steps[decideAt - 1];
-            var editBefore = waiting.Steps.Take(decideAt).Last(step => step.Kind == RunStepKind.Edit);
-
-            (fix.Name, fix.Kind, fix.Origin, fix.Round).ShouldBe(("Fix", RunStepKind.Edit, RunStepOrigin.ReviewLoop, 4));
-            (fix.Agent, fix.Model).ShouldBe((editBefore.Agent, editBefore.Model));
-            (check.Name, check.Kind, check.Origin, check.Round).ShouldBe(("Check", RunStepKind.Check, RunStepOrigin.ReviewLoop, 4));
-            (fix.BlockPart, check.BlockPart).ShouldBe((RunStepBlockPart.Tests, RunStepBlockPart.Tests));
-            (check.Agent, check.Model).ShouldBe((failingCheck.Agent, failingCheck.Model));
-            person.Answered.ShouldHaveSingleItem().Words.ShouldBe("Keep going.");
-            landing.WasAsked.ShouldBeTrue();
-
-            await coordinator.DiscardAsync(started.Id);
-        });
-    }
-
-    [Fact]
     public async Task AnswerAsync_ContinueWithFeedbackAtACheckDecision_RestartsTheBoundCount()
     {
         // Continue with feedback grants a fresh three fixes: the run asks again after three more, at
@@ -481,41 +435,6 @@ public sealed class RunCoordinatorAnswerAsyncTests : RunCoordinatorTestsBase
             waiting.State.ShouldBe(RunState.Idle);
 
             await Cleared(coordinator, started.Id);
-        });
-    }
-
-    [Fact]
-    public async Task AnswerAsync_ContinueWithFeedbackAfterABlockedCheck_RunsOnlyTheCheckAgain()
-    {
-        // Continue with feedback after a blocked Check inserts the Check alone, with no Fix and the
-        // decision's round, so the bound counts from the decision; the re-check then passes and the
-        // run lands.
-        await WithFreshStore(async store =>
-        {
-            var landing = new PretendLanding();
-
-            using var coordinator = new RunCoordinatorBuilder(store)
-                .WithAgentSteps(Checking(CheckVerdict.Blocked, CheckVerdict.Pass))
-                .WithLanding(landing)
-                .WithWorkflows(NoReviewList())
-                .Build();
-
-            var started = await coordinator.StartAsync(Request());
-            await WaitForDecide(store, started.Id);
-
-            (await coordinator.AnswerAsync(started.Id, "The machine is fixed.", DecideAnswer.ContinueWithFeedback))!.Succeeded.ShouldBeTrue();
-
-            var finished = await WaitForEnd(store, started.Id);
-
-            var checks = finished.Steps.Where(step => step.Kind == RunStepKind.Check).ToList();
-
-            finished.State.ShouldBe(RunState.Finished);
-            checks.Count.ShouldBe(2);
-            (checks[1].Origin, checks[1].Round).ShouldBe((RunStepOrigin.ReviewLoop, 0));
-            finished.Steps.ShouldNotContain(step => step.Name == "Fix");
-            landing.WasAsked.ShouldBeTrue();
-
-            await coordinator.DiscardAsync(started.Id);
         });
     }
 
@@ -985,32 +904,6 @@ public sealed class RunCoordinatorAnswerAsyncTests : RunCoordinatorTestsBase
     }
 
     [Fact]
-    public async Task AnswerAsync_DecisionWithAnotherName_IsStillADecision()
-    {
-        // A decision is recognised by its origin and never by its name.
-        await WithFreshStore(async store =>
-        {
-            using var coordinator = new RunCoordinatorBuilder(store)
-                .WithAgentSteps(new PretendSteps(PretendSteps.Fine))
-                .WithWorkflows(PlanThenApprove("Approve"))
-                .Build();
-
-            var started = AtADecisionByHand(store, "Wait here");
-
-            (await coordinator.AnswerAsync(started.Id, "Take it as it is.", DecideAnswer.ContinueWithoutResolution))!.Succeeded.ShouldBeTrue();
-
-            var finished = await WaitForEnd(store, started.Id);
-
-            finished.State.ShouldBe(RunState.Finished);
-
-            store.Moves(started.Id).Last(move => move.PositionWhenWritten == 2).Event.ShouldBe(StepEvent.ContinueWithoutResolution);
-            Step(finished, "Wait here").Decision.ShouldBe(DecideAnswer.ContinueWithoutResolution);
-
-            await coordinator.DiscardAsync(started.Id);
-        });
-    }
-
-    [Fact]
     public async Task AnswerAsync_WaitingPersonStep_SealsTheAnswerAndCarriesOnToLand()
     {
         await WithFreshStore(async store =>
@@ -1301,17 +1194,6 @@ public sealed class RunCoordinatorAnswerAsyncTests : RunCoordinatorTestsBase
         new() { Kind = RunStepKind.Land, Name = "Land", Performer = RunPerformer.Tool },
     ]);
 
-    /// <summary>Prepare, Plan, an Approve named <paramref name="approve"/> at position 2, Edit, Check, Land.</summary>
-    private static ListSource PlanThenApprove(string approve) => new(
-    [
-        new() { Kind = RunStepKind.Prepare, Name = "Prepare", Performer = RunPerformer.Tool },
-        new() { Kind = RunStepKind.Plan, Name = "Plan", Performer = RunPerformer.Agent },
-        new() { Kind = RunStepKind.Approve, Name = approve, Performer = RunPerformer.Person },
-        new() { Kind = RunStepKind.Edit, Name = "Edit", Performer = RunPerformer.Agent },
-        new() { Kind = RunStepKind.Check, Name = "Check", Performer = RunPerformer.Agent },
-        new() { Kind = RunStepKind.Land, Name = "Land", Performer = RunPerformer.Tool },
-    ]);
-
     /// <summary>
     /// A stored run walked to a review loop's decision at position 2, reached and unanswered, so a
     /// test can answer it through the coordinator.
@@ -1348,6 +1230,17 @@ public sealed class RunCoordinatorAnswerAsyncTests : RunCoordinatorTestsBase
 
         return store.Find(stored.Id)!;
     }
+
+    /// <summary>Prepare, Plan, an Approve named <paramref name="approve"/> at position 2, Edit, Check, Land.</summary>
+    private static ListSource PlanThenApprove(string approve) => new(
+    [
+        new() { Kind = RunStepKind.Prepare, Name = "Prepare", Performer = RunPerformer.Tool },
+        new() { Kind = RunStepKind.Plan, Name = "Plan", Performer = RunPerformer.Agent },
+        new() { Kind = RunStepKind.Approve, Name = approve, Performer = RunPerformer.Person },
+        new() { Kind = RunStepKind.Edit, Name = "Edit", Performer = RunPerformer.Agent },
+        new() { Kind = RunStepKind.Check, Name = "Check", Performer = RunPerformer.Agent },
+        new() { Kind = RunStepKind.Land, Name = "Land", Performer = RunPerformer.Tool },
+    ]);
 
     [Fact]
     public async Task AnswerAsync_AnsweredGate_RefreshesTheDraftDescription()
@@ -1716,84 +1609,9 @@ public sealed class RunCoordinatorAnswerAsyncTests : RunCoordinatorTestsBase
         });
     }
 
-    [Fact]
-    public async Task AnswerAsync_ContinueWithFeedbackAtALandDecision_InsertsOneResolveOfTheNextRound()
-    {
-        // Continue with feedback at a Land decision inserts one Resolve of the next round directly
-        // after the Decide, and the count starts again, so the person gets a full new bound.
-        await WithFreshStore(async store =>
-        {
-            // Each trial names new files, so neither Decide is the repeat rule's.
-            var baseMerge = new PretendBaseMerge(
-                ["README.md"], ["one.txt"], ["two.txt"], ["three.txt"], ["four.txt"], ["five.txt"], ["six.txt"]);
-            var person = new PretendPersonSteps();
-
-            using var coordinator = new RunCoordinatorBuilder(store)
-                .WithAgentSteps(new PretendSteps(PretendSteps.Fine))
-                .WithPersonSteps(person)
-                .WithBaseMerge(baseMerge)
-                .Build();
-
-            var started = await coordinator.StartAsync(Request());
-
-            await WaitForDecide(store, started.Id);
-
-            (await coordinator.AnswerAsync(started.Id, "Go again.", DecideAnswer.ContinueWithFeedback))!.Succeeded.ShouldBeTrue();
-
-            var continued = await WaitUntil(
-                store, started.Id, run => run.Steps.Count(step => step.Name == "Decide" && step.StartedAt is not null) == 2);
-
-            var firstDecideAt = continued.Steps.ToList().FindIndex(step => step.Name == "Decide");
-            var resolve = continued.Steps[firstDecideAt + 1];
-
-            (resolve.Name, resolve.Kind, resolve.Origin, resolve.Round).ShouldBe(("Resolve", RunStepKind.Edit, RunStepOrigin.LandLoop, 4));
-            person.Answered.ShouldHaveSingleItem().Words.ShouldBe("Go again.");
-            continued.Steps.Last(step => step.Name == "Decide").Detail.ShouldContain("three rounds of resolving it");
-
-            await Cleared(coordinator, started.Id);
-        });
-    }
-
-    [Fact]
-    public async Task AnswerAsync_ContinueWithoutResolutionAtALandDecision_LandsWithoutATrial()
-    {
-        // Continue without resolution lands the branch as it is: the Decide records the answer, and
-        // Land runs without trying the base merge again, because the conflict is resolved on GitHub.
-        await WithFreshStore(async store =>
-        {
-            var landing = new PretendLanding();
-            var baseMerge = new PretendBaseMerge(["README.md"]);
-
-            using var coordinator = new RunCoordinatorBuilder(store)
-                .WithAgentSteps(new PretendSteps(PretendSteps.Fine))
-                .WithLanding(landing)
-                .WithBaseMerge(baseMerge)
-                .Build();
-
-            var started = await coordinator.StartAsync(Request());
-            var waiting = await WaitForDecide(store, started.Id);
-            var trials = baseMerge.Trials;
-
-            (await coordinator.AnswerAsync(started.Id, "", DecideAnswer.ContinueWithoutResolution))!.Succeeded.ShouldBeTrue();
-
-            var finished = await WaitForEnd(store, started.Id);
-
-            finished.State.ShouldBe(RunState.Finished);
-            landing.WasAsked.ShouldBeTrue();
-            baseMerge.Trials.ShouldBe(trials);
-
-            var decide = finished.Steps.Single(step => step.Name == "Decide");
-
-            decide.Decision.ShouldBe(DecideAnswer.ContinueWithoutResolution);
-
-            await coordinator.DiscardAsync(started.Id);
-        });
-    }
-
     /// <summary>
-    /// Steps whose first Fix raises a flag while the first Review hands back a REVISE that starts the
-    /// loop, so a test can watch the loop stop on the fixer rather than the reviewer, then answer.
-    /// Every later Review passes and every later Fix just goes fine.
+    /// Steps whose first Fix raises a flag, so a Review can ask about it. Every later Review passes
+    /// and every later Fix just goes fine.
     /// </summary>
     private static PretendSteps FlaggingFixOnce()
     {

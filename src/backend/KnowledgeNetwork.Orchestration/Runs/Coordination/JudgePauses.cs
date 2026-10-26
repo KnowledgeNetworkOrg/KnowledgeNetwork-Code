@@ -288,7 +288,7 @@ public sealed class JudgePauses(IRunStore runs, IJudgeSessions sessions)
     /// review loop added that step; null before a step the workflow placed, whose Continue without
     /// resolution ends nothing (ADR-014 §5).
     /// </summary>
-    private static RunStepBlockPart? PartHeldBack(Run run, int insertAfter) =>
+    internal static RunStepBlockPart? PartHeldBack(Run run, int insertAfter) =>
         insertAfter + 1 < run.Steps.Count && run.Steps[insertAfter + 1].Origin == RunStepOrigin.ReviewLoop
             ? run.Steps[insertAfter + 1].BlockPart
             : null;
@@ -297,7 +297,7 @@ public sealed class JudgePauses(IRunStore runs, IJudgeSessions sessions)
     /// The round's own decision among the steps it added, if any. A locked-files decision is never
     /// joined, and a loop's own decision after it is.
     /// </summary>
-    private static (int Position, RunStep Step)? RoundDecision(Run ended, LoopDecision decision)
+    internal static (int Position, RunStep Step)? RoundDecision(Run ended, LoopDecision decision)
     {
         if (decision.Change is not { } change)
         {
@@ -324,7 +324,7 @@ public sealed class JudgePauses(IRunStore runs, IJudgeSessions sessions)
     /// Where a new judge's decision goes: directly after the round's step, or after a locked-files
     /// decision the round put first, and so directly before what follows.
     /// </summary>
-    private static int InsertAfter(Run ended, int followedPosition, LoopDecision decision)
+    internal static int InsertAfter(Run ended, int followedPosition, LoopDecision decision)
     {
         var start = followedPosition + 1;
         var end = Math.Min(start + (decision.Change?.Added.Count ?? 0), ended.Steps.Count);
@@ -361,7 +361,7 @@ public sealed class JudgePauses(IRunStore runs, IJudgeSessions sessions)
         return concerns;
     }
 
-    private static IReadOnlyList<PauseConcern> Joined(
+    internal static IReadOnlyList<PauseConcern> Joined(
         RunStep step,
         IReadOnlyList<JudgeQuestion> questions,
         IReadOnlyList<HeldFileFact> held)
@@ -424,7 +424,7 @@ public sealed class JudgePauses(IRunStore runs, IJudgeSessions sessions)
         EarlierAllowNoLongerApplies = file.EarlierAllowNoLongerApplies,
     };
 
-    private static HashSet<(int Session, int Place)> Carried(Run run) =>
+    internal static HashSet<(int Session, int Place)> Carried(Run run) =>
         [.. run.Steps
             .SelectMany(step => step.Concerns ?? [])
             .Where(concern => concern is { Kind: PauseConcernKind.JudgeQuestion, Session: not null, Place: not null })

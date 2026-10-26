@@ -90,6 +90,13 @@ public sealed partial class LoopRulesTests
     }
 
     [Fact]
+    public void IsDecision_ApproveStepOfALoopWithAnotherName_IsStillADecision()
+    {
+        // Decided by origin, not by the name "Decide": a stored run may carry any name.
+        LoopRules.IsDecision(Decision(RL, 0, RunStage.Review) with { Name = "Wait here" }).ShouldBeTrue();
+    }
+
+    [Fact]
     public void IsDecision_ApproveStepOfTheWorkflow_IsNotADecision()
     {
         // A person's own approve step is answered with words; read as a decision, it would refuse

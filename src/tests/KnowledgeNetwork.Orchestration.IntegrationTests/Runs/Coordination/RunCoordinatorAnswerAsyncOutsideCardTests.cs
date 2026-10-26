@@ -51,6 +51,46 @@ public sealed class RunCoordinatorAnswerAsyncOutsideCardTests : RunCoordinatorTe
     }
 
     [Fact]
+    public async Task AnswerAsync_AnOutsideCardEditedAfterAllow_AsksAgainAndStartsNoAgent()
+    {
+        await WithFreshStore(async store =>
+        {
+            var steps = new PretendSteps(PretendSteps.Fine);
+            var briefs = new PretendBriefs("Make it real.", writtenByTrustedWriter: false, cardWriter: "stranger");
+
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(steps)
+                .WithWorkflows(NoBlockList())
+                .WithBriefs(briefs)
+                .Build();
+
+            var started = await coordinator.StartAsync(Request());
+            await WaitForDecide(store, started.Id);
+
+            briefs.Body = "Make it real, but different.";
+
+            (await coordinator.AnswerAsync(
+                started.Id,
+                "",
+                DecideAnswer.ContinueWithFeedback,
+                cardAnswer: DecideAnswer.Allow))!.Succeeded.ShouldBeTrue();
+
+            var again = await WaitForOutsideCardDecides(store, started.Id, 2);
+            var asks = again.Steps
+                .SelectMany(step => step.Concerns ?? [])
+                .Where(one => one.Kind == PauseConcernKind.OutsideCard)
+                .ToList();
+
+            asks.Count.ShouldBe(2);
+            asks[1].Answer.ShouldBeNull();
+            asks[1].Sentence.ShouldContain("its text changed after you allowed it");
+            steps.Ran.ShouldBeEmpty();
+
+            await Cleared(coordinator, started.Id);
+        });
+    }
+
+    [Fact]
     public async Task AnswerAsync_DropOnAnOutsideCard_FailsTheNextStepWithTheDropSentenceAndStartsNoAgent()
     {
         await WithFreshStore(async store =>
@@ -158,8 +198,14 @@ public sealed class RunCoordinatorAnswerAsyncOutsideCardTests : RunCoordinatorTe
         });
     }
 
-    [Fact]
-    public async Task AnswerAsync_ContinueWithoutResolutionWithNoCardAnswer_IsRefusedAndTheRunKeepsWaiting()
+    [Theory]
+    [InlineData(DecideAnswer.ContinueWithoutResolution, null,
+        "Continue without resolution is refused while the card written by someone outside the "
+            + "repository has neither Allow nor Drop: it is never run unanswered.")]
+    [InlineData(DecideAnswer.ContinueWithFeedback, DecideAnswer.ContinueWithFeedback,
+        "A card written by someone outside the repository may only be allowed or dropped.")]
+    public async Task AnswerAsync_AnOutsideCardWithNoAllowOrDrop_IsRefusedAndTheRunKeepsWaiting(
+        DecideAnswer answer, DecideAnswer? cardAnswer, string sentence)
     {
         await WithFreshStore(async store =>
         {
@@ -176,12 +222,11 @@ public sealed class RunCoordinatorAnswerAsyncOutsideCardTests : RunCoordinatorTe
             var refused = await coordinator.AnswerAsync(
                 started.Id,
                 "",
-                DecideAnswer.ContinueWithoutResolution);
+                answer,
+                cardAnswer: cardAnswer);
 
             refused!.Succeeded.ShouldBeFalse();
-            refused.Detail.ShouldBe(
-                "Continue without resolution is refused while the card written by someone outside the "
-                    + "repository has neither Allow nor Drop: it is never run unanswered.");
+            refused.Detail.ShouldBe(sentence);
 
             var still = store.Find(started.Id)!;
             still.CurrentPosition.ShouldBe(at);
@@ -250,192 +295,6 @@ public sealed class RunCoordinatorAnswerAsyncOutsideCardTests : RunCoordinatorTe
             refused!.Succeeded.ShouldBeFalse();
             refused.Detail.ShouldBe(
                 "This decision does not ask about a card written by someone outside the repository.");
-
-            await Cleared(coordinator, started.Id);
-        });
-    }
-
-    [Fact]
-    public async Task AnswerAsync_CardAnswerThatIsNotAllowOrDrop_IsRefused()
-    {
-        await WithFreshStore(async store =>
-        {
-            using var coordinator = new RunCoordinatorBuilder(store)
-                .WithAgentSteps(new PretendSteps(PretendSteps.Fine))
-                .WithWorkflows(NoBlockList())
-                .WithBriefs(new PretendBriefs("Make it real.", writtenByTrustedWriter: false, cardWriter: "stranger"))
-                .Build();
-
-            var started = await coordinator.StartAsync(Request());
-            await WaitForDecide(store, started.Id);
-
-            var refused = await coordinator.AnswerAsync(
-                started.Id,
-                "",
-                DecideAnswer.ContinueWithFeedback,
-                cardAnswer: DecideAnswer.ContinueWithFeedback);
-
-            refused!.Succeeded.ShouldBeFalse();
-            refused.Detail.ShouldBe(
-                "A card written by someone outside the repository may only be allowed or dropped.");
-
-            await Cleared(coordinator, started.Id);
-        });
-    }
-
-    [Fact]
-    public async Task AnswerAsync_CardEditedBetweenTheAskAndTheAllow_AsksAgainAndNoAgentRuns()
-    {
-        await WithFreshStore(async store =>
-        {
-            var steps = new PretendSteps(PretendSteps.Fine);
-            var briefs = new PretendBriefs("Make it real.", writtenByTrustedWriter: false, cardWriter: "stranger");
-
-            using var coordinator = new RunCoordinatorBuilder(store)
-                .WithAgentSteps(steps)
-                .WithWorkflows(NoBlockList())
-                .WithBriefs(briefs)
-                .Build();
-
-            var started = await coordinator.StartAsync(Request());
-            var waiting = await WaitForDecide(store, started.Id);
-            var firstId = waiting.Steps
-                .SelectMany(step => step.Concerns ?? [])
-                .Single(one => one.Kind == PauseConcernKind.OutsideCard)
-                .Id;
-
-            briefs.Body = "Edited before the person answered.";
-
-            (await coordinator.AnswerAsync(
-                started.Id,
-                "",
-                DecideAnswer.ContinueWithFeedback,
-                cardAnswer: DecideAnswer.Allow))!.Succeeded.ShouldBeTrue();
-
-            var again = await WaitForOutsideCardDecides(store, started.Id, 2);
-            var asks = again.Steps
-                .SelectMany(step => step.Concerns ?? [])
-                .Where(one => one.Kind == PauseConcernKind.OutsideCard)
-                .ToList();
-
-            steps.Ran.ShouldBeEmpty();
-            asks[1].Id.ShouldBe(firstId);
-            asks[1].Sentence.ShouldContain("its text changed after you allowed it");
-
-            await Cleared(coordinator, started.Id);
-        });
-    }
-
-    [Fact]
-    public async Task AnswerAsync_CardEditedAfterAllowAtALaterPass_AsksAgainWithTheSameConcernIdAndSaysItChanged()
-    {
-        await WithFreshStore(async store =>
-        {
-            var briefs = new PretendBriefs("Make it real.", writtenByTrustedWriter: false, cardWriter: "stranger");
-
-            using var coordinator = new RunCoordinatorBuilder(store)
-                .WithAgentSteps(new PretendSteps(PretendSteps.Fine))
-                .WithWorkflows(ApproveList())
-                .WithBriefs(briefs)
-                .Build();
-
-            var started = await coordinator.StartAsync(Request());
-            var waiting = await WaitForDecide(store, started.Id);
-            var firstId = waiting.Steps
-                .SelectMany(step => step.Concerns ?? [])
-                .Where(one => one.Kind == PauseConcernKind.OutsideCard)
-                .Select(one => one.Id)
-                .Single();
-
-            (await coordinator.AnswerAsync(
-                started.Id,
-                "",
-                DecideAnswer.ContinueWithFeedback,
-                cardAnswer: DecideAnswer.Allow))!.Succeeded.ShouldBeTrue();
-
-            await WaitForApprove(store, started.Id);
-
-            briefs.Body = "Edited after the plan.";
-
-            (await coordinator.AnswerAsync(started.Id, "Carry on."))!.Succeeded.ShouldBeTrue();
-
-            var again = await WaitForOutsideCardDecides(store, started.Id, 2);
-            var asks = again.Steps
-                .SelectMany(step => step.Concerns ?? [])
-                .Where(one => one.Kind == PauseConcernKind.OutsideCard)
-                .ToList();
-
-            asks.Count.ShouldBe(2);
-            asks[1].Id.ShouldBe(firstId);
-            asks[1].Sentence.ShouldContain("its text changed after you allowed it");
-
-            await Cleared(coordinator, started.Id);
-        });
-    }
-
-    [Fact]
-    public async Task AnswerAsync_CardUnchangedAfterAllow_AsksNoSecondTime()
-    {
-        await WithFreshStore(async store =>
-        {
-            using var coordinator = new RunCoordinatorBuilder(store)
-                .WithAgentSteps(new PretendSteps(PretendSteps.Fine))
-                .WithWorkflows(ApproveList())
-                .WithBriefs(new PretendBriefs("Make it real.", writtenByTrustedWriter: false, cardWriter: "stranger"))
-                .Build();
-
-            var started = await coordinator.StartAsync(Request());
-            await WaitForDecide(store, started.Id);
-
-            (await coordinator.AnswerAsync(
-                started.Id,
-                "",
-                DecideAnswer.ContinueWithFeedback,
-                cardAnswer: DecideAnswer.Allow))!.Succeeded.ShouldBeTrue();
-
-            await WaitForApprove(store, started.Id);
-
-            (await coordinator.AnswerAsync(started.Id, "Carry on."))!.Succeeded.ShouldBeTrue();
-
-            var finished = await WaitForEnd(store, started.Id);
-            finished.Steps.Count(step => step.Origin == RunStepOrigin.OutsideCard).ShouldBe(1);
-
-            await coordinator.DiscardAsync(started.Id);
-        });
-    }
-
-    [Fact]
-    public async Task AnswerAsync_CardEditedAfterAllow_NoLaterAgentIsHandedTheNewText()
-    {
-        await WithFreshStore(async store =>
-        {
-            var steps = new PretendSteps(PretendSteps.Fine);
-            var briefs = new PretendBriefs("Make it real.", writtenByTrustedWriter: false, cardWriter: "stranger");
-
-            using var coordinator = new RunCoordinatorBuilder(store)
-                .WithAgentSteps(steps)
-                .WithWorkflows(ApproveList())
-                .WithBriefs(briefs)
-                .Build();
-
-            var started = await coordinator.StartAsync(Request());
-            await WaitForDecide(store, started.Id);
-
-            (await coordinator.AnswerAsync(
-                started.Id,
-                "",
-                DecideAnswer.ContinueWithFeedback,
-                cardAnswer: DecideAnswer.Allow))!.Succeeded.ShouldBeTrue();
-
-            await WaitForApprove(store, started.Id);
-
-            briefs.Body = "Edited after the plan.";
-
-            (await coordinator.AnswerAsync(started.Id, "Carry on."))!.Succeeded.ShouldBeTrue();
-
-            await WaitForOutsideCardDecides(store, started.Id, 2);
-
-            steps.Briefs.ShouldNotContain(brief => brief.Body == "Edited after the plan.");
 
             await Cleared(coordinator, started.Id);
         });

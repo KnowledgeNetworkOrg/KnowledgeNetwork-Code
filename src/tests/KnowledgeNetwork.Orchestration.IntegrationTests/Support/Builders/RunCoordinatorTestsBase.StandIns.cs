@@ -1313,6 +1313,8 @@ public abstract partial class RunCoordinatorTestsBase
     /// <summary>A judge that fails every session it is told to, and asks nothing everywhere else.</summary>
     private protected sealed class ThrowingJudge(JudgeMoment? throwAt = null, RunStepOrigin? loop = null) : IConflictJudge
     {
+        public int Throws { get; private set; }
+
         public Task<IReadOnlyList<JudgeQuestion>> RunAsync(
             string runId,
             JudgeMoment moment,
@@ -1323,6 +1325,8 @@ public abstract partial class RunCoordinatorTestsBase
             if (throwAt is null
                 || (moment == throwAt && (loop is null || round?.Loop == loop)))
             {
+                Throws++;
+
                 throw new InvalidOperationException("The judge broke.");
             }
 

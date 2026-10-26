@@ -748,6 +748,8 @@ public sealed partial class LoopRulesTests
 
         decision.Change!.Added.Select(step => (step.Kind, step.Round, step.BlockPart)).ShouldBe(
             [(RunStepKind.Edit, 2, TestsPart), (RunStepKind.Check, 2, TestsPart)]);
+        decision.Change.Added.Select(step => (step.Agent, step.Model)).ShouldBe(
+            [(EditAgent, EditModel), (CheckAgent, CheckModel)]);
         decision.Change.DropsTheLoopsWaitingSteps.ShouldBeTrue();
         decision.Change.Answer.ShouldBe(DecideAnswer.ContinueWithFeedback);
     }

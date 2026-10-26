@@ -205,7 +205,7 @@ public sealed class RunWalking(
         await RunStepsAsync(runId, from, brief, attempt, stopping);
     }
 
-    private static string OutsideCardSentence(TaskBrief brief, bool edited)
+    internal static string OutsideCardSentence(TaskBrief brief, bool edited)
     {
         var writer = brief.CardWriter is { Length: > 0 } login ? login : "an account that no longer exists";
 
