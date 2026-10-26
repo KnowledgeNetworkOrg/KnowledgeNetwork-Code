@@ -154,36 +154,11 @@ public sealed class RunCoordinatorDiscardAsyncTests : RunCoordinatorTestsBase
         });
     }
 
-    /// <summary>A run waiting at a person's step has not ended, so Discard refuses it too.</summary>
-    [Fact]
-    public async Task DiscardAsync_WaitingAtAPersonsStep_RefusesAndKeepsTheRun()
-    {
-        await WithFreshStore(async store =>
-        {
-            using var coordinator = new RunCoordinatorBuilder(store)
-                .WithAgentSteps(FlaggingOnce())
-                .Build();
-
-            var started = await coordinator.StartAsync(Request());
-
-            await WaitForDecide(store, started.Id);
-
-            store.Find(started.Id)!.State.ShouldBe(RunState.Idle);
-
-            var refused = await coordinator.DiscardAsync(started.Id);
-
-            refused.ShouldNotBeNull();
-            refused.Succeeded.ShouldBeFalse();
-            refused.Detail.ShouldContain("has not ended", Case.Sensitive);
-            store.Find(started.Id).ShouldNotBeNull();
-
-            await Cleared(coordinator, started.Id);
-        });
-    }
-
-    /// <summary>A local-only discard refuses a run that has not ended, exactly as a full one does.</summary>
-    [Fact]
-    public async Task DiscardAsync_LocalOnlyWaitingAtAPersonsStep_RefusesAndKeepsTheRun()
+    /// <summary>A run waiting at a person's step has not ended, so a full or local-only discard refuses it too.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task DiscardAsync_WaitingAtAPersonsStep_RefusesAndKeepsTheRun(bool localOnly)
     {
         await WithFreshStore(async store =>
         {
@@ -198,7 +173,9 @@ public sealed class RunCoordinatorDiscardAsyncTests : RunCoordinatorTestsBase
 
             await WaitForDecide(store, started.Id);
 
-            var refused = await coordinator.DiscardAsync(started.Id, localOnly: true);
+            store.Find(started.Id)!.State.ShouldBe(RunState.Idle);
+
+            var refused = await coordinator.DiscardAsync(started.Id, localOnly: localOnly);
 
             refused.ShouldNotBeNull();
             refused.Succeeded.ShouldBeFalse();

@@ -147,16 +147,15 @@ public sealed class RunCoordinatorRetryAsyncTests : RunCoordinatorTestsBase
         });
     }
 
-    [NeedsGitFact]
+    [Fact]
     public async Task RetryAsync_EveryPlaceTaken_StartsAnyway()
     {
         // A retry of an ended run starts even when every place is taken, so for a while more runs
         // hold places than the limit allows (#505).
-        using var repository = await TempRepository.NewAsync();
+        using var folder = WorkingCopy();
 
-        var start = await RevAsync(repository, "HEAD");
-        var failed = await FailedCommitAsync(repository);
-        var run = FailedEdit(repository, start, failed);
+        var start = PretendCommits.Head;
+        var run = FailedEditAt(folder.Path, start);
 
         await WithFreshStore(async store =>
         {
@@ -166,7 +165,7 @@ public sealed class RunCoordinatorRetryAsyncTests : RunCoordinatorTestsBase
 
             using var coordinator = new RunCoordinatorBuilder(store)
                 .WithAgentSteps(steps)
-                .WithCommits(repository.Commits)
+                .WithCommits(new PretendCommits())
                 .WithRunOptions(Limit(1))
                 .Build();
 
@@ -373,14 +372,14 @@ public sealed class RunCoordinatorRetryAsyncTests : RunCoordinatorTestsBase
         });
     }
 
-    [NeedsGitFact]
+    [Fact]
     public async Task RetryAsync_FailedCheck_RetriesAtTheCheckAndLeavesTheEditAlone()
     {
         // A retry goes back only to the ended step's own starting point.
-        using var repository = await TempRepository.NewAsync();
+        using var folder = WorkingCopy();
 
-        var start = await RevAsync(repository, "HEAD");
-        var run = TempRun(repository) with { BaseCommit = start };
+        var start = PretendCommits.Head;
+        var run = TempRunAt(folder.Path) with { BaseCommit = start };
 
         run = run
             .Succeeded(0, "Copied the repository and cut a branch.")
@@ -398,7 +397,7 @@ public sealed class RunCoordinatorRetryAsyncTests : RunCoordinatorTestsBase
 
             using var coordinator = new RunCoordinatorBuilder(store)
                 .WithAgentSteps(steps)
-                .WithCommits(repository.Commits)
+                .WithCommits(new PretendCommits())
                 .Build();
 
             (await coordinator.RetryAsync(run.Id))!.Succeeded.ShouldBeTrue();
@@ -415,13 +414,13 @@ public sealed class RunCoordinatorRetryAsyncTests : RunCoordinatorTestsBase
         });
     }
 
-    [NeedsGitFact]
+    [Fact]
     public async Task RetryAsync_FailedFixTheReviewLoopAdded_KeepsItsOriginAndRound()
     {
         // A retried run counts its loop exactly as one that never stopped.
-        using var repository = await TempRepository.NewAsync();
+        using var folder = WorkingCopy();
 
-        var start = await RevAsync(repository, "HEAD");
+        var start = PretendCommits.Head;
         var baseSteps = RunBuilder.Usual().Build().Steps;
 
         RunStep fix = new()
@@ -445,7 +444,7 @@ public sealed class RunCoordinatorRetryAsyncTests : RunCoordinatorTestsBase
             MaxFixes = 2,
         };
 
-        var run = TempRun(repository) with
+        var run = TempRunAt(folder.Path) with
         {
             BaseCommit = start,
             Steps = [baseSteps[0], baseSteps[1], baseSteps[2], baseSteps[3], fix, review, baseSteps[4], baseSteps[5]],
@@ -467,7 +466,7 @@ public sealed class RunCoordinatorRetryAsyncTests : RunCoordinatorTestsBase
 
             using var coordinator = new RunCoordinatorBuilder(store)
                 .WithAgentSteps(steps)
-                .WithCommits(repository.Commits)
+                .WithCommits(new PretendCommits())
                 .Build();
 
             (await coordinator.RetryAsync(run.Id))!.Succeeded.ShouldBeTrue();
@@ -488,14 +487,14 @@ public sealed class RunCoordinatorRetryAsyncTests : RunCoordinatorTestsBase
         });
     }
 
-    [NeedsGitFact]
+    [Fact]
     public async Task RetryAsync_RetriedReviewAtTheBound_AddsTheDecisionAsIfItNeverStopped()
     {
         // The loop counts from the marks, so a review retried at its last round asks the person
         // rather than adding one.
-        using var repository = await TempRepository.NewAsync();
+        using var folder = WorkingCopy();
 
-        var start = await RevAsync(repository, "HEAD");
+        var start = PretendCommits.Head;
         var baseSteps = RunBuilder.Usual().Build().Steps;
 
         RunStep workflowReview = baseSteps[3] with { MaxFixes = 2 };
@@ -511,7 +510,7 @@ public sealed class RunCoordinatorRetryAsyncTests : RunCoordinatorTestsBase
             MaxFixes = kind == RunStepKind.Review ? 2 : null,
         };
 
-        var run = TempRun(repository) with
+        var run = TempRunAt(folder.Path) with
         {
             BaseCommit = start,
             Steps =
@@ -542,7 +541,7 @@ public sealed class RunCoordinatorRetryAsyncTests : RunCoordinatorTestsBase
 
             using var coordinator = new RunCoordinatorBuilder(store)
                 .WithAgentSteps(steps)
-                .WithCommits(repository.Commits)
+                .WithCommits(new PretendCommits())
                 .Build();
 
             (await coordinator.RetryAsync(run.Id))!.Succeeded.ShouldBeTrue();
@@ -563,23 +562,14 @@ public sealed class RunCoordinatorRetryAsyncTests : RunCoordinatorTestsBase
         });
     }
 
-    [NeedsGitFact]
+    [Fact]
     public async Task RetryAsync_FailedLand_LandsWithoutRunningAnAgentStep()
     {
         // A retried Land runs no agent step: only its trial, then Land.
-        using var repository = await TempRepository.NewAsync();
+        using var folder = WorkingCopy();
 
-        var start = await RevAsync(repository, "HEAD");
-        var run = TempRun(repository) with { BaseCommit = start };
-
-        run = run
-            .Succeeded(0, "Copied the repository and cut a branch.")
-            .Succeeded(1, "Wrote a plan.")
-            .Succeeded(2, "Made the change.")
-            .Succeeded(3, "Reviewed the change: PASS.")
-            .Succeeded(4, "The checks passed.")
-            .Failed(5, "The work could not be published: GitHub refused.")
-            .WithStep(5, step => step with { StartedAt = DateTimeOffset.UtcNow, StartCommit = start });
+        var start = PretendCommits.Head;
+        var run = FailedLandAt(folder.Path, start);
 
         await WithFreshStore(async store =>
         {
@@ -591,7 +581,7 @@ public sealed class RunCoordinatorRetryAsyncTests : RunCoordinatorTestsBase
             using var coordinator = new RunCoordinatorBuilder(store)
                 .WithAgentSteps(steps)
                 .WithLanding(landing)
-                .WithCommits(repository.Commits)
+                .WithCommits(new PretendCommits())
                 .Build();
 
             (await coordinator.RetryAsync(run.Id))!.Succeeded.ShouldBeTrue();
@@ -608,14 +598,14 @@ public sealed class RunCoordinatorRetryAsyncTests : RunCoordinatorTestsBase
         });
     }
 
-    [NeedsGitFact]
+    [Fact]
     public async Task RetryAsync_StepCancelledBeforeItBegan_RunsItWithoutGoingBack()
     {
         // A step that never began changed nothing, so there is nothing to restore and no Retry commit.
-        using var repository = await TempRepository.NewAsync();
+        using var folder = WorkingCopy();
 
-        var start = await RevAsync(repository, "HEAD");
-        var run = TempRun(repository) with { BaseCommit = start };
+        var start = PretendCommits.Head;
+        var run = TempRunAt(folder.Path) with { BaseCommit = start };
 
         run = run
             .Succeeded(0, "Copied the repository and cut a branch.")
@@ -627,10 +617,12 @@ public sealed class RunCoordinatorRetryAsyncTests : RunCoordinatorTestsBase
             StoredRuns.AddWithMoves(store, run);
 
             var steps = new PretendSteps(PretendSteps.Fine);
+            var commits = Substitute.For<IStepCommits>();
+            commits.HeadAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(PretendCommits.Head);
 
             using var coordinator = new RunCoordinatorBuilder(store)
                 .WithAgentSteps(steps)
-                .WithCommits(repository.Commits)
+                .WithCommits(commits)
                 .Build();
 
             (await coordinator.RetryAsync(run.Id))!.Succeeded.ShouldBeTrue();
@@ -639,13 +631,11 @@ public sealed class RunCoordinatorRetryAsyncTests : RunCoordinatorTestsBase
 
             ended.State.ShouldBe(RunState.Finished);
 
-            // Nothing was committed: HEAD is where it was, and the move recorded it.
-            (await RevAsync(repository, "HEAD")).ShouldBe(start);
-
             var move = store.Moves(run.Id).Single(one => one.Event == StepEvent.Retry);
 
             (move.PositionWhenWritten, move.FromState, move.Event, move.ToState).ShouldBe((2, RunStepState.Cancelled, StepEvent.Retry, RunStepState.Running));
-            move.BranchCommit.ShouldBe(start);
+            await commits.DidNotReceive().WriteAsync(Arg.Any<StepCommitRequest>(), Arg.Any<CancellationToken>());
+            await commits.DidNotReceive().RestoreAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>());
 
             steps.RanAt.ShouldContain(2);
 
@@ -653,13 +643,13 @@ public sealed class RunCoordinatorRetryAsyncTests : RunCoordinatorTestsBase
         });
     }
 
-    [NeedsGitFact]
+    [Fact]
     public async Task RetryAsync_CancelledDecision_WaitsForAnAnswerAgain()
     {
         // A person's step goes back to waiting, and no agent runs until it is answered.
-        using var repository = await TempRepository.NewAsync();
+        using var folder = WorkingCopy();
 
-        var start = await RevAsync(repository, "HEAD");
+        var start = PretendCommits.Head;
         var baseSteps = RunBuilder.Usual().Build().Steps;
 
         RunStep decision = new()
@@ -683,7 +673,7 @@ public sealed class RunCoordinatorRetryAsyncTests : RunCoordinatorTestsBase
             MaxFixes = 2,
         };
 
-        var run = TempRun(repository) with
+        var run = TempRunAt(folder.Path) with
         {
             BaseCommit = start,
             Steps =
@@ -711,7 +701,7 @@ public sealed class RunCoordinatorRetryAsyncTests : RunCoordinatorTestsBase
             using var coordinator = new RunCoordinatorBuilder(store)
                 .WithAgentSteps(steps)
                 .WithPersonSteps(person)
-                .WithCommits(repository.Commits)
+                .WithCommits(new PretendCommits())
                 .Build();
 
             (await coordinator.RetryAsync(run.Id))!.Succeeded.ShouldBeTrue();
@@ -737,14 +727,14 @@ public sealed class RunCoordinatorRetryAsyncTests : RunCoordinatorTestsBase
         });
     }
 
-    [NeedsGitFact]
+    [Fact]
     public async Task RetryAsync_RunWithAPullRequest_ReopensIt()
     {
         // A failure or a cancel closed the run's draft; retrying the same run reopens it.
-        using var repository = await TempRepository.NewAsync();
+        using var folder = WorkingCopy();
 
-        var start = await RevAsync(repository, "HEAD");
-        var run = FailedEdit(repository, start, failed: await FailedCommitAsync(repository)) with
+        var start = PretendCommits.Head;
+        var run = FailedEditAt(folder.Path, start) with
         {
             PullRequestNumber = 50,
             PullRequestUrl = "https://github.com/someone/some-repo/pull/50",
@@ -758,7 +748,7 @@ public sealed class RunCoordinatorRetryAsyncTests : RunCoordinatorTestsBase
 
             using var coordinator = new RunCoordinatorBuilder(store)
                 .WithAgentSteps(new PretendSteps(PretendSteps.Fine))
-                .WithCommits(repository.Commits)
+                .WithCommits(new PretendCommits())
                 .WithPullRequests(pullRequests)
                 .Build();
 
@@ -774,16 +764,16 @@ public sealed class RunCoordinatorRetryAsyncTests : RunCoordinatorTestsBase
         });
     }
 
-    [NeedsGitFact]
+    [Fact]
     public async Task RetryAsync_RunWithoutAPullRequest_ReopensNothing()
     {
         // A run with no draft gets one only as a fresh run would: here, never.
-        using var repository = await TempRepository.NewAsync();
+        using var folder = WorkingCopy();
 
-        var start = await RevAsync(repository, "HEAD");
+        var start = PretendCommits.Head;
         var baseSteps = RunBuilder.Usual().Build().Steps;
 
-        var run = TempRun(repository) with
+        var run = TempRunAt(folder.Path) with
         {
             BaseCommit = start,
             Steps = [baseSteps[0], baseSteps[1], baseSteps[2], baseSteps[5]],
@@ -803,7 +793,7 @@ public sealed class RunCoordinatorRetryAsyncTests : RunCoordinatorTestsBase
 
             using var coordinator = new RunCoordinatorBuilder(store)
                 .WithAgentSteps(new PretendSteps(PretendSteps.Fine))
-                .WithCommits(repository.Commits)
+                .WithCommits(new PretendCommits())
                 .WithPullRequests(pullRequests)
                 .Build();
 
@@ -820,14 +810,14 @@ public sealed class RunCoordinatorRetryAsyncTests : RunCoordinatorTestsBase
         });
     }
 
-    [NeedsGitFact]
+    [Fact]
     public async Task RetryAsync_EditBeforeTheDraftPoint_OpensNoDraftEarly()
     {
         // A retry stands where a fresh run stood, so a step before the draft point opens no draft.
-        using var repository = await TempRepository.NewAsync();
+        using var folder = WorkingCopy();
 
-        var start = await RevAsync(repository, "HEAD");
-        var run = FailedEdit(repository, start, failed: await FailedCommitAsync(repository));
+        var start = PretendCommits.Head;
+        var run = FailedEditAt(folder.Path, start);
 
         await WithFreshStore(async store =>
         {
@@ -838,7 +828,7 @@ public sealed class RunCoordinatorRetryAsyncTests : RunCoordinatorTestsBase
             // Edit holds, so the retried walk cannot reach the draft point before the assertion.
             using var coordinator = new RunCoordinatorBuilder(store)
                 .WithAgentSteps(new WaitingSteps(store, "Edit"))
-                .WithCommits(repository.Commits)
+                .WithCommits(new PretendCommits())
                 .WithPullRequests(pullRequests)
                 .Build();
 
@@ -851,14 +841,14 @@ public sealed class RunCoordinatorRetryAsyncTests : RunCoordinatorTestsBase
         });
     }
 
-    [NeedsGitFact]
+    [Fact]
     public async Task RetryAsync_EndedRun_ReportsStartedAndReopensTheTranscript()
     {
         // Retrying is work happening again, for the board and the transcript alike.
-        using var repository = await TempRepository.NewAsync();
+        using var folder = WorkingCopy();
 
-        var start = await RevAsync(repository, "HEAD");
-        var run = FailedEdit(repository, start, failed: await FailedCommitAsync(repository));
+        var start = PretendCommits.Head;
+        var run = FailedEditAt(folder.Path, start);
 
         await WithFreshStore(async store =>
         {
@@ -871,7 +861,7 @@ public sealed class RunCoordinatorRetryAsyncTests : RunCoordinatorTestsBase
                 .WithAgentSteps(new PretendSteps(PretendSteps.Fine))
                 .WithReporter(reporter)
                 .WithEvents(events)
-                .WithCommits(repository.Commits)
+                .WithCommits(new PretendCommits())
                 .Build();
 
             (await coordinator.RetryAsync(run.Id))!.Succeeded.ShouldBeTrue();
@@ -1062,138 +1052,86 @@ public sealed class RunCoordinatorRetryAsyncTests : RunCoordinatorTestsBase
         RunStepKind.Review,
         RunStepKind.Land));
 
-    [Fact]
-    public async Task RetryAsync_WorkingRun_Refuses()
+    public static TheoryData<string, string> RetryRefusals => new()
     {
-        // A run that is still working has nothing to retry.
+        { "working", "This run has not ended, so there is nothing to retry." },
+        { "waiting at a person's step", "This run has not ended, so there is nothing to retry." },
+        { "finished", "This run has finished, so there is nothing to retry." },
+        { "ended at Prepare", "This run has no working copy to retry from, so run the card again." },
+        { "working copy gone", "This run's working copy is gone, so run the card again." },
+        { "cannot be rebuilt", "This run's working copy cannot be rebuilt, so run the card again." },
+        { "no starting point", "This step started but recorded no starting point, so it cannot be retried." },
+    };
+
+    [Theory]
+    [MemberData(nameof(RetryRefusals))]
+    public async Task RetryAsync_Refusals_ReturnsItsSentence(string scenario, string expected)
+    {
+        using var folder = WorkingCopy();
+
         await WithFreshStore(async store =>
         {
+            var steps = new PretendSteps(PretendSteps.Fine);
+
             using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(steps)
                 .Build();
 
-            var run = RunBuilder.Usual().Build();
-            store.Add(run);
-
-            var before = store.Moves(run.Id).Count;
-            var result = await coordinator.RetryAsync(run.Id);
-
-            result.ShouldNotBeNull();
-            result.Succeeded.ShouldBeFalse();
-            result.Detail.ShouldContain("has not ended", Case.Sensitive);
-            store.Moves(run.Id).Count.ShouldBe(before);
-        });
-    }
-
-    [Fact]
-    public async Task RetryAsync_RunWaitingAtAPersonsStep_Refuses()
-    {
-        // A run waiting for a person has not ended.
-        await WithFreshStore(async store =>
-        {
-            using var coordinator = new RunCoordinatorBuilder(store)
-                .Build();
-
-            var run = RunBuilder.Usual().Build() with
+            var run = scenario switch
             {
-                Steps = Workflow.NewSteps(WorkflowStepsBuilder.OfKinds(
-                    RunStepKind.Prepare, RunStepKind.Plan, RunStepKind.Approve, RunStepKind.Edit, RunStepKind.Land)),
+                "working" => store.Add(RunBuilder.Usual().Build()),
+                "waiting at a person's step" => StoredRuns.AddWithMoves(store, WaitingAtAPerson()),
+                "finished" => StoredRuns.AddWithMoves(store, FinishedRun()),
+                // In a folder that looks like a working copy, so it is the Prepare rule that refuses it.
+                "ended at Prepare" => StoredRuns.AddWithMoves(
+                    store, TempRunAt(folder.Path).Failed(0, "Preparing the working copy failed.")),
+                "working copy gone" => StoredRuns.AddWithMoves(store, EndedIn(Path.Combine(
+                    Path.GetTempPath(), $"kn-gone-{Guid.NewGuid():N}"), "run/31-the-agent-steps-0badcafe")),
+                "cannot be rebuilt" => StoredRuns.AddWithMoves(store, EndedIn(folder.Path, branch: null)),
+                "no starting point" => StoredRuns.AddWithMoves(store, (TempRunAt(folder.Path) with
+                {
+                    BaseCommit = PretendCommits.Head,
+                })
+                    .Succeeded(0, "Copied the repository and cut a branch.")
+                    .Succeeded(1, "Wrote a plan.")
+                    .Failed(2, "The change step failed.")
+                    .WithStep(2, step => step with { StartedAt = DateTimeOffset.UtcNow, StartCommit = null })),
+                _ => throw new InvalidOperationException($"Unknown retry refusal: {scenario}."),
             };
 
-            run = run
-                .Succeeded(0, "Copied the repository and cut a branch.")
-                .Succeeded(1, "Wrote a plan.")
-                .WithStep(2, step => step with { StartedAt = DateTimeOffset.UtcNow });
-
-            StoredRuns.AddWithMoves(store, run);
-
             var before = store.Moves(run.Id).Count;
             var result = await coordinator.RetryAsync(run.Id);
 
             result.ShouldNotBeNull();
             result.Succeeded.ShouldBeFalse();
-            result.Detail.ShouldContain("has not ended", Case.Sensitive);
+            result.Detail.ShouldContain(expected, Case.Sensitive);
             store.Moves(run.Id).Count.ShouldBe(before);
+            steps.Ran.ShouldBeEmpty();
         });
     }
 
-    [Fact]
-    public async Task RetryAsync_FinishedRun_Refuses()
-    {
-        // A finished run has nothing to go back to.
-        await WithFreshStore(async store =>
+    private static Run WaitingAtAPerson() =>
+        (RunBuilder.Usual().Build() with
         {
-            using var coordinator = new RunCoordinatorBuilder(store)
-                .Build();
+            Steps = Workflow.NewSteps(WorkflowStepsBuilder.OfKinds(
+                RunStepKind.Prepare, RunStepKind.Plan, RunStepKind.Approve, RunStepKind.Edit, RunStepKind.Land)),
+        })
+            .Succeeded(0, "Copied the repository and cut a branch.")
+            .Succeeded(1, "Wrote a plan.")
+            .WithStep(2, step => step with { StartedAt = DateTimeOffset.UtcNow });
 
-            var run = FinishedRun();
-            StoredRuns.AddWithMoves(store, run);
-
-            var before = store.Moves(run.Id).Count;
-            var result = await coordinator.RetryAsync(run.Id);
-
-            result.ShouldNotBeNull();
-            result.Succeeded.ShouldBeFalse();
-            result.Detail.ShouldContain("has finished", Case.Sensitive);
-            store.Moves(run.Id).Count.ShouldBe(before);
-        });
-    }
-
-    [Fact]
-    public async Task RetryAsync_RunEndedAtPrepare_Refuses()
-    {
-        // Prepare has no working copy to go back to.
-        await WithFreshStore(async store =>
+    private static Run EndedIn(string directory, string? branch) =>
+        (RunBuilder.Usual().Build() with
         {
-            using var coordinator = new RunCoordinatorBuilder(store)
-                .Build();
-
-            var run = RunBuilder.Usual().Build().Failed(0, "Preparing the working copy failed.");
-            StoredRuns.AddWithMoves(store, run);
-
-            var before = store.Moves(run.Id).Count;
-            var result = await coordinator.RetryAsync(run.Id);
-
-            result.ShouldNotBeNull();
-            result.Succeeded.ShouldBeFalse();
-            result.Detail.ShouldContain("run the card again", Case.Sensitive);
-            store.Moves(run.Id).Count.ShouldBe(before);
-        });
-    }
-
-    [Fact]
-    public async Task RetryAsync_WorkingCopyGone_Refuses()
-    {
-        // With the working copy gone, only running the card again can help.
-        await WithFreshStore(async store =>
-        {
-            using var coordinator = new RunCoordinatorBuilder(store)
-                .Build();
-
-            var run = RunBuilder.Usual().Build() with
-            {
-                Directory = Path.Combine(Path.GetTempPath(), $"kn-gone-{Guid.NewGuid():N}"),
-                Branch = "run/31-the-agent-steps-0badcafe",
-                BaseBranch = "main",
-                BaseCommit = "basec0mmit",
-            };
-
-            run = run
-                .Succeeded(0, "Copied the repository and cut a branch.")
-                .Succeeded(1, "Wrote a plan.")
-                .Failed(2, "The change step failed.")
-                .WithStep(2, step => step with { StartedAt = DateTimeOffset.UtcNow, StartCommit = "c0ffee1" });
-
-            StoredRuns.AddWithMoves(store, run);
-
-            var before = store.Moves(run.Id).Count;
-            var result = await coordinator.RetryAsync(run.Id);
-
-            result.ShouldNotBeNull();
-            result.Succeeded.ShouldBeFalse();
-            result.Detail.ShouldContain("working copy is gone", Case.Sensitive);
-            store.Moves(run.Id).Count.ShouldBe(before);
-        });
-    }
+            Directory = directory,
+            Branch = branch,
+            BaseBranch = "main",
+            BaseCommit = "basec0mmit",
+        })
+            .Succeeded(0, "Copied the repository and cut a branch.")
+            .Succeeded(1, "Wrote a plan.")
+            .Failed(2, "The change step failed.")
+            .WithStep(2, step => step with { StartedAt = DateTimeOffset.UtcNow, StartCommit = "c0ffee1" });
 
     [Fact]
     public async Task RetryAsync_FolderLeftWithoutGit_RefusesAsGone()
@@ -1225,43 +1163,6 @@ public sealed class RunCoordinatorRetryAsyncTests : RunCoordinatorTestsBase
             result.Detail.ShouldBe("This run's working copy is gone, so run the card again.");
             store.Moves(run.Id).Count.ShouldBe(before);
             commits.ShouldHaveReceivedNoCallsBut();
-        });
-    }
-
-    [NeedsGitFact]
-    public async Task RetryAsync_StartedStepWithNoStartCommit_Refuses()
-    {
-        // A step whose starting point was never read (#190) is refused rather than guessed at.
-        using var repository = await TempRepository.NewAsync();
-
-        var start = await RevAsync(repository, "HEAD");
-        var run = TempRun(repository) with { BaseCommit = start };
-
-        run = run
-            .Succeeded(0, "Copied the repository and cut a branch.")
-            .Succeeded(1, "Wrote a plan.")
-            .Failed(2, "The change step failed.")
-            .WithStep(2, step => step with { StartedAt = DateTimeOffset.UtcNow, StartCommit = null });
-
-        await WithFreshStore(async store =>
-        {
-            StoredRuns.AddWithMoves(store, run);
-
-            var steps = new PretendSteps(PretendSteps.Fine);
-
-            using var coordinator = new RunCoordinatorBuilder(store)
-                .WithAgentSteps(steps)
-                .WithCommits(repository.Commits)
-                .Build();
-
-            var before = store.Moves(run.Id).Count;
-            var result = await coordinator.RetryAsync(run.Id);
-
-            result.ShouldNotBeNull();
-            result.Succeeded.ShouldBeFalse();
-            result.Detail.ShouldContain("starting point", Case.Sensitive);
-            store.Moves(run.Id).Count.ShouldBe(before);
-            steps.Ran.ShouldBeEmpty();
         });
     }
 
@@ -1318,13 +1219,13 @@ public sealed class RunCoordinatorRetryAsyncTests : RunCoordinatorTestsBase
         });
     }
 
-    [NeedsGitFact]
+    [Fact]
     public async Task RetryAsync_ReadingHeadFails_RefusesWithoutMoving()
     {
         // A git failure is a refusal the person can read, not a bare error from the API.
-        using var repository = await TempRepository.NewAsync();
+        using var folder = WorkingCopy();
 
-        var run = (TempRun(repository) with { BaseCommit = await RevAsync(repository, "HEAD") })
+        var run = (TempRunAt(folder.Path) with { BaseCommit = PretendCommits.Head })
             .Succeeded(0, "Copied the repository and cut a branch.")
             .Succeeded(1, "Wrote a plan.")
             .Cancelled(2, RunEdits.CancelledBeforeItStarted, DateTimeOffset.UtcNow);
@@ -1347,14 +1248,14 @@ public sealed class RunCoordinatorRetryAsyncTests : RunCoordinatorTestsBase
         });
     }
 
-    [NeedsGitFact]
+    [Fact]
     public async Task RetryAsync_ReopenRefused_RetriesAnyway()
     {
         // GitHub refusing to reopen a draft an interrupt left open must not stop a retry already moved.
-        using var repository = await TempRepository.NewAsync();
+        using var folder = WorkingCopy();
 
-        var start = await RevAsync(repository, "HEAD");
-        var run = FailedEdit(repository, start, failed: await FailedCommitAsync(repository)) with
+        var start = PretendCommits.Head;
+        var run = FailedEditAt(folder.Path, start) with
         {
             PullRequestNumber = 50,
             PullRequestUrl = "https://github.com/someone/some-repo/pull/50",
@@ -1366,7 +1267,7 @@ public sealed class RunCoordinatorRetryAsyncTests : RunCoordinatorTestsBase
 
             using var coordinator = new RunCoordinatorBuilder(store)
                 .WithAgentSteps(new PretendSteps(PretendSteps.Fine))
-                .WithCommits(repository.Commits)
+                .WithCommits(new PretendCommits())
                 .WithPullRequests(new PretendPullRequests { RefuseReopen = "Pull request is already open." })
                 .Build();
 
@@ -1377,36 +1278,6 @@ public sealed class RunCoordinatorRetryAsyncTests : RunCoordinatorTestsBase
             ended.State.ShouldBe(RunState.Finished);
 
             await Cleared(coordinator, run.Id);
-        });
-    }
-
-    [Fact]
-    public async Task RetryAsync_WorkingCopyCannotBeRebuilt_Refuses()
-    {
-        // A run that recorded no branch cannot have its working copy rebuilt after a restart.
-        using var directory = new TempFolder("kn-retry-");
-        File.WriteAllText(Path.Combine(directory.Path, ".git"), "gitdir: elsewhere");
-
-        await WithFreshStore(async store =>
-        {
-            using var coordinator = new RunCoordinatorBuilder(store)
-                .Build();
-
-            var run = (RunBuilder.Usual().Build() with { Directory = directory.Path, Branch = null })
-                .Succeeded(0, "Copied the repository and cut a branch.")
-                .Succeeded(1, "Wrote a plan.")
-                .Failed(2, "The change step failed.")
-                .WithStep(2, step => step with { StartedAt = DateTimeOffset.UtcNow, StartCommit = "c0ffee1" });
-
-            StoredRuns.AddWithMoves(store, run);
-
-            var before = store.Moves(run.Id).Count;
-            var result = await coordinator.RetryAsync(run.Id);
-
-            result.ShouldNotBeNull();
-            result.Succeeded.ShouldBeFalse();
-            result.Detail.ShouldContain("cannot be rebuilt", Case.Sensitive);
-            store.Moves(run.Id).Count.ShouldBe(before);
         });
     }
 
@@ -1563,6 +1434,52 @@ public sealed class RunCoordinatorRetryAsyncTests : RunCoordinatorTestsBase
         });
     }
 
+    /// <summary>A folder that only looks like a working copy, for a test that never goes back with real git.</summary>
+    private static TempFolder WorkingCopy()
+    {
+        var folder = new TempFolder("kn-retry-");
+        File.WriteAllText(Path.Combine(folder.Path, ".git"), "gitdir: pretend");
+
+        return folder;
+    }
+
+    /// <summary>A run in a folder that only looks like a working copy.</summary>
+    private static Run TempRunAt(string directory) => new()
+    {
+        Id = "aaaaaaaa",
+        Repository = "someone/some-repo",
+        CardNumber = 31,
+        CardTitle = "The agent steps",
+        StartedAt = DateTimeOffset.UtcNow,
+        Steps = RunBuilder.Usual().Build().Steps,
+        Directory = directory,
+        Branch = "run/31-the-agent-steps-0badcafe",
+        BaseBranch = "main",
+        BaseCommit = PretendCommits.Head,
+    };
+
+    private static Run FailedEditAt(string directory, string start) =>
+        (TempRunAt(directory) with { BaseCommit = start })
+            .Succeeded(0, "Copied the repository and cut a branch.")
+            .Succeeded(1, "Wrote a plan.")
+            .Failed(2, "The change step failed: the agent finished but changed no files.")
+            .WithStep(2, step => step with
+            {
+                StartedAt = DateTimeOffset.UtcNow,
+                StartCommit = start,
+                Commit = PretendCommits.Head,
+            });
+
+    private static Run FailedLandAt(string directory, string start) =>
+        (TempRunAt(directory) with { BaseCommit = start })
+            .Succeeded(0, "Copied the repository and cut a branch.")
+            .Succeeded(1, "Wrote a plan.")
+            .Succeeded(2, "Made the change.")
+            .Succeeded(3, "Reviewed the change: PASS.")
+            .Succeeded(4, "The checks passed.")
+            .Failed(5, "The work could not be published: GitHub refused.")
+            .WithStep(5, step => step with { StartedAt = DateTimeOffset.UtcNow, StartCommit = start });
+
     /// <summary>A run whose Edit failed, with a real working copy at the repository it was given.</summary>
     private static Run FailedEdit(TempRepository repository, string start, string failed)
     {
@@ -1573,19 +1490,6 @@ public sealed class RunCoordinatorRetryAsyncTests : RunCoordinatorTestsBase
             .Succeeded(1, "Wrote a plan.")
             .Failed(2, "The change step failed: the agent finished but changed no files.")
             .WithStep(2, step => step with { StartedAt = DateTimeOffset.UtcNow, StartCommit = start, Commit = failed });
-    }
-
-    /// <summary>Writes a failed edit's commit into the repository and returns it.</summary>
-    private static async Task<string> FailedCommitAsync(TempRepository repository)
-    {
-        await repository.WriteAsync("src/Reader.cs", "half written\n");
-
-        return await repository.Commits.WriteAsync(new StepCommitRequest
-        {
-            Directory = repository.Path,
-            Subject = "Failed to change #31 — The agent steps",
-            StageEverything = true,
-        });
     }
 
     private static async Task<string> SubjectOfAsync(TempRepository repository, string revision) =>
@@ -1744,15 +1648,15 @@ public sealed class RunCoordinatorRetryAsyncTests : RunCoordinatorTestsBase
         });
     }
 
-    [NeedsGitFact]
+    [Fact]
     public async Task RetryAsync_FailedLandThatStarted_TriesTheTrialAndLands()
     {
         // A Land that had started still runs the trial merge when it is retried, so a base that
         // moved on is caught before it publishes rather than at the merge button.
-        using var repository = await TempRepository.NewAsync();
+        using var folder = WorkingCopy();
 
-        var start = await RevAsync(repository, "HEAD");
-        var run = FailedLand(repository, start);
+        var start = PretendCommits.Head;
+        var run = FailedLandAt(folder.Path, start);
 
         await WithFreshStore(async store =>
         {
@@ -1764,7 +1668,7 @@ public sealed class RunCoordinatorRetryAsyncTests : RunCoordinatorTestsBase
             using var coordinator = new RunCoordinatorBuilder(store)
                 .WithAgentSteps(new PretendSteps(PretendSteps.Fine))
                 .WithLanding(landing)
-                .WithCommits(repository.Commits)
+                .WithCommits(new PretendCommits())
                 .WithBaseMerge(baseMerge)
                 .Build();
 
@@ -1786,16 +1690,16 @@ public sealed class RunCoordinatorRetryAsyncTests : RunCoordinatorTestsBase
         });
     }
 
-    [NeedsGitFact]
+    [Fact]
     public async Task RetryAsync_FailedLandThatStartedAndConflicts_InsertsAResolveWithLandsMovesReadBack()
     {
         // A started Land retried against a base that moved on runs the trial, finds the conflict,
         // and gets a Resolve in front of it; Land's own earlier moves are read back under its
         // identity (#373).
-        using var repository = await TempRepository.NewAsync();
+        using var folder = WorkingCopy();
 
-        var start = await RevAsync(repository, "HEAD");
-        var run = FailedLand(repository, start);
+        var start = PretendCommits.Head;
+        var run = FailedLandAt(folder.Path, start);
 
         await WithFreshStore(async store =>
         {
@@ -1807,7 +1711,7 @@ public sealed class RunCoordinatorRetryAsyncTests : RunCoordinatorTestsBase
             using var coordinator = new RunCoordinatorBuilder(store)
                 .WithAgentSteps(new PretendSteps(PretendSteps.Fine))
                 .WithLanding(landing)
-                .WithCommits(repository.Commits)
+                .WithCommits(new PretendCommits())
                 .WithBaseMerge(baseMerge)
                 .Build();
 
@@ -1839,16 +1743,16 @@ public sealed class RunCoordinatorRetryAsyncTests : RunCoordinatorTestsBase
         });
     }
 
-    [NeedsGitFact]
+    [Fact]
     public async Task RetryAsync_FailedLandWithAPullRequest_HandsTheSameNumberToLand()
     {
         // A Land that failed after its pull request opened is retried, and the run reaches Land
         // still carrying that number, so it marks the same one ready rather than opening a second.
         // What Land then does with the number is LandingStepTests' (RunAsync_DraftAlreadyOpen_*).
-        using var repository = await TempRepository.NewAsync();
+        using var folder = WorkingCopy();
 
-        var start = await RevAsync(repository, "HEAD");
-        var run = FailedLand(repository, start) with
+        var start = PretendCommits.Head;
+        var run = FailedLandAt(folder.Path, start) with
         {
             PullRequestNumber = 50,
             PullRequestUrl = "https://github.com/someone/some-repo/pull/50",
@@ -1864,7 +1768,7 @@ public sealed class RunCoordinatorRetryAsyncTests : RunCoordinatorTestsBase
             using var coordinator = new RunCoordinatorBuilder(store)
                 .WithAgentSteps(new PretendSteps(PretendSteps.Fine))
                 .WithLanding(landing)
-                .WithCommits(repository.Commits)
+                .WithCommits(new PretendCommits())
                 .WithPullRequests(pullRequests)
                 .Build();
 
@@ -1881,23 +1785,24 @@ public sealed class RunCoordinatorRetryAsyncTests : RunCoordinatorTestsBase
         });
     }
 
-    [NeedsGitFact]
+    [Fact]
     public async Task RetryAsync_LandCouldNotPublishAgain_RunsNoSecondBeforeLandAndASecondAfterFailure()
     {
         // Never twice, through the real judge (ADR-014 §6). The Retry walks back to Land, and the
         // step before it is the same step at the same attempt, so BeforeLand is not run again. Land
         // itself runs as a new attempt, so its second failure is judged again.
-        using var repository = await TempRepository.NewAsync();
+        using var workingCopy = WorkingCopy();
         using var folder = new TempFolder("kn-judge-");
 
-        var start = await RevAsync(repository, "HEAD");
-        var run = FailedLand(repository, start) with { Judge = new JudgePick { Agent = "claude", Model = "haiku" } };
+        var start = PretendCommits.Head;
+        var run = FailedLandAt(workingCopy.Path, start) with { Judge = new JudgePick { Agent = "claude", Model = "haiku" } };
 
         await WithFreshStore(async store =>
         {
             StoredRuns.AddWithMoves(store, run);
 
-            var judge = RealJudge(store, folder, repository.Commits);
+            var commits = new PretendCommits();
+            var judge = RealJudge(store, folder, commits);
 
             // What the first attempt judged: the step before Land, and Land's failure.
             await judge.RunAsync(run.Id, JudgeMoment.BeforeLand, 4, null);
@@ -1910,7 +1815,7 @@ public sealed class RunCoordinatorRetryAsyncTests : RunCoordinatorTestsBase
                     Succeeded = false,
                     Detail = "The work could not be published.",
                 }))
-                .WithCommits(repository.Commits)
+                .WithCommits(commits)
                 .WithJudge(judge)
                 .WithJudgeSessions(store)
                 .Build();

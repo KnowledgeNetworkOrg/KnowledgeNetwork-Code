@@ -223,10 +223,16 @@ public sealed class RunCoordinatorEndInterruptedRunsAsyncTests : RunCoordinatorT
         }
     }
 
-    [Fact]
-    public async Task EndInterruptedRunsAsync_PersonsStepReached_LeavesItWaitingWithNoMove()
+    /// <summary>
+    /// The tool stopping never moves a person's step: nothing was lost. A gate already reached stays
+    /// as it is; one the run stopped before is marked reached, as walking to it would have, so it can
+    /// be answered (#190, C3; #194). Either way no move is made.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task EndInterruptedRunsAsync_PersonsStep_IsLeftWaitingAndReachedWithNoMove(bool alreadyReached)
     {
-        // The tool stopping never moves a person's step: nothing was lost.
         await WithFreshStore(async store =>
         {
             using var coordinator = new RunCoordinatorBuilder(store)
@@ -239,8 +245,9 @@ public sealed class RunCoordinatorEndInterruptedRunsAsyncTests : RunCoordinatorT
                     RunStepKind.Prepare, RunStepKind.Plan, RunStepKind.Approve, RunStepKind.Edit, RunStepKind.Land)),
             };
 
+            var reached = run.Succeeded(0, "Copied.").Succeeded(1, "Wrote a plan.");
             var stored = StoredRuns.AddWithMoves(
-                store, run.Succeeded(0, "Copied.").Succeeded(1, "Wrote a plan.").Waiting(2, DateTimeOffset.UtcNow));
+                store, alreadyReached ? reached.Waiting(2, DateTimeOffset.UtcNow) : reached);
 
             var before = store.Moves(stored.Id).Count;
 
@@ -290,39 +297,6 @@ public sealed class RunCoordinatorEndInterruptedRunsAsyncTests : RunCoordinatorT
             after.Steps[4].State.ShouldBe(RunStepState.Waiting);
             after.Steps[5].State.ShouldBe(RunStepState.Waiting);
             reporter.Told.ShouldBeEmpty();
-        });
-    }
-
-    [Fact]
-    public async Task EndInterruptedRunsAsync_StoppedBeforeAPersonsStep_MarksItReached()
-    {
-        // The run stopped before it reached the gate. The gate is marked reached, as walking to it
-        // would have, so it can be answered; no move is made (#190, C3; #194).
-        await WithFreshStore(async store =>
-        {
-            using var coordinator = new RunCoordinatorBuilder(store)
-                .WithWorkflows(ApproveList())
-                .Build();
-
-            var run = RunBuilder.Usual().Build() with
-            {
-                Steps = Workflow.NewSteps(WorkflowStepsBuilder.OfKinds(
-                    RunStepKind.Prepare, RunStepKind.Plan, RunStepKind.Approve, RunStepKind.Edit, RunStepKind.Land)),
-            };
-
-            var stored = StoredRuns.AddWithMoves(
-                store, run.Succeeded(0, "Copied.").Succeeded(1, "Wrote a plan."));
-
-            var moves = store.Moves(stored.Id).Count;
-
-            await coordinator.EndInterruptedRunsAsync();
-
-            var after = store.Find(stored.Id)!;
-
-            after.State.ShouldBe(RunState.Idle);
-            after.Steps[2].State.ShouldBe(RunStepState.Waiting);
-            after.Steps[2].StartedAt.ShouldNotBeNull();
-            store.Moves(stored.Id).Count.ShouldBe(moves);
         });
     }
 

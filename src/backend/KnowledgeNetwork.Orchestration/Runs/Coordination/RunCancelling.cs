@@ -190,7 +190,7 @@ public sealed class RunCancelling(
     }
 
     /// <summary>Why a run cannot be cancelled now, or null when it can.</summary>
-    private static string? Uncancellable(Run? run) => run switch
+    internal static string? Uncancellable(Run? run) => run switch
     {
         null => "This run has already ended, so there is nothing to cancel.",
         _ when run.State.IsEnded() => "This run has already ended, so there is nothing to cancel.",

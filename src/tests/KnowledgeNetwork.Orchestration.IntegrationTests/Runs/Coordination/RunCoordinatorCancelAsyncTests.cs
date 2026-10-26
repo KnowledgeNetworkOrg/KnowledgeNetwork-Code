@@ -607,15 +607,14 @@ public sealed class RunCoordinatorCancelAsyncTests : RunCoordinatorTestsBase
         });
     }
 
-    [NeedsGitFact]
+    [Fact]
     public async Task CancelAsync_ResumedLandWaitingAtItsTrial_CancelsAndClosesThePullRequest()
     {
         // A Land that started, failed and was retried waits while its trial runs, so it looks as it
         // did before it started: a cancel is accepted and closes the run's pull request.
-        using var repository = await TempRepository.NewAsync();
+        using var folder = WorkingCopy();
 
-        var start = await RevAsync(repository, "HEAD");
-        var run = FailedLand(repository, start) with
+        var run = FailedLandAt(folder.Path) with
         {
             PullRequestNumber = 50,
             PullRequestUrl = "https://github.com/someone/some-repo/pull/50",
@@ -630,7 +629,7 @@ public sealed class RunCoordinatorCancelAsyncTests : RunCoordinatorTestsBase
 
             using var coordinator = new RunCoordinatorBuilder(store)
                 .WithAgentSteps(new PretendSteps(PretendSteps.Fine))
-                .WithCommits(repository.Commits)
+                .WithCommits(new PretendCommits())
                 .WithPullRequests(pullRequests)
                 .WithBaseMerge(baseMerge)
                 .Build();
@@ -655,7 +654,7 @@ public sealed class RunCoordinatorCancelAsyncTests : RunCoordinatorTestsBase
         });
     }
 
-    [NeedsGitFact]
+    [Fact]
     public async Task CancelAsync_ResumedLandWithAnUnrecordedPullRequest_FindsItByBranchAndClosesIt()
     {
         // gh failed after GitHub had opened the pull request, so its number was never written down.
@@ -672,7 +671,7 @@ public sealed class RunCoordinatorCancelAsyncTests : RunCoordinatorTestsBase
         cancelled.PullRequestNumber.ShouldBe(51);
     }
 
-    [NeedsGitFact]
+    [Fact]
     public async Task CancelAsync_ResumedLandAndTheLookupRefused_CancelsAndSaysItCouldNotCheck()
     {
         // A cancel never refuses over GitHub: what could not be checked is said in words.
@@ -685,15 +684,14 @@ public sealed class RunCoordinatorCancelAsyncTests : RunCoordinatorTestsBase
         cancelled.Steps[^1].Detail.ShouldNotBeNull().ShouldContain("could not be checked", Case.Sensitive);
     }
 
-    [NeedsGitFact]
+    [Fact]
     public async Task CancelAsync_ResolveInFrontOfAResumedLand_FindsTheUnrecordedPullRequestAndClosesIt()
     {
         // The resumed Land's trial conflicts and puts a Resolve in front of it: a cancel there ends
         // the same run, so it looks for the pull request the failed Land never wrote down too.
-        using var repository = await TempRepository.NewAsync();
+        using var folder = WorkingCopy();
 
-        var start = await RevAsync(repository, "HEAD");
-        var failed = FailedLand(repository, start);
+        var failed = FailedLandAt(folder.Path);
         var run = failed with { Steps = [.. failed.Steps.Where(step => step.Kind != RunStepKind.Review)] };
 
         await WithFreshStore(async store =>
@@ -708,7 +706,7 @@ public sealed class RunCoordinatorCancelAsyncTests : RunCoordinatorTestsBase
 
             using var coordinator = new RunCoordinatorBuilder(store)
                 .WithAgentSteps(steps)
-                .WithCommits(repository.Commits)
+                .WithCommits(new PretendCommits())
                 .WithPullRequests(pullRequests)
                 .WithBaseMerge(new PretendBaseMerge(["README.md"]))
                 .Build();
@@ -736,10 +734,9 @@ public sealed class RunCoordinatorCancelAsyncTests : RunCoordinatorTestsBase
     /// </remarks>
     private async Task<Run> CancelledAtResumedLand(PretendPullRequests pullRequests)
     {
-        using var repository = await TempRepository.NewAsync();
+        using var folder = WorkingCopy();
 
-        var start = await RevAsync(repository, "HEAD");
-        var failed = FailedLand(repository, start);
+        var failed = FailedLandAt(folder.Path);
         var run = failed with { Steps = [.. failed.Steps.Where(step => step.Kind != RunStepKind.Review)] };
         Run? cancelled = null;
 
@@ -751,7 +748,7 @@ public sealed class RunCoordinatorCancelAsyncTests : RunCoordinatorTestsBase
 
             using var coordinator = new RunCoordinatorBuilder(store)
                 .WithAgentSteps(new PretendSteps(PretendSteps.Fine))
-                .WithCommits(repository.Commits)
+                .WithCommits(new PretendCommits())
                 .WithPullRequests(pullRequests)
                 .WithBaseMerge(baseMerge)
                 .Build();
@@ -820,6 +817,32 @@ public sealed class RunCoordinatorCancelAsyncTests : RunCoordinatorTestsBase
             factory.Entries.ShouldNotContain(entry => entry.Level == LogLevel.Error);
         });
     }
+
+    /// <summary>A folder that only looks like a working copy, for a test that never reads a branch.</summary>
+    private static TempFolder WorkingCopy()
+    {
+        var folder = new TempFolder("kn-cancel-");
+        File.WriteAllText(Path.Combine(folder.Path, ".git"), "gitdir: pretend");
+
+        return folder;
+    }
+
+    /// <summary>A run whose Land started, failed and kept its starting point.</summary>
+    private static Run FailedLandAt(string directory) =>
+        (RunBuilder.Usual().Build() with
+        {
+            Directory = directory,
+            Branch = "run/31-the-agent-steps-0badcafe",
+            BaseBranch = "main",
+            BaseCommit = PretendCommits.Head,
+        })
+            .Succeeded(0, "Copied the repository and cut a branch.")
+            .Succeeded(1, "Wrote a plan.")
+            .Succeeded(2, "Made the change.")
+            .Succeeded(3, "Reviewed the change: PASS.")
+            .Succeeded(4, "The checks passed.")
+            .Failed(5, "The work could not be published: GitHub refused.")
+            .WithStep(5, step => step with { StartedAt = DateTimeOffset.UtcNow, StartCommit = PretendCommits.Head });
 
     /// <summary>Commits whose size cannot be measured, so no draft opens before the round ends.</summary>
     private sealed class UnmeasurableCommits : DelegatingStepCommits

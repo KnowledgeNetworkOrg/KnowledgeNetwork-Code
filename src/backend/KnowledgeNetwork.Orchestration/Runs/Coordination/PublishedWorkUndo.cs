@@ -129,7 +129,7 @@ public sealed class PublishedWorkUndo(
     /// repository the token can no longer see answers the second too, so it counts as gone and the
     /// run is cleared; that is accepted.
     /// </remarks>
-    private static bool PullRequestGone(GitHubCliException ex) =>
+    internal static bool PullRequestGone(GitHubCliException ex) =>
         ex.Message.Contains("Could not resolve to a PullRequest", StringComparison.OrdinalIgnoreCase)
         || ex.Message.Contains("Could not resolve to a Repository", StringComparison.OrdinalIgnoreCase);
 }

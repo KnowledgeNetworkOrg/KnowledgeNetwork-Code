@@ -31,40 +31,34 @@ public sealed class RunCoordinatorResumeAsyncTests : RunCoordinatorTestsBase
         });
     }
 
-    [Fact]
-    public async Task ResumeAsync_WorkingRun_Refuses()
+    public static TheoryData<string> NotPaused => new()
     {
-        // Only a paused run is resting, so a run that is working has nothing to resume.
+        "working",
+        "failed",
+    };
+
+    [Theory]
+    [MemberData(nameof(NotPaused))]
+    public async Task ResumeAsync_NotPaused_Refuses(string scenario)
+    {
+        // Only a paused run is resting: a working run has nothing to resume, and a failed run has
+        // ended, so Retry brings it back and Resume must not do it by another name.
         await WithFreshStore(async store =>
         {
             using var coordinator = new RunCoordinatorBuilder(store)
                 .Build();
 
-            var run = RunBuilder.Usual().Build();
-            store.Add(run);
+            var run = scenario == "working"
+                ? store.Add(RunBuilder.Usual().Build())
+                : StoredRuns.AddWithMoves(
+                    store, RunBuilder.Usual().Build().Failed(0, "Preparing the working copy failed."));
 
             await AssertResumeRefusedAsync(coordinator, store, run.Id);
         });
     }
 
     [Fact]
-    public async Task ResumeAsync_FailedRun_Refuses()
-    {
-        // A failed run has ended: Retry brings it back, and Resume must not do it by another name.
-        await WithFreshStore(async store =>
-        {
-            using var coordinator = new RunCoordinatorBuilder(store)
-                .Build();
-
-            var run = RunBuilder.Usual().Build().Failed(0, "Preparing the working copy failed.");
-            StoredRuns.AddWithMoves(store, run);
-
-            await AssertResumeRefusedAsync(coordinator, store, run.Id);
-        });
-    }
-
-    [Fact]
-    public async Task ResumeAsync_RunWaitingAtADecision_Refuses()
+    public async Task ResumeAsync_WaitingAtADecision_Refuses()
     {
         // A decision that was never paused already offers its three choices, so there is nothing to
         // put back.
