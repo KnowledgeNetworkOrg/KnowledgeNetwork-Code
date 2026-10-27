@@ -1,3 +1,4 @@
+import type { BoardCard } from '../../api/board'
 import { LoadingLine } from '../../ds/components'
 import { canStartWith, sentChoiceOf, useAgentChoice } from '../../hooks/useAgentChoice'
 import type { SentChoice } from '../../hooks/useHeldStart'
@@ -12,11 +13,13 @@ import { PanelButtons } from './PanelButtons'
  * opencode offers, depend on what is set up at that moment (#162).
  */
 export function RunPanel({
+  card,
   isAgain,
   offline,
   onCancel,
   onStart,
 }: {
+  card: BoardCard
   isAgain: boolean
   offline: boolean
   onCancel: () => void
@@ -28,11 +31,13 @@ export function RunPanel({
     choice,
     setChoice,
     levels,
+    defaults,
+    refusal,
     reviewerPicked,
     setReviewerPicked,
     secondReviewerPicked,
     setSecondReviewerPicked,
-  } = useAgentChoice()
+  } = useAgentChoice(card)
 
   if (agents !== null && choice !== null) {
     return (
@@ -41,14 +46,16 @@ export function RunPanel({
           agents={agents}
           choice={choice}
           levels={levels}
+          defaults={defaults}
           reviewerPicked={reviewerPicked}
           secondReviewerPicked={secondReviewerPicked}
           onChange={setChoice}
           onReviewerPicked={() => setReviewerPicked(true)}
           onSecondReviewerPicked={() => setSecondReviewerPicked(true)}
         />
+        {refusal && <p className="text-xs leading-relaxed text-danger">{refusal}</p>}
         <PanelButtons
-          canStart={canStartWith(agents, choice, levels)}
+          canStart={refusal === null && canStartWith(agents, choice, levels)}
           isAgain={isAgain}
           offline={offline}
           onCancel={onCancel}

@@ -10,12 +10,22 @@ export interface AgentChoice {
   effort: string
 }
 
+/** Which of a panel's values the person changed, so a start names only those. */
+export interface RunChanges {
+  writing: boolean
+  reviewing: boolean
+  secondReviewing: boolean
+  level: boolean
+}
+
 /** What the Run panel asks: who writes and fixes, who reviews, who signs off, and how hard the review is. */
 export interface RunChoice {
   writing: AgentChoice
   reviewing: AgentChoice
   secondReviewing: AgentChoice
   level: string
+  /** Omitted means every value was named, which is a start that names the whole panel. */
+  changed?: RunChanges
 }
 
 /**
@@ -46,35 +56,52 @@ interface SentStart {
   runId: string | null
 }
 
-/** The agent preselected to write and fix (#163). */
-export const WRITER = 'claude'
-
 /**
  * The start a held card sends. No choice means the agents could not be asked, and the server's
- * defaults are the same rule the panel would have preselected with.
+ * defaults are the same rule the panel would have preselected with. A value the person left alone
+ * is not sent, so the server records it as the profile's or the override's.
  */
-export const startRequestOf = (start: HeldStart): StartRunRequest => ({
-  repository: start.card.repository ?? '',
-  cardNumber: start.card.number,
-  cardTitle: start.card.title,
-  cardUrl: start.card.url,
-  itemId: start.card.itemId,
-  startedFromStatus: start.card.status,
-  ...(start.choice && {
-    agent: start.choice.writing.agent,
-    model: start.choice.writing.model || undefined,
-    effort: start.choice.writing.effort || undefined,
-    reviewer: start.choice.reviewing.agent,
-    reviewerModel: start.choice.reviewing.model || undefined,
-    reviewerEffort: start.choice.reviewing.effort || undefined,
-    ...(start.choice.secondReviewing && {
-      secondReviewer: start.choice.secondReviewing.agent,
-      secondReviewerModel: start.choice.secondReviewing.model || undefined,
-      secondReviewerEffort: start.choice.secondReviewing.effort || undefined,
-    }),
-    level: start.choice.level || undefined,
-  }),
-})
+export const startRequestOf = (start: HeldStart): StartRunRequest => {
+  const changed = start.choice?.changed
+  const names = (what: keyof RunChanges) => changed?.[what] !== false
+
+  return {
+    repository: start.card.repository ?? '',
+    cardNumber: start.card.number,
+    cardTitle: start.card.title,
+    cardUrl: start.card.url,
+    itemId: start.card.itemId,
+    boardOwner: start.card.boardOwner,
+    boardNumber: start.card.boardNumber,
+    startedFromStatus: start.card.status,
+    ...(start.choice
+      ? {
+          ...(names('writing')
+            ? {
+                agent: start.choice.writing.agent,
+                model: start.choice.writing.model || undefined,
+                effort: start.choice.writing.effort || undefined,
+              }
+            : {}),
+          ...(names('reviewing')
+            ? {
+                reviewer: start.choice.reviewing.agent,
+                reviewerModel: start.choice.reviewing.model || undefined,
+                reviewerEffort: start.choice.reviewing.effort || undefined,
+              }
+            : {}),
+          ...(names('secondReviewing') && start.choice.secondReviewing
+            ? {
+                secondReviewer: start.choice.secondReviewing.agent,
+                secondReviewerModel: start.choice.secondReviewing.model || undefined,
+                secondReviewerEffort: start.choice.secondReviewing.effort || undefined,
+              }
+            : {}),
+          ...(names('level') ? { level: start.choice.level || undefined } : {}),
+        }
+      : {}),
+  }
+}
 
 /**
  * The start the undo notice holds, from ▶ run until the run shows up in the list.

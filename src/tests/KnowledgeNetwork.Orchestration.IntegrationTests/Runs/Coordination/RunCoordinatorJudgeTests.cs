@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using KnowledgeNetwork.Orchestration.Agents;
 using KnowledgeNetwork.Orchestration.Buttons;
+using KnowledgeNetwork.Orchestration.Profiles;
 using KnowledgeNetwork.Orchestration.Runs.BranchRecord;
 using KnowledgeNetwork.Orchestration.Runs.Coordination;
 using KnowledgeNetwork.Orchestration.Runs.RunModel;
@@ -29,7 +30,7 @@ public sealed class RunCoordinatorJudgeTests : RunCoordinatorTestsBase
                 .WithAgentSteps(new PretendSteps(PretendSteps.Fine))
                 .WithLockedFiles(locked)
                 .WithJudge(judge)
-                .WithJudgeOptions(Judging())
+                .WithHowARunGoes(Judging())
                 .Build();
 
             var started = await coordinator.StartAsync(Request());
@@ -67,7 +68,7 @@ public sealed class RunCoordinatorJudgeTests : RunCoordinatorTestsBase
 
             var coordinator = new RunCoordinatorBuilder(store)
                 .WithJudge(judge)
-                .WithJudgeOptions(new FixedOptions<JudgeOptions>(new JudgeOptions { Agent = "" }))
+                .WithHowARunGoes(HowARunGoesSource(HowARunGoes.ShippedDefault with { Judge = null }))
                 .Build();
 
             var run = await coordinator.StartAsync(Request());
@@ -88,8 +89,7 @@ public sealed class RunCoordinatorJudgeTests : RunCoordinatorTestsBase
 
             var coordinator = new RunCoordinatorBuilder(store)
                 .WithJudge(judge)
-                .WithJudgeOptions(new FixedOptions<JudgeOptions>(
-                    new JudgeOptions { Agent = "claude", Model = "haiku" }))
+                .WithHowARunGoes(Judging())
                 .Build();
 
             var run = await coordinator.StartAsync(Request());
@@ -116,8 +116,10 @@ public sealed class RunCoordinatorJudgeTests : RunCoordinatorTestsBase
         {
             var coordinator = new RunCoordinatorBuilder(store)
                 .WithJudge(new RecordingJudge())
-                .WithJudgeOptions(new FixedOptions<JudgeOptions>(
-                    new JudgeOptions { Agent = "claude", Model = "haiku", Effort = "high" }))
+                .WithHowARunGoes(HowARunGoesSource(HowARunGoes.ShippedDefault with
+                {
+                    Judge = new RolePick { Agent = "claude", Model = "haiku", Effort = "high" },
+                }))
                 .Build();
 
             var run = await coordinator.StartAsync(Request());
@@ -135,8 +137,10 @@ public sealed class RunCoordinatorJudgeTests : RunCoordinatorTestsBase
         {
             var coordinator = new RunCoordinatorBuilder(store)
                 .WithJudge(new RecordingJudge())
-                .WithJudgeOptions(new FixedOptions<JudgeOptions>(
-                    new JudgeOptions { Agent = "no-such-agent" }))
+                .WithHowARunGoes(HowARunGoesSource(HowARunGoes.ShippedDefault with
+                {
+                    Judge = new RolePick { Agent = "no-such-agent" },
+                }))
                 .Build();
 
             var run = await coordinator.StartAsync(Request());
@@ -173,7 +177,7 @@ public sealed class RunCoordinatorJudgeTests : RunCoordinatorTestsBase
             using var coordinator = new RunCoordinatorBuilder(store)
                 .WithAgentSteps(Reviewing(ReviewVerdict.Revise, ReviewVerdict.Pass))
                 .WithJudge(judge)
-                .WithJudgeOptions(Judging())
+                .WithHowARunGoes(Judging())
                 .Build();
 
             var started = await coordinator.StartAsync(Request());
@@ -211,7 +215,7 @@ public sealed class RunCoordinatorJudgeTests : RunCoordinatorTestsBase
             using var coordinator = new RunCoordinatorBuilder(store)
                 .WithAgentSteps(FlaggingOnce())
                 .WithJudge(judge)
-                .WithJudgeOptions(Judging())
+                .WithHowARunGoes(Judging())
                 .Build();
 
             var started = await coordinator.StartAsync(Request());
@@ -249,7 +253,7 @@ public sealed class RunCoordinatorJudgeTests : RunCoordinatorTestsBase
             using var coordinator = new RunCoordinatorBuilder(store)
                 .WithAgentSteps(Checking(CheckVerdict.Fail, CheckVerdict.Pass))
                 .WithJudge(judge)
-                .WithJudgeOptions(Judging())
+                .WithHowARunGoes(Judging())
                 .Build();
 
             var started = await coordinator.StartAsync(Request());
@@ -281,7 +285,7 @@ public sealed class RunCoordinatorJudgeTests : RunCoordinatorTestsBase
                 new() { Kind = RunStepKind.Land, Name = "Land", Performer = RunPerformer.Tool },
             ]),
             judge: judge,
-            judgeOptions: Judging());
+            howARunGoes: Judging());
 
         run.State.ShouldBe(RunState.Finished);
         judge.Calls.ShouldNotContain(call => call.Moment == JudgeMoment.AfterRound);
@@ -311,7 +315,7 @@ public sealed class RunCoordinatorJudgeTests : RunCoordinatorTestsBase
                 new() { Kind = RunStepKind.Land, Name = "Land", Performer = RunPerformer.Tool },
             ]),
             judge: judge,
-            judgeOptions: Judging());
+            howARunGoes: Judging());
 
         run.State.ShouldBe(RunState.Finished);
         judge.Calls.Where(call => call.Moment == JudgeMoment.AfterRound).Select(call => call.Followed).ShouldBe([3]);
@@ -346,7 +350,7 @@ public sealed class RunCoordinatorJudgeTests : RunCoordinatorTestsBase
                         : PretendSteps.Fine(step)))
                 .WithBaseMerge(new PretendBaseMerge(["README.md"], []))
                 .WithJudge(judge)
-                .WithJudgeOptions(Judging())
+                .WithHowARunGoes(Judging())
                 .Build();
 
             var started = await coordinator.StartAsync(Request());
@@ -377,7 +381,7 @@ public sealed class RunCoordinatorJudgeTests : RunCoordinatorTestsBase
                 .WithAgentSteps(new PretendSteps(PretendSteps.Fine))
                 .WithBaseMerge(baseMerge)
                 .WithJudge(judge)
-                .WithJudgeOptions(Judging())
+                .WithHowARunGoes(Judging())
                 .Build();
 
             var started = await coordinator.StartAsync(Request());
@@ -413,7 +417,7 @@ public sealed class RunCoordinatorJudgeTests : RunCoordinatorTestsBase
                 }
                 : PretendSteps.Fine(step)),
             judge: judge,
-            judgeOptions: Judging());
+            howARunGoes: Judging());
 
         run.State.ShouldBe(RunState.Failed);
         judge.Calls.ShouldContain(call =>
@@ -434,7 +438,7 @@ public sealed class RunCoordinatorJudgeTests : RunCoordinatorTestsBase
                 Detail = "The work could not be published.",
             }),
             judge: judge,
-            judgeOptions: Judging());
+            howARunGoes: Judging());
 
         run.State.ShouldBe(RunState.Failed);
         judge.Calls.ShouldContain(call =>
@@ -452,7 +456,7 @@ public sealed class RunCoordinatorJudgeTests : RunCoordinatorTestsBase
             using var coordinator = new RunCoordinatorBuilder(store)
                 .WithAgentSteps(steps)
                 .WithJudge(judge)
-                .WithJudgeOptions(Judging())
+                .WithHowARunGoes(Judging())
                 .Build();
 
             var started = await coordinator.StartAsync(Request());
@@ -480,7 +484,7 @@ public sealed class RunCoordinatorJudgeTests : RunCoordinatorTestsBase
             using var coordinator = new RunCoordinatorBuilder(store)
                 .WithAgentSteps(FlaggingOnce())
                 .WithJudge(judge)
-                .WithJudgeOptions(Judging())
+                .WithHowARunGoes(Judging())
                 .Build();
 
             var started = await coordinator.StartAsync(Request());
@@ -506,7 +510,7 @@ public sealed class RunCoordinatorJudgeTests : RunCoordinatorTestsBase
             using var coordinator = new RunCoordinatorBuilder(store)
                 .WithAgentSteps(steps)
                 .WithJudge(judge)
-                .WithJudgeOptions(Judging())
+                .WithHowARunGoes(Judging())
                 .Build();
 
             var started = await coordinator.StartAsync(Request());
@@ -542,7 +546,7 @@ public sealed class RunCoordinatorJudgeTests : RunCoordinatorTestsBase
                 .WithPower(power)
                 .WithTime(clock)
                 .WithJudge(judge)
-                .WithJudgeOptions(Judging())
+                .WithHowARunGoes(Judging())
                 .Build();
 
             var started = await coordinator.StartAsync(Request());
@@ -580,7 +584,7 @@ public sealed class RunCoordinatorJudgeTests : RunCoordinatorTestsBase
                 .WithAgentSteps(steps)
                 .WithWorkflows(NoReviewList())
                 .WithJudge(judge)
-                .WithJudgeOptions(Judging())
+                .WithHowARunGoes(Judging())
                 .Build();
 
             var started = await coordinator.StartAsync(Request());
@@ -604,7 +608,7 @@ public sealed class RunCoordinatorJudgeTests : RunCoordinatorTestsBase
             using var coordinator = new RunCoordinatorBuilder(store)
                 .WithWorkspaces(new RefusingWorkspaces("The repository could not be copied."))
                 .WithJudge(judge)
-                .WithJudgeOptions(Judging())
+                .WithHowARunGoes(Judging())
                 .Build();
 
             var started = await coordinator.StartAsync(Request());
@@ -622,7 +626,7 @@ public sealed class RunCoordinatorJudgeTests : RunCoordinatorTestsBase
         var run = await RunToCompletion(
             new PretendSteps(PretendSteps.Fine),
             judge: new ThrowingJudge(),
-            judgeOptions: Judging());
+            howARunGoes: Judging());
 
         run.State.ShouldBe(RunState.Finished);
     }
@@ -639,7 +643,7 @@ public sealed class RunCoordinatorJudgeTests : RunCoordinatorTestsBase
                 .WithLockedFiles(new UnallowedFiles(["CLAUDE.md"]))
                 .WithJudge(judge)
                 .WithJudgeSessions(store)
-                .WithJudgeOptions(Judging())
+                .WithHowARunGoes(Judging())
                 .Build();
 
             var started = await coordinator.StartAsync(Request());
@@ -666,12 +670,15 @@ public sealed class RunCoordinatorJudgeTests : RunCoordinatorTestsBase
             using var coordinator = new RunCoordinatorBuilder(store)
                 .WithAgentSteps(new PretendSteps(PretendSteps.Fine))
                 .WithWorkflows(NoBlockList())
-                .WithRunOptions(new FixedOptions<RunOptions>(new RunOptions { ConflictRounds = 0 }))
                 .WithBaseMerge(new PretendBaseMerge(["README.md"]))
                 .WithLockedFiles(new UnallowedFiles(["CLAUDE.md"]))
                 .WithJudge(judge)
                 .WithJudgeSessions(store)
-                .WithJudgeOptions(Judging())
+                .WithHowARunGoes(HowARunGoesSource(HowARunGoes.ShippedDefault with
+                {
+                    Judge = new RolePick { Agent = "claude", Model = "haiku" },
+                    ConflictRounds = 0,
+                }))
                 .Build();
 
             var started = await coordinator.StartAsync(Request());
@@ -751,7 +758,7 @@ public sealed class RunCoordinatorJudgeTests : RunCoordinatorTestsBase
                     new RunCoordinatorBuilder(store).WithLoggerFactory(factory),
                     moment,
                     loop)
-                .WithJudgeOptions(Judging());
+                .WithHowARunGoes(Judging());
 
             if (judge is not null)
             {
@@ -782,7 +789,7 @@ public sealed class RunCoordinatorJudgeTests : RunCoordinatorTestsBase
             using var coordinator = new RunCoordinatorBuilder(store)
                 .WithAgentSteps(Reviewing(ReviewVerdict.Pass))
                 .WithJudge(judge)
-                .WithJudgeOptions(Judging())
+                .WithHowARunGoes(Judging())
                 .Build();
 
             var started = await coordinator.StartAsync(Request());
@@ -815,7 +822,7 @@ public sealed class RunCoordinatorJudgeTests : RunCoordinatorTestsBase
                     }
                     : PretendSteps.Fine(step)))
                 .WithJudge(judge)
-                .WithJudgeOptions(Judging())
+                .WithHowARunGoes(Judging())
                 .Build();
 
             var started = await coordinator.StartAsync(Request());
@@ -844,7 +851,7 @@ public sealed class RunCoordinatorJudgeTests : RunCoordinatorTestsBase
             using var coordinator = new RunCoordinatorBuilder(store)
                 .WithAgentSteps(new PretendSteps(PretendSteps.Fine))
                 .WithJudge(judge)
-                .WithJudgeOptions(Judging())
+                .WithHowARunGoes(Judging())
                 .Build();
 
             var started = await coordinator.StartAsync(Request());
@@ -869,7 +876,7 @@ public sealed class RunCoordinatorJudgeTests : RunCoordinatorTestsBase
             using var coordinator = new RunCoordinatorBuilder(store)
                 .WithAgentSteps(new PretendSteps(PretendSteps.Fine))
                 .WithJudge(judge)
-                .WithJudgeOptions(Judging())
+                .WithHowARunGoes(Judging())
                 .Build();
 
             var started = await coordinator.StartAsync(Request());
@@ -896,7 +903,7 @@ public sealed class RunCoordinatorJudgeTests : RunCoordinatorTestsBase
             using var coordinator = new RunCoordinatorBuilder(store)
                 .WithAgentSteps(new PretendSteps(PretendSteps.Fine))
                 .WithJudge(judge)
-                .WithJudgeOptions(Judging())
+                .WithHowARunGoes(Judging())
                 .Build();
 
             var started = await coordinator.StartAsync(Request());
@@ -925,7 +932,7 @@ public sealed class RunCoordinatorJudgeTests : RunCoordinatorTestsBase
                 .WithAgentSteps(Reviewing(ReviewVerdict.Revise, ReviewVerdict.Pass))
                 .WithJudge(judge)
                 .WithJudgeSessions(store)
-                .WithJudgeOptions(Judging())
+                .WithHowARunGoes(Judging())
                 .Build();
 
             var started = await coordinator.StartAsync(Request());
@@ -967,7 +974,7 @@ public sealed class RunCoordinatorJudgeTests : RunCoordinatorTestsBase
                 .WithAgentSteps(new PretendSteps(PretendSteps.Fine))
                 .WithJudge(judge)
                 .WithJudgeSessions(store)
-                .WithJudgeOptions(Judging())
+                .WithHowARunGoes(Judging())
                 .Build();
 
             var started = await coordinator.StartAsync(Request());
@@ -1003,7 +1010,7 @@ public sealed class RunCoordinatorJudgeTests : RunCoordinatorTestsBase
                 .WithPullRequests(pullRequests)
                 .WithJudge(judge)
                 .WithJudgeSessions(store)
-                .WithJudgeOptions(Judging())
+                .WithHowARunGoes(Judging())
                 .Build();
 
             var started = await coordinator.StartAsync(Request());
@@ -1063,7 +1070,7 @@ public sealed class RunCoordinatorJudgeTests : RunCoordinatorTestsBase
                 .WithLockedFiles(locked)
                 .WithJudge(judge)
                 .WithJudgeSessions(store)
-                .WithJudgeOptions(Judging())
+                .WithHowARunGoes(Judging())
                 .Build();
 
             var started = await coordinator.StartAsync(Request());

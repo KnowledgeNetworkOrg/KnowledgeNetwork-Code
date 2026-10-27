@@ -89,7 +89,7 @@ public sealed class RunCoordinatorAnswerAsyncTests : RunCoordinatorTestsBase
                     new() { Kind = RunStepKind.Check, Name = "Check", Performer = RunPerformer.Agent },
                     new() { Kind = RunStepKind.Land, Name = "Land", Performer = RunPerformer.Tool },
                 ]))
-                .WithRunOptions(Rounds(2))
+                .WithHowARunGoes(Rounds(2))
                 .Build();
 
             var started = await coordinator.StartAsync(Request());
@@ -582,7 +582,7 @@ public sealed class RunCoordinatorAnswerAsyncTests : RunCoordinatorTestsBase
             using var coordinator = new RunCoordinatorBuilder(store)
                 .WithAgentSteps(Reviewing(ReviewVerdict.Revise))
                 .WithWorkflows(OneReview(maxFixes: 2))
-                .WithRunOptions(Rounds(2))
+                .WithHowARunGoes(Rounds(2))
                 .Build();
 
             var started = await coordinator.StartAsync(Request());

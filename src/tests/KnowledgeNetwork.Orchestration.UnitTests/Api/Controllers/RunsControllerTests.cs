@@ -1,6 +1,8 @@
 using KnowledgeNetwork.Api.Controllers;
+using KnowledgeNetwork.Orchestration.Agents;
 using KnowledgeNetwork.Orchestration.Board;
 using KnowledgeNetwork.Orchestration.GitHub;
+using KnowledgeNetwork.Orchestration.Profiles;
 using KnowledgeNetwork.Orchestration.Runs.Coordination;
 using KnowledgeNetwork.Orchestration.Runs.LiveUpdates;
 using KnowledgeNetwork.Orchestration.Runs.RunModel;
@@ -42,8 +44,6 @@ public sealed class RunsControllerTests
 
         result.Result.ShouldBeOfType<AcceptedAtActionResult>();
         await runs.Received(1).StartAsync(Arg.Any<StartRunRequest>(), Arg.Any<CancellationToken>());
-        await client.DidNotReceive()
-            .ResolveProjectAsync(Arg.Any<string>(), Arg.Any<CancellationToken>());
     }
 
     [Fact]
@@ -51,8 +51,11 @@ public sealed class RunsControllerTests
     {
         var (controller, runs, _) = New(
             refusing: true,
-            ListedBoardsBuilder.Project(ListedBoardsBuilder.Entry("acme", 1)),
-            Refusing("beta", 2));
+            projects:
+            [
+                ListedBoardsBuilder.Project(ListedBoardsBuilder.Entry("acme", 1)),
+                Refusing("beta", 2),
+            ]);
 
         var result = await controller.Start(Request("PVTI_card"), CancellationToken.None);
 
@@ -84,6 +87,97 @@ public sealed class RunsControllerTests
 
         result.Result.ShouldBeOfType<AcceptedAtActionResult>();
         await runs.Received(1).StartAsync(Arg.Any<StartRunRequest>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task Start_ItemIdAndNoBoard_TakesTheBoardFromTheCard()
+    {
+        var (controller, runs, _) = New(refusing: false);
+
+        await controller.Start(Request("PVTI_card"), CancellationToken.None);
+
+        await runs.Received(1).StartAsync(
+            Arg.Is<StartRunRequest>(request => request.BoardOwner == "acme" && request.BoardNumber == 1),
+            Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task Start_BoardAlreadySent_DoesNotAskGitHubForIt()
+    {
+        var (controller, runs, client) = New(refusing: false);
+        var request = Request("PVTI_card") with { BoardOwner = "acme", BoardNumber = 1 };
+
+        await controller.Start(request, CancellationToken.None);
+
+        await client.DidNotReceive().ResolveProjectAsync(Arg.Any<string>(), Arg.Any<CancellationToken>());
+        await runs.Received(1).StartAsync(Arg.Any<StartRunRequest>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task Start_ProfileReadFails_Answers502WithItsSentence()
+    {
+        var (controller, runs, _) = New(refusing: false);
+        runs.StartAsync(Arg.Any<StartRunRequest>(), Arg.Any<CancellationToken>())
+            .Returns<Run>(_ => throw new GitHubCliException(Sentence));
+
+        var result = await controller.Start(Request(null), CancellationToken.None);
+
+        var refused = result.Result.ShouldBeOfType<ObjectResult>();
+        refused.StatusCode.ShouldBe(StatusCodes.Status502BadGateway);
+        refused.Value!.GetType().GetProperty("error")!.GetValue(refused.Value).ShouldBe(Sentence);
+    }
+
+    [Fact]
+    public async Task Defaults_CardOnAProfile_AnswersEachSourceAndNoRefusal()
+    {
+        var (controller, _, _) = New(refusing: false, howARunGoes: ProfileSource());
+
+        var result = await controller.Defaults("owner/name", "acme", 1, CancellationToken.None);
+
+        var answer = result.Result.ShouldBeOfType<OkObjectResult>().Value.ShouldBeOfType<RunDefaultsAnswer>();
+        answer.Refusal.ShouldBeNull();
+        answer.Writer!.From.ShouldBe(ValueSource.Profile);
+        answer.LevelFrom.ShouldBe(ValueSource.Override);
+        answer.Profile.ShouldBe("team");
+    }
+
+    [Fact]
+    public async Task Defaults_ARoleThisComputerCannotRun_ServesItWithItsSentenceAndNoRefusal()
+    {
+        var (controller, _, _) = New(refusing: false, howARunGoes: ProfileSource(writer: "codex"));
+
+        var result = await controller.Defaults("owner/name", "acme", 1, CancellationToken.None);
+
+        var answer = result.Result.ShouldBeOfType<OkObjectResult>().Value.ShouldBeOfType<RunDefaultsAnswer>();
+        answer.Refusal.ShouldBeNull();
+        answer.Writer!.Agent.ShouldBe("codex");
+        var warning = answer.Warning.ShouldNotBeNull();
+        warning.ShouldContain("Agent 'codex' is not available.");
+        warning.ShouldContain("(from the profile 'team' in owner/home at abc1234)");
+    }
+
+    [Fact]
+    public async Task Defaults_AValueThatWouldRefuse_AnswersTheRefusal()
+    {
+        var (controller, _, _) = New(refusing: false, howARunGoes: ProfileSource(problem: Sentence));
+
+        var result = await controller.Defaults("owner/name", "acme", 1, CancellationToken.None);
+
+        var answer = result.Result.ShouldBeOfType<OkObjectResult>().Value.ShouldBeOfType<RunDefaultsAnswer>();
+        answer.Refusal.ShouldBe(Sentence);
+        answer.Writer.ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task Defaults_GitHubFailure_Answers502WithItsSentence()
+    {
+        var (controller, _, _) = New(refusing: false, howARunGoes: ProfileSource(problem: Sentence, github: true));
+
+        var result = await controller.Defaults("owner/name", "acme", 1, CancellationToken.None);
+
+        var refused = result.Result.ShouldBeOfType<ObjectResult>();
+        refused.StatusCode.ShouldBe(StatusCodes.Status502BadGateway);
+        refused.Value!.GetType().GetProperty("error")!.GetValue(refused.Value).ShouldBe(Sentence);
     }
 
     [Fact]
@@ -164,7 +258,8 @@ public sealed class RunsControllerTests
 
     private static (RunsController Controller, IRunCoordinator Runs, IGitHubBoardClient Client) New(
         bool refusing,
-        params ListedProject[] projects)
+        ListedProject[]? projects = null,
+        IHowARunGoesSource? howARunGoes = null)
     {
         var runs = Substitute.For<IRunCoordinator>();
         runs.StartAsync(Arg.Any<StartRunRequest>(), Arg.Any<CancellationToken>())
@@ -175,7 +270,7 @@ public sealed class RunsControllerTests
         client.ResolveProjectAsync(PretendBoardWriter.UsualProject, Arg.Any<CancellationToken>())
             .Returns(new ProjectLocation("acme", 1));
 
-        var listed = projects.Length > 0
+        var listed = projects is { Length: > 0 }
             ? new FixedListedProjects(projects)
             : refusing
                 ? new FixedListedProjects(Refusing("acme", 1))
@@ -184,6 +279,29 @@ public sealed class RunsControllerTests
 
         var boards = new ListedBoards(listed, new BoardOptions());
 
+        var models = Substitute.For<IAgentModels>();
+        models.ListAsync(Arg.Any<CancellationToken>()).Returns(Task.FromResult<IReadOnlyList<AgentEntry>>(
+        [
+            new AgentEntry
+            {
+                Name = "claude",
+                Available = true,
+                Models = ["sonnet"],
+                DefaultModel = "sonnet",
+                Efforts = ["high"],
+                DefaultEffort = "high",
+            },
+            new AgentEntry
+            {
+                Name = "opencode",
+                Available = true,
+                Models = ["big-pickle"],
+                DefaultModel = "big-pickle",
+                Efforts = [],
+                DefaultEffort = "",
+            },
+        ]));
+
         var controller = new RunsController(
             runs,
             Substitute.For<IRunEventHub>(),
@@ -191,11 +309,67 @@ public sealed class RunsControllerTests
             Substitute.For<IHostApplicationLifetime>(),
             boards,
             new CardBoards(writer, client),
+            howARunGoes ?? Substitute.For<IHowARunGoesSource>(),
+            models,
             NullLogger<RunsController>.Instance)
         {
             ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() },
         };
 
         return (controller, runs, client);
+    }
+
+    /// <summary>A start-values source whose profile the panel resolves, or whose read refuses.</summary>
+    private static IHowARunGoesSource ProfileSource(
+        string? problem = null, bool github = false, string writer = "claude")
+    {
+        var source = Substitute.For<IHowARunGoesSource>();
+
+        if (problem is null)
+        {
+            source.FindAsync(
+                    Arg.Any<string>(),
+                    Arg.Any<string?>(),
+                    Arg.Any<int?>(),
+                    Arg.Any<CancellationToken>())
+                .Returns(new HowARunGoesFound(
+                    new FoundProfile(
+                        new ProfileUsed
+                        {
+                            Name = "team",
+                            Repository = "owner/home",
+                            Commit = "abc1234",
+                            AskedFor = "team",
+                        },
+                        new HowARunGoes
+                        {
+                            Writer = new RolePick { Agent = writer, Model = "sonnet" },
+                        },
+                        []),
+                    new HowARunGoes { Level = ReviewLevels.StrictName },
+                    null,
+                    null,
+                    "C:/one/.kncode/settings.local.json"));
+        }
+        else if (github)
+        {
+            source.FindAsync(
+                    Arg.Any<string>(),
+                    Arg.Any<string?>(),
+                    Arg.Any<int?>(),
+                    Arg.Any<CancellationToken>())
+                .Returns<HowARunGoesFound>(_ => throw new GitHubCliException(problem));
+        }
+        else
+        {
+            source.FindAsync(
+                    Arg.Any<string>(),
+                    Arg.Any<string?>(),
+                    Arg.Any<int?>(),
+                    Arg.Any<CancellationToken>())
+                .Returns<HowARunGoesFound>(_ => throw new ArgumentException(problem));
+        }
+
+        return source;
     }
 }

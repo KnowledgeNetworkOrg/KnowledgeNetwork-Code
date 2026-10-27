@@ -1067,17 +1067,44 @@ public sealed record JudgePick
 
     /// <summary>The effort the judge runs at, or null for the agent's configured effort.</summary>
     public string? Effort { get; init; }
+}
 
-    /// <summary>The pick as the settings hold it, or null when no agent is set.</summary>
-    public static JudgePick? From(JudgeOptions options) =>
-        string.IsNullOrWhiteSpace(options.Agent)
-            ? null
-            : new JudgePick
-            {
-                Agent = options.Agent.Trim(),
-                Model = string.IsNullOrWhiteSpace(options.Model) ? null : options.Model.Trim(),
-                Effort = string.IsNullOrWhiteSpace(options.Effort) ? null : options.Effort.Trim(),
-            };
+/// <summary>Where a run took one of its values from.</summary>
+public enum ValueSource
+{
+    /// <summary>The Run choices for this run.</summary>
+    RunChoices,
+
+    /// <summary>The person's own setting for this project.</summary>
+    Override,
+
+    /// <summary>The profile the run used.</summary>
+    Profile,
+
+    /// <summary>The profile this tool ships.</summary>
+    ShippedProfile,
+
+    /// <summary>No source set it, so the tool's own rule chose it; only the reviewers can be this.</summary>
+    Automatic,
+}
+
+/// <summary>The profile a run used, and the files that sat beside it.</summary>
+public sealed record ProfileUsed
+{
+    public required string Name { get; init; }
+
+    /// <summary>Where the profile was read from, or null for the shipped default profile.</summary>
+    public string? Repository { get; init; }
+
+    /// <summary>The commit it was read at, or null for the shipped default profile.</summary>
+    public string? Commit { get; init; }
+
+    /// <summary>The first name the start asked for, whether or not a profile of that name was found.</summary>
+    public string? AskedFor { get; init; }
+
+    public string? WorkflowBlob { get; init; }
+
+    public string? ContextBlob { get; init; }
 }
 
 /// <summary>One agent, model and effort a run picked at the start.</summary>
@@ -1088,6 +1115,9 @@ public sealed record AgentPick
     public string? Model { get; init; }
 
     public string? Effort { get; init; }
+
+    /// <summary>Where this pick came from, or null for a run stored before sources existed.</summary>
+    public ValueSource? From { get; init; }
 }
 
 /// <summary>The writer and the two reviewers a run keeps for its whole life (ADR-013 §3, §4).</summary>
@@ -1098,6 +1128,19 @@ public sealed record RunPicks
     public required AgentPick Reviewer { get; init; }
 
     public required AgentPick SecondReviewer { get; init; }
+
+    /// <summary>The profile this run used, or null for a run stored before profiles existed.</summary>
+    public ProfileUsed? Profile { get; init; }
+
+    public ValueSource? JudgeFrom { get; init; }
+
+    public ValueSource? LevelFrom { get; init; }
+
+    public ValueSource? ReviewRoundsFrom { get; init; }
+
+    public ValueSource? CheckFixesFrom { get; init; }
+
+    public ValueSource? ConflictRoundsFrom { get; init; }
 }
 
 /// <summary>
@@ -1417,7 +1460,7 @@ public sealed record StartRunRequest
 
     /// <summary>
     /// The agent that performs every agent step but a Review: Plan, Edit, every Fix and Check.
-    /// Empty means Claude Code.
+    /// Empty means the person's override, the profile or the shipped default profile.
     /// </summary>
     public string? Agent { get; init; }
 
@@ -1430,14 +1473,15 @@ public sealed record StartRunRequest
     public string? Effort { get; init; }
 
     /// <summary>
-    /// The review level this run uses, by name (ADR-013 §3). Empty means the default in Settings,
-    /// and an unknown name is refused rather than read as the default.
+    /// The review level this run uses, by name (ADR-013 §3). Empty means the person's override, the
+    /// profile or the shipped default profile, and an unknown name is refused.
     /// </summary>
     public string? Level { get; init; }
 
     /// <summary>
-    /// The agent that performs every Review step. Empty means the other agent when it is available,
-    /// and <see cref="Agent"/> when it is not (#163).
+    /// The agent that performs every Review step. Empty means the person's override, the profile,
+    /// or the tool's own rule: the other agent when it is available, and <see cref="Agent"/> when it
+    /// is not (#163).
     /// </summary>
     public string? Reviewer { get; init; }
 
@@ -1450,8 +1494,8 @@ public sealed record StartRunRequest
     public string? ReviewerEffort { get; init; }
 
     /// <summary>
-    /// The second reviewer's agent. Empty means one is preselected on a model other than the writer's
-    /// and the reviewer's, when one can run (ADR-013 §4).
+    /// The second reviewer's agent. Empty means the person's override, the profile, or one
+    /// preselected on a model other than the writer's and the reviewer's (ADR-013 §4).
     /// </summary>
     public string? SecondReviewer { get; init; }
 
@@ -1462,6 +1506,12 @@ public sealed record StartRunRequest
     /// The effort <see cref="SecondReviewer"/> runs with. Empty means that agent's configured effort.
     /// </summary>
     public string? SecondReviewerEffort { get; init; }
+
+    /// <summary>The board that card was started from, so the run can find its project.</summary>
+    public string? BoardOwner { get; init; }
+
+    /// <summary>The board's number, beside <see cref="BoardOwner"/>.</summary>
+    public int? BoardNumber { get; init; }
 
     public int? CardNumber { get; init; }
 

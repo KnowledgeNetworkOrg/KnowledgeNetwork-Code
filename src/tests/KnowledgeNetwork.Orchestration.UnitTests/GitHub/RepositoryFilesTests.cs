@@ -160,6 +160,49 @@ public sealed class RepositoryFilesTests
         thrown.NotFound.ShouldBeTrue();
     }
 
+    [Fact]
+    public async Task FolderAsync_AFolder_GivesItsEntries()
+    {
+        var gh = new ScriptedGh(
+            """{"data":{"repository":{"object":{"entries":[{"name":"profile.json","type":"blob","oid":"b1"},{"name":"workflow","type":"tree","oid":"t1"}]}}}}""");
+        var files = new RepositoryFiles(gh);
+
+        var entries = await files.FolderAsync("owner/name", "abc", ".kncode/profiles/team");
+
+        entries.ShouldNotBeNull();
+        entries.Count.ShouldBe(2);
+        entries[0].ShouldBe(new RepositoryFolderEntry("profile.json", false, "b1"));
+        entries[1].ShouldBe(new RepositoryFolderEntry("workflow", true, "t1"));
+        gh.Arguments("expression").ShouldBe("abc:.kncode/profiles/team");
+    }
+
+    [Fact]
+    public async Task FolderAsync_NoSuchPath_GivesNull()
+    {
+        var gh = new ScriptedGh("""{"data":{"repository":{"object":null}}}""");
+        var files = new RepositoryFiles(gh);
+
+        (await files.FolderAsync("owner/name", "abc", "gone")).ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task FolderAsync_APathThatIsAFile_GivesNull()
+    {
+        var gh = new ScriptedGh("""{"data":{"repository":{"object":{}}}}""");
+        var files = new RepositoryFiles(gh);
+
+        (await files.FolderAsync("owner/name", "abc", "README.md")).ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task FolderAsync_GitHubFails_Throws()
+    {
+        var files = new RepositoryFiles(new ScriptedGh(new GitHubCliException("GitHub is away.")));
+
+        await Should.ThrowAsync<GitHubCliException>(
+            () => files.FolderAsync("owner/name", "abc", ".kncode/profiles"));
+    }
+
     private sealed class ScriptedGh : IGhCliRunner
     {
         private readonly string? _answer;

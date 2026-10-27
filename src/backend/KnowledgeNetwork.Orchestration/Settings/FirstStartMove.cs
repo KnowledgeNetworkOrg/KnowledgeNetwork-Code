@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using KnowledgeNetwork.Orchestration.Board;
+using KnowledgeNetwork.Orchestration.Profiles;
 using KnowledgeNetwork.Orchestration.Runs.RunModel;
 using KnowledgeNetwork.Orchestration.Startup;
 
@@ -136,26 +137,28 @@ public sealed class FirstStartMove(DataFolder data, IListedProjects projects)
         MergeInt(userRuns, oldRuns, nameof(RunOptions.StartupSweepLimitMinutes), runs.StartupSweepLimitMinutes);
         MergeInt(userRuns, oldRuns, nameof(RunOptions.CancelWaitSeconds), runs.CancelWaitSeconds);
         MergeInt(userRuns, oldRuns, nameof(RunOptions.CancelRecordLimitMinutes), runs.CancelRecordLimitMinutes);
-        MergeString(userRuns, oldRuns, nameof(RunOptions.Level), runs.Level);
-        MergeInt(userRuns, oldRuns, nameof(RunOptions.ReviewRounds), runs.ReviewRounds);
-        MergeInt(userRuns, oldRuns, nameof(RunOptions.CheckFixes), runs.CheckFixes);
-        MergeInt(userRuns, oldRuns, nameof(RunOptions.ConflictRounds), runs.ConflictRounds);
+        var shipped = HowARunGoes.ShippedDefault;
 
-        var oldAgent = ReadString(oldJudge, nameof(JudgeOptions.Agent), judge.Agent ?? "");
-        var oldModel = ReadString(oldJudge, nameof(JudgeOptions.Model), judge.Model ?? "");
-        var oldEffort = ReadString(oldJudge, nameof(JudgeOptions.Effort), judge.Effort ?? "");
+        MergeString(userRuns, oldRuns, "Level", shipped.Level);
+        MergeInt(userRuns, oldRuns, "ReviewRounds", shipped.ReviewRounds ?? Workflow.DefaultMaxFixes);
+        MergeInt(userRuns, oldRuns, "CheckFixes", shipped.CheckFixes ?? LoopRules.DefaultLimit);
+        MergeInt(userRuns, oldRuns, "ConflictRounds", shipped.ConflictRounds ?? LoopRules.DefaultLimit);
+
+        var oldAgent = ReadString(oldJudge, "Agent", shipped.Judge?.Agent ?? "");
+        var oldModel = ReadString(oldJudge, "Model", shipped.Judge?.Model ?? "");
+        var oldEffort = ReadString(oldJudge, "Effort", shipped.Judge?.Effort ?? "");
 
         var agentOff = string.IsNullOrWhiteSpace(oldAgent);
         var judgeDiffers = agentOff
-            || !string.Equals(oldAgent.Trim(), judge.Agent, StringComparison.Ordinal)
-            || !string.Equals(oldModel.Trim(), judge.Model, StringComparison.Ordinal)
-            || !string.Equals(oldEffort.Trim(), judge.Effort, StringComparison.Ordinal);
+            || !string.Equals(oldAgent.Trim(), shipped.Judge?.Agent ?? "", StringComparison.Ordinal)
+            || !string.Equals(oldModel.Trim(), shipped.Judge?.Model ?? "", StringComparison.Ordinal)
+            || !string.Equals(oldEffort.Trim(), shipped.Judge?.Effort ?? "", StringComparison.Ordinal);
 
-        if (judgeDiffers && Find(userJudge, nameof(JudgeOptions.Agent)) is null)
+        if (judgeDiffers && Find(userJudge, "Agent") is null)
         {
-            userJudge[nameof(JudgeOptions.Agent)] = agentOff ? "off" : oldAgent.Trim();
-            userJudge[nameof(JudgeOptions.Model)] = oldModel.Trim();
-            userJudge[nameof(JudgeOptions.Effort)] = oldEffort.Trim();
+            userJudge["Agent"] = agentOff ? "off" : oldAgent.Trim();
+            userJudge["Model"] = oldModel.Trim();
+            userJudge["Effort"] = oldEffort.Trim();
         }
 
         var oldLimit = ReadInt(oldJudge, nameof(JudgeOptions.TimeLimitMinutes), judge.TimeLimitMinutes);

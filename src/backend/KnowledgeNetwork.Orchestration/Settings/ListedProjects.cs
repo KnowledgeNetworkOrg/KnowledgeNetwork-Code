@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Text.Json;
 using KnowledgeNetwork.Orchestration.Board;
 using KnowledgeNetwork.Orchestration.Git;
+using KnowledgeNetwork.Orchestration.Profiles;
 using KnowledgeNetwork.Orchestration.Startup;
 using Microsoft.Extensions.Options;
 
@@ -64,6 +65,18 @@ public sealed record ListedProject
 
     /// <summary>The board the copy's earlier text names, and nothing else taken from it.</summary>
     public ProjectKey? EarlierBoard { get; init; }
+
+    /// <summary>The profile the shared file names for the team, or null when it names none.</summary>
+    public string? DefaultProfile { get; init; }
+
+    /// <summary>The profile the personal file names for this person, or null when it names none.</summary>
+    public string? ActiveProfile { get; init; }
+
+    /// <summary>The person's own values for this project, or null when the personal file sets none.</summary>
+    public HowARunGoes? Overrides { get; init; }
+
+    /// <summary>Why the personal file could not be read, or null when it was.</summary>
+    public string? OverridesProblem { get; init; }
 }
 
 /// <summary>A checkout's GitHub repository, or why it has none.</summary>
@@ -368,14 +381,20 @@ public sealed class ListedProjects(
         {
             if (!IsCheckout(path))
             {
+                var personal = PersonalFileIn(path);
+                var mine = ReadPersonalFile(personal);
+
                 projects.Add(new ListedProject
                 {
                     Path = path,
                     SharedFile = SharedFileIn(path),
-                    PersonalFile = PersonalFileIn(path),
+                    PersonalFile = personal,
                     Problem = Directory.Exists(path)
                         ? $"{path} is not a git checkout on this computer."
                         : $"{path} is missing.",
+                    ActiveProfile = mine.ActiveProfile,
+                    Overrides = mine.Overrides,
+                    OverridesProblem = mine.Problem,
                 });
 
                 continue;
@@ -415,9 +434,10 @@ public sealed class ListedProjects(
         var personal = PersonalFileIn(path);
 
         ReadIgnored(personal, [BoardOptions.SectionName, StatusMappingOptions.SectionName, "Boards"], ignored);
-        ReadIgnored(personal, ["Runs", "Judge", "Computer"], ignored);
+        ReadIgnored(personal, ["Runs", "Judge", "Computer", "DefaultProfile"], ignored);
 
         var shared = ReadShared(path, picked, ignored);
+        var mine = ReadPersonalFile(personal);
 
         return new ListedProject
         {
@@ -438,8 +458,64 @@ public sealed class ListedProjects(
             SharedText = shared.Text,
             MissingBranch = shared.MissingBranch,
             EarlierBoard = shared.EarlierBoard,
+            DefaultProfile = ProfileName(shared.Text, "DefaultProfile"),
+            ActiveProfile = mine.ActiveProfile,
+            Overrides = mine.Overrides,
+            OverridesProblem = mine.Problem,
         };
     }
+
+    private static PersonalReading ReadPersonalFile(string file)
+    {
+        if (!File.Exists(file))
+        {
+            return new PersonalReading(null, null, null);
+        }
+
+        using var document = Read(file);
+
+        if (document is null || document.RootElement.ValueKind != JsonValueKind.Object)
+        {
+            return new PersonalReading(
+                null,
+                null,
+                $"{file} could not be read, so your own settings for this project cannot be applied. "
+                + "Fix or remove it.");
+        }
+
+        var active = Text(document.RootElement, "ActiveProfile");
+
+        if (Property(document.RootElement, "Overrides") is not { } overrides)
+        {
+            return new PersonalReading(null, Blank(active), null);
+        }
+
+        var (values, _) = HowARunGoes.Parse(overrides);
+
+        return new PersonalReading(values, Blank(active), null);
+    }
+
+    private static string? ProfileName(string? text, string key)
+    {
+        if (text is null)
+        {
+            return null;
+        }
+
+        try
+        {
+            using var document = JsonDocument.Parse(text, ParseOptions);
+
+            return Blank(Text(document.RootElement, key));
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    private static string? Blank(string? value) =>
+        string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 
     private SharedReading ReadShared(string path, string? picked, List<IgnoredValue>? ignored)
     {
@@ -520,7 +596,7 @@ public sealed class ListedProjects(
     {
         var name = $"{repository} at {copy.Branch}: .kncode/settings.json";
 
-        ReadIgnoredText(copy.Text!, ["Runs", "Judge", "Computer"], name, ignored);
+        ReadIgnoredText(copy.Text!, ["Runs", "Judge", "Computer", "ActiveProfile", "Overrides"], name, ignored);
 
         var (entry, parsed) = ParseEntry(copy.Text!);
 
@@ -581,7 +657,7 @@ public sealed class ListedProjects(
 
         var text = document.RootElement.GetRawText();
 
-        ReadIgnored(shared, ["Runs", "Judge", "Computer"], ignored);
+        ReadIgnored(shared, ["Runs", "Judge", "Computer", "ActiveProfile", "Overrides"], ignored);
 
         var entry = ReadEntry(document);
 
@@ -709,7 +785,17 @@ public sealed class ListedProjects(
 
     private void ReadRootIgnored(string file, List<IgnoredValue> ignored)
     {
-        ReadIgnored(file, [BoardOptions.SectionName, StatusMappingOptions.SectionName, "Boards"], ignored);
+        ReadIgnored(
+            file,
+            [
+                BoardOptions.SectionName,
+                StatusMappingOptions.SectionName,
+                "Boards",
+                "DefaultProfile",
+                "ActiveProfile",
+                "Overrides",
+            ],
+            ignored);
     }
 
     private static void ReadIgnored(
@@ -772,6 +858,12 @@ public sealed class ListedProjects(
     {
         "Runs" or "Judge" or "Computer" =>
             "Computer-wide settings are read from the user and computer files, not from a project's file.",
+        "DefaultProfile" =>
+            "The team's default profile is named in the project's shared .kncode/settings.json.",
+        "ActiveProfile" =>
+            "The active profile is named in the project's personal .kncode/settings.local.json.",
+        "Overrides" =>
+            "A person's own values are set in the project's personal .kncode/settings.local.json.",
         _ => "The board and its column mapping are read only from each project's .kncode/settings.json.",
     };
 
@@ -963,6 +1055,8 @@ public sealed class ListedProjects(
     }
 
     private sealed record Reading(IReadOnlyList<ListedProject> Projects, IReadOnlyList<IgnoredValue> Ignored);
+
+    private sealed record PersonalReading(HowARunGoes? Overrides, string? ActiveProfile, string? Problem);
 
     private sealed record SharedReading(
         BoardEntry? Entry,

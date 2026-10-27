@@ -1,5 +1,5 @@
 import { CardNumber, SaveFailedNotice, UndoNotice } from '../ds/components'
-import { WRITER, type HeldStarts } from '../hooks/useHeldStart'
+import type { HeldStarts } from '../hooks/useHeldStart'
 import { useNotice } from '../hooks/useNotice'
 
 /**
@@ -31,7 +31,15 @@ export function HeldStartNotice({ starts, offline }: { starts: HeldStarts; offli
           onUndo={() => starts.undo(held.id)}
           onExpire={() => starts.release(held.id)}
         >
-          Started <CardNumber number={held.card.number} /> with {held.choice?.writing.agent ?? WRITER}.
+          {held.choice ? (
+            <>
+              Started <CardNumber number={held.card.number} /> with {held.choice.writing.agent}.
+            </>
+          ) : (
+            <>
+              Started <CardNumber number={held.card.number} />.
+            </>
+          )}
         </UndoNotice>
       )}
     </>

@@ -73,23 +73,14 @@ public sealed class StatusMappingOptions
         string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 }
 
-/// <summary>How the conflict judge runs, when a person has turned it on (ADR-014).</summary>
+/// <summary>How the conflict judge runs (ADR-014).</summary>
 /// <remarks>
-/// An empty <see cref="Agent"/> turns the judge off. The pick is read when a run starts and stamped
-/// on the run, so changing this never changes a run already going.
+/// Who judges a run is each project's profile or override, read when the run starts. This holds
+/// only what is left of the computer-wide setting.
 /// </remarks>
 public sealed class JudgeOptions
 {
     public const string SectionName = "Judge";
-
-    /// <summary>The agent that judges a run, or empty for no judge.</summary>
-    public string? Agent { get; set; } = "opencode";
-
-    /// <summary>The model that agent runs with, or empty for its configured model.</summary>
-    public string? Model { get; set; } = "opencode-go/deepseek-v4.1-flash";
-
-    /// <summary>The effort that agent runs with, or empty for its configured effort.</summary>
-    public string? Effort { get; set; } = "";
 
     /// <summary>How long one judge session may run before it is stopped.</summary>
     public int TimeLimitMinutes { get; set; } = 15;
@@ -137,12 +128,6 @@ public sealed class ToolSettings
         { Computer: null } => "The computer section is missing.",
         _ when WhyProjectsRefused() is { } why => why,
         _ when Runs.RunsAtOnce < 1 => "Runs at once must be 1 or more.",
-        _ when Runs.ReviewRounds < 1 || Runs.CheckFixes < 1 || Runs.ConflictRounds < 1 =>
-            "Each loop's rounds must be 1 or more.",
-        _ when ReviewLevels.Named(Runs.Level) is null =>
-            "The default review level must be one of "
-                + string.Join(", ", ReviewLevels.All.Select(level => level.Name))
-                + ".",
         _ when Runs.SilenceNoteMinutes < 0 || Runs.SilenceStopMinutes < 0 =>
             "Silence lengths must be 0 or more minutes.",
         _ when Runs.SilenceNoteMinutes > 0

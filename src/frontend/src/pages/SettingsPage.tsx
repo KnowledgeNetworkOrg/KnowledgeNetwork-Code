@@ -1,12 +1,9 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { Check, Plus, Save, Trash2 } from 'lucide-react'
 import clsx from 'clsx'
-import { IconButton, LoadingLine, Notice, Select, Spinner, type SelectOption } from '../ds/components'
-import { fetchAgents, type AgentEntry } from '../api/agents'
+import { IconButton, LoadingLine, Notice, Spinner } from '../ds/components'
 import { afterBranchKey, branchList } from '../api/branchList'
-import { judgeEffortOptions } from '../components/judgeEffortOptions'
 import { messageOf } from '../api/http'
-import { settingsLevelChoices } from '../api/levels'
 import {
   MOMENTS,
   MOMENT_TEXT,
@@ -31,18 +28,6 @@ const samePath = (one: string, other: string) =>
   other.trim().replace(/[\\/]+$/, '').toLowerCase()
 
 /**
- * The settings to edit. A stored default that is no review level at all is shown as Balanced, so it
- * is saved as Balanced too, rather than sent back as text the server refuses.
- */
-const withKnownLevel = (view: SettingsView): ToolSettings => ({
-  ...view.settings,
-  runs: {
-    ...view.settings.runs,
-    level: settingsLevelChoices(view.settings.runs.level, view.levels).value,
-  },
-})
-
-/**
  * Settings — not a third board.
  *
  * The two boards slide sideways because they are two angles on one workspace. This is not a third
@@ -56,8 +41,6 @@ const withKnownLevel = (view: SettingsView): ToolSettings => ({
 export function SettingsPage({ onClose }: { onClose: () => void }) {
   const [view, setView] = useState<SettingsView | null>(null)
   const [draft, setDraft] = useState<ToolSettings | null>(null)
-  const [agents, setAgents] = useState<AgentEntry[] | null>(null)
-  const [agentsFailed, setAgentsFailed] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [isSaving, setIsSaving] = useState(false)
   const [savedAt, setSavedAt] = useState<Date | null>(null)
@@ -68,7 +51,7 @@ export function SettingsPage({ onClose }: { onClose: () => void }) {
       if (signal?.aborted) return
       const next = { ...read, settings: settled(read.settings) }
       setView(next)
-      setDraft(withKnownLevel(next))
+      setDraft(next.settings)
       setError(null)
     } catch (caught) {
       if (signal?.aborted) return
@@ -82,20 +65,6 @@ export function SettingsPage({ onClose }: { onClose: () => void }) {
     return () => controller.abort()
   }, [load])
 
-  useEffect(() => {
-    const controller = new AbortController()
-
-    fetchAgents(controller.signal)
-      .then((next) => {
-        if (!controller.signal.aborted) setAgents(next)
-      })
-      .catch(() => {
-        if (!controller.signal.aborted) setAgentsFailed(true)
-      })
-
-    return () => controller.abort()
-  }, [])
-
   const save = async () => {
     if (!draft) return
 
@@ -106,7 +75,7 @@ export function SettingsPage({ onClose }: { onClose: () => void }) {
       const saved = await saveSettings(draft)
       const next = { ...saved, settings: settled(saved.settings) }
       setView(next)
-      setDraft(withKnownLevel(next))
+      setDraft(next.settings)
       setSavedAt(new Date())
     } catch (caught) {
       setError(messageOf(caught))
@@ -274,7 +243,7 @@ export function SettingsPage({ onClose }: { onClose: () => void }) {
 
           <Section
             title="You"
-            blurb="Your own settings on this computer. The level, the loop limits and the judge's pick become your own setting per project once profiles arrive."
+            blurb="Your own settings on this computer. How a run goes — its agents, level and loop limits — is each project's profile and your own override."
           >
             <Field
               label="Say so after this many silent minutes"
@@ -302,66 +271,8 @@ export function SettingsPage({ onClose }: { onClose: () => void }) {
               }
             />
 
-            <label className="block">
-              <span className="text-sm font-medium text-ink-1">Default review level</span>
-              <Select
-                size="md"
-                value={settingsLevelChoices(draft.runs.level, view.levels).value}
-                onChange={(level) => setDraft({ ...draft, runs: { ...draft.runs, level } })}
-                ariaLabel="Default review level"
-                options={settingsLevelChoices(draft.runs.level, view.levels).options}
-                style={{ marginTop: 6 }}
-              />
-              <span className="mt-1 block text-xs text-ink-3">
-                How hard the review of a new run is. This becomes your own setting per project once
-                profiles arrive.
-              </span>
-            </label>
-
-            <Field
-              label="Rounds of review"
-              hint="How many times a review may send the change back for a fix before the run stops and asks you. 1 or more."
-              value={draft.runs.reviewRounds === 0 ? '' : String(draft.runs.reviewRounds)}
-              inputMode="numeric"
-              onChange={(text) =>
-                setDraft({
-                  ...draft,
-                  runs: { ...draft.runs, reviewRounds: Number(text.replace(/\D/g, '')) || 0 },
-                })
-              }
-            />
-
-            <Field
-              label="Fixes for a failing check"
-              hint="How many times the agent may fix the build and tests before the run stops and asks you. 1 or more."
-              value={draft.runs.checkFixes === 0 ? '' : String(draft.runs.checkFixes)}
-              inputMode="numeric"
-              onChange={(text) =>
-                setDraft({
-                  ...draft,
-                  runs: { ...draft.runs, checkFixes: Number(text.replace(/\D/g, '')) || 0 },
-                })
-              }
-            />
-
-            <Field
-              label="Tries at a merge conflict"
-              hint="How many times the agent may resolve a conflict with the base branch before Land stops and asks you. 1 or more."
-              value={draft.runs.conflictRounds === 0 ? '' : String(draft.runs.conflictRounds)}
-              inputMode="numeric"
-              onChange={(text) =>
-                setDraft({
-                  ...draft,
-                  runs: { ...draft.runs, conflictRounds: Number(text.replace(/\D/g, '')) || 0 },
-                })
-              }
-            />
-
             <JudgeFields
               judge={draft.judge}
-              saved={view.settings.judge}
-              agents={agents}
-              agentsFailed={agentsFailed}
               onChange={(judge) => setDraft({ ...draft, judge })}
             />
           </Section>
@@ -760,115 +671,23 @@ function Row({ label, value, mono }: { label: string; value: string; mono?: bool
   )
 }
 
-// The saved choice is always one of the options, even when the agents' list lacks it, could not be
-// read, or the person has moved off it, so the page never shows a blank and a save never writes a
-// different agent or model.
 function JudgeFields({
   judge,
-  saved,
-  agents,
-  agentsFailed,
   onChange,
 }: {
   judge: JudgeSettings
-  /** The judge as last saved, which stays on offer whatever is picked. */
-  saved: JudgeSettings
-  /** Null while the agents are being read, or when they could not be. */
-  agents: AgentEntry[] | null
-  agentsFailed: boolean
   onChange: (judge: JudgeSettings) => void
 }) {
-  const agent = judge.agent
-  const model = judge.model ?? ''
-  const savedModel = saved.model ?? ''
-  const effort = judge.effort ?? ''
-  const chosen = agents?.find((entry) => entry.name === agent)
-  const effortOptions = judgeEffortOptions(judge, saved, agents)
-
-  const agentOptions: SelectOption[] = [
-    { value: '', label: 'No judge' },
-    ...(agents ?? []).map((entry) => ({
-      value: entry.name,
-      label: entry.available
-        ? entry.name
-        : `${entry.name} (not available: ${entry.unavailableReason ?? 'no reason given'})`,
-    })),
-  ]
-  if (saved.agent !== '' && !(agents ?? []).some((entry) => entry.name === saved.agent)) {
-    agentOptions.push({
-      value: saved.agent,
-      label: agents === null ? saved.agent : `${saved.agent} (not listed)`,
-    })
-  }
-
-  const configured: SelectOption = { value: '', label: "The agent's configured model" }
-  const unlisted = (one: string): SelectOption => ({
-    value: one,
-    label: agents === null ? one : `${one} (not listed by ${agent})`,
-  })
-  const modelOptions: SelectOption[] =
-    agents === null
-      ? []
-      : [
-          configured,
-          ...(chosen?.models ?? []).map((one) => ({
-            value: one,
-            label: one === chosen?.defaultModel ? `${one} (default)` : one,
-          })),
-        ]
-  const kept = [model, ...(agent === saved.agent && savedModel !== '' ? [savedModel] : [])]
-  for (const one of kept) {
-    if (modelOptions.some((option) => option.value === one)) continue
-    modelOptions.push(one === '' ? configured : unlisted(one))
-  }
-
   return (
-    <>
-      <SelectField
-        label="Conflict judge"
-        hint="No judge means runs started from now have no judge. A run keeps the judge it started with."
-        ariaLabel="Conflict judge agent"
-        value={agent}
-        options={agentOptions}
-        onChange={(next) => onChange({ ...judge, agent: next, model: '', effort: '' })}
-      />
-
-      {agent !== '' && (
-        <SelectField
-          label="Model"
-          ariaLabel="Conflict judge model"
-          value={model}
-          options={modelOptions}
-          onChange={(next) => onChange({ ...judge, model: next })}
-        />
-      )}
-
-      {effortOptions !== null && (
-        <SelectField
-          label="Effort"
-          ariaLabel="Conflict judge effort"
-          value={effort}
-          options={effortOptions}
-          onChange={(next) => onChange({ ...judge, effort: next })}
-        />
-      )}
-
-      {agentsFailed && (
-        <Notice tone="caution" size="sm">
-          The agents could not be read, so only the saved choice is shown.
-        </Notice>
-      )}
-
-      <Field
-        label="Stop a session after this many minutes"
-        hint="A session that runs longer is stopped and recorded as not run. The run never waits longer than this for its judge."
-        value={judge.timeLimitMinutes === 0 ? '' : String(judge.timeLimitMinutes)}
-        inputMode="numeric"
-        onChange={(text) =>
-          onChange({ ...judge, timeLimitMinutes: Number(text.replace(/\D/g, '')) || 0 })
-        }
-      />
-    </>
+    <Field
+      label="Stop a session after this many minutes"
+      hint="A session that runs longer is stopped and recorded as not run. The run never waits longer than this for its judge."
+      value={judge.timeLimitMinutes === 0 ? '' : String(judge.timeLimitMinutes)}
+      inputMode="numeric"
+      onChange={(text) =>
+        onChange({ ...judge, timeLimitMinutes: Number(text.replace(/\D/g, '')) || 0 })
+      }
+    />
   )
 }
 
@@ -887,38 +706,6 @@ function Section({
       <p className="mt-1 mb-4 text-sm leading-relaxed text-ink-2">{blurb}</p>
       <div className="flex flex-col gap-4">{children}</div>
     </section>
-  )
-}
-
-// A labelled selector laid out as `Field` is: the page's `Field` takes text only.
-function SelectField({
-  label,
-  hint,
-  ariaLabel,
-  value,
-  options,
-  onChange,
-}: {
-  label: string
-  hint?: string
-  ariaLabel: string
-  value: string
-  options: SelectOption[]
-  onChange: (value: string) => void
-}) {
-  return (
-    <label className="block">
-      <span className="text-sm font-medium text-ink-1">{label}</span>
-      <Select
-        size="md"
-        ariaLabel={ariaLabel}
-        value={value}
-        onChange={onChange}
-        options={options}
-        style={{ marginTop: 6 }}
-      />
-      {hint !== undefined && <span className="mt-1 block text-xs text-ink-3">{hint}</span>}
-    </label>
   )
 }
 

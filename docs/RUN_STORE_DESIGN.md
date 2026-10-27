@@ -1086,3 +1086,18 @@ A project's shared file is now read from GitHub rather than from the checkout as
   on its feed. Nothing else changes, and the pick stays as the person set it.
 
 The runs database, its side files and every other part of the data folder are unchanged.
+
+## 25. Addendum, 2026-10-26 - profiles and where each value came from (#596)
+
+`Picks` now also carries the profile the run used and the source of each value, all optional so a
+row written before this card reads with none of them:
+
+- `Profile` (`ProfileUsed`): the profile's `Name`, the `Repository` and `Commit` it came from (both
+  null for the tool's shipped default profile), the name the run `AskedFor` when it fell back, and
+  the blob ids of the `workflow.json` and `context.md` that sat beside it.
+- `JudgeFrom`, `LevelFrom`, `ReviewRoundsFrom`, `CheckFixesFrom`, `ConflictRoundsFrom`: a
+  `ValueSource` - `RunChoices`, `Override`, `Profile`, `ShippedProfile` or `Automatic`.
+- `AgentPick.From`: the same for the writer, the journey reviewer and the second reviewer.
+
+The layout does not change: `Picks` is stored as JSON, so a field added to a pick needs no new
+layout. The store stays at version 11, and no run is wiped.

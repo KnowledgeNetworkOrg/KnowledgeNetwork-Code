@@ -64,7 +64,7 @@ export function RunPanelCard({
         </p>
       )}
 
-      <RunPanel isAgain={isAgain} offline={offline} onCancel={onCancel} onStart={onStart} />
+      <RunPanel card={card} isAgain={isAgain} offline={offline} onCancel={onCancel} onStart={onStart} />
     </div>
   )
 }

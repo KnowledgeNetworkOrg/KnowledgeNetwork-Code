@@ -225,36 +225,27 @@ public sealed class AgentAndModelChoiceTests
     [Fact]
     public void Limited_ReviewWithALimit_TakesTheReviewRounds()
     {
-        AgentAndModelChoice.Limited(
-                Step(RunStepKind.Review) with { MaxFixes = 1 },
-                new RunOptions { ReviewRounds = 7 })
+        AgentAndModelChoice.Limited(Step(RunStepKind.Review) with { MaxFixes = 1 }, 7, 3, 3)
             .MaxFixes.ShouldBe(7);
     }
 
     [Fact]
     public void Limited_ReviewWithNoLimit_IsLeftAlone()
     {
-        AgentAndModelChoice.Limited(
-                Step(RunStepKind.Review),
-                new RunOptions { ReviewRounds = 7 })
-            .MaxFixes.ShouldBeNull();
+        AgentAndModelChoice.Limited(Step(RunStepKind.Review), 7, 3, 3).MaxFixes.ShouldBeNull();
     }
 
     [Fact]
     public void Limited_Check_TakesTheCheckFixes()
     {
-        AgentAndModelChoice.Limited(
-                Step(RunStepKind.Check) with { MaxFixes = 1 },
-                new RunOptions { CheckFixes = 4 })
+        AgentAndModelChoice.Limited(Step(RunStepKind.Check) with { MaxFixes = 1 }, 7, 4, 3)
             .MaxFixes.ShouldBe(4);
     }
 
     [Fact]
     public void Limited_Land_TakesTheConflictRounds()
     {
-        AgentAndModelChoice.Limited(
-                Step(RunStepKind.Land) with { MaxFixes = 1 },
-                new RunOptions { ConflictRounds = 2 })
+        AgentAndModelChoice.Limited(Step(RunStepKind.Land) with { MaxFixes = 1 }, 7, 4, 2)
             .MaxFixes.ShouldBe(2);
     }
 
@@ -263,7 +254,7 @@ public sealed class AgentAndModelChoiceTests
     {
         var edit = Step(RunStepKind.Edit) with { MaxFixes = 1 };
 
-        AgentAndModelChoice.Limited(edit, new RunOptions()).ShouldBe(edit);
+        AgentAndModelChoice.Limited(edit, 7, 4, 2).ShouldBe(edit);
     }
 
     [Fact]

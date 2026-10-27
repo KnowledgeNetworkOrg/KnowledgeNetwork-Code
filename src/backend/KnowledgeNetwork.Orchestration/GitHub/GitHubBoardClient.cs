@@ -280,7 +280,7 @@ public sealed class GitHubBoardClient(
                     var card = ReadCard(node);
                     if (card is not null)
                     {
-                        cards.Add(card);
+                        cards.Add(card with { BoardOwner = owner, BoardNumber = projectNumber });
                     }
                 }
 

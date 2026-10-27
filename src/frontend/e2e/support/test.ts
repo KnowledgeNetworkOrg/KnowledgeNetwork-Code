@@ -18,6 +18,7 @@ import {
   quietBoard,
   readBoard,
   run,
+  runDefaults,
   settings,
   workflow,
   workflowSteps,
@@ -126,6 +127,7 @@ function usualReplies(app: App): Array<[method: string, path: RegExp, reply: (ca
     ['GET', /^\/api\/board\/cards\/[^/]+\/[^/]+\/\d+\/pull-request-run$/, () => NO_CONTENT],
     ['POST', /^\/api\/board\/(archive|close|reopen)$/, () => NO_CONTENT],
     ['POST', /^\/api\/board\/items\/[^/]+\/move$/, () => NO_CONTENT],
+    ['GET', /^\/api\/runs\/defaults$/, () => ({ json: runDefaults() })],
     ['GET', /^\/api\/runs$/, () => ({ json: app.runs })],
     [
       'POST',

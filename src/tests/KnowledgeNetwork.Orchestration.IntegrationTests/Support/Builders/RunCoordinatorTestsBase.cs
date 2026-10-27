@@ -4,6 +4,7 @@ using KnowledgeNetwork.Orchestration.Git;
 using KnowledgeNetwork.Orchestration.GitHub;
 using KnowledgeNetwork.Orchestration.Power;
 using KnowledgeNetwork.Orchestration.Processes;
+using KnowledgeNetwork.Orchestration.Profiles;
 using KnowledgeNetwork.Orchestration.Runs.BranchRecord;
 using KnowledgeNetwork.Orchestration.Runs.Coordination;
 using KnowledgeNetwork.Orchestration.Runs.LiveUpdates;
@@ -168,7 +169,7 @@ public abstract partial class RunCoordinatorTestsBase
         IMachinePower? power = null,
         bool discard = true,
         IConflictJudge? judge = null,
-        IOptionsMonitor<JudgeOptions>? judgeOptions = null)
+        Profiles.IHowARunGoesSource? howARunGoes = null)
     {
         return await WithFreshStore(async store =>
         {
@@ -234,9 +235,9 @@ public abstract partial class RunCoordinatorTestsBase
                 builder.WithJudge(judge);
             }
 
-            if (judgeOptions is not null)
+            if (howARunGoes is not null)
             {
-                builder.WithJudgeOptions(judgeOptions);
+                builder.WithHowARunGoes(howARunGoes);
             }
 
             using var coordinator = builder.Build();
@@ -618,8 +619,8 @@ public abstract partial class RunCoordinatorTestsBase
     /// The rounds of review a test chooses, standing in for the settings file: a run copies them onto
     /// every Review its workflow gives a bound.
     /// </summary>
-    private protected static FixedOptions<RunOptions> Rounds(int reviewRounds) =>
-        new(new RunOptions { RunsAtOnce = 5, ReviewRounds = reviewRounds });
+    private protected static Profiles.IHowARunGoesSource Rounds(int reviewRounds) =>
+        HowARunGoesSource(HowARunGoes.ShippedDefault with { ReviewRounds = reviewRounds });
 
     /// <summary>The silence settings a test chooses, standing in for the settings file.</summary>
     private protected static FixedOptions<RunOptions> Silence(int note, int stop, int runsAtOnce = 5) =>

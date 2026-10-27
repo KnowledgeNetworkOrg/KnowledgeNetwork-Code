@@ -6,6 +6,8 @@ const card: BoardCard = {
   itemId: 'item-1',
   number: 101,
   title: 'Fix the redirect',
+  boardOwner: 'acme',
+  boardNumber: 7,
   state: 'OPEN',
   closedAt: null,
   isPullRequest: false,
@@ -83,5 +85,40 @@ describe('startRequestOf', () => {
 
     expect(request).not.toHaveProperty('secondReviewer')
     expect(request).not.toHaveProperty('agent')
+    expect(request).toMatchObject({ boardOwner: 'acme', boardNumber: 7 })
+  })
+
+  it('startRequestOf_UntouchedPanel_SendsNoRolesAndNoLevel', () => {
+    const request = startRequestOf(
+      held({
+        writing: { agent: 'claude', model: 'sonnet', effort: 'xhigh' },
+        reviewing: { agent: 'opencode', model: '', effort: '' },
+        secondReviewing: { agent: 'claude', model: 'opus', effort: 'high' },
+        level: 'Balanced',
+        changed: { writing: false, reviewing: false, secondReviewing: false, level: false },
+      }),
+    )
+
+    expect(request).not.toHaveProperty('agent')
+    expect(request).not.toHaveProperty('reviewer')
+    expect(request).not.toHaveProperty('secondReviewer')
+    expect(request).not.toHaveProperty('level')
+  })
+
+  it('startRequestOf_ChangedWriter_SendsOnlyTheWriter', () => {
+    const request = startRequestOf(
+      held({
+        writing: { agent: 'claude', model: 'opus', effort: '' },
+        reviewing: { agent: 'opencode', model: '', effort: '' },
+        secondReviewing: { agent: 'claude', model: 'sonnet', effort: '' },
+        level: 'Balanced',
+        changed: { writing: true, reviewing: false, secondReviewing: false, level: false },
+      }),
+    )
+
+    expect(request).toMatchObject({ agent: 'claude', model: 'opus' })
+    expect(request).not.toHaveProperty('reviewer')
+    expect(request).not.toHaveProperty('secondReviewer')
+    expect(request).not.toHaveProperty('level')
   })
 })

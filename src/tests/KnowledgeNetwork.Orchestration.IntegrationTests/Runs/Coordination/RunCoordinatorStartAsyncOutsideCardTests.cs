@@ -27,7 +27,7 @@ public sealed class RunCoordinatorStartAsyncOutsideCardTests : RunCoordinatorTes
                 .WithWorkflows(NoBlockList())
                 .WithBriefs(briefs)
                 .WithJudge(judge)
-                .WithJudgeOptions(Judging())
+                .WithHowARunGoes(Judging())
                 .Build();
 
             var started = await coordinator.StartAsync(Request());

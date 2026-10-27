@@ -17,6 +17,7 @@ import type {
   RunState,
   RunStep,
   RunStepKind,
+  RunDefaults,
   RunStepState,
   WorkflowStepApi,
 } from '../../src/api/runs'
@@ -34,6 +35,8 @@ export function card(over: Partial<BoardCard> = {}): BoardCard {
     itemId: 'card-a',
     number: 101,
     title: CARD_TITLE,
+    boardOwner: 'acme',
+    boardNumber: 1,
     state: 'OPEN',
     isPullRequest: false,
     repository: 'acme/shop',
@@ -603,12 +606,8 @@ export const settings = (): SettingsView => ({
       runsAtOnce: 2,
       silenceNoteMinutes: 20,
       silenceStopMinutes: 60,
-      reviewRounds: 5,
-      level: 'Balanced',
-      checkFixes: 3,
-      conflictRounds: 3,
     },
-    judge: { agent: '', model: '', effort: '', timeLimitMinutes: 15 },
+    judge: { timeLimitMinutes: 15 },
   },
   userFilePath: 'C:/kn/user/settings.json',
   computerFilePath: 'C:/kn/user/computer.json',
@@ -647,4 +646,21 @@ export const settings = (): SettingsView => ({
       offered: true,
     },
   ],
+})
+
+/** The Run choices' defaults: the team profile's writer and level, and nothing overridden. */
+export const runDefaults = (over: Partial<RunDefaults> = {}): RunDefaults => ({
+  refusal: null,
+  profile: 'team',
+  profileRepository: 'acme/shop',
+  profileCommit: 'abc1234',
+  fallback: null,
+  notice: null,
+  warning: null,
+  writer: { agent: 'claude', model: 'claude-sonnet-5-5', effort: 'xhigh', from: 'Profile' },
+  reviewer: { agent: 'opencode', model: 'opencode/big-pickle', effort: '', from: 'ShippedProfile' },
+  secondReviewer: { agent: 'claude', model: 'claude-opus-5-5', effort: 'xhigh', from: 'Automatic' },
+  level: 'Balanced',
+  levelFrom: 'Profile',
+  ...over,
 })

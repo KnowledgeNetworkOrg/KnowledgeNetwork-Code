@@ -1,3 +1,4 @@
+using KnowledgeNetwork.Orchestration.Profiles;
 using System.Collections.Concurrent;
 using KnowledgeNetwork.Orchestration.Agents;
 using KnowledgeNetwork.Orchestration.Git;
@@ -24,7 +25,7 @@ public sealed class RunCoordinatorStartAsyncAgentsTests : RunCoordinatorTestsBas
         // A pick made at start reaches the run it stores, on every agent step it covers.
         var run = await RunToCompletion(
             new PretendSteps(PretendSteps.Fine),
-            request: Request() with { Reviewer = "claude", Effort = "high", ReviewerEffort = "max" },
+            request: Request() with { Agent = "claude", Reviewer = "claude", Effort = "high", ReviewerEffort = "max" },
             agents: BothAgents(),
             agentModels: BothListed());
 
@@ -36,9 +37,9 @@ public sealed class RunCoordinatorStartAsyncAgentsTests : RunCoordinatorTestsBas
         Step(run, "Review").Effort.ShouldBe("max");
 
         run.Picks.ShouldNotBeNull();
-        run.Picks!.Writer.ShouldBe(new AgentPick { Agent = "claude", Model = "sonnet", Effort = "high" });
-        run.Picks.Reviewer.ShouldBe(new AgentPick { Agent = "claude", Model = "sonnet", Effort = "max" });
-        run.Picks.SecondReviewer.ShouldBe(new AgentPick { Agent = "claude", Model = "fable", Effort = "xhigh" });
+        run.Picks!.Writer.ShouldBe(new AgentPick { Agent = "claude", Model = "sonnet", Effort = "high", From = ValueSource.RunChoices });
+        run.Picks.Reviewer.ShouldBe(new AgentPick { Agent = "claude", Model = "sonnet", Effort = "max", From = ValueSource.RunChoices });
+        run.Picks.SecondReviewer.ShouldBe(new AgentPick { Agent = "claude", Model = "fable", Effort = "xhigh", From = ValueSource.Automatic });
     }
 
     [Fact]
@@ -57,40 +58,7 @@ public sealed class RunCoordinatorStartAsyncAgentsTests : RunCoordinatorTestsBas
         run.Picks!.Writer.Agent.ShouldBe("claude");
         run.Picks.Reviewer.Agent.ShouldBe("opencode");
         run.Picks.Reviewer.Model.ShouldBe("opencode/big-pickle");
-        run.Picks.SecondReviewer.ShouldBe(new AgentPick { Agent = "claude", Model = "haiku", Effort = "low" });
-    }
-
-    [Fact]
-    public async Task StartAsync_JudgeSettingsChangedAfterStart_KeepsTheStoredPick()
-    {
-        // The pick is stored with the run, so a later settings change cannot move it.
-        await WithFreshStore(async store =>
-        {
-            var options = new FixedOptions<JudgeOptions>(
-                new JudgeOptions { Agent = "claude", Model = "haiku" });
-
-            using var coordinator = new RunCoordinatorBuilder(store)
-                .WithAgentSteps(new PretendSteps(PretendSteps.Fine))
-                .WithJudgeOptions(options)
-                .Build();
-
-            var started = await coordinator.StartAsync(Request());
-
-            started.Judge.ShouldNotBeNull();
-            started.Judge!.Agent.ShouldBe("claude");
-            started.Judge.Model.ShouldBe("haiku");
-
-            options.Set(new JudgeOptions { Agent = "opencode", Model = "another-model" });
-
-            var stored = store.Find(started.Id)!;
-
-            stored.Judge.ShouldNotBeNull();
-            stored.Judge!.Agent.ShouldBe("claude");
-            stored.Judge.Model.ShouldBe("haiku");
-
-            await WaitForEnd(store, started.Id);
-            await Cleared(coordinator, started.Id);
-        });
+        run.Picks.SecondReviewer.ShouldBe(new AgentPick { Agent = "claude", Model = "haiku", Effort = "low", From = ValueSource.RunChoices });
     }
 
     [Fact]
@@ -104,8 +72,10 @@ public sealed class RunCoordinatorStartAsyncAgentsTests : RunCoordinatorTestsBas
             using var coordinator = new RunCoordinatorBuilder(store)
                 .WithAgentSteps(new PretendSteps(PretendSteps.Fine))
                 .WithJudge(new RecordingJudge())
-                .WithJudgeOptions(new FixedOptions<JudgeOptions>(
-                    new JudgeOptions { Agent = "no-such-agent" }))
+                .WithHowARunGoes(HowARunGoesSource(HowARunGoes.ShippedDefault with
+                {
+                    Judge = new RolePick { Agent = "no-such-agent" },
+                }))
                 .WithLogger(logger)
                 .Build();
 

@@ -8,6 +8,7 @@ using KnowledgeNetwork.Orchestration.Settings;
 using KnowledgeNetwork.Orchestration.Startup;
 using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Features;
+using Microsoft.Extensions.Logging;
 
 // The second terminal pane, and the whole of it: this program told to show what the page server is
 // saying, rather than to be the engine. It connects to the engine the other pane is running and
@@ -228,6 +229,19 @@ else
     foreach (var project in listed.All)
     {
         await exclusion.EnsureAsync(project.Path);
+    }
+
+    try
+    {
+        app.Services.GetRequiredService<HowARunGoesMove>().RunOnce();
+    }
+    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+    {
+        // A checkout or settings file the tool cannot write to must not stop the tool starting; the
+        // values stay in the user file and the move is tried again at the next start.
+        app.Services.GetRequiredService<ILoggerFactory>()
+            .CreateLogger("HowARunGoesMove")
+            .LogWarning(ex, "Today's run values could not be moved out of the user file; they stay there for the next start.");
     }
 
     foreach (var project in listed.All.Where(project => project.Clash is not null))

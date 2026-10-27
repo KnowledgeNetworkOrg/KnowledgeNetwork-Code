@@ -374,14 +374,18 @@ export function OpenedCard({
     choice,
     setChoice,
     levels,
+    defaults,
+    refusal,
     reviewerPicked,
     setReviewerPicked,
     secondReviewerPicked,
     setSecondReviewerPicked,
-  } = useAgentChoice(startable && configured)
+  } = useAgentChoice(card, startable && configured)
   const plannedStops = plannedStopsOf(workflow ?? [], choice)
   const canStart =
-    agents !== null && choice !== null ? canStartWith(agents, choice, levels) : agentsError !== null
+    agents !== null && choice !== null
+      ? refusal === null && canStartWith(agents, choice, levels)
+      : agentsError !== null
   const again = runs.length > 0 || isWaiting
   // The sheet belongs to the run it was opened on: drawn only over that run, still the latest, while
   // a start can be made, so one opened before a run started elsewhere does not come back later.
@@ -806,6 +810,7 @@ export function OpenedCard({
             agents={agents}
             choice={choice}
             levels={levels}
+            defaults={defaults}
             reviewerPicked={reviewerPicked}
             secondReviewerPicked={secondReviewerPicked}
             onChange={setChoice}
@@ -820,6 +825,8 @@ export function OpenedCard({
             Could not ask the agents, so Start uses the defaults.
           </p>
         )}
+
+        {refusal && <p className="text-xs leading-relaxed text-danger">{refusal}</p>}
 
         <div className="flex items-center justify-end gap-2">
           <PillButton onClick={() => setSheet(null)}>{sheet === 'start' ? 'cancel' : 'done'}</PillButton>

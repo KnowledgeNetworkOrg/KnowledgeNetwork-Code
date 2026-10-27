@@ -1,3 +1,4 @@
+using KnowledgeNetwork.Orchestration.Profiles;
 using System.Collections.Concurrent;
 using KnowledgeNetwork.Orchestration.Agents;
 using KnowledgeNetwork.Orchestration.Git;
@@ -129,8 +130,12 @@ public sealed class RunCoordinatorStartAsyncReviewLoopTests : RunCoordinatorTest
                     new() { Kind = RunStepKind.Check, Name = "Check", Performer = RunPerformer.Agent },
                     new() { Kind = RunStepKind.Land, Name = "Land", Performer = RunPerformer.Tool },
                 ]))
-                .WithRunOptions(new FixedOptions<RunOptions>(
-                    new RunOptions { RunsAtOnce = 5, ReviewRounds = 7, CheckFixes = 4, ConflictRounds = 2 }))
+                .WithHowARunGoes(HowARunGoesSource(HowARunGoes.ShippedDefault with
+                {
+                    ReviewRounds = 7,
+                    CheckFixes = 4,
+                    ConflictRounds = 2,
+                }))
                 .Build();
 
             var started = await coordinator.StartAsync(Request());

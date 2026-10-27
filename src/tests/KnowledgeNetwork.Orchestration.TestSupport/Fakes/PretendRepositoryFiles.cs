@@ -51,6 +51,15 @@ internal sealed class PretendRepositoryFiles : IRepositoryFiles
             : Task.FromException<RepositoryFile?>(Failure);
     }
 
+    public Task<IReadOnlyList<RepositoryFolderEntry>?> FolderAsync(
+        string repository,
+        string commit,
+        string path,
+        CancellationToken cancellationToken = default) =>
+        Failure is null
+            ? Task.FromResult<IReadOnlyList<RepositoryFolderEntry>?>(null)
+            : Task.FromException<IReadOnlyList<RepositoryFolderEntry>?>(Failure);
+
     public Task<RepositoryBranches> BranchesAsync(
         string repository,
         string text,

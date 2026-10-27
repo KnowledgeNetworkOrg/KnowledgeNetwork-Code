@@ -1,6 +1,7 @@
 using KnowledgeNetwork.Orchestration.Agents;
 using KnowledgeNetwork.Orchestration.GitHub;
 using KnowledgeNetwork.Orchestration.Power;
+using KnowledgeNetwork.Orchestration.Profiles;
 using KnowledgeNetwork.Orchestration.Runs.BranchRecord;
 using KnowledgeNetwork.Orchestration.Runs.Coordination;
 using KnowledgeNetwork.Orchestration.Runs.LiveUpdates;
@@ -13,6 +14,7 @@ using KnowledgeNetwork.Orchestration.Workspaces;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using NSubstitute;
 
 namespace KnowledgeNetwork.Orchestration.IntegrationTests.Support.Builders;
 
@@ -66,7 +68,7 @@ internal sealed class RunCoordinatorBuilder(IRunStore store)
 
     private TimeProvider? time;
 
-    private IOptionsMonitor<JudgeOptions>? judgeOptions;
+    private IHowARunGoesSource? howARunGoes;
 
     private IConflictJudge? judge;
 
@@ -88,9 +90,9 @@ internal sealed class RunCoordinatorBuilder(IRunStore store)
         return this;
     }
 
-    public RunCoordinatorBuilder WithJudgeOptions(IOptionsMonitor<JudgeOptions> judgeOptions)
+    public RunCoordinatorBuilder WithHowARunGoes(IHowARunGoesSource howARunGoes)
     {
-        this.judgeOptions = judgeOptions;
+        this.howARunGoes = howARunGoes;
 
         return this;
     }
@@ -251,6 +253,8 @@ internal sealed class RunCoordinatorBuilder(IRunStore store)
         var givenLockedFiles = lockedFiles;
         var workspaceProvider = workspaces ?? new PretendWorkspaces();
 
+        var startValues = howARunGoes ?? ShippedHowARunGoes();
+
         // Over the commits the test set, so a FailingCommits reaches the seal too.
         var seal = new StepSeal(
             stepCommits,
@@ -271,6 +275,7 @@ internal sealed class RunCoordinatorBuilder(IRunStore store)
             branches ?? new PretendBranches(),
             stepCommits,
             seal,
+            startValues,
             new PullRequestWords(
                 stepCommits,
                 NullLogger<PullRequestWords>.Instance,
@@ -285,7 +290,6 @@ internal sealed class RunCoordinatorBuilder(IRunStore store)
             time ?? TimeProvider.System,
             logger ?? NullLogger<RunCoordinator>.Instance,
             loggerFactory ?? NullLoggerFactory.Instance,
-            judgeOptions ?? new FixedOptions<JudgeOptions>(new JudgeOptions()),
             judge ?? new PretendJudge(),
             judgeSessions ?? new PretendJudgeSessions(),
             lockedFiles ?? new PretendLockedFiles());
@@ -313,5 +317,28 @@ internal sealed class RunCoordinatorBuilder(IRunStore store)
         }
 
         return coordinator;
+    }
+
+    /// <summary>A start-values source that answers the shipped default profile, as no test named one.</summary>
+    private static IHowARunGoesSource ShippedHowARunGoes()
+    {
+        var source = Substitute.For<IHowARunGoesSource>();
+
+        source.FindAsync(
+                Arg.Any<string>(),
+                Arg.Any<string?>(),
+                Arg.Any<int?>(),
+                Arg.Any<CancellationToken>())
+            .Returns(new HowARunGoesFound(
+                new FoundProfile(
+                    new ProfileUsed { Name = "default", AskedFor = "default" },
+                    HowARunGoes.ShippedDefault,
+                    []),
+                new HowARunGoes(),
+                null,
+                null,
+                null));
+
+        return source;
     }
 }

@@ -768,6 +768,76 @@ public sealed class ListedProjectsTests
         only.Entry.ShouldBeNull();
     }
 
+    [Fact]
+    public void All_ProfileKeys_AreReadFromTheirOwnFiles()
+    {
+        using var folder = new TempFolder();
+        var a = Checkout(
+            folder,
+            "a",
+            """
+            {
+              "Board": { "Owner": "a", "ProjectNumber": 2 },
+              "DefaultProfile": "team"
+            }
+            """);
+        Personal(
+            a,
+            """{ "ActiveProfile": "mine", "Overrides": { "Level": "Strict" } }""");
+
+        var projects = New(folder, computer: Computer(a));
+        var project = projects.All.ShouldHaveSingleItem();
+
+        project.DefaultProfile.ShouldBe("team");
+        project.ActiveProfile.ShouldBe("mine");
+        project.Overrides!.Level.ShouldBe("Strict");
+        project.OverridesProblem.ShouldBeNull();
+    }
+
+    public static TheoryData<string, string> IgnoredProfileKeys => new()
+    {
+        { "shared", "ActiveProfile" },
+        { "shared", "Overrides" },
+        { "personal", "DefaultProfile" },
+        { "user", "DefaultProfile" },
+        { "user", "ActiveProfile" },
+        { "user", "Overrides" },
+    };
+
+    [Theory]
+    [MemberData(nameof(IgnoredProfileKeys))]
+    public void All_ProfileKeyInAFileItDoesNotBelongTo_IsReportedAsIgnored(string file, string key)
+    {
+        using var folder = new TempFolder();
+        var value = key == "Overrides" ? "{}" : "\"team\"";
+        var body = $$"""{ "{{key}}": {{value}} }""";
+        var a = Checkout(folder, "a", file == "shared" ? body : Board("local", 9));
+        string expected;
+
+        switch (file)
+        {
+            case "shared":
+                expected = SharedPath(a);
+
+                break;
+
+            case "personal":
+                Personal(a, body);
+                expected = PersonalPath(a);
+
+                break;
+
+            default:
+                expected = UserFile(folder, body);
+
+                break;
+        }
+
+        var projects = New(folder, computer: Computer(a));
+
+        projects.Ignored.ShouldContain(value => value.Key == key && value.File == expected);
+    }
+
     private static IGitRunner GitHub() =>
         new ScriptedGit(_ => new ProcessResult(0, "https://github.com/owner/name.git", ""));
 

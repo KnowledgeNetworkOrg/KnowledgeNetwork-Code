@@ -27,25 +27,6 @@ public sealed class RunOptions
     public int SilenceStopMinutes { get; set; } = 60;
 
     /// <summary>
-    /// How many rounds of review a run's review loop goes before it asks the person: the Fix steps
-    /// one Review may add. Copied onto the run's Reviews when it starts (ADR-013, addendum of
-    /// 2026-10-13 on loop limits).
-    /// </summary>
-    public int ReviewRounds { get; set; } = Workflow.DefaultMaxFixes;
-
-    /// <summary>
-    /// The review level a new run starts at unless the person picks another at the Run choices
-    /// (ADR-013 §3). A run keeps the level it started with.
-    /// </summary>
-    public string Level { get; set; } = ReviewLevels.DefaultName;
-
-    /// <summary>How many fixes a failing Check gets before the run asks the person. Copied onto the run's Checks when it starts.</summary>
-    public int CheckFixes { get; set; } = LoopRules.DefaultLimit;
-
-    /// <summary>How many tries at a merge conflict before Land asks the person. Copied onto the run's Land when it starts.</summary>
-    public int ConflictRounds { get; set; } = LoopRules.DefaultLimit;
-
-    /// <summary>
     /// How long preparing the working copy may take, in minutes, from the start of the wait for the
     /// shared clone to the working copy being ready. A step that runs out of time fails with a
     /// sentence asking for the card to be run again. A value below 1 is read as the default, 30.

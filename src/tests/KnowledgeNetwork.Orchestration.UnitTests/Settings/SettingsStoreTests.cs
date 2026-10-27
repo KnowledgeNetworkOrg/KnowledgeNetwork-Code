@@ -58,89 +58,6 @@ public sealed class SettingsStoreTests
     }
 
     [Fact]
-    public async Task SaveAsync_HeldValueEqualsTheDefault_IsLeftOut()
-    {
-        using var folder = new TempFolder();
-        var store = NewStore(folder);
-
-        await store.SaveAsync(new ToolSettings { Runs = new RunOptions() });
-
-        var runs = (await Read(folder, store.UserFilePath)).RootElement.GetProperty("Runs");
-
-        runs.TryGetProperty("ReviewRounds", out _).ShouldBeFalse();
-        runs.TryGetProperty("CheckFixes", out _).ShouldBeFalse();
-        runs.TryGetProperty("ConflictRounds", out _).ShouldBeFalse();
-        runs.TryGetProperty("Level", out _).ShouldBeFalse();
-    }
-
-    [Fact]
-    public async Task SaveAsync_HeldValueSetBackToTheDefault_IsRemoved()
-    {
-        using var folder = new TempFolder();
-        var store = NewStore(folder);
-
-        await store.SaveAsync(new ToolSettings
-        {
-            Runs = new RunOptions { ReviewRounds = 8, Level = ReviewLevels.StrictName },
-        });
-
-        var written = (await Read(folder, store.UserFilePath)).RootElement.GetProperty("Runs");
-        written.GetProperty("ReviewRounds").GetInt32().ShouldBe(8);
-        written.GetProperty("Level").GetString().ShouldBe(ReviewLevels.StrictName);
-
-        await store.SaveAsync(new ToolSettings { Runs = new RunOptions() });
-
-        var removed = (await Read(folder, store.UserFilePath)).RootElement.GetProperty("Runs");
-        removed.TryGetProperty("ReviewRounds", out _).ShouldBeFalse();
-        removed.TryGetProperty("Level", out _).ShouldBeFalse();
-    }
-
-    [Fact]
-    public async Task SaveAsync_OnlyTheJudgeEffortChanged_WritesTheWholeJudge()
-    {
-        using var folder = new TempFolder();
-        var store = NewStore(folder);
-
-        await store.SaveAsync(new ToolSettings
-        {
-            Judge = new JudgeOptions
-            {
-                Agent = "opencode",
-                Model = "opencode-go/deepseek-v4.1-flash",
-                Effort = "  high  ",
-            },
-        });
-
-        var judge = (await Read(folder, store.UserFilePath)).RootElement.GetProperty("Judge");
-
-        judge.GetProperty("Agent").GetString().ShouldBe("opencode");
-        judge.GetProperty("Model").GetString().ShouldBe("opencode-go/deepseek-v4.1-flash");
-        judge.GetProperty("Effort").GetString().ShouldBe("high");
-    }
-
-    [Fact]
-    public async Task SaveAsync_NoJudge_IsWrittenAsOffAndReadsBackAsNoJudge()
-    {
-        using var folder = new TempFolder();
-        var store = NewStore(folder);
-
-        await store.SaveAsync(new ToolSettings
-        {
-            Judge = new JudgeOptions { Agent = "", Model = "a-model", Effort = "high" },
-        });
-
-        var judge = (await Read(folder, store.UserFilePath)).RootElement.GetProperty("Judge");
-
-        judge.GetProperty("Agent").GetString().ShouldBe("off");
-
-        var options = new JudgeOptions { Agent = judge.GetProperty("Agent").GetString() };
-        new JudgeOffReading().PostConfigure(null, options);
-
-        options.Agent.ShouldBe("");
-        JudgePick.From(options).ShouldBeNull();
-    }
-
-    [Fact]
     public async Task SaveAsync_UnknownKeys_Survive()
     {
         using var folder = new TempFolder();
@@ -177,8 +94,7 @@ public sealed class SettingsStoreTests
         read.Computer.HomeRepositories.ShouldBeEmpty();
         read.Runs.RunsAtOnce.ShouldBe(5);
         read.Runs.SilenceNoteMinutes.ShouldBe(20);
-        read.Runs.Level.ShouldBe(ReviewLevels.BalancedName);
-        read.Judge.Agent.ShouldBe("opencode");
+        read.Judge.TimeLimitMinutes.ShouldBe(15);
     }
 
     [Fact]

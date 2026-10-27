@@ -5,6 +5,7 @@ using KnowledgeNetwork.Orchestration.Git;
 using KnowledgeNetwork.Orchestration.GitHub;
 using KnowledgeNetwork.Orchestration.Power;
 using KnowledgeNetwork.Orchestration.Processes;
+using KnowledgeNetwork.Orchestration.Profiles;
 using KnowledgeNetwork.Orchestration.Runs.BranchRecord;
 using KnowledgeNetwork.Orchestration.Runs.Coordination;
 using KnowledgeNetwork.Orchestration.Runs.LiveUpdates;
@@ -42,7 +43,6 @@ public static class OrchestrationServiceCollectionExtensions
         services.Configure<ComputerOptions>(configuration.GetSection(ComputerOptions.SectionName));
         services.Configure<HomeRepositoryOptions>(configuration);
         services.Configure<JudgeOptions>(configuration.GetSection(JudgeOptions.SectionName));
-        services.AddSingleton<IPostConfigureOptions<JudgeOptions>, JudgeOffReading>();
 
         // Every place this tool keeps something comes from the one data folder, never from a
         // setting of its own (#538).
@@ -64,6 +64,7 @@ public static class OrchestrationServiceCollectionExtensions
         services.AddSingleton<IListedProjects>(provider => provider.GetRequiredService<ListedProjects>());
         services.AddSingleton<FirstStartMove>();
         services.AddSingleton<PersonalFileExclusion>();
+        services.AddSingleton<HowARunGoesMove>();
         services.PostConfigure<WorkspaceOptions>(options => options.Root = dataFolder.Workspaces);
         services.PostConfigure<OpencodeOptions>(options => options.HomeFolder = dataFolder.OpencodeHome);
 
@@ -78,6 +79,11 @@ public static class OrchestrationServiceCollectionExtensions
         services.AddSingleton<IGitRunner, GitRunner>();
         services.AddSingleton<IGitHubBoardClient, GitHubBoardClient>();
         services.AddSingleton<IRepositoryFiles, RepositoryFiles>();
+
+        // Profiles are read from GitHub, never from a checkout, and resolved once for a start and
+        // for the Run choices.
+        services.AddSingleton<ProfileLookup>();
+        services.AddSingleton<IHowARunGoesSource, HowARunGoesSource>();
 
         // What was last read from GitHub for each project's shared file, kept for a start with no
         // network. One instance, so the reads and the page see the same copies.

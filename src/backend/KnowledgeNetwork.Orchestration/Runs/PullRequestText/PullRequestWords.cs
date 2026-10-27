@@ -325,6 +325,19 @@ public sealed class PullRequestWords(
 
         var level = ReviewLevels.Of(run);
         body.AppendLine($"The review level was **{level.Name}**: {level.Description}");
+
+        var howItWent = HowItWent(run);
+
+        if (howItWent.Count > 0)
+        {
+            body.AppendLine();
+
+            foreach (var line in howItWent)
+            {
+                body.AppendLine(line);
+            }
+        }
+
         body.AppendLine();
 
         foreach (var step in listed)
@@ -392,6 +405,74 @@ public sealed class PullRequestWords(
         // the readable account above and not this.
         return Fitted(body.ToString(), Environment.NewLine + runBlock + Environment.NewLine);
     }
+
+    /// <summary>Which profile the run used, and what the person's override or the Run choices changed.</summary>
+    private static IReadOnlyList<string> HowItWent(Run run)
+    {
+        if (run.Picks?.Profile is not { } profile)
+        {
+            return [];
+        }
+
+        var lines = new List<string>();
+
+        lines.Add(profile.Repository is { Length: > 0 } repository && profile.Commit is { Length: > 0 } commit
+            ? $"How this run went came from the profile **{profile.Name}** in `{repository}` at `{commit}`."
+            : $"How this run went came from the tool's default profile **{profile.Name}**.");
+
+        if (profile.AskedFor is { Length: > 0 } asked
+            && !string.Equals(asked, profile.Name, StringComparison.OrdinalIgnoreCase))
+        {
+            lines.Add($"It asked for the profile **{asked}**, which was not found, and used **{profile.Name}**.");
+        }
+
+        var mine = Changed(run.Picks, ValueSource.Override);
+        var chosen = Changed(run.Picks, ValueSource.RunChoices);
+
+        if (mine.Count > 0)
+        {
+            lines.Add($"Your own setting chose {Listed(mine)}.");
+        }
+
+        if (chosen.Count > 0)
+        {
+            lines.Add($"Chosen for this run: {Listed(chosen)}.");
+        }
+
+        return lines;
+    }
+
+    private static IReadOnlyList<string> Changed(RunPicks picks, ValueSource source)
+    {
+        var values = new List<string>();
+
+        foreach (var (name, from) in new[]
+                 {
+                     ("the writer", picks.Writer.From),
+                     ("the journey reviewer", picks.Reviewer.From),
+                     ("the second reviewer", picks.SecondReviewer.From),
+                     ("the judge", picks.JudgeFrom),
+                     ("the level", picks.LevelFrom),
+                     ("the review limit", picks.ReviewRoundsFrom),
+                     ("the check limit", picks.CheckFixesFrom),
+                     ("the merge-conflict limit", picks.ConflictRoundsFrom),
+                 })
+        {
+            if (from == source)
+            {
+                values.Add(name);
+            }
+        }
+
+        return values;
+    }
+
+    private static string Listed(IReadOnlyList<string> values) => values.Count switch
+    {
+        1 => values[0],
+        2 => $"{values[0]} and {values[1]}",
+        _ => $"{string.Join(", ", values.Take(values.Count - 1))} and {values[^1]}",
+    };
 
     /// <summary>
     /// The account and the run block, cut to what GitHub takes: step sentences are not bounded, and

@@ -1,6 +1,8 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using KnowledgeNetwork.Orchestration.Agents;
 using KnowledgeNetwork.Orchestration.GitHub;
+using KnowledgeNetwork.Orchestration.Profiles;
 using KnowledgeNetwork.Orchestration.Runs.BranchRecord;
 using KnowledgeNetwork.Orchestration.Runs.Coordination;
 using KnowledgeNetwork.Orchestration.Runs.LiveUpdates;
@@ -28,6 +30,8 @@ public class RunsController(
     IHostApplicationLifetime lifetime,
     ListedBoards boards,
     CardBoards cardBoards,
+    IHowARunGoesSource howARunGoes,
+    IAgentModels agentModels,
     ILogger<RunsController> logger) : ControllerBase
 {
     /// <summary>
@@ -180,17 +184,21 @@ public class RunsController(
             return BadRequest(new { error = "A run needs a repository, as owner and name — for example 'alwaysmiddle/KnowledgeNetwork-Code'." });
         }
 
-        // A refusing project's card cannot start a run: the project has no settings to run with.
-        // A GitHub failure here does not block the start; the later move is refused and told on
-        // the run instead.
-        if (boards.AnyRefusing && request.ItemId is { Length: > 0 } itemId)
+        // The board a card was started from is what finds its project, its profile and its personal
+        // file. The page sends it; a start that names only a card asks GitHub once for it.
+        var boardOwner = request.BoardOwner;
+        var boardNumber = request.BoardNumber;
+
+        if (request.ItemId is { Length: > 0 } itemId
+            && (string.IsNullOrWhiteSpace(boardOwner) || boardNumber is null))
         {
             try
             {
-                if (await cardBoards.OfAsync(itemId, cancellationToken) is { } card
-                    && boards.RefusalFor(card.Owner, card.Number) is { } sentence)
+                if (await cardBoards.OfAsync(itemId, cancellationToken) is { } card)
                 {
-                    return Conflict(new { error = sentence });
+                    boardOwner = card.Owner;
+                    boardNumber = card.Number;
+                    request = request with { BoardOwner = card.Owner, BoardNumber = card.Number };
                 }
             }
             catch (Exception ex) when (ex is GitHubCliException or ProjectBoardNotFoundException)
@@ -198,6 +206,15 @@ public class RunsController(
                 logger.LogWarning(
                     ex, "Could not find the board of card {ItemId} before starting its run.", itemId);
             }
+        }
+
+        // A refusing project's card cannot start a run: the project has no settings to run with.
+        // A GitHub failure here does not block the start; the later move is refused and told on
+        // the run instead.
+        if (boards.AnyRefusing && !string.IsNullOrWhiteSpace(boardOwner) && boardNumber is { } refusing
+            && boards.RefusalFor(boardOwner, refusing) is { } sentence)
+        {
+            return Conflict(new { error = sentence });
         }
 
         // Anything else wrong with the name is caught by workspace provisioning, which already
@@ -216,8 +233,56 @@ public class RunsController(
             // message is already a sentence.
             return BadRequest(new { error = ex.Message });
         }
+        catch (GitHubCliException ex)
+        {
+            logger.LogError(ex, "Could not read a profile on GitHub for a run in {Repository}.", request.Repository);
+
+            return StatusCode(StatusCodes.Status502BadGateway, new { error = ex.Message });
+        }
 
         return AcceptedAtAction(nameof(Get), new { id = run.Id }, run);
+    }
+
+    /// <summary>The values the Run choices preselect for a card, each with where it came from.</summary>
+    [HttpGet("defaults")]
+    [ProducesResponseType(typeof(RunDefaultsAnswer), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status502BadGateway)]
+    public async Task<ActionResult<RunDefaultsAnswer>> Defaults(
+        [FromQuery] string? repository,
+        [FromQuery] string? boardOwner,
+        [FromQuery] int? boardNumber,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            var found = await howARunGoes.FindAsync(
+                repository ?? "", boardOwner, boardNumber, cancellationToken);
+            var panel = await RunValues.ForPanelAsync(found, agentModels, cancellationToken);
+
+            return Ok(new RunDefaultsAnswer(
+                null,
+                found.Profile.Used.Name,
+                found.Profile.Used.Repository,
+                found.Profile.Used.Commit,
+                found.Fallback,
+                found.Notice,
+                panel.Writer,
+                panel.Reviewer,
+                panel.SecondReviewer,
+                panel.Level,
+                panel.LevelFrom,
+                panel.Warning));
+        }
+        catch (ArgumentException ex)
+        {
+            return Ok(RunDefaultsAnswer.Refused(ex.Message));
+        }
+        catch (GitHubCliException ex)
+        {
+            logger.LogError(ex, "Could not read a profile on GitHub for the Run choices.");
+
+            return StatusCode(StatusCodes.Status502BadGateway, new { error = ex.Message });
+        }
     }
 
     /// <summary>
@@ -435,4 +500,23 @@ public class RunsController(
     /// </summary>
     private CancellationTokenSource StopWaiting() =>
         CancellationTokenSource.CreateLinkedTokenSource(HttpContext.RequestAborted, lifetime.ApplicationStopping);
+}
+
+/// <summary>The values the Run choices preselect, each with its source, or why Start would refuse.</summary>
+public sealed record RunDefaultsAnswer(
+    string? Refusal,
+    string? Profile,
+    string? ProfileRepository,
+    string? ProfileCommit,
+    string? Fallback,
+    string? Notice,
+    PanelRole? Writer,
+    PanelRole? Reviewer,
+    PanelRole? SecondReviewer,
+    string? Level,
+    ValueSource? LevelFrom,
+    string? Warning)
+{
+    public static RunDefaultsAnswer Refused(string sentence) =>
+        new(sentence, null, null, null, null, null, null, null, null, null, null, null);
 }

@@ -39,6 +39,16 @@ public sealed class RepositoryFiles(IGhCliRunner gh) : IRepositoryFiles
         }
         """;
 
+    private const string FolderQuery = """
+        query($owner: String!, $name: String!, $expression: String!) {
+          repository(owner: $owner, name: $name) {
+            object(expression: $expression) {
+              ... on Tree { entries { name type oid } }
+            }
+          }
+        }
+        """;
+
     private const string BranchesQuery = """
         query($owner: String!, $name: String!, $search: String!) {
           repository(owner: $owner, name: $name) {
@@ -145,6 +155,48 @@ public sealed class RepositoryFiles(IGhCliRunner gh) : IRepositoryFiles
         return text is null
             ? new RepositoryFile(null, blobId, Unreadable: true)
             : new RepositoryFile(text, blobId, Unreadable: false);
+    }
+
+    public async Task<IReadOnlyList<RepositoryFolderEntry>?> FolderAsync(
+        string repository,
+        string commit,
+        string path,
+        CancellationToken cancellationToken = default)
+    {
+        var (owner, name) = Split(repository);
+
+        using var document = await QueryAsync(
+            FolderQuery,
+            [
+                GraphQlVariable.Text("owner", owner),
+                GraphQlVariable.Text("name", name),
+                GraphQlVariable.Text("expression", $"{commit}:{path}"),
+            ],
+            repository,
+            cancellationToken);
+
+        var project = RepositoryOf(document, repository);
+
+        // A blob answers as an empty object: the inline fragment on Tree does not apply.
+        if (!project.TryGetProperty("object", out var item) || item.ValueKind != JsonValueKind.Object)
+        {
+            return null;
+        }
+
+        if (!item.TryGetProperty("entries", out var entries) || entries.ValueKind != JsonValueKind.Array)
+        {
+            return null;
+        }
+
+        return
+        [
+            .. entries.EnumerateArray()
+                .Select(entry => new RepositoryFolderEntry(
+                    entry.TryGetProperty("name", out var entryName) ? entryName.GetString() ?? "" : "",
+                    entry.TryGetProperty("type", out var type)
+                        && string.Equals(type.GetString(), "tree", StringComparison.Ordinal),
+                    entry.TryGetProperty("oid", out var oid) ? oid.GetString() : null)),
+        ];
     }
 
     public async Task<RepositoryBranches> BranchesAsync(

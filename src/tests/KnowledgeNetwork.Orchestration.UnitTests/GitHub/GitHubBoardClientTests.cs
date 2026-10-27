@@ -43,6 +43,18 @@ public sealed partial class GitHubBoardClientTests
     }
 
     [Fact]
+    public async Task GetBoardAsync_Always_CarriesTheBoardsOwnerAndNumberOnEachCard()
+    {
+        // The Run panel names the card's board so a start finds its project's profile without asking.
+        var gh = new PretendGh(BoardResponse());
+
+        var board = await new GitHubBoardClient(gh, NullLogger<GitHubBoardClient>.Instance)
+            .GetBoardAsync("someone", 1);
+
+        board.Columns[0].Cards.ShouldAllBe(card => card.BoardOwner == "someone" && card.BoardNumber == 1);
+    }
+
+    [Fact]
     public async Task GetBoardAsync_ArchivedCardsExist_CountsGithubsTotal()
     {
         // 7 beside two cards: counting the cards would answer 2.

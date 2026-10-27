@@ -1,7 +1,17 @@
 import { describe, expect, it } from 'vitest'
 import type { AgentEntry } from '../api/agents'
+import type { RunDefaults } from '../api/runs'
 import type { ReviewLevel } from '../api/settings'
-import { canStartWith, defaultFor, secondReviewerFor, sentChoiceOf, withSecondReviewer } from './useAgentChoice'
+import {
+  canStartWith,
+  defaultChoice,
+  defaultFor,
+  keptBySetting,
+  reviewerAfterWriter,
+  secondReviewerFor,
+  sentChoiceOf,
+  withSecondReviewer,
+} from './useAgentChoice'
 import type { AgentChoice, RunChoice } from './useHeldStart'
 
 const claude: AgentEntry = {
@@ -191,5 +201,79 @@ describe('sentChoiceOf', () => {
 
   it('sentChoiceOf_NoLevelsServed_SendsThePick', () => {
     expect(sentChoiceOf(strict, [])).toEqual(strict)
+  })
+})
+
+const defaults = (over: Partial<RunDefaults> = {}): RunDefaults => ({
+  refusal: null,
+  profile: 'team',
+  profileRepository: 'acme/shop',
+  profileCommit: 'abc1234',
+  fallback: null,
+  notice: null,
+  warning: null,
+  writer: { agent: 'opencode', model: 'opencode/big-pickle', effort: '', from: 'Profile' },
+  reviewer: { agent: 'opencode', model: 'opencode/big-pickle', effort: '', from: 'Profile' },
+  secondReviewer: { agent: 'claude', model: 'sonnet', effort: 'xhigh', from: 'Automatic' },
+  level: 'Minimal',
+  levelFrom: 'Override',
+  ...over,
+})
+
+describe('defaultChoice', () => {
+  it('defaultChoice_TheServedDefaults_PreselectsTheirRolesAndLevel', () => {
+    const choice = defaultChoice([claude, opencode], levels, defaults())
+
+    expect(choice.writing).toEqual({ agent: 'opencode', model: 'opencode/big-pickle', effort: '' })
+    expect(choice.reviewing).toEqual({ agent: 'opencode', model: 'opencode/big-pickle', effort: '' })
+    expect(choice.secondReviewing).toEqual({ agent: 'claude', model: 'sonnet', effort: 'xhigh' })
+    expect(choice.level).toBe('Minimal')
+    expect(choice.changed).toEqual({
+      writing: false,
+      reviewing: false,
+      secondReviewing: false,
+      level: false,
+    })
+  })
+
+  it('defaultChoice_NoServedDefaults_FallsBackToTheAgentsAndFirstLevel', () => {
+    const choice = defaultChoice([claude, opencode], levels, null)
+
+    expect(choice.writing.agent).toBe('claude')
+    expect(choice.reviewing.agent).toBe('opencode')
+    expect(choice.level).toBe('')
+  })
+})
+
+describe('keptBySetting', () => {
+  it('keptBySetting_ProfileOrOverride_IsKept', () => {
+    expect(keptBySetting('Profile')).toBe(true)
+    expect(keptBySetting('Override')).toBe(true)
+  })
+
+  it('keptBySetting_AutomaticOrUnset_FollowsTheWriter', () => {
+    expect(keptBySetting('Automatic')).toBe(false)
+    expect(keptBySetting('ShippedProfile')).toBe(false)
+    expect(keptBySetting(null)).toBe(false)
+  })
+})
+
+describe('reviewerAfterWriter', () => {
+  it('reviewerAfterWriter_AnAutomaticReviewer_FollowsTheWriter', () => {
+    const choice = defaultChoice([claude, opencode], levels, defaults())
+
+    const next = reviewerAfterWriter([claude, opencode], choice, 'opencode', false)
+
+    expect(next.agent).toBe('claude')
+  })
+
+  it('reviewerAfterWriter_AProfileReviewer_StaysWhenTheWriterChanges', () => {
+    const choice = defaultChoice([claude, opencode], levels, defaults())
+    const picked = keptBySetting(defaults().reviewer?.from)
+
+    const next = reviewerAfterWriter([claude, opencode], choice, 'opencode', picked)
+
+    expect(next).toEqual(choice.reviewing)
+    expect(next.agent).toBe('opencode')
   })
 })

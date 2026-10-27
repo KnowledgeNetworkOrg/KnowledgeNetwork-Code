@@ -119,44 +119,6 @@ public sealed class ToolSettingsTests
     }
 
     [Theory]
-    [InlineData(0, 3, 3)]
-    [InlineData(5, 0, 3)]
-    [InlineData(5, 3, 0)]
-    public void WhyRefused_LoopRoundsBelowOne_Refuses(int review, int check, int conflict)
-    {
-        // A loop with no rounds would ask the person before trying anything; that is a run without
-        // the loop, which the workflow says, not a setting.
-        var settings = Complete();
-        settings.Runs = new RunOptions { RunsAtOnce = 2, ReviewRounds = review, CheckFixes = check, ConflictRounds = conflict };
-
-        settings.WhyRefused().ShouldBe("Each loop's rounds must be 1 or more.");
-    }
-
-    [Theory]
-    [InlineData("")]
-    [InlineData("Sometimes")]
-    public void WhyRefused_UnknownDefaultLevel_Refuses(string level)
-    {
-        var settings = Complete();
-        settings.Runs = new RunOptions { RunsAtOnce = 2, Level = level };
-
-        settings.WhyRefused().ShouldBe(
-            "The default review level must be one of Exhaustive, Strict, Balanced, Lenient, Minimal.");
-    }
-
-    [Fact]
-    public void WhyRefused_EachLevel_AcceptsIt()
-    {
-        foreach (var level in ReviewLevels.All)
-        {
-            var settings = Complete();
-            settings.Runs = new RunOptions { RunsAtOnce = 2, Level = level.Name };
-
-            settings.WhyRefused().ShouldBeNull();
-        }
-    }
-
-    [Theory]
     [InlineData(0)]
     [InlineData(-1)]
     public void WhyRefused_JudgeTimeLimitBelowOne_Refuses(int minutes)

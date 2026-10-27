@@ -143,7 +143,7 @@ public sealed class RunCoordinatorResumeAsyncTests : RunCoordinatorTestsBase
                 .WithPersonSteps(new PretendPersonSteps())
                 .WithJudge(RealJudge(store, folder))
                 .WithJudgeSessions(store)
-                .WithJudgeOptions(Judging())
+                .WithHowARunGoes(Judging())
                 .Build();
 
             var started = await coordinator.StartAsync(Request());

@@ -1,0 +1,220 @@
+using KnowledgeNetwork.Orchestration.Profiles;
+using KnowledgeNetwork.Orchestration.Runs.Coordination;
+using KnowledgeNetwork.Orchestration.Runs.RunModel;
+using Shouldly;
+
+namespace KnowledgeNetwork.Orchestration.UnitTests.Runs.Coordination;
+
+public sealed class RunValuesTests
+{
+    private const string PersonalFile = "C:/one/.kncode/settings.local.json";
+
+    public static TheoryData<
+        string, HowARunGoes?, HowARunGoes?, string?, string?, string?,
+        ValueSource, string, string?, string?> Roles => new()
+    {
+        {
+            "Writer",
+            new HowARunGoes { Writer = new RolePick { Agent = "opencode" } },
+            new HowARunGoes { Writer = new RolePick { Agent = "claude", Model = "opus" } },
+            "claude", "sonnet", "high",
+            ValueSource.RunChoices, "claude", "sonnet", "high"
+        },
+        {
+            "Writer",
+            new HowARunGoes { Writer = new RolePick { Agent = "opencode", Model = "big-pickle" } },
+            new HowARunGoes { Writer = new RolePick { Agent = "claude", Model = "opus", Effort = "high" } },
+            null, null, null,
+            ValueSource.Override, "opencode", "big-pickle", null
+        },
+        {
+            "Writer",
+            null,
+            new HowARunGoes { Writer = new RolePick { Agent = "opencode" } },
+            null, null, null,
+            ValueSource.Profile, "opencode", null, null
+        },
+        {
+            "Writer",
+            HowARunGoes.Parse("""{ "Writer": { "Model": "opus" } }""").Value,
+            new HowARunGoes { Writer = new RolePick { Agent = "opencode" } },
+            null, null, null,
+            ValueSource.Profile, "opencode", null, null
+        },
+        {
+            "Reviewer",
+            null,
+            new HowARunGoes(),
+            null, null, null,
+            ValueSource.Automatic, "", null, null
+        },
+        {
+            "Reviewer",
+            null,
+            new HowARunGoes { Reviewer = new RolePick { Agent = "opencode", Model = "big-pickle" } },
+            null, null, null,
+            ValueSource.Profile, "opencode", "big-pickle", null
+        },
+        {
+            "SecondReviewer",
+            null,
+            new HowARunGoes
+            {
+                Reviewer = new RolePick { Agent = "opencode", Model = "big-pickle" },
+                SecondReviewer = new RolePick { Agent = "opencode", Model = "big-pickle" },
+            },
+            null, null, null,
+            ValueSource.Profile, "opencode", "big-pickle", null
+        },
+        {
+            "Judge",
+            new HowARunGoes { Judge = new RolePick { Agent = "claude", Model = "opus" } },
+            new HowARunGoes { Judge = new RolePick { Agent = "off" } },
+            null, null, null,
+            ValueSource.Override, "claude", "opus", null
+        },
+        {
+            "Judge",
+            new HowARunGoes { Judge = new RolePick { Agent = "off" } },
+            new HowARunGoes { Judge = new RolePick { Agent = "claude", Model = "opus" } },
+            null, null, null,
+            ValueSource.Override, "off", null, null
+        },
+    };
+
+    public static TheoryData<string?, string?, string?, string, ValueSource> Levels => new()
+    {
+        { "Strict", "Lenient", "Minimal", "Minimal", ValueSource.RunChoices },
+        { "Strict", "Lenient", null, "Strict", ValueSource.Override },
+        { null, "Lenient", null, "Lenient", ValueSource.Profile },
+        { null, null, null, "Balanced", ValueSource.ShippedProfile },
+    };
+
+    public static TheoryData<string, int?, int?, int, ValueSource> Limits => new()
+    {
+        { "ReviewRounds", 4, 7, 4, ValueSource.Override },
+        { "ReviewRounds", null, 7, 7, ValueSource.Profile },
+        { "CheckFixes", null, 2, 2, ValueSource.Profile },
+        { "ConflictRounds", null, null, 3, ValueSource.ShippedProfile },
+    };
+
+    public static TheoryData<ValueSource, string> SourceWords => new()
+    {
+        { ValueSource.RunChoices, " (chosen for this run)" },
+        { ValueSource.Override, $" (from your own setting in {PersonalFile})" },
+        { ValueSource.Profile, " (from the profile 'team' in owner/home at abc1234)" },
+        { ValueSource.ShippedProfile, " (from the tool's default profile)" },
+        { ValueSource.Automatic, "" },
+    };
+
+    [Theory]
+    [MemberData(nameof(Roles))]
+    public void Role_EachSourceThatSetsIt_WinsInOrder(
+        string role,
+        HowARunGoes? overrides,
+        HowARunGoes? profile,
+        string? agent,
+        string? model,
+        string? effort,
+        ValueSource source,
+        string expectedAgent,
+        string? expectedModel,
+        string? expectedEffort)
+    {
+        var resolved = Values(overrides, profile).Role(role, agent, model, effort);
+
+        resolved.Source.ShouldBe(source);
+        resolved.Pick.ShouldBe(new AgentPick
+        {
+            Agent = expectedAgent,
+            Model = expectedModel,
+            Effort = expectedEffort,
+        });
+    }
+
+    [Theory]
+    [MemberData(nameof(Levels))]
+    public void Level_EachSourceThatSetsIt_WinsInOrder(
+        string? overrides, string? profile, string? named, string expected, ValueSource source)
+    {
+        var values = Values(
+            overrides is null ? null : new HowARunGoes { Level = overrides },
+            new HowARunGoes { Level = profile });
+
+        values.Level(named).ShouldBe(new ResolvedValue<string>(expected, source));
+    }
+
+    [Theory]
+    [MemberData(nameof(Limits))]
+    public void Limit_EachSourceThatSetsIt_WinsInOrder(
+        string key, int? overrides, int? profile, int expected, ValueSource source)
+    {
+        var values = Values(
+            overrides is null ? null : LimitOf(key, overrides.Value),
+            profile is null ? new HowARunGoes() : LimitOf(key, profile.Value));
+
+        values.Limit(key).ShouldBe(new ResolvedValue<int>(expected, source));
+    }
+
+    [Theory]
+    [MemberData(nameof(SourceWords))]
+    public void SourceWords_EachSource_NamesWhereItCameFrom(ValueSource source, string expected) =>
+        Values().SourceWords(source).ShouldBe(expected);
+
+    [Fact]
+    public void Level_RunChoicesSendOnlyTheLevel_TheRolesStayWithTheProfile()
+    {
+        var values = Values(
+            overrides: new HowARunGoes { Writer = new RolePick { Agent = "opencode" } },
+            profile: new HowARunGoes { Writer = new RolePick { Agent = "claude" }, Level = "Strict" });
+
+        values.Level("Minimal").ShouldBe(new ResolvedValue<string>("Minimal", ValueSource.RunChoices));
+        values.Role("Writer", null, null, null).Source.ShouldBe(ValueSource.Override);
+    }
+
+    [Fact]
+    public void Role_ProfileWithNoRepository_IsRecordedAsTheShippedProfile()
+    {
+        var values = Values(
+            profile: new HowARunGoes
+            {
+                Writer = new RolePick { Agent = "claude" },
+                Level = "Strict",
+                ReviewRounds = 4,
+            },
+            repository: null);
+
+        var writer = values.Role("Writer", null, null, null);
+
+        writer.Source.ShouldBe(ValueSource.ShippedProfile);
+        values.Level(null).Source.ShouldBe(ValueSource.ShippedProfile);
+        values.Limit("ReviewRounds").Source.ShouldBe(ValueSource.ShippedProfile);
+        values.SourceWords(writer.Source).ShouldBe(" (from the tool's default profile)");
+    }
+
+    private static HowARunGoes LimitOf(string key, int value) => key switch
+    {
+        "ReviewRounds" => new HowARunGoes { ReviewRounds = value },
+        "CheckFixes" => new HowARunGoes { CheckFixes = value },
+        "ConflictRounds" => new HowARunGoes { ConflictRounds = value },
+        _ => throw new ArgumentOutOfRangeException(nameof(key), key, "No such loop limit."),
+    };
+
+    private static RunValues Values(
+        HowARunGoes? overrides = null,
+        HowARunGoes? profile = null,
+        string? repository = "owner/home") =>
+        new(
+            new FoundProfile(
+                new ProfileUsed
+                {
+                    Name = "team",
+                    Repository = repository,
+                    Commit = repository is null ? null : "abc1234",
+                    AskedFor = "team",
+                },
+                profile ?? HowARunGoes.ShippedDefault,
+                []),
+            overrides ?? new HowARunGoes(),
+            PersonalFile);
+}

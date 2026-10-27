@@ -48,17 +48,6 @@ public sealed class OrchestrationServiceCollectionExtensionsTests
     }
 
     [Fact]
-    public void AddOrchestration_JudgeAgentOff_ReadsAsNoJudge()
-    {
-        using var built = new ConfiguredListedBoards("""{ "Judge": { "Agent": "off" } }""");
-
-        var judge = built.Get<IOptions<JudgeOptions>>().Value;
-
-        judge.Agent.ShouldBe("");
-        JudgePick.From(judge).ShouldBeNull();
-    }
-
-    [Fact]
     public void AddOrchestration_Always_ResolvesTheAgentStepRunnerAndItsResolveStep()
     {
         using var built = new ConfiguredListedBoards(null);

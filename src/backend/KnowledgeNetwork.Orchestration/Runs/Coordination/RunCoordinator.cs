@@ -2,6 +2,7 @@ using KnowledgeNetwork.Orchestration.Agents;
 using KnowledgeNetwork.Orchestration.Git;
 using KnowledgeNetwork.Orchestration.GitHub;
 using KnowledgeNetwork.Orchestration.Power;
+using KnowledgeNetwork.Orchestration.Profiles;
 using KnowledgeNetwork.Orchestration.Runs.BranchRecord;
 using KnowledgeNetwork.Orchestration.Runs.LiveUpdates;
 using KnowledgeNetwork.Orchestration.Runs.PullRequestText;
@@ -264,6 +265,7 @@ public sealed class RunCoordinator(
     IBranchClient branches,
     IStepCommits commits,
     StepSeal seal,
+    IHowARunGoesSource howARunGoes,
     PullRequestWords pullRequestWords,
     IRunStatusReporter reporter,
     IBoardStatusWriter board,
@@ -274,7 +276,6 @@ public sealed class RunCoordinator(
     TimeProvider time,
     ILogger<RunCoordinator> logger,
     ILoggerFactory loggerFactory,
-    IOptionsMonitor<JudgeOptions> judgeOptions,
     IConflictJudge judge,
     IJudgeSessions judgeSessions,
     ILockedFilesGuard lockedFiles) : IRunCoordinator, IDisposable
@@ -320,43 +321,94 @@ public sealed class RunCoordinator(
             throw new ArgumentException(refusal);
         }
 
-        var agent = AgentAndModelChoice.Named(request.Agent) ?? "claude";
-        var reviewer = AgentAndModelChoice.Named(request.Reviewer);
-        var secondReviewer = AgentAndModelChoice.Named(request.SecondReviewer);
+        var found = await howARunGoes.FindAsync(
+            request.Repository, request.BoardOwner, request.BoardNumber, cancellationToken);
+
+        if (found.Notice is { } notice)
+        {
+            logger.LogWarning("{Notice}", notice);
+        }
+
+        if (found.Profile.Unread.Count > 0)
+        {
+            logger.LogWarning(
+                "The profile {Profile} has keys this version does not read: {Keys}.",
+                found.Profile.Used.Name,
+                string.Join(", ", found.Profile.Unread));
+        }
+
+        var values = new RunValues(found.Profile, found.Overrides, found.PersonalFile ?? "");
+        var writerValue = values.Role("Writer", request.Agent, request.Model, request.Effort);
+        var reviewerValue = values.Role(
+            "Reviewer", request.Reviewer, request.ReviewerModel, request.ReviewerEffort);
+        var secondValue = values.Role(
+            "SecondReviewer", request.SecondReviewer, request.SecondReviewerModel, request.SecondReviewerEffort);
+        var judgeValue = values.Role("Judge", null, null, null);
 
         // A step may name its own agent (ADR-006), and that name must be one this tool can run
         // before a run exists, in the same sentence as the run's own. A step that names none is
         // not an error: the choice made at start is stamped on it below.
         var stepAgents = list.Select(step => AgentAndModelChoice.Named(step.Agent)).OfType<string>().ToList();
-        string?[] named = [agent, reviewer, secondReviewer, .. stepAgents];
 
-        foreach (var name in named)
+        foreach (var name in stepAgents)
         {
-            if (name is not null && !agents.Supports(name))
+            if (!agents.Supports(name))
             {
                 throw new ArgumentException(
                     $"Unknown agent '{name}'. Known agents: {string.Join(", ", agents.Names)}.");
             }
         }
 
+        foreach (var (role, source, pick) in new[]
+                 {
+                     ("writer", writerValue.Source, writerValue.Pick),
+                     ("reviewer", reviewerValue.Source, reviewerValue.Pick),
+                     ("second reviewer", secondValue.Source, secondValue.Pick),
+                 })
+        {
+            if (source == ValueSource.Automatic || string.IsNullOrWhiteSpace(pick.Agent))
+            {
+                continue;
+            }
+
+            if (!agents.Supports(pick.Agent))
+            {
+                throw new ArgumentException(
+                    $"Unknown agent '{pick.Agent}'. Known agents: {string.Join(", ", agents.Names)}."
+                    + values.SourceWords(source));
+            }
+
+            if (string.Equals(pick.Agent.Trim(), "off", StringComparison.OrdinalIgnoreCase))
+            {
+                throw new ArgumentException(
+                    $"Only the judge may be off, so the {role} cannot be 'off'."
+                    + values.SourceWords(source));
+            }
+        }
+
         // Asked only once every name is known, because asking starts each agent's own program.
         var listed = await agentModels.ListAsync(cancellationToken);
 
-        var writing = AgentAndModelChoice.Chosen(
-            agent, AgentAndModelChoice.Named(request.Model), AgentAndModelChoice.Named(request.Effort), listed);
-        var reviewing = AgentAndModelChoice.Chosen(
-            reviewer ?? AgentAndModelChoice.OtherThan(writing.Agent, listed),
-            AgentAndModelChoice.Named(request.ReviewerModel),
-            AgentAndModelChoice.Named(request.ReviewerEffort),
-            listed);
+        var writing = WithSource(
+            () => AgentAndModelChoice.Chosen(writerValue.Pick.Agent, writerValue.Pick.Model, writerValue.Pick.Effort, listed),
+            writerValue.Source,
+            values);
+        var reviewing = reviewerValue.Source == ValueSource.Automatic
+            ? AgentAndModelChoice.Chosen(
+                AgentAndModelChoice.OtherThan(writing.Agent, listed), null, null, listed)
+            : WithSource(
+                () => AgentAndModelChoice.Chosen(
+                    reviewerValue.Pick.Agent, reviewerValue.Pick.Model, reviewerValue.Pick.Effort, listed),
+                reviewerValue.Source,
+                values);
 
-        var second = secondReviewer is null
+        var second = secondValue.Source == ValueSource.Automatic
             ? AgentAndModelChoice.SecondReviewer(writing, reviewing, listed)
-            : AgentAndModelChoice.Chosen(
-                secondReviewer,
-                AgentAndModelChoice.Named(request.SecondReviewerModel),
-                AgentAndModelChoice.Named(request.SecondReviewerEffort),
-                listed);
+            : WithSource(
+                () => AgentAndModelChoice.Chosen(
+                    secondValue.Pick.Agent, secondValue.Pick.Model, secondValue.Pick.Effort, listed),
+                secondValue.Source,
+                values);
 
         // A step that names its own agent keeps its model unchecked: that is the workflow's
         // configuration, and #162 does not second-guess a configured one. Its agent still has to be
@@ -369,7 +421,8 @@ public sealed class RunCoordinator(
         // A step that names only a model takes its agent from the choice above, so nobody ever
         // configured that pairing: it is judged like a model chosen at start, and stored as that
         // agent spells it. Stamped here, before a run exists, because a refusal comes from it.
-        var steps = list.Select(step => AgentAndModelChoice.Stamped(step, writing, reviewing, reviewer, listed)).ToList();
+        var namedReviewer = reviewerValue.Source == ValueSource.Automatic ? null : reviewerValue.Pick.Agent;
+        var steps = list.Select(step => AgentAndModelChoice.Stamped(step, writing, reviewing, namedReviewer, listed)).ToList();
 
         // A card run again while an earlier run of it is still on the board sits where that run
         // moved it, so the column Discard puts it back in is the earliest run's — even if the
@@ -381,34 +434,47 @@ public sealed class RunCoordinator(
             .FirstOrDefault(status => status is not null)
             ?? request.StartedFromStatus;
 
-        // The loops' limits are the person's settings as they stand now, and the run keeps them: a
-        // setting changed later never moves the limit under a run already going, nor under its retry.
-        var limits = runOptions.CurrentValue;
-        var numbered = Workflow.NewSteps(steps.Select(step => AgentAndModelChoice.Limited(step, limits)));
+        // The loops' limits are resolved for this run and kept: a profile changed later never moves
+        // the limit under a run already going, nor under its retry.
+        var reviewRounds = values.Limit("ReviewRounds");
+        var checkFixes = values.Limit("CheckFixes");
+        var conflictRounds = values.Limit("ConflictRounds");
+        var numbered = Workflow.NewSteps(steps.Select(step =>
+            AgentAndModelChoice.Limited(step, reviewRounds.Value, checkFixes.Value, conflictRounds.Value)));
 
-        // The level is picked for this run and stamped on it, so a setting changed later never
-        // changes what an existing run does. An empty name takes the settings' default; a name the
-        // tool does not know is refused before any run exists.
-        var levelName = AgentAndModelChoice.Named(request.Level);
-        var level = levelName is null
-            ? ReviewLevels.Named(limits.Level) ?? ReviewLevels.Balanced
-            : ReviewLevels.Named(levelName)
-                ?? throw new ArgumentException(
-                    $"Unknown review level '{levelName}'. Known levels: "
-                        + string.Join(", ", ReviewLevels.All.Select(known => known.Name))
-                        + ".");
+        // The level is resolved for this run and stamped on it, so a profile changed later never
+        // changes what an existing run does.
+        var levelValue = values.Level(request.Level);
+        var level = ReviewLevels.Named(levelValue.Value)
+            ?? throw new ArgumentException(
+                $"Unknown review level '{levelValue.Value}'. Known levels: "
+                + string.Join(", ", ReviewLevels.All.Select(known => known.Name))
+                + "."
+                + values.SourceWords(levelValue.Source));
 
-        // The judge's pick is read now and kept on the run, so a setting changed later never moves
-        // it under a run already going (ADR-014 §1). A bad judge setting never refuses a run.
-        var picked = JudgePick.From(judgeOptions.CurrentValue);
+        // The judge's pick is resolved now and kept on the run. A bad judge setting never refuses a
+        // run: an agent this tool does not have leaves it with no judge (ADR-014 §1).
+        JudgePick? picked = null;
 
-        if (picked is not null && !agents.Supports(picked.Agent))
+        if (judgeValue.Source != ValueSource.Automatic
+            && !string.IsNullOrWhiteSpace(judgeValue.Pick.Agent)
+            && !string.Equals(judgeValue.Pick.Agent.Trim(), "off", StringComparison.OrdinalIgnoreCase))
         {
-            logger.LogWarning(
-                "The conflict judge names an agent this tool cannot run ({Agent}), so this run has no judge.",
-                picked.Agent);
+            picked = new JudgePick
+            {
+                Agent = judgeValue.Pick.Agent.Trim(),
+                Model = judgeValue.Pick.Model,
+                Effort = judgeValue.Pick.Effort,
+            };
 
-            picked = null;
+            if (!agents.Supports(picked.Agent))
+            {
+                logger.LogWarning(
+                    "The conflict judge names an agent this tool cannot run ({Agent}), so this run has no judge.",
+                    picked.Agent);
+
+                picked = null;
+            }
         }
 
         var run = new Run
@@ -420,9 +486,33 @@ public sealed class RunCoordinator(
             Judge = picked,
             Picks = new RunPicks
             {
-                Writer = new AgentPick { Agent = writing.Agent, Model = writing.Model, Effort = writing.Effort },
-                Reviewer = new AgentPick { Agent = reviewing.Agent, Model = reviewing.Model, Effort = reviewing.Effort },
-                SecondReviewer = new AgentPick { Agent = second.Agent, Model = second.Model, Effort = second.Effort },
+                Writer = new AgentPick
+                {
+                    Agent = writing.Agent,
+                    Model = writing.Model,
+                    Effort = writing.Effort,
+                    From = writerValue.Source,
+                },
+                Reviewer = new AgentPick
+                {
+                    Agent = reviewing.Agent,
+                    Model = reviewing.Model,
+                    Effort = reviewing.Effort,
+                    From = reviewerValue.Source,
+                },
+                SecondReviewer = new AgentPick
+                {
+                    Agent = second.Agent,
+                    Model = second.Model,
+                    Effort = second.Effort,
+                    From = secondValue.Source,
+                },
+                Profile = values.Profile,
+                JudgeFrom = judgeValue.Source,
+                LevelFrom = levelValue.Source,
+                ReviewRoundsFrom = reviewRounds.Source,
+                CheckFixesFrom = checkFixes.Source,
+                ConflictRoundsFrom = conflictRounds.Source,
             },
             CardNumber = request.CardNumber,
             CardTitle = request.CardTitle?.Trim() ?? "",
@@ -435,6 +525,19 @@ public sealed class RunCoordinator(
         };
 
         return _parts.Queueing.StartOrQueue(run, StartFresh, TryStartQueued, _stopping.Token);
+    }
+
+    /// <summary>The choice, with where it came from said after a refusal that names it.</summary>
+    private static AgentChoice WithSource(Func<AgentChoice> choose, ValueSource source, RunValues values)
+    {
+        try
+        {
+            return choose();
+        }
+        catch (ArgumentException ex)
+        {
+            throw new ArgumentException(ex.Message + values.SourceWords(source), ex);
+        }
     }
 
     /// <summary>Makes a fresh attempt for a run the queue is starting, and launches its work.</summary>

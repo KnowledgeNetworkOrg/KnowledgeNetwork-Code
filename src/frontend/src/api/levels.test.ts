@@ -5,7 +5,6 @@ import {
   offeredLevels,
   preselectedLevel,
   secondReviewerPart,
-  settingsLevelChoices,
 } from './levels'
 import type { ReviewLevel } from './settings'
 
@@ -115,29 +114,5 @@ describe('levelKept', () => {
 
   it('levelKept_NothingServed_IsEmptySoTheServerChooses', () => {
     expect(levelKept('Strict', 'Strict', [])).toBe('')
-  })
-})
-
-describe('settingsLevelChoices', () => {
-  it('settingsLevelChoices_StoredOfferedLevel_ListsTheFourAndSelectsIt', () => {
-    const choices = settingsLevelChoices('Lenient', SERVED)
-    expect(choices.value).toBe('Lenient')
-    expect(choices.options.map((option) => option.value)).toEqual(['Strict', 'Balanced', 'Lenient', 'Minimal'])
-  })
-
-  it('settingsLevelChoices_StoredExhaustive_ListsItAsNotOfferedYetAndSelectsIt', () => {
-    const choices = settingsLevelChoices('Exhaustive', SERVED)
-    expect(choices.value).toBe('Exhaustive')
-    expect(choices.options.at(-1)).toEqual({ value: 'Exhaustive', label: 'Exhaustive (not offered yet)' })
-  })
-
-  it('settingsLevelChoices_StoredNoLevelAtAll_SelectsBalanced', () => {
-    expect(settingsLevelChoices('Sometimes', SERVED).value).toBe(DEFAULT_LEVEL)
-    expect(settingsLevelChoices('Sometimes', SERVED).options).toHaveLength(4)
-  })
-
-  it('settingsLevelChoices_StoredNothing_SelectsBalanced', () => {
-    expect(settingsLevelChoices(null, SERVED).value).toBe(DEFAULT_LEVEL)
-    expect(settingsLevelChoices('', SERVED).value).toBe(DEFAULT_LEVEL)
   })
 })

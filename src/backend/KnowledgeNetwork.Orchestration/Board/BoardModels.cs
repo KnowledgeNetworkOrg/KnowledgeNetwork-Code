@@ -21,6 +21,12 @@ public sealed record BoardCard
 
     public required string Title { get; init; }
 
+    /// <summary>The login that owns the board this card sits on, so a start can find its project.</summary>
+    public string? BoardOwner { get; init; }
+
+    /// <summary>The board's number, beside <see cref="BoardOwner"/>.</summary>
+    public int? BoardNumber { get; init; }
+
     /// <summary>OPEN / CLOSED / MERGED as GitHub reports it. Null for draft items.</summary>
     public string? State { get; init; }
 

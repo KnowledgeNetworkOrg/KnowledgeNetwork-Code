@@ -1619,7 +1619,7 @@ public sealed class ConflictJudgeTests : IDisposable
             new TestAgentRegistry(harness(server)),
             agentModels ?? new PretendAgentModels(PretendAgentModels.Claude, PretendAgentModels.Opencode),
             server,
-            new FixedOptions<JudgeOptions>(new JudgeOptions { Agent = "claude", TimeLimitMinutes = 15 }),
+            new FixedOptions<JudgeOptions>(new JudgeOptions { TimeLimitMinutes = 15 }),
             data,
             TimeProvider.System,
             NullLogger<ConflictJudge>.Instance,

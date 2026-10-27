@@ -114,9 +114,20 @@ changes them by pull request; the tool never writes that file. **This computer's
 `~/.kncode/computer.json`: its name, the checkouts it serves, the branch picked for each, and
 how many runs it takes at once. **The person's** are in `~/.kncode/settings.json`: the silence
 lengths, the time limits and the person's own values.
+
 The Settings page writes the last two and takes effect without a restart. `UserFolder` names
 another folder in place of `~/.kncode/`, from the command line, the environment or
 `appsettings.json`.
+
+**Profiles** are how a run goes: the writer, the two reviewers and the judge's agent, model and
+effort, the review level and the three loop limits. A project's repository commits them in
+`.kncode/profiles/<name>/profile.json`, and names its team's default with `DefaultProfile` in its
+shared file. A team changes its profile by pull request; the tool never writes it. A run takes
+each value from the first of these that sets it: the Run choices for that run, the person's
+override in the project's personal file, the active profile, then the profile the tool ships. The
+tool reads a profile from GitHub at the branch a computer picks, so a merged change counts on every
+computer with no pull. The profile a run took, and where each value came from, are stored on the
+run and named in its pull request.
 
 **Those files do not travel with the repository, and neither do the isolated working
 copies runs are given.** On a new machine you need the prerequisites above, a

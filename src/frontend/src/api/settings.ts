@@ -64,23 +64,9 @@ export interface RunSettings {
   silenceNoteMinutes: number
   /** Silent minutes before a step is stopped; 0 turns the stop off. */
   silenceStopMinutes: number
-  /** Rounds of review before a run asks the person; 1 or more. A run keeps the value it started with. */
-  reviewRounds: number
-  /** The review level a new run starts at unless the person picks another. */
-  level: string
-  /** Fixes a failing Check gets before a run asks the person; 1 or more. */
-  checkFixes: number
-  /** Tries at a merge conflict before Land asks the person; 1 or more. */
-  conflictRounds: number
 }
 
 export interface JudgeSettings {
-  /** The agent that reads each run at fixed moments (ADR-014); empty is off. */
-  agent: string
-  /** The model that agent runs with; empty or null is the agent's configured model. */
-  model: string | null
-  /** The effort that agent runs with; empty or null is the agent's configured effort. */
-  effort: string | null
   /** Minutes a session may run before it is stopped and recorded as not run; 1 or more. */
   timeLimitMinutes: number
 }
@@ -96,15 +82,7 @@ export interface ToolSettings {
  * which means the same. The saved view and the draft both go through this, so the unsaved-changes
  * check never lights for a change nobody made, and the page always sends empty, never null.
  */
-export const settled = (settings: ToolSettings): ToolSettings => ({
-  ...settings,
-  judge: {
-    ...settings.judge,
-    agent: settings.judge.agent ?? '',
-    model: settings.judge.model ?? '',
-    effort: settings.judge.effort ?? '',
-  },
-})
+export const settled = (settings: ToolSettings): ToolSettings => settings
 
 /** A mapping pointing at a column the board no longer has. */
 export interface MissingStatus {
@@ -217,3 +195,4 @@ export const fetchBranches = (path: string, query: string, signal?: AbortSignal)
   const search = new URLSearchParams({ path, query })
   return request<BranchList>(`/api/settings/branches?${search.toString()}`, { signal })
 }
+

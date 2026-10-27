@@ -121,6 +121,35 @@ public sealed class SqliteRunStoreTests : IDisposable
     }
 
     [Fact]
+    public void Find_PicksStoredBeforeProfiles_LoadsWithoutProfileOrSources()
+    {
+        // A row written before this card carries the three picks and nothing else; it must still load.
+        var store = NewStore();
+        var run = NewRun() with
+        {
+            Picks = new RunPicks
+            {
+                Writer = new AgentPick { Agent = "claude", Model = "sonnet" },
+                Reviewer = new AgentPick { Agent = "opencode", Model = "big-pickle" },
+                SecondReviewer = new AgentPick { Agent = "claude", Model = "opus" },
+            },
+        };
+
+        store.Add(run);
+        RemoveNewFieldsFromStoredPicks(run.Id);
+
+        var found = store.Find(run.Id);
+
+        found.ShouldNotBeNull();
+        found!.Picks.ShouldNotBeNull();
+        found.Picks.Writer.Agent.ShouldBe("claude");
+        found.Picks.Profile.ShouldBeNull();
+        found.Picks.Writer.From.ShouldBeNull();
+        found.Picks.JudgeFrom.ShouldBeNull();
+        found.Picks.LevelFrom.ShouldBeNull();
+    }
+
+    [Fact]
     public void Find_StepsStoredWithoutAReviewerRole_ReadTheJourneyReviewer()
     {
         var store = NewStore();
@@ -2684,6 +2713,32 @@ public sealed class SqliteRunStoreTests : IDisposable
         connection.Execute(
             "UPDATE Runs SET Steps = @Steps WHERE Id = @Id",
             new { Steps = steps.ToJsonString(), Id = id });
+    }
+
+    /// <summary>Rewrites a stored row's picks to the shape a run stored before profiles carried.</summary>
+    private void RemoveNewFieldsFromStoredPicks(string id)
+    {
+        using var connection = Open();
+
+        var picksText = connection.QuerySingle<string>(
+            "SELECT Picks FROM Runs WHERE Id = @Id", new { Id = id });
+
+        var picks = JsonNode.Parse(picksText)!.AsObject();
+        picks.Remove("profile").ShouldBeTrue("The stored picks had no profile.");
+        picks.Remove("judgeFrom").ShouldBeTrue("The stored picks had no judge source.");
+        picks.Remove("levelFrom").ShouldBeTrue("The stored picks had no level source.");
+        picks.Remove("reviewRoundsFrom").ShouldBeTrue("The stored picks had no review-rounds source.");
+        picks.Remove("checkFixesFrom").ShouldBeTrue("The stored picks had no check-fixes source.");
+        picks.Remove("conflictRoundsFrom").ShouldBeTrue("The stored picks had no conflict-rounds source.");
+
+        foreach (var role in new[] { "writer", "reviewer", "secondReviewer" })
+        {
+            picks[role]!.AsObject().Remove("from").ShouldBeTrue($"The stored {role} had no source.");
+        }
+
+        connection.Execute(
+            "UPDATE Runs SET Picks = @Picks WHERE Id = @Id",
+            new { Picks = picks.ToJsonString(), Id = id });
     }
 
     private SqliteRunStore NewStore() => new(_path, NullLogger<SqliteRunStore>.Instance, TimeProvider.System);

@@ -19,6 +19,10 @@ export interface BoardCard {
   /** Issue or pull request number. Null for draft items that exist only on the project. */
   number: number | null
   title: string
+  /** The login that owns the board this card sits on. */
+  boardOwner?: string | null
+  /** The board's number, beside `boardOwner`. */
+  boardNumber?: number | null
   /** OPEN / CLOSED / MERGED as GitHub reports it. */
   state: string | null
   /** When GitHub closed the issue or pull request, its own ISO 8601 moment. Null while open. */

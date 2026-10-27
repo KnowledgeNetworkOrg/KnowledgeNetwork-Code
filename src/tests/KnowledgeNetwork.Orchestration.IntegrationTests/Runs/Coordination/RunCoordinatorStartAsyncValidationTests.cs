@@ -61,7 +61,8 @@ public sealed class RunCoordinatorStartAsyncValidationTests : RunCoordinatorTest
 
                 var refused = await Should.ThrowAsync<ArgumentException>(() => coordinator.StartAsync(request));
 
-                refused.Message.ShouldBe("Unknown agent 'codex'. Known agents: claude, opencode.");
+                refused.Message.ShouldBe(
+                    "Unknown agent 'codex'. Known agents: claude, opencode. (chosen for this run)");
             }
 
             unknownListing.Asked.ShouldBe(0);
@@ -91,7 +92,8 @@ public sealed class RunCoordinatorStartAsyncValidationTests : RunCoordinatorTest
                 var refused = await Should.ThrowAsync<ArgumentException>(
                     () => chosen.StartAsync(Request() with { Agent = "opencode" }));
 
-                refused.Message.ShouldBe("Agent 'opencode' is not available. 'opencode models' printed no models.");
+                refused.Message.ShouldBe(
+                    "Agent 'opencode' is not available. 'opencode models' printed no models. (chosen for this run)");
             }
 
             using (var namedStep = new RunCoordinatorBuilder(store)

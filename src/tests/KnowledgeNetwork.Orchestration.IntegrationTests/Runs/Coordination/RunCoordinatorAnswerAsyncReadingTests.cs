@@ -1,3 +1,4 @@
+using KnowledgeNetwork.Orchestration.Profiles;
 using KnowledgeNetwork.Orchestration.Runs.Coordination;
 using KnowledgeNetwork.Orchestration.Runs.RunModel;
 using KnowledgeNetwork.Orchestration.Runs.Storage;
@@ -103,7 +104,7 @@ public sealed class RunCoordinatorAnswerAsyncReadingTests : RunCoordinatorTestsB
             using var coordinator = new RunCoordinatorBuilder(store)
                 .WithAgentSteps(FlaggingOnce())
                 .WithJudge(judge)
-                .WithJudgeOptions(Judging())
+                .WithHowARunGoes(Judging())
                 .Build();
 
             var started = await coordinator.StartAsync(Request());
@@ -148,7 +149,7 @@ public sealed class RunCoordinatorAnswerAsyncReadingTests : RunCoordinatorTestsB
                 .WithAgentSteps(Reviewing(ReviewVerdict.Revise, ReviewVerdict.Pass))
                 .WithJudge(judge)
                 .WithJudgeSessions(store)
-                .WithJudgeOptions(Judging())
+                .WithHowARunGoes(Judging())
                 .Build();
 
             var started = await coordinator.StartAsync(Request());
@@ -198,7 +199,7 @@ public sealed class RunCoordinatorAnswerAsyncReadingTests : RunCoordinatorTestsB
             using var coordinator = new RunCoordinatorBuilder(store)
                 .WithAgentSteps(steps)
                 .WithJudge(judge)
-                .WithJudgeOptions(Judging())
+                .WithHowARunGoes(Judging())
                 .Build();
 
             var started = await coordinator.StartAsync(Request(ReviewLevels.BalancedName));
@@ -243,7 +244,7 @@ public sealed class RunCoordinatorAnswerAsyncReadingTests : RunCoordinatorTestsB
                 .WithAgentSteps(FlaggingOnce())
                 .WithJudge(judge)
                 .WithJudgeSessions(store)
-                .WithJudgeOptions(Judging())
+                .WithHowARunGoes(Judging())
                 .Build();
 
             var started = await coordinator.StartAsync(Request());
@@ -296,7 +297,7 @@ public sealed class RunCoordinatorAnswerAsyncReadingTests : RunCoordinatorTestsB
             using var coordinator = new RunCoordinatorBuilder(store)
                 .WithAgentSteps(steps)
                 .WithJudge(judge)
-                .WithJudgeOptions(Judging())
+                .WithHowARunGoes(Judging())
                 .Build();
 
             var started = await coordinator.StartAsync(Request(ReviewLevels.BalancedName));
@@ -333,7 +334,7 @@ public sealed class RunCoordinatorAnswerAsyncReadingTests : RunCoordinatorTestsB
             using var coordinator = new RunCoordinatorBuilder(store)
                 .WithAgentSteps(FlaggingOnce())
                 .WithJudge(judge)
-                .WithJudgeOptions(Judging())
+                .WithHowARunGoes(Judging())
                 .Build();
 
             var started = await coordinator.StartAsync(Request());
@@ -371,7 +372,7 @@ public sealed class RunCoordinatorAnswerAsyncReadingTests : RunCoordinatorTestsB
             using var coordinator = new RunCoordinatorBuilder(store)
                 .WithAgentSteps(FlaggingOnce())
                 .WithJudge(judge)
-                .WithJudgeOptions(Judging())
+                .WithHowARunGoes(Judging())
                 .Build();
 
             var started = await coordinator.StartAsync(Request());
@@ -399,7 +400,7 @@ public sealed class RunCoordinatorAnswerAsyncReadingTests : RunCoordinatorTestsB
             using var coordinator = new RunCoordinatorBuilder(store)
                 .WithAgentSteps(FlaggingOnce())
                 .WithJudge(judge)
-                .WithJudgeOptions(Judging())
+                .WithHowARunGoes(Judging())
                 .Build();
 
             var started = await coordinator.StartAsync(Request());
@@ -439,7 +440,7 @@ public sealed class RunCoordinatorAnswerAsyncReadingTests : RunCoordinatorTestsB
             using var coordinator = new RunCoordinatorBuilder(store)
                 .WithAgentSteps(FlaggingOnce())
                 .WithJudge(judge)
-                .WithJudgeOptions(Judging())
+                .WithHowARunGoes(Judging())
                 .Build();
 
             var started = await coordinator.StartAsync(Request());
@@ -475,7 +476,7 @@ public sealed class RunCoordinatorAnswerAsyncReadingTests : RunCoordinatorTestsB
             using var coordinator = new RunCoordinatorBuilder(store)
                 .WithAgentSteps(FlaggingOnce())
                 .WithJudge(judge)
-                .WithJudgeOptions(Judging())
+                .WithHowARunGoes(Judging())
                 .Build();
 
             var started = await coordinator.StartAsync(Request());
@@ -504,7 +505,7 @@ public sealed class RunCoordinatorAnswerAsyncReadingTests : RunCoordinatorTestsB
             using var coordinator = new RunCoordinatorBuilder(store)
                 .WithAgentSteps(FlaggingOnce())
                 .WithJudge(judge)
-                .WithJudgeOptions(Judging())
+                .WithHowARunGoes(Judging())
                 .Build();
 
             await PausedAtADecide(coordinator, store);
@@ -524,7 +525,7 @@ public sealed class RunCoordinatorAnswerAsyncReadingTests : RunCoordinatorTestsB
             using var coordinator = new RunCoordinatorBuilder(store)
                 .WithAgentSteps(FlaggingOnce())
                 .WithJudge(judge)
-                .WithJudgeOptions(new FixedOptions<JudgeOptions>(new JudgeOptions { Agent = "" }))
+                .WithHowARunGoes(HowARunGoesSource(HowARunGoes.ShippedDefault with { Judge = null }))
                 .Build();
 
             var started = await coordinator.StartAsync(Request());
@@ -554,7 +555,7 @@ public sealed class RunCoordinatorAnswerAsyncReadingTests : RunCoordinatorTestsB
             using var coordinator = new RunCoordinatorBuilder(store)
                 .WithAgentSteps(Checking(CheckVerdict.Fail))
                 .WithJudge(judge)
-                .WithJudgeOptions(Judging())
+                .WithHowARunGoes(Judging())
                 .Build();
 
             var started = await coordinator.StartAsync(Request());
@@ -582,7 +583,7 @@ public sealed class RunCoordinatorAnswerAsyncReadingTests : RunCoordinatorTestsB
                 .WithAgentSteps(new PretendSteps(PretendSteps.Fine))
                 .WithLockedFiles(locked)
                 .WithJudge(judge)
-                .WithJudgeOptions(Judging())
+                .WithHowARunGoes(Judging())
                 .Build();
 
             var started = await coordinator.StartAsync(Request());
@@ -618,7 +619,7 @@ public sealed class RunCoordinatorAnswerAsyncReadingTests : RunCoordinatorTestsB
                 .WithAgentSteps(FlaggingOnce())
                 .WithLockedFiles(locked)
                 .WithJudge(judge)
-                .WithJudgeOptions(Judging())
+                .WithHowARunGoes(Judging())
                 .Build();
 
             var started = await coordinator.StartAsync(Request());
@@ -659,7 +660,7 @@ public sealed class RunCoordinatorAnswerAsyncReadingTests : RunCoordinatorTestsB
                 .WithAgentSteps(FlaggingOnce())
                 .WithLockedFiles(locked)
                 .WithJudge(judge)
-                .WithJudgeOptions(Judging())
+                .WithHowARunGoes(Judging())
                 .Build();
 
             var started = await coordinator.StartAsync(Request());
@@ -701,7 +702,7 @@ public sealed class RunCoordinatorAnswerAsyncReadingTests : RunCoordinatorTestsB
                 .WithAgentSteps(FlaggingOnce())
                 .WithLockedFiles(locked)
                 .WithJudge(judge)
-                .WithJudgeOptions(Judging())
+                .WithHowARunGoes(Judging())
                 .Build();
 
             var started = await coordinator.StartAsync(Request());
@@ -743,7 +744,7 @@ public sealed class RunCoordinatorAnswerAsyncReadingTests : RunCoordinatorTestsB
                 .WithLockedFiles(locked)
                 .WithJudge(judge)
                 .WithJudgeSessions(store)
-                .WithJudgeOptions(Judging())
+                .WithHowARunGoes(Judging())
                 .Build();
 
             var started = await coordinator.StartAsync(Request());
@@ -795,7 +796,7 @@ public sealed class RunCoordinatorAnswerAsyncReadingTests : RunCoordinatorTestsB
                 .WithLockedFiles(locked)
                 .WithJudge(judge)
                 .WithJudgeSessions(store)
-                .WithJudgeOptions(Judging())
+                .WithHowARunGoes(Judging())
                 .Build();
 
             var started = await coordinator.StartAsync(Request());
@@ -812,7 +813,7 @@ public sealed class RunCoordinatorAnswerAsyncReadingTests : RunCoordinatorTestsB
             using var after = new RunCoordinatorBuilder(store)
                 .WithJudge(new RecordingJudge())
                 .WithJudgeSessions(store)
-                .WithJudgeOptions(Judging())
+                .WithHowARunGoes(Judging())
                 .Build();
 
             await after.EndInterruptedRunsAsync();
@@ -841,7 +842,7 @@ public sealed class RunCoordinatorAnswerAsyncReadingTests : RunCoordinatorTestsB
             using var coordinator = new RunCoordinatorBuilder(store)
                 .WithAgentSteps(FlaggingOnce())
                 .WithJudge(judge)
-                .WithJudgeOptions(Judging())
+                .WithHowARunGoes(Judging())
                 .Build();
 
             var started = await coordinator.StartAsync(Request());
@@ -868,7 +869,7 @@ public sealed class RunCoordinatorAnswerAsyncReadingTests : RunCoordinatorTestsB
             using var coordinator = new RunCoordinatorBuilder(store)
                 .WithAgentSteps(FlaggingOnce())
                 .WithJudge(new ThrowingJudge())
-                .WithJudgeOptions(Judging())
+                .WithHowARunGoes(Judging())
                 .Build();
 
             var started = await coordinator.StartAsync(Request());
@@ -896,7 +897,7 @@ public sealed class RunCoordinatorAnswerAsyncReadingTests : RunCoordinatorTestsB
             using var coordinator = new RunCoordinatorBuilder(store)
                 .WithAgentSteps(FlaggingOnce())
                 .WithJudge(judge)
-                .WithJudgeOptions(Judging())
+                .WithHowARunGoes(Judging())
                 .Build();
 
             var started = await coordinator.StartAsync(Request());
@@ -930,7 +931,7 @@ public sealed class RunCoordinatorAnswerAsyncReadingTests : RunCoordinatorTestsB
             using var coordinator = new RunCoordinatorBuilder(store)
                 .WithAgentSteps(FlaggingOnce())
                 .WithJudge(judge)
-                .WithJudgeOptions(Judging())
+                .WithHowARunGoes(Judging())
                 .Build();
 
             var started = await coordinator.StartAsync(Request());

@@ -1,25 +1,30 @@
 import { useEffect, useState } from 'react'
+import type { BoardCard } from '../api/board'
 import { fetchAgents, type AgentEntry } from '../api/agents'
 import { messageOf } from '../api/http'
 import { levelKept, preselectedLevel, secondReviewerPart } from '../api/levels'
+import { fetchRunDefaults, type RunDefaults, type ValueSource } from '../api/runs'
 import { fetchSettings, type ReviewLevel } from '../api/settings'
-import { WRITER, type AgentChoice, type RunChoice, type SentChoice } from './useHeldStart'
+import type { AgentChoice, RunChoice, SentChoice } from './useHeldStart'
 
 /**
- * The agents, and the choice of who writes, who reviews and who signs off, preselected once they have
- * answered.
+ * The agents, and the choice of who writes, who reviews and who signs off, preselected from the
+ * profile and the person's override once they have answered.
  *
  * The agents are asked each time a panel opens, because which ones can run, and which models
  * opencode offers, depend on what is set up at that moment (#162). `enabled` lets a panel that is
  * not always needed, the popup's, ask only when it is.
  */
-export function useAgentChoice(enabled = true) {
+export function useAgentChoice(card?: BoardCard | null, enabled = true) {
   const [agents, setAgents] = useState<AgentEntry[] | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [choice, setChoice] = useState<RunChoice | null>(null)
   // Empty when the settings could not be read: the pick is then left out and a start names no level,
   // so the server applies the person's default rather than this panel overriding it.
   const [levels, setLevels] = useState<ReviewLevel[]>([])
+  const [defaults, setDefaults] = useState<RunDefaults | null>(null)
+  // A defaults read that fails still stops Start: the start would meet the same GitHub failure.
+  const [defaultsError, setDefaultsError] = useState<string | null>(null)
   // Kept with the choice, not in the panel that draws it: a reviewer the person picked stays picked
   // when the popup's sheet closes and opens again, and a writer change no longer replaces it.
   const [reviewerPicked, setReviewerPicked] = useState(false)
@@ -29,24 +34,37 @@ export function useAgentChoice(enabled = true) {
     if (!enabled) return
 
     const controller = new AbortController()
+    setDefaultsError(null)
 
     Promise.all([
       fetchAgents(controller.signal),
       // A settings read that fails leaves the level to the server rather than stopping the panel.
       fetchSettings(controller.signal).catch(() => null),
+      // A read that fails is kept and shown as the refusal: the start would meet the same failure.
+      fetchRunDefaults(card?.repository, card?.boardOwner, card?.boardNumber, controller.signal).catch(
+        (caught: unknown) => {
+          if (!controller.signal.aborted) setDefaultsError(messageOf(caught))
+          return null
+        },
+      ),
     ])
-      .then(([entries, settings]) => {
+      .then(([entries, settings, served]) => {
         setAgents(entries)
         setError(null)
-        const served = settings?.levels ?? []
-        setLevels(served)
-        const configured = settings?.settings.runs.level
+        setDefaults(served)
+        // The served reviewer is this person's pick when a profile or their own setting set it, so a
+        // writer change must leave it where it is. A pick they made themselves stays picked when the
+        // defaults are read again.
+        setReviewerPicked((was) => was || keptBySetting(served?.reviewer?.from))
+        setSecondReviewerPicked((was) => was || keptBySetting(served?.secondReviewer?.from))
+        const levelList = settings?.levels ?? []
+        setLevels(levelList)
         // A choice the person already made stands: asking again must not undo it. Only its level is
         // judged again, against the list just served.
         setChoice((current) =>
           current === null
-            ? defaultChoice(entries, preselectedLevel(configured, served))
-            : { ...current, level: levelKept(current.level, configured, served) },
+            ? defaultChoice(entries, levelList, served)
+            : { ...current, level: levelKept(current.level, served?.level, levelList) },
         )
       })
       .catch((caught: unknown) => {
@@ -55,7 +73,7 @@ export function useAgentChoice(enabled = true) {
       })
 
     return () => controller.abort()
-  }, [enabled])
+  }, [enabled, card?.itemId, card?.repository, card?.boardOwner, card?.boardNumber])
 
   return {
     agents,
@@ -63,6 +81,10 @@ export function useAgentChoice(enabled = true) {
     choice,
     setChoice,
     levels,
+    defaults,
+    refusal: defaultsError ?? defaults?.refusal ?? null,
+    fallback: defaults?.fallback ?? null,
+    notice: defaults?.notice ?? null,
     reviewerPicked,
     setReviewerPicked,
     secondReviewerPicked,
@@ -77,6 +99,21 @@ export function useAgentChoice(enabled = true) {
  */
 export const otherThan = (agents: AgentEntry[], writer: string) =>
   agents.find((entry) => entry.available && entry.name !== writer)?.name ?? writer
+
+/**
+ * Whether the served value is one a writer change must leave alone: a profile or the person's own
+ * setting chose it, so it is not the automatic pick that follows the writer.
+ */
+export const keptBySetting = (source: ValueSource | null | undefined) =>
+  source === 'Profile' || source === 'Override'
+
+/** The reviewer after the writer changes: kept when it was set or picked, else the other agent. */
+export const reviewerAfterWriter = (
+  agents: AgentEntry[],
+  choice: RunChoice,
+  writer: string,
+  reviewerPicked: boolean,
+) => (reviewerPicked ? choice.reviewing : defaultFor(agents, otherThan(agents, writer)))
 
 const sameName = (a: string, b: string) => a.toLowerCase() === b.toLowerCase()
 
@@ -140,11 +177,24 @@ export const defaultFor = (agents: AgentEntry[], agent: string): AgentChoice => 
   }
 }
 
-const defaultChoice = (agents: AgentEntry[], level: string): RunChoice => {
-  const writing = defaultFor(agents, WRITER)
-  const reviewing = defaultFor(agents, otherThan(agents, WRITER))
+const fromPanel = (role: { agent: string; model: string | null; effort: string | null } | null | undefined) =>
+  role ? { agent: role.agent, model: role.model ?? '', effort: role.effort ?? '' } : null
 
-  return { writing, reviewing, secondReviewing: secondReviewerFor(agents, writing, reviewing), level }
+export const defaultChoice = (agents: AgentEntry[], levels: ReviewLevel[], defaults: RunDefaults | null): RunChoice => {
+  const first = agents.find((entry) => entry.available)?.name ?? agents[0]?.name ?? ''
+
+  const writing = fromPanel(defaults?.writer) ?? defaultFor(agents, first)
+  const reviewing = fromPanel(defaults?.reviewer) ?? defaultFor(agents, otherThan(agents, writing.agent))
+  const secondReviewing =
+    fromPanel(defaults?.secondReviewer) ?? secondReviewerFor(agents, writing, reviewing)
+
+  return {
+    writing,
+    reviewing,
+    secondReviewing,
+    level: preselectedLevel(defaults?.level, levels),
+    changed: { writing: false, reviewing: false, secondReviewing: false, level: false },
+  }
 }
 
 const isAvailable = (agents: AgentEntry[], agent: string) =>

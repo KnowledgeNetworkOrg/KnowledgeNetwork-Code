@@ -294,9 +294,12 @@ export interface StartRunRequest {
   cardTitle: string
   cardUrl: string | null
   itemId: string | null
+  /** The board the card was started from, which finds its project's profile and override. */
+  boardOwner?: string | null
+  boardNumber?: number | null
   /** The board column the card sat in when the run started, for Discard to put it back. */
   startedFromStatus?: string | null
-  /** The agent for every agent step but a Review. Omitted means Claude Code. */
+  /** The agent for every agent step but a Review. Omitted means the override, profile or default. */
   agent?: string
   /** The model `agent` runs with. Omitted means that agent's default. */
   model?: string
@@ -660,3 +663,46 @@ export const fetchPullRequestRun = (repository: string, number: number, signal?:
   request<PullRequestRun | null>(`/api/board/cards/${repository}/${number}/pull-request-run`, {
     signal,
   }).then((block) => block ?? null)
+
+/** Where a run took one of its values from. */
+export type ValueSource = 'RunChoices' | 'Override' | 'Profile' | 'ShippedProfile' | 'Automatic'
+
+/** One role as the Run choices preselect it. */
+export interface PanelRole {
+  agent: string
+  model: string | null
+  effort: string | null
+  from: ValueSource
+}
+
+/** The values the Run choices preselect, each with its source, or why Start would refuse. */
+export interface RunDefaults {
+  refusal: string | null
+  profile: string | null
+  profileRepository: string | null
+  profileCommit: string | null
+  fallback: string | null
+  notice: string | null
+  /** A role this computer cannot run, with where it came from; null when all of them can. */
+  warning: string | null
+  writer: PanelRole | null
+  reviewer: PanelRole | null
+  secondReviewer: PanelRole | null
+  level: string | null
+  levelFrom: ValueSource | null
+}
+
+/** The values a card's Run choices start from, read from its project's profile and override. */
+export const fetchRunDefaults = (
+  repository: string | null | undefined,
+  boardOwner: string | null | undefined,
+  boardNumber: number | null | undefined,
+  signal?: AbortSignal,
+) => {
+  const search = new URLSearchParams()
+  if (repository) search.set('repository', repository)
+  if (boardOwner) search.set('boardOwner', boardOwner)
+  if (boardNumber !== null && boardNumber !== undefined) search.set('boardNumber', String(boardNumber))
+  const query = search.toString()
+  return request<RunDefaults>(`/api/runs/defaults${query ? `?${query}` : ''}`, { signal })
+}

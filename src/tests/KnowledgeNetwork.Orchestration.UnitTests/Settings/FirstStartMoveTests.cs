@@ -54,8 +54,8 @@ public sealed class FirstStartMoveTests
     {
         using var folder = new TempFolder();
         var (data, user) = Folders(folder);
-        var shipped = new RunOptions();
-        Old(data, $$"""{ "Runs": { "ReviewRounds": {{shipped.ReviewRounds}} } }""");
+        
+        Old(data, $$"""{ "Runs": { "ReviewRounds": 5 } }""");
 
         FirstStartMove.RunOnce(data, user);
 
@@ -89,10 +89,10 @@ public sealed class FirstStartMoveTests
     {
         using var folder = new TempFolder();
         var (data, user) = Folders(folder);
-        var shipped = new JudgeOptions();
+        
         Old(
             data,
-            $$"""{ "Judge": { "Agent": "{{shipped.Agent}}", "Model": "{{shipped.Model}}", "Effort": "" } }""");
+            $$"""{ "Judge": { "Agent": "opencode", "Model": "opencode-go/deepseek-v4.1-flash", "Effort": "" } }""");
 
         FirstStartMove.RunOnce(data, user);
 

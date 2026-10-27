@@ -103,7 +103,7 @@ public sealed class RunCoordinatorAnswerAsyncOutsideCardTests : RunCoordinatorTe
                 .WithWorkflows(NoBlockList())
                 .WithBriefs(new PretendBriefs("Make it real.", writtenByTrustedWriter: false, cardWriter: "stranger"))
                 .WithJudge(judge)
-                .WithJudgeOptions(Judging())
+                .WithHowARunGoes(Judging())
                 .Build();
 
             var started = await coordinator.StartAsync(Request());

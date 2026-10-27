@@ -2015,6 +2015,9 @@ public sealed partial class PullRequestWordsTests
     [InlineData("ChangeNoReviewSaw")]
     [InlineData("WithAPullRequest")]
     [InlineData("EverySection")]
+    [InlineData("TeamProfileWithOverrideAndChoice")]
+    [InlineData("ShippedDefaultProfile")]
+    [InlineData("ProfileFallback")]
     public async Task BodyAsync_EachKindOfRun_MatchesApprovedText(string name)
     {
         // The fragment checks elsewhere pin what must stay true under any wording. This one shows
@@ -2193,6 +2196,48 @@ public sealed partial class PullRequestWordsTests
             {
                 SizeOfCommit = _ => new DiffSize(1, 1, 1),
             }),
+
+        "TeamProfileWithOverrideAndChoice" => (
+            Profiled(
+                ReviewedRun(),
+                new ProfileUsed
+                {
+                    Name = "team",
+                    Repository = "owner/home",
+                    Commit = "abc1234",
+                    AskedFor = "team",
+                },
+                ValueSource.RunChoices,
+                ValueSource.Profile,
+                ValueSource.Automatic,
+                ValueSource.Override,
+                ValueSource.Override,
+                ValueSource.ShippedProfile),
+            new BodyCommits("Must fix: none.")),
+
+        "ShippedDefaultProfile" => (
+            Profiled(
+                ReviewedRun(),
+                new ProfileUsed { Name = "default", AskedFor = "default" },
+                ValueSource.ShippedProfile,
+                ValueSource.Automatic,
+                ValueSource.Automatic,
+                ValueSource.ShippedProfile,
+                ValueSource.ShippedProfile,
+                ValueSource.ShippedProfile),
+            new BodyCommits("Must fix: none.")),
+
+        "ProfileFallback" => (
+            Profiled(
+                ReviewedRun(),
+                new ProfileUsed { Name = "default", AskedFor = "team" },
+                ValueSource.ShippedProfile,
+                ValueSource.Automatic,
+                ValueSource.Automatic,
+                ValueSource.ShippedProfile,
+                ValueSource.ShippedProfile,
+                ValueSource.ShippedProfile),
+            new BodyCommits("Must fix: none.")),
 
         _ => (
             BareRun(RunStepKind.Prepare, RunStepKind.Land) with
@@ -2534,4 +2579,59 @@ public sealed partial class PullRequestWordsTests
             .Identified("0badcafe")
             .ForCard(35, "Land a finished run as a pull request")
             .Build();
+
+    /// <summary>The run the approved bodies share, with a review that gave a verdict.</summary>
+    private static Run ReviewedRun() =>
+        BareRun(
+                RunStepKind.Prepare,
+                RunStepKind.Plan,
+                RunStepKind.Edit,
+                RunStepKind.Review,
+                RunStepKind.Approve,
+                RunStepKind.Land)
+            .Succeeded(3, "Reviewed the change.")
+            .Recording(3, "review-commit", null, verdict: ReviewVerdict.Pass) with
+        {
+            Directory = "C:\\does-not-exist",
+            BaseBranch = "main",
+            BaseCommit = "basecafe0",
+        };
+
+    /// <summary>The picks a profile run stores, with each value's source set by the test.</summary>
+    private static Run Profiled(
+        Run run,
+        ProfileUsed profile,
+        ValueSource writer,
+        ValueSource reviewer,
+        ValueSource second,
+        ValueSource judge,
+        ValueSource level,
+        ValueSource limits) =>
+        run with
+        {
+            Picks = new RunPicks
+            {
+                Writer = new AgentPick { Agent = "claude", Model = "sonnet", Effort = "high", From = writer },
+                Reviewer = new AgentPick
+                {
+                    Agent = "opencode",
+                    Model = "opencode/big-pickle",
+                    Effort = "",
+                    From = reviewer,
+                },
+                SecondReviewer = new AgentPick
+                {
+                    Agent = "claude",
+                    Model = "opus",
+                    Effort = "high",
+                    From = second,
+                },
+                Profile = profile,
+                JudgeFrom = judge,
+                LevelFrom = level,
+                ReviewRoundsFrom = limits,
+                CheckFixesFrom = limits,
+                ConflictRoundsFrom = limits,
+            },
+        };
 }

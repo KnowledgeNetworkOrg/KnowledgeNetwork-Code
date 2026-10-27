@@ -16,6 +16,9 @@ public sealed record RepositoryHead(string? DefaultBranch, string? Commit);
 /// </remarks>
 public sealed record RepositoryFile(string? Text, string? BlobId, bool Unreadable);
 
+/// <summary>One entry in a folder at a commit.</summary>
+public sealed record RepositoryFolderEntry(string Name, bool IsFolder, string? ObjectId);
+
 /// <summary>Branch names GitHub matched, in its own order, and whether it cut the list short.</summary>
 public sealed record RepositoryBranches(IReadOnlyList<string> Names, bool More);
 
@@ -36,6 +39,16 @@ public interface IRepositoryFiles
 
     /// <summary>The file at a commit, or null when the repository has no such path there.</summary>
     Task<RepositoryFile?> FileAsync(
+        string repository,
+        string commit,
+        string path,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// A folder's entries at a commit, or null when the repository has no such path there or the
+    /// path is a file rather than a folder.
+    /// </summary>
+    Task<IReadOnlyList<RepositoryFolderEntry>?> FolderAsync(
         string repository,
         string commit,
         string path,

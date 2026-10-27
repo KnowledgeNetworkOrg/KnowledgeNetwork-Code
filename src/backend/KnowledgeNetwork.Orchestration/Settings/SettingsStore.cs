@@ -88,10 +88,6 @@ public sealed class SettingsStore(
             RunsAtOnce = runs.CurrentValue.RunsAtOnce,
             SilenceNoteMinutes = runs.CurrentValue.SilenceNoteMinutes,
             SilenceStopMinutes = runs.CurrentValue.SilenceStopMinutes,
-            ReviewRounds = runs.CurrentValue.ReviewRounds,
-            Level = runs.CurrentValue.Level,
-            CheckFixes = runs.CurrentValue.CheckFixes,
-            ConflictRounds = runs.CurrentValue.ConflictRounds,
             PrepareLimitMinutes = runs.CurrentValue.PrepareLimitMinutes,
             LandLimitMinutes = runs.CurrentValue.LandLimitMinutes,
             AfterStepLimitMinutes = runs.CurrentValue.AfterStepLimitMinutes,
@@ -101,9 +97,6 @@ public sealed class SettingsStore(
         },
         Judge = new JudgeOptions
         {
-            Agent = judge.CurrentValue.Agent?.Trim(),
-            Model = judge.CurrentValue.Model?.Trim(),
-            Effort = judge.CurrentValue.Effort?.Trim(),
             TimeLimitMinutes = judge.CurrentValue.TimeLimitMinutes,
         },
     };
@@ -149,7 +142,6 @@ public sealed class SettingsStore(
 
     private static void WriteUser(JsonObject root, ToolSettings settings)
     {
-        var defaultRuns = new RunOptions();
         var runSection = Nested(root, RunOptions.SectionName);
 
         Set(runSection, nameof(RunOptions.SilenceNoteMinutes), settings.Runs.SilenceNoteMinutes);
@@ -161,36 +153,8 @@ public sealed class SettingsStore(
         Set(runSection, nameof(RunOptions.CancelWaitSeconds), settings.Runs.CancelWaitSeconds);
         Set(runSection, nameof(RunOptions.CancelRecordLimitMinutes), settings.Runs.CancelRecordLimitMinutes);
 
-        Held(runSection, nameof(RunOptions.Level), settings.Runs.Level, defaultRuns.Level);
-        Held(runSection, nameof(RunOptions.ReviewRounds), settings.Runs.ReviewRounds, defaultRuns.ReviewRounds);
-        Held(runSection, nameof(RunOptions.CheckFixes), settings.Runs.CheckFixes, defaultRuns.CheckFixes);
-        Held(runSection, nameof(RunOptions.ConflictRounds), settings.Runs.ConflictRounds, defaultRuns.ConflictRounds);
-
-        var defaultJudge = new JudgeOptions();
         var judgeSection = Nested(root, JudgeOptions.SectionName);
-
         Set(judgeSection, nameof(JudgeOptions.TimeLimitMinutes), settings.Judge.TimeLimitMinutes);
-
-        var agent = settings.Judge.Agent?.Trim() ?? "";
-        var model = settings.Judge.Model?.Trim() ?? "";
-        var effort = settings.Judge.Effort?.Trim() ?? "";
-
-        var unchanged = string.Equals(agent, defaultJudge.Agent, StringComparison.Ordinal)
-            && string.Equals(model, defaultJudge.Model, StringComparison.Ordinal)
-            && string.Equals(effort, defaultJudge.Effort, StringComparison.Ordinal);
-
-        if (unchanged)
-        {
-            Remove(judgeSection, nameof(JudgeOptions.Agent));
-            Remove(judgeSection, nameof(JudgeOptions.Model));
-            Remove(judgeSection, nameof(JudgeOptions.Effort));
-
-            return;
-        }
-
-        Set(judgeSection, nameof(JudgeOptions.Agent), agent.Length == 0 ? "off" : agent);
-        Set(judgeSection, nameof(JudgeOptions.Model), model);
-        Set(judgeSection, nameof(JudgeOptions.Effort), effort);
     }
 
     private static void Held<T>(JsonObject section, string name, T value, T shipped)
@@ -255,10 +219,6 @@ public sealed class SettingsStore(
             RunsAtOnce = settings.Runs.RunsAtOnce,
             SilenceNoteMinutes = settings.Runs.SilenceNoteMinutes,
             SilenceStopMinutes = settings.Runs.SilenceStopMinutes,
-            ReviewRounds = settings.Runs.ReviewRounds,
-            Level = settings.Runs.Level,
-            CheckFixes = settings.Runs.CheckFixes,
-            ConflictRounds = settings.Runs.ConflictRounds,
             PrepareLimitMinutes = settings.Runs.PrepareLimitMinutes,
             LandLimitMinutes = settings.Runs.LandLimitMinutes,
             AfterStepLimitMinutes = settings.Runs.AfterStepLimitMinutes,
@@ -268,9 +228,6 @@ public sealed class SettingsStore(
         },
         Judge = new JudgeOptions
         {
-            Agent = settings.Judge.Agent?.Trim(),
-            Model = settings.Judge.Model?.Trim(),
-            Effort = settings.Judge.Effort?.Trim(),
             TimeLimitMinutes = settings.Judge.TimeLimitMinutes,
         },
     };

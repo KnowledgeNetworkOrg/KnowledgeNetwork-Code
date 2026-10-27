@@ -5,6 +5,7 @@ using KnowledgeNetwork.Orchestration.Git;
 using KnowledgeNetwork.Orchestration.GitHub;
 using KnowledgeNetwork.Orchestration.Power;
 using KnowledgeNetwork.Orchestration.Processes;
+using KnowledgeNetwork.Orchestration.Profiles;
 using KnowledgeNetwork.Orchestration.Runs.BranchRecord;
 using KnowledgeNetwork.Orchestration.Runs.Coordination;
 using KnowledgeNetwork.Orchestration.Runs.LiveUpdates;
@@ -20,6 +21,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Time.Testing;
+using NSubstitute;
 
 namespace KnowledgeNetwork.Orchestration.IntegrationTests.Support.Builders;
 
@@ -1273,8 +1275,36 @@ public abstract partial class RunCoordinatorTestsBase
         }
     }
 
-    private protected static FixedOptions<JudgeOptions> Judging() =>
-        new(new JudgeOptions { Agent = "claude", Model = "haiku" });
+    private protected static IHowARunGoesSource Judging() =>
+        HowARunGoesSource(HowARunGoes.ShippedDefault with
+        {
+            Judge = new RolePick { Agent = "claude", Model = "haiku" },
+        });
+
+    /// <summary>A start-values source that answers these values, with no override and no fallback.</summary>
+    private protected static IHowARunGoesSource HowARunGoesSource(
+        HowARunGoes? values = null,
+        HowARunGoes? overrides = null)
+    {
+        var source = Substitute.For<IHowARunGoesSource>();
+
+        source.FindAsync(
+                Arg.Any<string>(),
+                Arg.Any<string?>(),
+                Arg.Any<int?>(),
+                Arg.Any<CancellationToken>())
+            .Returns(new HowARunGoesFound(
+                new FoundProfile(
+                    new ProfileUsed { Name = "default", AskedFor = "default" },
+                    values ?? HowARunGoes.ShippedDefault,
+                    []),
+                overrides ?? new HowARunGoes(),
+                null,
+                null,
+                null));
+
+        return source;
+    }
 
     private protected static JudgeQuestion Question(int session = 1, int place = 0) => new()
     {
@@ -1304,7 +1334,7 @@ public abstract partial class RunCoordinatorTestsBase
             new TestAgentRegistry(ScriptedAgent.Judging(server, [])),
             new PretendAgentModels(PretendAgentModels.Claude, PretendAgentModels.Opencode),
             server,
-            new FixedOptions<JudgeOptions>(new JudgeOptions { Agent = "claude", TimeLimitMinutes = 15 }),
+            new FixedOptions<JudgeOptions>(new JudgeOptions { TimeLimitMinutes = 15 }),
             DataFolder.Resolve(folder.Path),
             TimeProvider.System,
             NullLogger<ConflictJudge>.Instance);

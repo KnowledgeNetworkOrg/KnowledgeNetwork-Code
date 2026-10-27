@@ -13,6 +13,7 @@ import {
   pausedRun,
   progress,
   run,
+  runDefaults,
   workflow,
 } from './support/data'
 import { expect, test, type App } from './support/test'
@@ -98,11 +99,32 @@ test('The run panel offers a second reviewer that follows the other choices unti
 
   expect(app.sent('POST', '/api/runs')).toHaveLength(1)
   expect(app.sent('POST', '/api/runs')[0].body).toMatchObject({
-    reviewer: 'opencode',
     secondReviewer: 'claude',
     secondReviewerModel: 'claude-opus-5-5',
     secondReviewerEffort: 'xhigh',
   })
+})
+
+test('The Run panel says where each role and the level came from, and why it fell back', async ({
+  page,
+  app,
+}) => {
+  // A team's profile and the tool's own default each say so, and a name that was not found says why.
+  app.answer('GET', '/api/runs/defaults', () => ({
+    json: runDefaults({
+      fallback: "'mine' was not found in acme/shop on GitHub, so 'default' is used.",
+    }),
+  }))
+  await app.open()
+  await page.getByRole('button', { name: CARD_TITLE }).click()
+  await grown(page).getByRole('button', { name: /run/ }).click()
+
+  await expect(page.getByRole('group', { name: /^Agent/ })).toContainText('from team profile')
+  await expect(page.getByRole('group', { name: /^Reviewer/ })).toContainText(
+    "from the tool's default profile",
+  )
+  await expect(page.getByRole('group', { name: /^Review level/ })).toContainText('from team profile')
+  await expect(page.getByText(/was not found in acme\/shop/)).toBeVisible()
 })
 
 test('The second reviewer follows a change to the Reviewer until it is picked', async ({ page, app }) => {
@@ -186,7 +208,7 @@ test('A start at a level with no second reviewer sends none, though the panel ke
 
   expect(app.sent('POST', '/api/runs')).toHaveLength(1)
   const sent = app.sent('POST', '/api/runs')[0].body
-  expect(sent).toMatchObject({ level: 'Minimal', reviewer: 'opencode' })
+  expect(sent).toMatchObject({ level: 'Minimal' })
   expect(sent).not.toHaveProperty('secondReviewer')
   expect(sent).not.toHaveProperty('secondReviewerModel')
   expect(sent).not.toHaveProperty('secondReviewerEffort')

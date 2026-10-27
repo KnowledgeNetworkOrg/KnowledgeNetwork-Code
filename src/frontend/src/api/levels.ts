@@ -45,19 +45,4 @@ export const secondReviewerPart = (name: string, levels: ReviewLevel[]) => {
 export const levelKept = (held: string, configured: string | null | undefined, levels: ReviewLevel[]) =>
   offeredLevels(levels).some((level) => level.name === held) ? held : preselectedLevel(configured, levels)
 
-/**
- * What the Settings dropdown lists for the stored default: the offered levels, plus the stored one
- * when it is a real level the pick does not offer yet, so the page shows what is saved rather than
- * its first option. A name that is no level at all falls back to Balanced, as the pick does.
- */
-export const settingsLevelChoices = (stored: string | null | undefined, levels: ReviewLevel[]) => {
-  const known = levelCalled(stored, levels)
-  const offered = offeredLevels(levels).map((level) => ({ value: level.name, label: level.name }))
-  if (known === null || known.offered) {
-    return { value: preselectedLevel(stored, levels), options: offered }
-  }
-  return {
-    value: known.name,
-    options: [...offered, { value: known.name, label: `${known.name} (not offered yet)` }],
-  }
-}
+

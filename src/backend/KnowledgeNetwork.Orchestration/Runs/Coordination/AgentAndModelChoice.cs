@@ -154,16 +154,17 @@ public static class AgentAndModelChoice
     private static string EffortsOf(AgentEntry entry) => string.Join(", ", entry.Efforts);
 
     /// <summary>
-    /// A workflow step with the loops' limits from the person's settings: the rounds a Review's loop
-    /// goes, the fixes a failing Check gets, and the tries at a merge conflict before Land (ADR-013,
-    /// addendum of 2026-10-13 on loop limits).
+    /// A workflow step with the loops' limits the run resolved: the rounds a Review's loop goes, the
+    /// fixes a failing Check gets, and the tries at a merge conflict before Land (ADR-013, addendum
+    /// of 2026-10-13 on loop limits).
     /// </summary>
-    internal static WorkflowStep Limited(WorkflowStep step, RunOptions limits) => step.Kind switch
+    internal static WorkflowStep Limited(
+        WorkflowStep step, int reviewRounds, int checkFixes, int conflictRounds) => step.Kind switch
     {
         // A Review the workflow gives no limit starts no loop, and the setting does not give it one.
-        RunStepKind.Review when step.MaxFixes is not null => step with { MaxFixes = limits.ReviewRounds },
-        RunStepKind.Check => step with { MaxFixes = limits.CheckFixes },
-        RunStepKind.Land => step with { MaxFixes = limits.ConflictRounds },
+        RunStepKind.Review when step.MaxFixes is not null => step with { MaxFixes = reviewRounds },
+        RunStepKind.Check => step with { MaxFixes = checkFixes },
+        RunStepKind.Land => step with { MaxFixes = conflictRounds },
         _ => step,
     };
 
