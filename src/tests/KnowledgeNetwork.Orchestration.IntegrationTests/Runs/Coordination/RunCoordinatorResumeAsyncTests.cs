@@ -6,6 +6,7 @@ using KnowledgeNetwork.Orchestration.Power;
 using KnowledgeNetwork.Orchestration.Processes;
 using KnowledgeNetwork.Orchestration.Runs.Coordination;
 using KnowledgeNetwork.Orchestration.Runs.RunModel;
+using KnowledgeNetwork.Orchestration.Runs.StepMoves;
 using KnowledgeNetwork.Orchestration.Runs.Storage;
 using KnowledgeNetwork.Orchestration.Workspaces;
 using Microsoft.Data.Sqlite;
@@ -89,6 +90,43 @@ public sealed class RunCoordinatorResumeAsyncTests : RunCoordinatorTestsBase
         result.Succeeded.ShouldBeFalse();
         result.Detail.ShouldContain("not paused", Case.Sensitive);
         store.Moves(id).Count.ShouldBe(before);
+    }
+
+    [Fact]
+    public async Task ResumeAsync_RefusedResumeMove_RefusesAndStaysPaused()
+    {
+        // A store that refuses the Resume move must leave the decision resting rather than report
+        // that the run was resumed.
+        await WithFreshStore(async store =>
+        {
+            var run = RunBuilder.WithSteps(
+                    StepBuilder.Prepare(),
+                    StepBuilder.Plan(),
+                    StepBuilder.Decide(RunStepOrigin.OutsideCard),
+                    StepBuilder.Edit(),
+                    StepBuilder.Land())
+                .Build()
+                .Succeeded(0, "Copied the repository and cut a branch.")
+                .Succeeded(1, "Wrote a plan.");
+
+            var stored = StoredRuns.AddWithMoves(store, run);
+
+            store.Move(stored.Id, 2, StepEvent.Pause).ShouldBeOfType<MoveResult.Moved>();
+
+            store.Find(stored.Id)!.State.ShouldBe(RunState.Paused);
+
+            var before = store.Moves(stored.Id).Count;
+
+            using var coordinator = new RunCoordinatorBuilder(new RefusingStore(store, 2, StepEvent.Resume)).Build();
+
+            var result = await coordinator.ResumeAsync(stored.Id);
+
+            result.ShouldNotBeNull();
+            result.Succeeded.ShouldBeFalse();
+            result.Detail.ShouldBe("The run could not be moved back to its decision, so it was not resumed.");
+            store.Find(stored.Id)!.State.ShouldBe(RunState.Paused);
+            store.Moves(stored.Id).Count.ShouldBe(before);
+        });
     }
 
     [Fact]

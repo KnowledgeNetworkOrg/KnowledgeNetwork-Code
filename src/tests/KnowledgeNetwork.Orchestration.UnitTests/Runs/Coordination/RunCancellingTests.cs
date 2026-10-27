@@ -1,5 +1,14 @@
+using KnowledgeNetwork.Orchestration.Agents;
+using KnowledgeNetwork.Orchestration.GitHub;
+using KnowledgeNetwork.Orchestration.Runs.BranchRecord;
 using KnowledgeNetwork.Orchestration.Runs.Coordination;
+using KnowledgeNetwork.Orchestration.Runs.LiveUpdates;
+using KnowledgeNetwork.Orchestration.Runs.PullRequestText;
 using KnowledgeNetwork.Orchestration.Runs.RunModel;
+using KnowledgeNetwork.Orchestration.Runs.StepRunning;
+using KnowledgeNetwork.Orchestration.Runs.Storage;
+using Microsoft.Extensions.Logging.Abstractions;
+using NSubstitute;
 using Shouldly;
 
 namespace KnowledgeNetwork.Orchestration.UnitTests.Runs.Coordination;
@@ -50,5 +59,68 @@ public sealed class RunCancellingTests
             .WithStep(5, step => step with { Attempt = 2, StartedAt = DateTimeOffset.UtcNow });
 
         RunCancelling.Uncancellable(run).ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task CancelHeldAsync_PublishingStartedAfterTheFirstCheck_RefusesAndLeavesTheAttemptAlone()
+    {
+        // Landing started between the two checks, so the second check, made under the attempt's
+        // lock, must refuse rather than let the cancel through.
+        var waiting = RunBuilder.Usual().Build();
+        var publishing = waiting.Starting(5);
+        var id = waiting.Id;
+
+        var store = Substitute.For<IRunStore>();
+        store.Find(id).Returns(waiting, publishing);
+
+        var steps = Substitute.For<IAgentStepRunner>();
+        var events = Substitute.For<IRunEventHub>();
+        var moves = new StepMoveRecording(store, events, NullLogger<StepMoveRecording>.Instance);
+        var upkeep = new DraftPullRequestUpkeep(
+            store,
+            Substitute.For<ITaskBriefBuilder>(),
+            Substitute.For<IStepCommits>(),
+            Substitute.For<IPullRequestClient>(),
+            new PullRequestWords(Substitute.For<IStepCommits>(), NullLogger<PullRequestWords>.Instance),
+            NullLogger<DraftPullRequestUpkeep>.Instance);
+        var live = new LiveAttempts(store, TimeProvider.System);
+
+        var cancelling = new RunCancelling(
+            store,
+            steps,
+            moves,
+            upkeep,
+            events,
+            live,
+            new FixedOptions<RunOptions>(new RunOptions()),
+            TimeProvider.System,
+            NullLogger<RunCancelling>.Instance);
+
+        live.TryHoldWriter(id).ShouldBeTrue();
+
+        var offered = 0;
+
+        var result = await cancelling.CancelHeldAsync(id, () => offered++, CancellationToken.None);
+
+        result.ShouldNotBeNull();
+        result.Succeeded.ShouldBeFalse();
+        result.Detail.ShouldBe(Publishing);
+
+        await steps.DidNotReceive().RecordCancelAsync(
+            Arg.Any<Run>(), Arg.Any<int>(), Arg.Any<CancellationToken>());
+        store.DidNotReceive().Move(
+            Arg.Any<string>(),
+            Arg.Any<int>(),
+            Arg.Any<StepEvent>(),
+            Arg.Any<string?>(),
+            Arg.Any<string?>(),
+            Arg.Any<Func<Run, Run>?>());
+
+        live.TryGet(id, out var attempt).ShouldBeTrue();
+        attempt!.Cancelling.ShouldBeFalse();
+        attempt.Source.IsCancellationRequested.ShouldBeFalse();
+
+        live.TryHoldWriter(id).ShouldBeTrue();
+        offered.ShouldBe(1);
     }
 }

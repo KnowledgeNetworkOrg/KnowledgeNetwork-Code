@@ -1249,6 +1249,53 @@ public sealed class RunCoordinatorRetryAsyncTests : RunCoordinatorTestsBase
     }
 
     [Fact]
+    public async Task RetryAsync_RefusedRetryMove_RefusesWithoutRetrying()
+    {
+        // A store that refuses the Retry move must stop the retry before any agent step or reopen:
+        // what the ended attempt left is committed, and the run stays at the step it ended on.
+        using var folder = WorkingCopy();
+
+        var run = (TempRunAt(folder.Path) with { BaseCommit = PretendCommits.Head })
+            .Succeeded(0, "Copied the repository and cut a branch.")
+            .Succeeded(1, "Wrote a plan.")
+            .Cancelled(2, RunEdits.CancelledBeforeItStarted, DateTimeOffset.UtcNow);
+
+        await WithFreshStore(async store =>
+        {
+            StoredRuns.AddWithMoves(store, run);
+
+            var steps = new PretendSteps(PretendSteps.Fine);
+            var events = new PretendEventHub();
+
+            using var coordinator = new RunCoordinatorBuilder(new RefusingStore(store, 2, StepEvent.Retry))
+                .WithAgentSteps(steps)
+                .WithEvents(events)
+                .WithCommits(new PretendCommits())
+                .Build();
+
+            var before = store.Moves(run.Id).Count;
+            var ended = store.Find(run.Id)!;
+
+            var result = await coordinator.RetryAsync(run.Id);
+
+            result.ShouldNotBeNull();
+            result.Succeeded.ShouldBeFalse();
+            result.Detail.ShouldBe(
+                "The run could not be moved back to the step, so it was not retried. What it "
+                + "left is committed, and it can be retried again.");
+
+            var after = store.Find(run.Id)!;
+
+            after.CurrentPosition.ShouldBe(ended.CurrentPosition);
+            after.Steps[2].State.ShouldBe(RunStepState.Cancelled);
+            after.Steps[2].Attempt.ShouldBe(ended.Steps[2].Attempt);
+            steps.Ran.ShouldBeEmpty();
+            events.Reopened.ShouldBeEmpty();
+            store.Moves(run.Id).Count.ShouldBe(before);
+        });
+    }
+
+    [Fact]
     public async Task RetryAsync_ReopenRefused_RetriesAnyway()
     {
         // GitHub refusing to reopen a draft an interrupt left open must not stop a retry already moved.

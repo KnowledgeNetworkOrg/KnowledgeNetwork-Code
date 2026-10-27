@@ -247,9 +247,13 @@ public sealed class RunCoordinatorEndInterruptedRunsAsyncTests : RunCoordinatorT
 
             var reached = run.Succeeded(0, "Copied.").Succeeded(1, "Wrote a plan.");
             var stored = StoredRuns.AddWithMoves(
-                store, alreadyReached ? reached.Waiting(2, DateTimeOffset.UtcNow) : reached);
+                store,
+                alreadyReached
+                    ? reached.Waiting(2, new DateTimeOffset(2020, 1, 1, 0, 0, 0, TimeSpan.Zero))
+                    : reached);
 
             var before = store.Moves(stored.Id).Count;
+            var startedBefore = store.Find(stored.Id)!.Steps[2].StartedAt;
 
             await coordinator.EndInterruptedRunsAsync();
 
@@ -259,6 +263,11 @@ public sealed class RunCoordinatorEndInterruptedRunsAsyncTests : RunCoordinatorT
             after.Steps[2].StartedAt.ShouldNotBeNull();
             after.State.ShouldBe(RunState.Idle);
             store.Moves(stored.Id).Count.ShouldBe(before);
+
+            if (alreadyReached)
+            {
+                after.Steps[2].StartedAt.ShouldBe(startedBefore);
+            }
         });
     }
 
