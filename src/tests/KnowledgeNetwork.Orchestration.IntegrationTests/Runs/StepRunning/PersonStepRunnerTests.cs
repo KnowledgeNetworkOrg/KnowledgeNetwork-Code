@@ -1,8 +1,10 @@
+using KnowledgeNetwork.Orchestration.Git;
 using KnowledgeNetwork.Orchestration.Runs.BranchRecord;
 using KnowledgeNetwork.Orchestration.Runs.RunModel;
 using KnowledgeNetwork.Orchestration.Runs.StepRunning;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
+using NSubstitute;
 using Shouldly;
 
 namespace KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning;
@@ -99,88 +101,49 @@ public sealed class PersonStepRunnerTests
         (await repository.Commits.AnythingChangedAsync(repository.Path)).ShouldBeTrue();
     }
 
-    [NeedsGitFact]
-    public async Task AnswerAsync_FileCannotBeWritten_RefusesAndCommitsNothing()
+    [Theory]
+    [InlineData("gone", "could not be read", null, null)]
+    [InlineData("write", "could not be written", 1, null)]
+    [InlineData("commit", "could not be committed", 1, "approve — person — waiting")]
+    public async Task AnswerAsync_ACauseStopsTheAnswer_RefusesAndLeavesTheRunWaiting(
+        string cause,
+        string sentence,
+        int? commits,
+        string? recordContains)
     {
-        // Unlike an agent's words, a person's answer is the whole step: a file that could not be
-        // written means the answer was not taken at all, and the run stays waiting.
+        // A person's answer is the whole step: whichever git call fails, the answer was not taken
+        // and the run stays waiting rather than carrying a record that says otherwise.
         using var repository = await TempRepository.NewAsync();
 
-        var runner = New(repository);
-        var run = WaitingRun(repository.Path);
+        await BreakTheAnswerAsync(repository, cause);
 
-        // A directory standing where the file goes is the portable way to make the write fail.
-        Directory.CreateDirectory(Path.Combine(
-            repository.Path, ".kncode", "runs", "a3f21b9c", "007-approve-person.md"));
-
-        var result = await runner.AnswerAsync(run, 2, "Go ahead.", CancellationToken.None);
+        var result = await New(repository).AnswerAsync(
+            WaitingRun(repository.Path), 2, "Go ahead.", CancellationToken.None);
 
         result.Succeeded.ShouldBeFalse();
         result.Commit.ShouldBeNull();
-        result.Detail.ShouldContain("could not be written", Case.Sensitive);
+        result.Detail.ShouldContain(sentence, Case.Sensitive);
 
         // Nothing was committed, so the branch is exactly where it was.
-        (await repository.CommitCountAsync()).ShouldBe(1);
+        if (commits is { } expected)
+        {
+            (await repository.CommitCountAsync()).ShouldBe(expected);
+        }
 
-        // And the run's record was not rewritten either: a record saying the step succeeded must
-        // never exist on the strength of an answer that was not taken.
-        File.Exists(Path.Combine(
-            repository.Path, ".kncode", "runs", "a3f21b9c.md")).ShouldBeFalse();
-    }
+        var record = Path.Combine(repository.Path, ".kncode", "runs", "a3f21b9c.md");
 
-    [NeedsGitFact]
-    public async Task AnswerAsync_CommitFails_PutsTheWaitingRecordBack()
-    {
-        // The commit is what seals the answer. When it fails, the record must not be left saying the
-        // step succeeded: it was rebuilt for a commit that never happened, and a co-reviewer reading
-        // the branch mid-wait has to find what the board says — still waiting.
-        using var repository = await TempRepository.NewAsync();
-
-        var runner = New(repository);
-        var run = WaitingRun(repository.Path);
-
-        // A held index lock is the portable way to make git refuse to commit.
-        await repository.WriteAsync(".git/index.lock", "");
-
-        var result = await runner.AnswerAsync(run, 2, "Go ahead.", CancellationToken.None);
-
-        result.Succeeded.ShouldBeFalse();
-        result.Commit.ShouldBeNull();
-        result.Detail.ShouldContain("could not be committed", Case.Sensitive);
-
-        // Nothing was committed, so the branch is exactly where it was.
-        (await repository.CommitCountAsync()).ShouldBe(1);
-
-        var record = await File.ReadAllTextAsync(
-            Path.Combine(repository.Path, ".kncode", "runs", "a3f21b9c.md"));
-
-        record.ShouldContain("approve — person — waiting", Case.Sensitive);
-        record.ShouldNotContain("succeeded", Case.Sensitive);
-    }
-
-    [NeedsGitFact]
-    public async Task AnswerAsync_WorkingCopyIsGone_Refuses()
-    {
-        // A waiting run's folder can be cleaned up between the stop and the answer. Reading its head
-        // is the first git call, and it has to come back as a refusal the endpoint can hand on
-        // rather than an exception — the run is still waiting either way, and the person can send
-        // again once the folder is back.
-        using var repository = await TempRepository.NewAsync();
-
-        var runner = New(repository);
-        var run = WaitingRun(repository.Path);
-
-        // Its git folder is what makes the copy a working copy. Moved rather than deleted because
-        // git marks its objects read-only, which Windows refuses to remove.
-        Directory.Move(
-            Path.Combine(repository.Path, ".git"),
-            Path.Combine(repository.Path, ".git-removed"));
-
-        var result = await runner.AnswerAsync(run, 2, "Go ahead.", CancellationToken.None);
-
-        result.Succeeded.ShouldBeFalse();
-        result.Commit.ShouldBeNull();
-        result.Detail.ShouldContain("could not be read", Case.Sensitive);
+        if (recordContains is not null)
+        {
+            var text = await File.ReadAllTextAsync(record);
+            text.ShouldContain(recordContains, Case.Sensitive);
+            text.ShouldNotContain("succeeded", Case.Sensitive);
+        }
+        else if (commits is not null)
+        {
+            // The run's record was not rewritten either: a record saying the step succeeded must
+            // never exist on the strength of an answer that was not taken.
+            File.Exists(record).ShouldBeFalse();
+        }
     }
 
     [NeedsGitFact]
@@ -230,14 +193,18 @@ public sealed class PersonStepRunnerTests
         result.Detail.ShouldContain("working copy", Case.Sensitive);
     }
 
-    [NeedsGitFact]
-    public async Task AnswerAsync_DropForAHeldFileWithNoGuard_Refuses()
+    [Theory]
+    [InlineData(false, "no held change")]
+    [InlineData(true, "could not be put back")]
+    public async Task AnswerAsync_ACauseStopsADrop_RefusesAndKeepsTheHeldFile(bool withGuard, string sentence)
     {
         using var repository = await TempRepository.NewAsync();
 
         await repository.WriteAsync("CLAUDE.md", "rules, rewritten\n");
 
-        var result = await New(repository).AnswerAsync(
+        var runner = withGuard ? NewGuarded(repository, RefusingGuard()) : New(repository);
+
+        var result = await runner.AnswerAsync(
             LockedFilesDecisionRun(repository.Path, "abc"),
             3,
             "",
@@ -246,7 +213,7 @@ public sealed class PersonStepRunnerTests
             [new HeldFileAnswer { File = "CLAUDE.md", Answer = DecideAnswer.Drop }]);
 
         result.Succeeded.ShouldBeFalse();
-        result.Detail.ShouldContain("no held change", Case.Sensitive);
+        result.Detail.ShouldContain(sentence, Case.Sensitive);
         (await File.ReadAllTextAsync(Path.Combine(repository.Path, "CLAUDE.md"))).ShouldBe("rules, rewritten\n");
     }
 
@@ -504,7 +471,33 @@ public sealed class PersonStepRunnerTests
         parent.StandardOutput.Trim().ShouldBe(own);
     }
 
-    private static PersonStepRunner NewGuarded(TempRepository repository)
+    private static async Task BreakTheAnswerAsync(TempRepository repository, string cause)
+    {
+        switch (cause)
+        {
+            case "gone":
+                // Its git folder is what makes the copy a working copy. Moved rather than deleted
+                // because git marks its objects read-only, which Windows refuses to remove.
+                Directory.Move(
+                    Path.Combine(repository.Path, ".git"),
+                    Path.Combine(repository.Path, ".git-removed"));
+                break;
+            case "write":
+                // A directory standing where the file goes is the portable way to make the write fail.
+                Directory.CreateDirectory(Path.Combine(
+                    repository.Path, ".kncode", "runs", "a3f21b9c", "007-approve-person.md"));
+                break;
+            default:
+                // A held index lock is the portable way to make git refuse to commit.
+                await repository.WriteAsync(".git/index.lock", "");
+                break;
+        }
+    }
+
+    private static PersonStepRunner NewGuarded(TempRepository repository) =>
+        NewGuarded(repository, new LockedFilesGuard(repository.Git));
+
+    private static PersonStepRunner NewGuarded(TempRepository repository, ILockedFilesGuard guard)
     {
         var record = new RunRecordFile(NullLogger<RunRecordFile>.Instance);
 
@@ -513,7 +506,21 @@ public sealed class PersonStepRunnerTests
             record,
             NullLogger<PersonStepRunner>.Instance,
             new StepSeal(repository.Commits, record, NullLogger<StepSeal>.Instance),
-            new LockedFilesGuard(repository.Git));
+            guard);
+    }
+
+    private static ILockedFilesGuard RefusingGuard()
+    {
+        var guard = Substitute.For<ILockedFilesGuard>();
+
+        guard.RestoreAllowedAsync(
+                Arg.Any<string>(),
+                Arg.Any<Run>(),
+                Arg.Any<IReadOnlyList<string>>(),
+                Arg.Any<CancellationToken>())
+            .Returns(Task.FromException(new GitCommandException("git could not put the file back")));
+
+        return guard;
     }
 
     /// <summary>Prepare, Plan, an Edit whose commit held locked files, its locked-files decision at 3, then Land.</summary>

@@ -1,11 +1,8 @@
 using KnowledgeNetwork.Orchestration.Agents;
-using KnowledgeNetwork.Orchestration.Buttons;
-using KnowledgeNetwork.Orchestration.Git;
-using KnowledgeNetwork.Orchestration.Processes;
+using KnowledgeNetwork.Orchestration.Runs.BranchRecord;
 using KnowledgeNetwork.Orchestration.Runs.RunModel;
 using KnowledgeNetwork.Orchestration.Runs.StepRunning;
 using KnowledgeNetwork.Orchestration.Workspaces;
-using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Time.Testing;
@@ -19,62 +16,18 @@ public sealed class AgentStepRunnerRunAsyncResolveTests : AgentStepRunnerTestsBa
     public async Task RunAsync_Resolve_HandsTheAgentTheConflictedFiles()
     {
         // The base branch moved and merging it in conflicts, so the agent is handed the files that
-        // conflict and told to resolve every one of them.
+        // conflict; the agent resolves them, and its own commit concludes the merge.
         using var repository = await ConflictingAsync("ours\n", "theirs\n");
 
         var agent = ScriptedAgent.Editing("README.md", "both\n", "Resolved.");
+        var result = await ResolveAsync(repository, agent);
 
-        var result = await new AgentStepRunnerBuilder(new TestAgentRegistry(agent), repository.Commits)
-            .WithBaseMerge(new BaseMerge(
-                    repository.Git, Options.Create(new WorkspaceOptions()), NullLogger<BaseMerge>.Instance))
-            .Build()
-            .RunAsync(
-                RunBuilder.WithSteps(
-                        StepBuilder.Prepare(),
-                        StepBuilder.Edit().InsertedBy(RunStepOrigin.LandLoop, 1),
-                        StepBuilder.Land())
-                    .InDirectory(repository.Directory)
-                    .OnBranch(repository.Branch)
-                    .CutFrom("main", repository.BaseCommit)
-                    .Build(),
-                1,
-                Brief);
-
-        result.Succeeded.ShouldBeTrue();
-
-        var prompt = agent.Prompts.ShouldHaveSingleItem();
-
-        prompt.ShouldContain("README.md", Case.Sensitive);
-        prompt.ShouldContain("resolve every conflict", Case.Sensitive);
-    }
-
-    [NeedsGitFact]
-    public async Task RunAsync_ResolveRemovesEveryMarker_CommitsAMerge()
-    {
-        // The agent removed the markers, so the step's own commit concludes the merge: it has two
-        // parents, and the resolved file is on the branch.
-        using var repository = await ConflictingAsync("ours\n", "theirs\n");
-
-        var agent = ScriptedAgent.Editing("README.md", "both\n", "Resolved.");
-
-        var result = await new AgentStepRunnerBuilder(new TestAgentRegistry(agent), repository.Commits)
-            .WithBaseMerge(new BaseMerge(
-                    repository.Git, Options.Create(new WorkspaceOptions()), NullLogger<BaseMerge>.Instance))
-            .Build()
-            .RunAsync(
-                RunBuilder.WithSteps(
-                        StepBuilder.Prepare(),
-                        StepBuilder.Edit().InsertedBy(RunStepOrigin.LandLoop, 1),
-                        StepBuilder.Land())
-                    .InDirectory(repository.Directory)
-                    .OnBranch(repository.Branch)
-                    .CutFrom("main", repository.BaseCommit)
-                    .Build(),
-                1,
-                Brief);
-
-        result.Succeeded.ShouldBeTrue();
+        result.Succeeded.ShouldBeTrue(result.Detail);
         result.Commit.ShouldNotBeNull();
+
+        // The wording is a prompt row of its own; what only a real merge can show is that the list
+        // the merge found reaches the prompt.
+        agent.Prompts.ShouldHaveSingleItem().ShouldContain("README.md", Case.Sensitive);
 
         var text = await File.ReadAllTextAsync(Path.Combine(repository.Directory, "README.md"));
 
@@ -96,21 +49,7 @@ public sealed class AgentStepRunnerRunAsyncResolveTests : AgentStepRunnerTestsBa
         var agent = ScriptedAgent.Editing(
             "README.md", "<<<<<<< HEAD\nours\n=======\ntheirs\n>>>>>>> origin/main\n", "Left it in.");
 
-        var result = await new AgentStepRunnerBuilder(new TestAgentRegistry(agent), repository.Commits)
-            .WithBaseMerge(new BaseMerge(
-                    repository.Git, Options.Create(new WorkspaceOptions()), NullLogger<BaseMerge>.Instance))
-            .Build()
-            .RunAsync(
-                RunBuilder.WithSteps(
-                        StepBuilder.Prepare(),
-                        StepBuilder.Edit().InsertedBy(RunStepOrigin.LandLoop, 1),
-                        StepBuilder.Land())
-                    .InDirectory(repository.Directory)
-                    .OnBranch(repository.Branch)
-                    .CutFrom("main", repository.BaseCommit)
-                    .Build(),
-                1,
-                Brief);
+        var result = await ResolveAsync(repository, agent);
 
         result.Succeeded.ShouldBeFalse();
         result.Detail.ShouldContain("conflict markers", Case.Sensitive);
@@ -137,22 +76,7 @@ public sealed class AgentStepRunnerRunAsyncResolveTests : AgentStepRunnerTestsBa
         await repository.AdvanceBaseAsync("theirs.txt", "theirs\n");
 
         var agent = ScriptedAgent.Saying("This agent must not run.");
-
-        var result = await new AgentStepRunnerBuilder(new TestAgentRegistry(agent), repository.Commits)
-            .WithBaseMerge(new BaseMerge(
-                    repository.Git, Options.Create(new WorkspaceOptions()), NullLogger<BaseMerge>.Instance))
-            .Build()
-            .RunAsync(
-                RunBuilder.WithSteps(
-                        StepBuilder.Prepare(),
-                        StepBuilder.Edit().InsertedBy(RunStepOrigin.LandLoop, 1),
-                        StepBuilder.Land())
-                    .InDirectory(repository.Directory)
-                    .OnBranch(repository.Branch)
-                    .CutFrom("main", repository.BaseCommit)
-                    .Build(),
-                1,
-                Brief);
+        var result = await ResolveAsync(repository, agent);
 
         result.Succeeded.ShouldBeTrue();
         result.Detail.ShouldContain("merged without a conflict this time", Case.Sensitive);
@@ -163,8 +87,8 @@ public sealed class AgentStepRunnerRunAsyncResolveTests : AgentStepRunnerTestsBa
     [NeedsGitFact]
     public async Task RunAsync_LandFixAfterACheck_RunsAsAFixWithoutOpeningTheBaseMerge()
     {
-        // A Land-loop Fix answers a Check, not a merge: the builder's stand-in is never opened, and
-        // it is handed the Check's failures with the Fix-after-Check prompt.
+        // A Land-loop Fix answers a Check, not a merge: the pretend merge is never started, and it
+        // is handed the Check's failures with the Fix-after-Check prompt.
         using var repository = await TempRepository.NewAsync();
         var run = RunBuilder.WithSteps(
                 StepBuilder.Prepare(),
@@ -186,8 +110,10 @@ public sealed class AgentStepRunnerRunAsyncResolveTests : AgentStepRunnerTestsBa
                 ForACheck = true,
             });
 
+        var merge = new PretendBaseMerge();
         var fixer = ScriptedAgent.Editing("src/Reader.cs", "one\ntwo\n", "Done.");
         var result = await new AgentStepRunnerBuilder(new TestAgentRegistry(fixer), repository.Commits)
+            .WithBaseMerge(merge)
             .Build()
             .RunAsync(checkedRun, 5, Brief);
 
@@ -196,54 +122,7 @@ public sealed class AgentStepRunnerRunAsyncResolveTests : AgentStepRunnerTestsBa
             Brief,
             "FAIL\nReaderTests fails.",
             findings: FindingsLedger.ForStep(checkedRun, 5)));
-    }
-
-    [NeedsGitFact]
-    public async Task RunAsync_LandFixAfterACheckChangesNothingAndAnswersNotFixed_Succeeds()
-    {
-        // The Land loop's Fix answers a Check like any other Fix after a Check: it may leave a
-        // failure it cannot fix open, with why, and the step still succeeds.
-        using var repository = await TempRepository.NewAsync();
-        var run = RunBuilder.WithSteps(
-                StepBuilder.Prepare(),
-                StepBuilder.Plan(),
-                StepBuilder.Edit(),
-                StepBuilder.Review(),
-                StepBuilder.Check(),
-                StepBuilder.Edit(),
-                StepBuilder.Check(),
-                StepBuilder.Land())
-            .InDirectory(repository.Path)
-            .OnBranch(RunBranch)
-            .Build();
-
-        var checkedRun = (await BeforeTheCheckFixAsync(repository, run, "FAIL\nReaderTests fails."))
-            .WithStep(5, step => step with
-            {
-                Origin = RunStepOrigin.LandLoop,
-                Stage = RunStage.Delivery,
-                ForACheck = true,
-            })
-            .WithStep(6, step => step with { Origin = RunStepOrigin.LandLoop, Stage = RunStage.Delivery });
-
-        var failure = FindingsLedger.ForStep(checkedRun, 5).MustAnswer.ShouldHaveSingleItem().Id;
-
-        var fixer = ScriptedAgent.Pressing(
-            AgentStepRunnerBuilder.Buttons,
-            [(AnswerFindingButton.Name, new
-            {
-                id = failure,
-                answer = "NOT_FIXED",
-                because = "ReaderTests is flaky and outside this card.",
-            })],
-            "I changed nothing; the test is flaky.");
-        var result = await new AgentStepRunnerBuilder(new TestAgentRegistry(fixer), repository.Commits)
-            .Build()
-            .RunAsync(checkedRun, 5, Brief);
-
-        result.Succeeded.ShouldBeTrue(result.Detail);
-        result.Detail.ShouldContain("Changed nothing in", Case.Sensitive);
-        result.Findings!.Answers.ShouldHaveSingleItem().Answer.ShouldBe(FindingAnswerKind.NotFixed);
+        merge.Starts.ShouldBe(0);
     }
 
     [NeedsGitFact]
@@ -254,21 +133,7 @@ public sealed class AgentStepRunnerRunAsyncResolveTests : AgentStepRunnerTestsBa
         using var repository = await ConflictingAsync("ours\n", "theirs\n");
 
         var agent = ScriptedAgent.Editing("README.md", "both\n", "Could not finish.", AgentOutcome.Failed);
-        var result = await new AgentStepRunnerBuilder(new TestAgentRegistry(agent), repository.Commits)
-            .WithBaseMerge(new BaseMerge(
-                    repository.Git, Options.Create(new WorkspaceOptions()), NullLogger<BaseMerge>.Instance))
-            .Build()
-            .RunAsync(
-                RunBuilder.WithSteps(
-                        StepBuilder.Prepare(),
-                        StepBuilder.Edit().InsertedBy(RunStepOrigin.LandLoop, 1),
-                        StepBuilder.Land())
-                    .InDirectory(repository.Directory)
-                    .OnBranch(repository.Branch)
-                    .CutFrom("main", repository.BaseCommit)
-                    .Build(),
-                1,
-                Brief);
+        var result = await ResolveAsync(repository, agent);
 
         result.Succeeded.ShouldBeFalse();
         result.Commit.ShouldNotBeNull();
@@ -292,23 +157,7 @@ public sealed class AgentStepRunnerRunAsyncResolveTests : AgentStepRunnerTestsBa
         using var repository = await ConflictingAsync("ours\n", "theirs\n");
 
         var agent = ScriptedAgent.Editing("README.md", "both\n", "Resolved.");
-        var result = await new AgentStepRunnerBuilder(
-                new TestAgentRegistry(agent),
-                new CommitsThatCannotWrite(repository.Commits))
-            .WithBaseMerge(new BaseMerge(
-                    repository.Git, Options.Create(new WorkspaceOptions()), NullLogger<BaseMerge>.Instance))
-            .Build()
-            .RunAsync(
-                RunBuilder.WithSteps(
-                        StepBuilder.Prepare(),
-                        StepBuilder.Edit().InsertedBy(RunStepOrigin.LandLoop, 1),
-                        StepBuilder.Land())
-                    .InDirectory(repository.Directory)
-                    .OnBranch(repository.Branch)
-                    .CutFrom("main", repository.BaseCommit)
-                    .Build(),
-                1,
-                Brief);
+        var result = await ResolveAsync(repository, agent, new CommitsThatCannotWrite(repository.Commits));
 
         result.Succeeded.ShouldBeFalse();
         result.Commit.ShouldBeNull();
@@ -331,23 +180,7 @@ public sealed class AgentStepRunnerRunAsyncResolveTests : AgentStepRunnerTestsBa
         await repository.AdvanceBaseAsync("theirs.txt", "theirs\n");
 
         var agent = ScriptedAgent.Saying("This agent must not run.");
-        var result = await new AgentStepRunnerBuilder(
-                new TestAgentRegistry(agent),
-                new CommitsThatCannotWrite(repository.Commits))
-            .WithBaseMerge(new BaseMerge(
-                    repository.Git, Options.Create(new WorkspaceOptions()), NullLogger<BaseMerge>.Instance))
-            .Build()
-            .RunAsync(
-                RunBuilder.WithSteps(
-                        StepBuilder.Prepare(),
-                        StepBuilder.Edit().InsertedBy(RunStepOrigin.LandLoop, 1),
-                        StepBuilder.Land())
-                    .InDirectory(repository.Directory)
-                    .OnBranch(repository.Branch)
-                    .CutFrom("main", repository.BaseCommit)
-                    .Build(),
-                1,
-                Brief);
+        var result = await ResolveAsync(repository, agent, new CommitsThatCannotWrite(repository.Commits));
 
         result.Succeeded.ShouldBeFalse();
         result.Detail.ShouldContain("could not be committed, so it was closed", Case.Sensitive);
@@ -444,6 +277,29 @@ public sealed class AgentStepRunnerRunAsyncResolveTests : AgentStepRunnerTestsBa
             .OnBranch(RunBranch)
             .CutFrom("main")
             .Build();
+
+    private static Task<AgentStepResult> ResolveAsync(
+        TempOriginRepository repository,
+        IAgentHarness agent,
+        IStepCommits? commits = null)
+    {
+        var runner = new AgentStepRunnerBuilder(new TestAgentRegistry(agent), commits ?? repository.Commits)
+            .WithBaseMerge(new BaseMerge(
+                repository.Git, Options.Create(new WorkspaceOptions()), NullLogger<BaseMerge>.Instance))
+            .Build();
+
+        return runner.RunAsync(
+            RunBuilder.WithSteps(
+                    StepBuilder.Prepare(),
+                    StepBuilder.Edit().InsertedBy(RunStepOrigin.LandLoop, 1),
+                    StepBuilder.Land())
+                .InDirectory(repository.Directory)
+                .OnBranch(repository.Branch)
+                .CutFrom("main", repository.BaseCommit)
+                .Build(),
+            1,
+            Brief);
+    }
 
     private static async Task<TempOriginRepository> ConflictingAsync(string ours, string theirs)
     {

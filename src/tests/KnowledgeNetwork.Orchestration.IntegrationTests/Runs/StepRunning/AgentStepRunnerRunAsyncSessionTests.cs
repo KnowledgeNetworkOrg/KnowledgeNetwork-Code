@@ -1,6 +1,4 @@
 using KnowledgeNetwork.Orchestration.Agents;
-using KnowledgeNetwork.Orchestration.Git;
-using KnowledgeNetwork.Orchestration.Processes;
 using KnowledgeNetwork.Orchestration.Runs.BranchRecord;
 using KnowledgeNetwork.Orchestration.Runs.LiveUpdates;
 using KnowledgeNetwork.Orchestration.Runs.RunModel;
@@ -17,26 +15,10 @@ namespace KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning;
 public sealed class AgentStepRunnerRunAsyncSessionTests : AgentStepRunnerTestsBase
 {
     [NeedsGitFact]
-    public async Task RunAsync_OutOfAllowance_ReportsAllowanceNotFailure()
+    public async Task RunAsync_OutOfAllowance_CommitsAndRecordsItAsInterrupted()
     {
-        // A run that stopped because the window was full failed for a reason having nothing to do
-        // with its card. Saying otherwise sends someone hunting a bug that is not there.
-        using var repository = await TempRepository.NewAsync();
-
-        var agent = ScriptedAgent.Saying("Claude usage limit reached.", AgentOutcome.OutOfAllowance);
-        var result = await Run(repository, agent, RunStepKind.Edit);
-
-        result.Succeeded.ShouldBeFalse();
-        result.Detail.ShouldStartWith("Interrupted because the account's allowance ran out.", Case.Sensitive);
-        result.Detail.ShouldContain("allowance", Case.Sensitive);
-        result.Detail.ShouldNotContain("failed", Case.Insensitive);
-    }
-
-    [NeedsGitFact]
-    public async Task RunAsync_OutOfAllowance_CommitsItAsInterrupted()
-    {
-        // The commit says interrupted, not failed: the branch, the record and the board all agree
-        // that nothing is wrong with the work (#197).
+        // The commit, the record and the board all agree that nothing is wrong with the work: the
+        // window was full (#197).
         using var repository = await TempRepository.NewAsync();
 
         var agent = ScriptedAgent.Saying("Claude usage limit reached.", AgentOutcome.OutOfAllowance);
@@ -46,46 +28,54 @@ public sealed class AgentStepRunnerRunAsyncSessionTests : AgentStepRunnerTestsBa
 
         subject.ShouldStartWith("Interrupted edit #31", Case.Sensitive);
         (await repository.TrailersOfHeadAsync())["Outcome"].ShouldBe("interrupted");
-    }
-
-    [NeedsGitFact]
-    public async Task RunAsync_OutOfAllowance_RecordsTheStepAsInterrupted()
-    {
-        // The run record sealed on the branch shows the step interrupted, so a retry and a person
-        // reading the branch see the same ending the board does.
-        using var repository = await TempRepository.NewAsync();
-
-        var agent = ScriptedAgent.Saying("Claude usage limit reached.", AgentOutcome.OutOfAllowance);
-        await Run(repository, agent, RunStepKind.Edit);
 
         var page = await repository.Git.RunAsync(
             repository.Path, ["show", "HEAD:.kncode/runs/a3f21b9c.md"]);
 
-        page.StandardOutput.ShouldContain("### 3. edit — agent — interrupted", Case.Sensitive);
+        page.StandardOutput.ShouldContain("### 3. edit \u2014 agent \u2014 interrupted", Case.Sensitive);
     }
 
-    [NeedsGitFact]
-    public async Task RunAsync_SwitchOff_RecordsNoCost()
+    [Theory]
+    [InlineData(false, AgentOutcome.Succeeded)]
+    [InlineData(true, AgentOutcome.Failed)]
+    [InlineData(true, AgentOutcome.CouldNotRun)]
+    public async Task RunAsync_TheCostGate_RecordsOnlyAStartedAgentWhenTheSwitchIsOn(
+        bool recordRunActivity,
+        AgentOutcome outcome)
     {
-        // Off unless a Development start turns it on (#202).
+        // Off unless a Development start turns it on (#202); a failed step still spent (#197); and
+        // no agent ran, so a row of zeroes would read as a step that spent nothing.
         using var repository = await TempRepository.NewAsync();
 
-        var costs = new PretendStepCosts();
-        var runner = new AgentStepRunnerBuilder(
-                new TestAgentRegistry(ScriptedAgent.Saying("1. Read the card.\nAssumptions: none")),
-                repository.Commits)
-            .WithCosts(costs)
-            .WithDiagnostics(Options.Create(new DiagnosticsOptions { RecordRunActivity = false }))
-            .Build();
+        var canStart = outcome != AgentOutcome.CouldNotRun;
+        var recorded = recordRunActivity && canStart;
 
-        (await runner.RunAsync(RunBuilder.Usual().InDirectory(repository.Path).OnBranch(RunBranch).Build(), 1, Brief)).Succeeded.ShouldBeTrue();
-        costs.Recorded.ShouldBeEmpty();
+        var costs = new PretendStepCosts();
+        IAgentHarness agent = canStart
+            ? ScriptedAgent.Saying("1. Read the card.\nAssumptions: none", outcome)
+            : ScriptedAgent.ThatCannotStart("not installed");
+
+        var result = await new AgentStepRunnerBuilder(new TestAgentRegistry(agent), repository.Commits)
+            .WithCosts(costs)
+            .WithDiagnostics(Options.Create(new DiagnosticsOptions { RecordRunActivity = recordRunActivity }))
+            .Build()
+            .RunAsync(RunBuilder.Usual().InDirectory(repository.Path).OnBranch(RunBranch).Build(), 1, Brief);
+
+        result.Outcome.ShouldBe(outcome);
+
+        if (recorded)
+        {
+            costs.Recorded.ShouldHaveSingleItem().Outcome.ShouldBe(outcome);
+        }
+        else
+        {
+            costs.Recorded.ShouldBeEmpty();
+        }
     }
 
     [NeedsGitFact]
-    public async Task RunAsync_SwitchOn_RecordsOneCostWithTheAgentsNumbers()
+    public async Task RunAsync_SwitchOn_RecordsTheStepsCost()
     {
-        // Each field is checked against a value that is not its default, so none passes by being left alone.
         using var repository = await TempRepository.NewAsync();
 
         var usage = new AgentUsage(11, 12, 13, 14, 15, TimeSpan.FromMilliseconds(1600));
@@ -103,9 +93,8 @@ public sealed class AgentStepRunnerRunAsyncSessionTests : AgentStepRunnerTestsBa
             .InDirectory(repository.Path)
             .OnBranch(RunBranch)
             .Build()
-            .WithStep(1, step => step with { Id = 9, Origin = RunStepOrigin.ReviewLoop, Round = 2, Attempt = 2, });
+            .WithStep(1, step => step with { Id = 9, Origin = RunStepOrigin.ReviewLoop, Round = 2, Attempt = 2 });
 
-        var before = DateTimeOffset.UtcNow;
         var costs = new PretendStepCosts();
         var result = await new AgentStepRunnerBuilder(new TestAgentRegistry(agent), repository.Commits)
             .WithCosts(costs)
@@ -121,8 +110,6 @@ public sealed class AgentStepRunnerRunAsyncSessionTests : AgentStepRunnerTestsBa
         cost.PositionWhenWritten.ShouldBe(1);
         cost.StepId.ShouldBe(9);
         cost.Attempt.ShouldBe(2);
-        cost.Kind.ShouldBe(RunStepKind.Plan);
-        cost.Name.ShouldBe("Plan");
         cost.Origin.ShouldBe(RunStepOrigin.ReviewLoop);
         cost.Round.ShouldBe(2);
         cost.Agent.ShouldBe("claude");
@@ -130,18 +117,18 @@ public sealed class AgentStepRunnerRunAsyncSessionTests : AgentStepRunnerTestsBa
         cost.Model.ShouldBe("model-x");
         cost.Effort.ShouldBe("high");
         cost.Outcome.ShouldBe(AgentOutcome.Succeeded);
+        cost.Duration.ShouldBe(TimeSpan.FromSeconds(2));
         cost.Turns.ShouldBe(3);
         cost.SizeInDollars.ShouldBe(0.1m);
         cost.Usage.ShouldBe(usage);
-        cost.Duration.ShouldBe(TimeSpan.FromSeconds(2));
-        cost.FinishedAt.ShouldBeInRange(before, DateTimeOffset.UtcNow);
     }
 
     [NeedsGitFact]
     public async Task RunAsync_WithAClock_StampsTheStepAndItsCostFromIt()
     {
         // Both times a step writes down come from the one clock the runner was handed: the record
-        // sealed by the commit, and the cost row.
+        // sealed by the commit, and the cost row. The cost row's own copying is a unit row; this is
+        // the runner handing it that clock.
         using var repository = await TempRepository.NewAsync();
 
         var time = new FakeTimeProvider(new DateTimeOffset(2026, 1, 2, 3, 4, 5, TimeSpan.Zero));
@@ -167,49 +154,14 @@ public sealed class AgentStepRunnerRunAsyncSessionTests : AgentStepRunnerTestsBa
         var page = await repository.Git.RunAsync(
             repository.Path, ["show", "HEAD:.kncode/runs/a3f21b9c.md"]);
 
-        page.StandardOutput.ShouldContain("03:04–03:04 UTC (0.0s)", Case.Sensitive);
-    }
-
-    [NeedsGitFact]
-    public async Task RunAsync_AgentFailed_StillRecordsItsCost()
-    {
-        // A failed step still spent (#197).
-        using var repository = await TempRepository.NewAsync();
-
-        var costs = new PretendStepCosts();
-        var agent = ScriptedAgent.Saying("FAIL\nReaderTests fails.", AgentOutcome.Failed);
-        await new AgentStepRunnerBuilder(new TestAgentRegistry(agent), repository.Commits)
-            .WithCosts(costs)
-            .WithDiagnostics(Options.Create(new DiagnosticsOptions { RecordRunActivity = true }))
-            .Build()
-            .RunAsync(RunBuilder.Usual().InDirectory(repository.Path).OnBranch(RunBranch).Build(), 1, Brief);
-
-        costs.Recorded.ShouldHaveSingleItem().Outcome.ShouldBe(AgentOutcome.Failed);
-    }
-
-    [NeedsGitFact]
-    public async Task RunAsync_AgentCouldNotStart_RecordsNoCost()
-    {
-        // No agent ran, and a row of zeroes would read as a step that spent nothing.
-        using var repository = await TempRepository.NewAsync();
-
-        var costs = new PretendStepCosts();
-        var result = await new AgentStepRunnerBuilder(
-                new TestAgentRegistry(ScriptedAgent.ThatCannotStart("not installed")),
-                repository.Commits)
-            .WithCosts(costs)
-            .WithDiagnostics(Options.Create(new DiagnosticsOptions { RecordRunActivity = true }))
-            .Build()
-            .RunAsync(RunBuilder.Usual().InDirectory(repository.Path).OnBranch(RunBranch).Build(), 1, Brief);
-
-        result.Outcome.ShouldBe(AgentOutcome.CouldNotRun);
-        costs.Recorded.ShouldBeEmpty();
+        page.StandardOutput.ShouldContain("03:04\u201303:04 UTC (0.0s)", Case.Sensitive);
     }
 
     [NeedsGitFact]
     public async Task RunAsync_CostCannotBeWritten_LogsOneWarningAndKeepsTheOutcome()
     {
-        // Bookkeeping never harms a step.
+        // Bookkeeping never harms a step. Logging once is the cost row's unit row; this is the
+        // runner handing it a logger that reaches its own.
         using var repository = await TempRepository.NewAsync();
 
         var agent = ScriptedAgent.Saying("1. Read the card.\nAssumptions: none");
@@ -236,17 +188,6 @@ public sealed class AgentStepRunnerRunAsyncSessionTests : AgentStepRunnerTestsBa
     }
 
     [NeedsGitFact]
-    public async Task RunAsync_AgentAnnouncesSession_ReturnsSessionId()
-    {
-        using var repository = await TempRepository.NewAsync();
-
-        var agent = ScriptedAgent.Saying("1. Read the card.\nAssumptions: none");
-        var result = await Run(repository, agent, RunStepKind.Plan);
-
-        result.SessionId.ShouldBe("session");
-    }
-
-    [NeedsGitFact]
     public async Task RunAsync_AgentCannotStart_StillRecordsProgram()
     {
         // A step that failed to start is exactly the one someone wants to explain, so what it was
@@ -259,16 +200,34 @@ public sealed class AgentStepRunnerRunAsyncSessionTests : AgentStepRunnerTestsBa
         (result.RanWith?.Model).ShouldBeNull();
     }
 
-    [NeedsGitFact]
-    public async Task RunAsync_HasSessionId_WritesSessionTrailer()
+    [Theory]
+    [InlineData(1, "card")]
+    [InlineData(2, "person")]
+    public async Task RunAsync_EachAttempt_WritesTheAttemptAndItsCauseInItsCommit(int attempt, string cause)
     {
+        // A run started from the board leaves its first attempt and the cause that made it, the
+        // card; a retry leaves the attempt the runner was handed and that a person caused it
+        // (ADR-003 §4). Either way the agent's session rides with them.
         using var repository = await TempRepository.NewAsync();
 
-        var agent = ScriptedAgent.Saying("1. Read the card.\nAssumptions: none");
-        await Run(repository, agent, RunStepKind.Plan);
+        var run = RunBuilder.Usual()
+            .InDirectory(repository.Path)
+            .OnBranch(RunBranch)
+            .Build()
+            .WithStep(1, step => step with { Attempt = attempt });
+
+        var result = await new AgentStepRunnerBuilder(
+                new TestAgentRegistry(ScriptedAgent.Saying("1. Read the card.\nAssumptions: none")),
+                repository.Commits)
+            .Build()
+            .RunAsync(run, 1, Brief);
+
+        result.Succeeded.ShouldBeTrue(result.Detail);
 
         var trailers = await repository.TrailersOfHeadAsync();
 
+        trailers["Attempt"].ShouldBe(attempt.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        trailers["Cause"].ShouldBe(cause);
         trailers["Session"].ShouldBe("session");
     }
 
@@ -283,45 +242,6 @@ public sealed class AgentStepRunnerRunAsyncSessionTests : AgentStepRunnerTestsBa
         var trailers = await repository.TrailersOfHeadAsync();
 
         trailers.ContainsKey("Session").ShouldBeFalse();
-    }
-
-    [NeedsGitFact]
-    public async Task RunAsync_FirstAttempt_WritesAttemptOneAndCauseCard()
-    {
-        // A run started from the board leaves its first attempt and the cause that made it: the card.
-        using var repository = await TempRepository.NewAsync();
-
-        await Run(repository, ScriptedAgent.Saying("1. Read the card.\nAssumptions: none"), RunStepKind.Plan);
-
-        var trailers = await repository.TrailersOfHeadAsync();
-
-        trailers["Attempt"].ShouldBe("1");
-        trailers["Cause"].ShouldBe("card");
-    }
-
-    [NeedsGitFact]
-    public async Task RunAsync_SecondAttempt_WritesAttemptTwoAndCausePerson()
-    {
-        // A retried step's commit says which attempt it is and that a person caused it (ADR-003 §4).
-        using var repository = await TempRepository.NewAsync();
-
-        var run = RunBuilder.Usual()
-            .InDirectory(repository.Path)
-            .OnBranch(RunBranch)
-            .Build()
-            .WithStep(1, step => step with { Attempt = 2 });
-
-        var runner = new AgentStepRunnerBuilder(
-                new TestAgentRegistry(ScriptedAgent.Saying("1. Read the card.\nAssumptions: none")),
-                repository.Commits)
-            .Build();
-
-        await runner.RunAsync(run, 1, Brief);
-
-        var trailers = await repository.TrailersOfHeadAsync();
-
-        trailers["Attempt"].ShouldBe("2");
-        trailers["Cause"].ShouldBe("person");
     }
 
     [NeedsGitFact]

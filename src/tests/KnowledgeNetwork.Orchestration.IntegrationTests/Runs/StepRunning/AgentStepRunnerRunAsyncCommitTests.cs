@@ -1,11 +1,8 @@
 using KnowledgeNetwork.Orchestration.Agents;
-using KnowledgeNetwork.Orchestration.Git;
-using KnowledgeNetwork.Orchestration.Processes;
 using KnowledgeNetwork.Orchestration.Runs.BranchRecord;
 using KnowledgeNetwork.Orchestration.Runs.RunModel;
 using KnowledgeNetwork.Orchestration.Workspaces;
 using Microsoft.Extensions.Logging;
-using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Shouldly;
 
@@ -13,34 +10,26 @@ namespace KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning;
 
 public sealed class AgentStepRunnerRunAsyncCommitTests : AgentStepRunnerTestsBase
 {
-    [NeedsGitFact]
-    public async Task RunAsync_StepSucceeds_PushesBranch()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task RunAsync_AStepEnds_PushesTheBranch(bool succeeds)
     {
+        // Whether the step succeeded or failed, the branch on GitHub is never more than one step
+        // behind the working copy.
         using var repository = await TempOriginRepository.NewAsync(RunBranch);
 
-        var agent = ScriptedAgent.Saying("1. Read the card.\nAssumptions: none");
+        var agent = succeeds
+            ? ScriptedAgent.Saying("1. Read the card.\nAssumptions: none")
+            : ScriptedAgent.Saying("I have made all the required changes.");
         var runner = new AgentStepRunnerBuilder(new TestAgentRegistry(agent), repository.Commits).Build();
 
         var run = RunBuilder.Usual().InDirectory(repository.Directory).OnBranch(repository.Branch).Build();
-        var result = await runner.RunAsync(run, 1, Brief);
+        var result = await runner.RunAsync(run, succeeds ? 1 : 2, Brief);
 
-        result.Succeeded.ShouldBeTrue();
-        (await repository.OriginHasBranchAsync(repository.Branch)).ShouldBeTrue("the branch never reached the remote");
-    }
-
-    [NeedsGitFact]
-    public async Task RunAsync_StepFails_PushesBranch()
-    {
-        using var repository = await TempOriginRepository.NewAsync(RunBranch);
-
-        var agent = ScriptedAgent.Saying("I have made all the required changes.");
-        var runner = new AgentStepRunnerBuilder(new TestAgentRegistry(agent), repository.Commits).Build();
-
-        var run = RunBuilder.Usual().InDirectory(repository.Directory).OnBranch(repository.Branch).Build();
-        var result = await runner.RunAsync(run, 2, Brief);
-
-        result.Succeeded.ShouldBeFalse();
-        (await repository.OriginHasBranchAsync(repository.Branch)).ShouldBeTrue("a failed step's commit never reached the remote");
+        result.Succeeded.ShouldBe(succeeds);
+        (await repository.OriginHasBranchAsync(repository.Branch)).ShouldBeTrue(
+            succeeds ? "the branch never reached the remote" : "a failed step's commit never reached the remote");
     }
 
     [NeedsGitFact]
@@ -129,10 +118,10 @@ public sealed class AgentStepRunnerRunAsyncCommitTests : AgentStepRunnerTestsBas
     }
 
     [NeedsGitFact]
-    public async Task RunAsync_StepSucceeds_RecordCarriesNoSentence()
+    public async Task RunAsync_APlanThatDoesNotEndTheRun_RecordCarriesNoSentence()
     {
-        // A succeeded step's sentence is produced by the very commit that carries the record, so the
-        // record inside that commit still has no sentence: the next step's rebuild fills it in.
+        // A succeeded step's sentence is produced by the very commit that carries the record, which
+        // is the step's own here, so the record inside it has no sentence yet.
         using var repository = await TempRepository.NewAsync();
 
         var result = await Run(repository, ScriptedAgent.Saying("1. Read the card."), RunStepKind.Plan);
@@ -147,10 +136,10 @@ public sealed class AgentStepRunnerRunAsyncCommitTests : AgentStepRunnerTestsBas
     }
 
     [NeedsGitFact]
-    public async Task RunAsync_CheckGoesRound_RecordCarriesNoSentence()
+    public async Task RunAsync_ACheckThatGoesRound_RecordCarriesNoSentence()
     {
-        // A Check the loop sends round has not ended the run, so its sentence is the next rebuild's
-        // to write, not a failure's.
+        // A Check the loop sends round has not ended the run, so the record inside its commit has no
+        // sentence either, and the next rebuild fills it in.
         using var repository = await TempRepository.NewAsync();
 
         await Run(

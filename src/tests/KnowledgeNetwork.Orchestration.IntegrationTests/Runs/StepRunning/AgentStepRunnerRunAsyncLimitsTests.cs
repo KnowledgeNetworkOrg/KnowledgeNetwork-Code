@@ -7,7 +7,7 @@ namespace KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning;
 
 public sealed class AgentStepRunnerRunAsyncLimitsTests : AgentStepRunnerTestsBase
 {
-    [Fact]
+    [NeedsGitFact]
     public async Task RunAsync_WorkAfterTheAgentRunsOutOfTime_FailsTheStep()
     {
         using var repository = await TempRepository.NewAsync();
@@ -39,7 +39,7 @@ public sealed class AgentStepRunnerRunAsyncLimitsTests : AgentStepRunnerTestsBas
         (result.RanWith?.Program).ShouldBe("claude-code test");
     }
 
-    [Fact]
+    [NeedsGitFact]
     public async Task RunAsync_AgentTakesLongerThanTheLimit_IsNotCutShort()
     {
         using var repository = await TempRepository.NewAsync();
