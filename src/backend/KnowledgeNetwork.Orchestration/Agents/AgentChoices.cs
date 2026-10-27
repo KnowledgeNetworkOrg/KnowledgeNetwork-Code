@@ -16,7 +16,7 @@ public interface IAgentChoices
 internal static class AgentEntries
 {
     /// <summary>A slow program is given up on, so one wedged agent cannot hold the board's list.</summary>
-    private static readonly TimeSpan GiveUpAfter = TimeSpan.FromSeconds(10);
+    internal static readonly TimeSpan GiveUpAfter = TimeSpan.FromSeconds(10);
 
     /// <summary>
     /// Runs <paramref name="program"/>, and says in a sentence why it did not succeed. Exactly one of

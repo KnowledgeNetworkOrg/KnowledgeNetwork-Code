@@ -19,6 +19,12 @@ public sealed record AgentEntry
     public required IReadOnlyList<string> Models { get; init; }
 
     /// <summary>
+    /// What each model in the agent's own listing says about itself, in that listing's order. Empty
+    /// for an agent that does not report details; a configured model added at the end has no row.
+    /// </summary>
+    public IReadOnlyList<AgentModelDetail> ModelDetails { get; init; } = [];
+
+    /// <summary>
     /// The configured model, which a run uses when a step names none. An available agent lists it
     /// even if the agent itself does not.
     /// </summary>
@@ -48,8 +54,10 @@ public interface IAgentModels
 /// The concrete listing: one entry per registered agent, as each agent says it.
 /// </summary>
 /// <remarks>
-/// Nothing is kept between calls. Which providers opencode has set up changes while the tool is
-/// running, and a list cached at startup would offer a model that the next run cannot use.
+/// Every call asks each agent again, because which providers opencode has set up changes while the
+/// tool is running and a list cached at startup would offer a model that the next run cannot use.
+/// The one exception is Claude Code's own model listing, which the harness keeps from the first
+/// good answer until the tool restarts; its availability is still checked on every call.
 /// </remarks>
 public sealed class AgentModels(IAgentHarnessRegistry registry) : IAgentModels
 {

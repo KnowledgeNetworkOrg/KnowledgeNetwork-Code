@@ -1,5 +1,6 @@
 using System.Runtime.CompilerServices;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using KnowledgeNetwork.Orchestration.Processes;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -15,18 +16,28 @@ public sealed class ClaudeCodeHarness(
     private const string Program = "claude";
 
     /// <summary>
-    /// Claude Code has no command that lists models, and <c>--model</c> takes an alias as readily as
-    /// a full name. An alias always means the latest model of its family, so this list never goes stale.
+    /// Offered only when Claude Code's own listing cannot be read, so a bad answer never leaves the
+    /// board emptier than it was. An alias always means the latest model of its family.
     /// </summary>
     private static readonly string[] ClaudeAliases = ["fable", "opus", "sonnet", "haiku"];
 
     /// <summary>Claude Code's fixed effort levels, in the order its own help lists them.</summary>
     private static readonly string[] ClaudeEfforts = ["low", "medium", "high", "xhigh", "max"];
 
+    /// <summary>The one control request whose answer carries the models; no prompt is sent with it.</summary>
+    private const string InitializeRequest =
+        """{"type":"control_request","request_id":"kncode-models","request":{"subtype":"initialize"}}""" + "\n";
+
     private readonly AgentOptions _options = options.Value;
 
     /// <summary>Worked out once. The version does not change while the application is running.</summary>
     private string? _description;
+
+    /// <summary>
+    /// The first good listing, kept because asking takes seconds and the board asks each time it
+    /// opens. A fallback is not kept, so a later call tries again.
+    /// </summary>
+    private IReadOnlyList<AgentModelDetail>? _listing;
 
     /// <summary>
     /// Tools the agent is denied, whatever else it is told.
@@ -98,10 +109,135 @@ public sealed class ClaudeCodeHarness(
         var (_, trouble) = await AgentEntries.AskAsync(
             collect, Program, ["--version"], $"{Program} --version", cancellationToken);
 
-        return trouble is null
-            ? AgentEntries.Available(name, ClaudeAliases, configured, ClaudeEfforts, _options.Effort)
-            : AgentEntries.Unavailable(name, configured, _options.Effort, trouble);
+        if (trouble is not null)
+        {
+            return AgentEntries.Unavailable(name, configured, _options.Effort, trouble);
+        }
+
+        var listing = _listing ?? await AskForModelsAsync(cancellationToken);
+
+        if (listing is null)
+        {
+            return AgentEntries.Available(name, ClaudeAliases, configured, ClaudeEfforts, _options.Effort);
+        }
+
+        _listing = listing;
+
+        return AgentEntries.Available(
+                name, listing.Select(model => model.Value), configured, ClaudeEfforts, _options.Effort)
+            with { ModelDetails = listing };
     }
+
+    private async Task<IReadOnlyList<AgentModelDetail>?> AskForModelsAsync(CancellationToken cancellationToken)
+    {
+        var launch = new StreamingProcessRequest
+        {
+            FileName = Program,
+            Arguments = ListingArguments(),
+            WorkingDirectory = Path.GetTempPath(),
+            StandardInput = InitializeRequest,
+            Timeout = AgentEntries.GiveUpAfter,
+        };
+
+        IReadOnlyList<AgentModelDetail>? listing = null;
+        var sawResponse = false;
+        var answered = false;
+
+        try
+        {
+            await foreach (var next in processes.StreamAsync(launch, cancellationToken))
+            {
+                if (next is ProcessOutputLine line)
+                {
+                    if (Parse(line.Text) is not { } parsed)
+                    {
+                        continue;
+                    }
+
+                    sawResponse |= ClaudeModelListing.IsControlResponse(parsed);
+                    answered |= ClaudeModelListing.IsResponse(parsed);
+                    listing ??= ClaudeModelListing.Read(parsed);
+                    continue;
+                }
+
+                if (next is not ProcessEnded ended)
+                {
+                    continue;
+                }
+
+                if (ended.Outcome == ProcessOutcome.TimedOut)
+                {
+                    return Unusable("did not finish in time");
+                }
+
+                if (!ended.Succeeded)
+                {
+                    return Unusable($"exited with code {ended.ExitCode}");
+                }
+
+                return listing ?? Unusable(WhyUnusable(sawResponse, answered));
+            }
+        }
+        catch (ProcessRunException ex)
+        {
+            return Unusable($"could not be started: {ex.Message}");
+        }
+
+        return listing ?? Unusable(WhyUnusable(sawResponse, answered));
+    }
+
+    private static string WhyUnusable(bool sawResponse, bool answered) =>
+        answered ? "carried no usable models"
+        : sawResponse ? "carried no response for this request"
+        : "printed no control_response line";
+
+    private IReadOnlyList<AgentModelDetail>? Unusable(string reason)
+    {
+        logger.LogWarning(
+            "Claude Code's model listing {Reason}; offering the four aliases.", reason);
+
+        return null;
+    }
+
+    private static JsonNode? Parse(string text)
+    {
+        try
+        {
+            return JsonNode.Parse(text);
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    private static IReadOnlyList<string> ListingArguments()
+    {
+        var args = new List<string>
+        {
+            "-p",
+            "--input-format", "stream-json",
+            "--output-format", "stream-json",
+            "--verbose",
+        };
+
+        args.AddRange(IsolationArguments());
+
+        return args;
+    }
+
+    /// <summary>
+    /// The four that keep the person's own setup out of a launch: their slash commands, their MCP
+    /// servers, their settings (reply style and plugins) and their CLAUDE.md. The repository's own
+    /// settings and instructions still load (ADR-010 §6).
+    /// </summary>
+    private static IReadOnlyList<string> IsolationArguments() =>
+    [
+        "--disable-slash-commands",
+        "--strict-mcp-config",
+        "--setting-sources", "project",
+        "--settings", Settings(),
+    ];
 
     private IReadOnlyList<string> Arguments(string model, string effort, string? buttonsAddress, string? resumeSessionId)
     {
@@ -135,17 +271,9 @@ public sealed class ClaudeCodeHarness(
             "--model", model,
             "--effort", effort,
             "--disallowedTools", .. Denied,
-
-            // The four that keep the person's own setup out of a run: their slash commands, their
-            // MCP servers, their settings (reply style and plugins) and their CLAUDE.md. The
-            // repository's own settings and instructions still load (ADR-010 §6). The step's own
-            // buttons travel in --mcp-config below, and ENABLE_TOOL_SEARCH=false lists them whole
-            // (ADR-010 §3).
-            "--disable-slash-commands",
-            "--strict-mcp-config",
-            "--setting-sources", "project",
-            "--settings", Settings(),
         ]);
+
+        args.AddRange(IsolationArguments());
 
         // Beside --strict-mcp-config, so this step's buttons are the only MCP server the agent
         // loads: inline, never a file, so nothing lands in the working copy (ADR-010 §3).

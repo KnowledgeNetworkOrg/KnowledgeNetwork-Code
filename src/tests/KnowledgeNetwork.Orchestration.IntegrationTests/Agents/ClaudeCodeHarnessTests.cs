@@ -114,6 +114,32 @@ public sealed class ClaudeCodeHarnessTests
         PersonSetupFiles.AssertUnchanged(before);
     }
 
+    [NeedsClaudeCliFact]
+    public async Task ChoicesAsync_RealClaude_ListsFullIdsAndStartsNoSession()
+    {
+        // The fit the connector contract test (#343) will carry once it exists.
+        var before = PersonSetupFiles.LastWrites();
+        var projects = Path.Combine(PersonalClaudeFolder(), "projects");
+        var transcriptsBefore = ListingSessionTranscripts(projects);
+
+        var harness = new ClaudeCodeHarness(
+            new StreamingProcessRunner(NullLogger<StreamingProcessRunner>.Instance),
+            new ProcessRunner(),
+            Options.Create(new AgentOptions()),
+            NullLogger<ClaudeCodeHarness>.Instance);
+
+        var entry = await harness.ChoicesAsync("claude");
+
+        entry.Available.ShouldBeTrue();
+        entry.Models
+            .Any(model => model.StartsWith("claude-", StringComparison.Ordinal))
+            .ShouldBeTrue($"the listing was the fallback: {string.Join(", ", entry.Models)}");
+        entry.Models.ShouldNotContain("default");
+
+        PersonSetupFiles.AssertUnchanged(before);
+        ListingSessionTranscripts(projects).ShouldBe(transcriptsBefore);
+    }
+
     /// <summary>Shared with the opencode tests, which ask the same of their agent.</summary>
     internal const string InstructionHeadingsPrompt =
         "Quote the first heading line of every instruction file you were given, one per line, "
@@ -150,6 +176,42 @@ public sealed class ClaudeCodeHarnessTests
 
         return answer ?? "";
     }
+
+    private static string PersonalClaudeFolder()
+    {
+        var configured = Environment.GetEnvironmentVariable("CLAUDE_CONFIG_DIR");
+
+        return string.IsNullOrWhiteSpace(configured)
+            ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".claude")
+            : configured;
+    }
+
+    /// <summary>
+    /// Only the transcripts this listing's own working directory would produce. A folder that
+    /// already exists from an earlier listing cannot hide a new one, and separate real-agent
+    /// classes run side by side and write their own transcripts under the same projects folder.
+    /// The folder name is Claude Code's own rule (every character that is not a plain ASCII letter
+    /// or digit becomes <c>-</c>) applied to the temporary folder as the operating system spells it.
+    /// If Claude Code were to spell that folder differently (an 8.3 short path on Windows, or macOS
+    /// resolving <c>/var</c> to <c>/private/var</c>), no folder is found, both lists are empty, and
+    /// the check passes without proving anything.
+    /// </summary>
+    private static string[] ListingSessionTranscripts(string projects)
+    {
+        var temp = Path.GetTempPath();
+
+        return new[] { temp, Path.TrimEndingDirectorySeparator(temp) }
+            .Select(ProjectFolder)
+            .Distinct(StringComparer.Ordinal)
+            .Select(name => Path.Combine(projects, name))
+            .Where(Directory.Exists)
+            .SelectMany(folder => Directory.EnumerateFiles(folder, "*.jsonl", SearchOption.AllDirectories))
+            .Order(StringComparer.Ordinal)
+            .ToArray();
+    }
+
+    private static string ProjectFolder(string path) =>
+        new(path.Select(character => char.IsAsciiLetterOrDigit(character) ? character : '-').ToArray());
 
     private static async Task Drain(IAgentHarness harness, AgentRunRequest request)
     {

@@ -3,8 +3,10 @@ using KnowledgeNetwork.Orchestration.Agents;
 using KnowledgeNetwork.Orchestration.Buttons;
 using KnowledgeNetwork.Orchestration.Processes;
 using KnowledgeNetwork.Orchestration.Runs.RunModel;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using NSubstitute;
 using Shouldly;
 
 namespace KnowledgeNetwork.Orchestration.UnitTests.Agents;
@@ -93,36 +95,48 @@ public sealed class ClaudeCodeHarnessTests
     }
 
     [Fact]
-    public async Task ChoicesAsync_ClaudeCodeAvailable_OffersTheFourAliases()
+    public async Task ChoicesAsync_ListingPrintsNothing_OffersTheFourAliases()
     {
-        var entry = await Harness(HealthyMachine()).ChoicesAsync("claude");
+        var log = new RecordingLogger<ClaudeCodeHarness>();
+
+        var entry = await Harness(HealthyMachine(), logger: log).ChoicesAsync("claude");
 
         entry.Available.ShouldBeTrue();
         entry.UnavailableReason.ShouldBeNull();
         entry.Models.ShouldBe(["fable", "opus", "sonnet", "haiku"]);
+        entry.ModelDetails.ShouldBeEmpty();
         entry.DefaultModel.ShouldBe("sonnet");
         entry.Efforts.ShouldBe(["low", "medium", "high", "xhigh", "max"]);
         entry.DefaultEffort.ShouldBe("xhigh");
+        AssertFallbackWarning(log, "printed no control_response line");
     }
 
     [Fact]
-    public async Task ChoicesAsync_ClaudeCodeConfiguredAlias_DoesNotRepeatIt()
+    public async Task ChoicesAsync_ListingPrintsNothingAndConfiguredAlias_DoesNotRepeatIt()
     {
-        var entry = await Harness(HealthyMachine(), model: "opus").ChoicesAsync("claude");
+        var log = new RecordingLogger<ClaudeCodeHarness>();
+
+        var entry = await Harness(HealthyMachine(), model: "opus", logger: log).ChoicesAsync("claude");
 
         entry.Models.ShouldBe(["fable", "opus", "sonnet", "haiku"]);
         entry.DefaultModel.ShouldBe("opus");
+        AssertFallbackWarning(log, "printed no control_response line");
     }
 
     [Fact]
-    public async Task ChoicesAsync_ClaudeCodeConfiguredFullName_AddsItAndMarksItDefault()
+    public async Task ChoicesAsync_ListingPrintsNothingAndConfiguredFullName_AddsItAndMarksItDefault()
     {
-        // A full model name is not an alias, but it is what the person configured, and the list
-        // never second-guesses that.
-        var entry = await Harness(HealthyMachine(), model: "claude-sonnet-5").ChoicesAsync("claude");
+        // A full model name is not in the fallback, but it is what the person configured, and the
+        // list never second-guesses that.
+        var log = new RecordingLogger<ClaudeCodeHarness>();
+
+        var entry = await Harness(HealthyMachine(), model: "claude-sonnet-5", logger: log)
+            .ChoicesAsync("claude");
 
         entry.Models.ShouldBe(["fable", "opus", "sonnet", "haiku", "claude-sonnet-5"]);
+        entry.ModelDetails.ShouldBeEmpty();
         entry.DefaultModel.ShouldBe("claude-sonnet-5");
+        AssertFallbackWarning(log, "printed no control_response line");
     }
 
     [Fact]
@@ -137,14 +151,22 @@ public sealed class ClaudeCodeHarnessTests
     }
 
     [Fact]
-    public async Task ChoicesAsync_ClaudeCodeVersionFails_ListedUnavailable()
+    public async Task ChoicesAsync_ClaudeCodeVersionFails_ListedUnavailableAndStartsNoListing()
     {
+        var streamed = new CapturedStreamingProcessRunner();
         var machine = HealthyMachine()
             .Answers("claude", new ProcessResult(1, "", "Something went wrong.\n"));
+        var harness = new ClaudeCodeHarness(
+            streamed,
+            machine,
+            Options.Create(new AgentOptions { Model = "sonnet", Effort = "xhigh" }),
+            NullLogger<ClaudeCodeHarness>.Instance);
 
-        var entry = await Harness(machine).ChoicesAsync("claude");
+        var entry = await harness.ChoicesAsync("claude");
 
         AssertUnavailable(entry, expectedDefault: "sonnet");
+        machine.Requests.ShouldHaveSingleItem();
+        streamed.Launched.ShouldBeNull();
     }
 
     [Fact]
@@ -191,9 +213,185 @@ public sealed class ClaudeCodeHarnessTests
             NullLogger<ClaudeCodeHarness>.Instance);
 
         await Drain(harness, new AgentRunRequest { WorkingDirectory = ".", Prompt = "hello" });
+        var launched = run.Launched!;
+
         await harness.ChoicesAsync("claude");
 
-        asked.Requests.ShouldHaveSingleItem().FileName.ShouldBe(run.Launched!.FileName);
+        asked.Requests.ShouldHaveSingleItem().FileName.ShouldBe(launched.FileName);
+    }
+
+    [Fact]
+    public async Task ChoicesAsync_GoodListing_OffersTheListedValuesWithDetails()
+    {
+        var harness = Harness(
+            HealthyMachine(),
+            runner: Scripted(Listing("opus", "claude-opus-4-6", "sonnet")));
+
+        var entry = await harness.ChoicesAsync("claude");
+
+        entry.Models.ShouldBe(["opus", "claude-opus-4-6", "sonnet"]);
+        entry.ModelDetails.Select(model => model.Value).ShouldBe(["opus", "claude-opus-4-6", "sonnet"]);
+        entry.ModelDetails[1].DisplayName.ShouldBe("claude-opus-4-6 display");
+        entry.ModelDetails[1].Description.ShouldBe("claude-opus-4-6 description");
+        entry.ModelDetails[1].ResolvedModel.ShouldBe("claude-opus-4-6 resolved");
+    }
+
+    [Fact]
+    public async Task ChoicesAsync_GoodListingAndConfiguredModelNotListed_AddsItWithoutDetails()
+    {
+        var harness = Harness(
+            HealthyMachine(),
+            model: "claude-configured-9",
+            runner: Scripted(Listing("opus", "sonnet")));
+
+        var entry = await harness.ChoicesAsync("claude");
+
+        entry.Models.ShouldBe(["opus", "sonnet", "claude-configured-9"]);
+        entry.ModelDetails.Select(model => model.Value).ShouldBe(["opus", "sonnet"]);
+        entry.DefaultModel.ShouldBe("claude-configured-9");
+    }
+
+    [Fact]
+    public async Task ChoicesAsync_Listing_StartsClaudeWithTheRunsIsolationInTheTemporaryFolder()
+    {
+        var run = new CapturedStreamingProcessRunner();
+        var runHarness = new ClaudeCodeHarness(
+            run,
+            HealthyMachine(),
+            Options.Create(new AgentOptions()),
+            NullLogger<ClaudeCodeHarness>.Instance);
+
+        await Drain(runHarness, new AgentRunRequest { WorkingDirectory = ".", Prompt = "hello" });
+
+        var listing = new CapturedStreamingProcessRunner();
+        var listingHarness = new ClaudeCodeHarness(
+            listing,
+            HealthyMachine(),
+            Options.Create(new AgentOptions()),
+            NullLogger<ClaudeCodeHarness>.Instance);
+
+        await listingHarness.ChoicesAsync("claude");
+
+        var request = listing.Launched!;
+
+        request.FileName.ShouldBe("claude");
+        request.Arguments.ShouldBe(
+        [
+            "-p",
+            "--input-format", "stream-json",
+            "--output-format", "stream-json",
+            "--verbose",
+            .. IsolationArguments(run.Launched!),
+        ]);
+        request.StandardInput.ShouldBe(
+            """{"type":"control_request","request_id":"kncode-models","request":{"subtype":"initialize"}}""" + "\n");
+        request.Timeout.ShouldBe(TimeSpan.FromSeconds(10));
+        request.WorkingDirectory.ShouldBe(Path.GetTempPath());
+    }
+
+    [Fact]
+    public async Task ChoicesAsync_ListingExitsNonZero_OffersTheFourAliases()
+    {
+        // A good listing is printed first, so only the way the program ended can make this a fallback.
+        var log = new RecordingLogger<ClaudeCodeHarness>();
+        var runner = new ScriptedStreamingProcessRunner(
+            new ProcessOutputLine(Listing("opus")),
+            Ended(1));
+
+        var entry = await Harness(HealthyMachine(), runner: runner, logger: log).ChoicesAsync("claude");
+
+        AssertFallback(entry);
+        AssertFallbackWarning(log, "exited with code 1");
+    }
+
+    [Fact]
+    public async Task ChoicesAsync_ListingTimesOut_OffersTheFourAliases()
+    {
+        // A good listing is printed first, so only the way the program ended can make this a fallback.
+        var log = new RecordingLogger<ClaudeCodeHarness>();
+        var runner = new ScriptedStreamingProcessRunner(
+            new ProcessOutputLine(Listing("opus")),
+            new ProcessEnded(ProcessOutcome.TimedOut, null, "", TimeSpan.Zero));
+
+        var entry = await Harness(HealthyMachine(), runner: runner, logger: log).ChoicesAsync("claude");
+
+        AssertFallback(entry);
+        AssertFallbackWarning(log, "did not finish in time");
+    }
+
+    [Fact]
+    public async Task ChoicesAsync_ListingCannotBeStarted_OffersTheFourAliases()
+    {
+        var log = new RecordingLogger<ClaudeCodeHarness>();
+        var runner = Substitute.For<IStreamingProcessRunner>();
+        runner.StreamAsync(default!, default)
+            .ReturnsForAnyArgs(_ => Failing(new ProcessRunException("Could not start 'claude'.")));
+
+        var entry = await Harness(HealthyMachine(), runner: runner, logger: log).ChoicesAsync("claude");
+
+        AssertFallback(entry);
+        AssertFallbackWarning(log, "could not be started");
+    }
+
+    [Fact]
+    public async Task ChoicesAsync_ListingIsCancelled_LetsTheCancellationThrough()
+    {
+        var runner = Substitute.For<IStreamingProcessRunner>();
+        runner.StreamAsync(default!, default)
+            .ReturnsForAnyArgs(_ => Failing(new OperationCanceledException()));
+
+        await Should.ThrowAsync<OperationCanceledException>(
+            () => Harness(HealthyMachine(), runner: runner).ChoicesAsync("claude"));
+    }
+
+    [Fact]
+    public async Task ChoicesAsync_ListingLineUnusable_OffersTheFourAliases()
+    {
+        var log = new RecordingLogger<ClaudeCodeHarness>();
+        var unusable =
+            """{"type":"control_response","response":{"subtype":"success","request_id":"kncode-models","response":{"models":[],"account":"person-secret"}}}""";
+
+        var entry = await Harness(HealthyMachine(), runner: Scripted(unusable), logger: log)
+            .ChoicesAsync("claude");
+
+        AssertFallback(entry);
+        AssertFallbackWarning(log, "carried no usable models", answerText: "person-secret");
+    }
+
+    [Fact]
+    public async Task ChoicesAsync_GoodListing_AsksOnceForItAndChecksTheVersionEachTime()
+    {
+        var machine = HealthyMachine();
+        var runner = Playing(new ProcessOutputLine(Listing("opus", "sonnet")), Ended(0));
+        var harness = new ClaudeCodeHarness(
+            runner,
+            machine,
+            Options.Create(new AgentOptions { Model = "sonnet", Effort = "xhigh" }),
+            NullLogger<ClaudeCodeHarness>.Instance);
+
+        var first = await harness.ChoicesAsync("claude");
+        var second = await harness.ChoicesAsync("claude");
+
+        runner.ReceivedWithAnyArgs(1).StreamAsync(default!, default);
+        machine.Requests.Count.ShouldBe(2);
+        second.Models.ShouldBe(first.Models);
+        second.ModelDetails.ShouldBe(first.ModelDetails);
+    }
+
+    [Fact]
+    public async Task ChoicesAsync_Fallback_AsksAgainOnTheNextCall()
+    {
+        var runner = Playing();
+        var harness = new ClaudeCodeHarness(
+            runner,
+            HealthyMachine(),
+            Options.Create(new AgentOptions()),
+            NullLogger<ClaudeCodeHarness>.Instance);
+
+        await harness.ChoicesAsync("claude");
+        await harness.ChoicesAsync("claude");
+
+        runner.ReceivedWithAnyArgs(2).StreamAsync(default!, default);
     }
 
     [Fact]
@@ -378,14 +576,67 @@ public sealed class ClaudeCodeHarnessTests
         new PretendProcesses().Answers("claude", new ProcessResult(0, "2.1.269 (Claude Code)", ""));
 
     private static ClaudeCodeHarness Harness(
-        PretendProcesses processes,
+        PretendProcesses collect,
         string model = "sonnet",
-        string effort = "xhigh") =>
+        string effort = "xhigh",
+        IStreamingProcessRunner? runner = null,
+        ILogger<ClaudeCodeHarness>? logger = null) =>
         new(
-            new CapturedStreamingProcessRunner(),
-            processes,
+            runner ?? new CapturedStreamingProcessRunner(),
+            collect,
             Options.Create(new AgentOptions { Model = model, Effort = effort }),
-            NullLogger<ClaudeCodeHarness>.Instance);
+            logger ?? NullLogger<ClaudeCodeHarness>.Instance);
+
+    private static ScriptedStreamingProcessRunner Scripted(string? answer = null, int ended = 0)
+    {
+        ProcessEvent[] events = answer is null
+            ? [Ended(ended)]
+            : [new ProcessOutputLine(answer), Ended(ended)];
+
+        return new ScriptedStreamingProcessRunner(events);
+    }
+
+    private static ProcessEnded Ended(int exitCode) =>
+        new(ProcessOutcome.Exited, exitCode, "", TimeSpan.Zero);
+
+    private static string Listing(params string[] values) =>
+        """{"type":"control_response","response":{"subtype":"success","request_id":"kncode-models","response":{"models":["""
+        + string.Join(",", values.Select(Model))
+        + "]}}}";
+
+    private static string Model(string value) =>
+        $$"""{"value":"{{value}}","displayName":"{{value}} display","description":"{{value}} description","resolvedModel":"{{value}} resolved"}""";
+
+    private static IEnumerable<string> IsolationArguments(StreamingProcessRequest request)
+    {
+        var arguments = request.Arguments.ToList();
+        var at = arguments.IndexOf("--disable-slash-commands");
+
+        at.ShouldBeGreaterThanOrEqualTo(0, "the isolation flags were not passed");
+
+        // Six items: two flags that stand alone and two that each carry a value.
+        return arguments.Skip(at).Take(6);
+    }
+
+    private static void AssertFallback(AgentEntry entry)
+    {
+        entry.Models.ShouldBe(["fable", "opus", "sonnet", "haiku"]);
+        entry.ModelDetails.ShouldBeEmpty();
+    }
+
+    private static void AssertFallbackWarning(
+        RecordingLogger<ClaudeCodeHarness> log, string reason, string? answerText = null)
+    {
+        var warning = log.Entries.ShouldHaveSingleItem();
+
+        warning.Level.ShouldBe(LogLevel.Warning);
+        warning.Message.ShouldContain(reason, Case.Sensitive);
+
+        if (answerText is not null)
+        {
+            warning.Message.ShouldNotContain(answerText, Case.Sensitive);
+        }
+    }
 
     /// <summary>
     /// Nothing can be run, so nothing is offered, but the entry still says what it would have
@@ -414,5 +665,31 @@ public sealed class ClaudeCodeHarnessTests
         await foreach (var _ in harness.RunAsync(request))
         {
         }
+    }
+
+    /// <summary>Plays the same script on every launch, and lets a test count the launches.</summary>
+    private static IStreamingProcessRunner Playing(params ProcessEvent[] events)
+    {
+        var runner = Substitute.For<IStreamingProcessRunner>();
+
+        runner.StreamAsync(default!, default)
+            .ReturnsForAnyArgs(_ => new ScriptedStreamingProcessRunner(events).StreamAsync(default!, default));
+
+        return runner;
+    }
+
+    /// <summary>A stream that fails as soon as it is read, as a program that cannot be started does.</summary>
+    private static async IAsyncEnumerable<ProcessEvent> Failing(Exception failure)
+    {
+        await Task.CompletedTask;
+
+        // Only so the compiler still sees a reachable yield, which keeps this an async iterator that
+        // fails on the first read rather than when it is called.
+        if (failure is not null)
+        {
+            throw failure;
+        }
+
+        yield break;
     }
 }
