@@ -165,6 +165,7 @@ function usualReplies(app: App): Array<[method: string, path: RegExp, reply: (ca
       () => ({ json: { defaultBranch: 'main', branches: ['main', 'release'], more: false } }),
     ],
     ['GET', /^\/api\/settings$/, () => ({ json: settings() })],
+    ['GET', /^\/api\/forge\/sign-in$/, () => ({ json: { login: 'tester' } })],
     [
       'PUT',
       /^\/api\/settings$/,

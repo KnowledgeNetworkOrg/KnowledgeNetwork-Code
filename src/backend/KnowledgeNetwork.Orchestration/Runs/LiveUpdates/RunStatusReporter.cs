@@ -47,12 +47,14 @@ public interface IRunStatusReporter
 
 /// <summary>
 /// Turns a moment in a run into a move on somebody's board — or into nothing, which is the default.
+/// The started moment also claims the card for the person running the tool.
 /// </summary>
 public sealed class RunStatusReporter(
     IBoardStatusWriter board,
     CardBoards cards,
     ListedBoards boards,
     IRunEventHub events,
+    ICardClaim claim,
     ILogger<RunStatusReporter> logger) : IRunStatusReporter
 {
     public async Task<string?> ReportAsync(
@@ -65,6 +67,29 @@ public sealed class RunStatusReporter(
         if (run.ItemId is not { Length: > 0 } itemId)
         {
             return null;
+        }
+
+        if (moment == RunMoment.Started && run.CardNumber is { } cardNumber)
+        {
+            // Its own try, so a claim that cannot be made never stops the card from moving.
+            try
+            {
+                if (await claim.ClaimAsync(run.Repository, cardNumber, cancellationToken) is { } sentence)
+                {
+                    logger.LogWarning(
+                        "Run {RunId}'s card {Repository} #{Number} was not claimed: {Sentence}",
+                        run.Id, run.Repository, cardNumber, sentence);
+
+                    Tell(run, sentence);
+                }
+            }
+            catch (Exception ex)
+            {
+                logger.LogWarning(
+                    ex,
+                    "Run {RunId}'s card {Repository} #{Number} could not be claimed. The run is unaffected.",
+                    run.Id, run.Repository, cardNumber);
+            }
         }
 
         // Asked before GitHub is, so a moment nobody mapped costs nothing. A refusing project's

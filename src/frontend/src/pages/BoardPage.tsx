@@ -64,8 +64,11 @@ import {
 import { messageOf, reasonOf } from '../api/http'
 import { useBoardRead } from '../hooks/useBoardRead'
 import { useNotice } from '../hooks/useNotice'
+import { useSignedInLogin } from '../hooks/useSignedInLogin'
 import type { SentChoice } from '../hooks/useHeldStart'
 import { isMerging, mergePullRequest, MERGE_FAILED_TITLE, MERGED_NOT_MOVED_TITLE } from '../components/mergePullRequest'
+import { HolderWarning } from '../components/HolderWarning'
+import { otherHolders } from '../components/otherHolders'
 import { OpenedCard } from '../components/OpenedCard'
 import { ColumnCard } from '../components/board/ColumnCard'
 import {
@@ -164,6 +167,13 @@ export function BoardPage({
   // The runs whose cancel is still finishing in the background, by id: their Cancel stays out of
   // reach until the polled run has ended.
   const [stillCancelling, setStillCancelling] = useState<string[]>([])
+  // A start held at the question about a card somebody else already holds.
+  const [holderWarning, setHolderWarning] = useState<{
+    card: BoardCard
+    choice: SentChoice | null
+    holders: string[]
+  } | null>(null)
+  const signedInLogin = useSignedInLogin()
   // The one warning open now: its act is sent only when it is confirmed.
   const [asking, setAsking] = useState<Asking | null>(null)
   // A filter is never stored: a reload starts with none, because a forgotten filter hides cards.
@@ -381,12 +391,23 @@ export function BoardPage({
   const fail = (title: string, caught: unknown) =>
     setActionError({ title, message: messageOf(caught) })
 
-  const hold = (card: BoardCard, choice: SentChoice | null) => {
+  const beginRun = (card: BoardCard, choice: SentChoice | null) => {
     onHold(card, choice)
     setChoosing(false)
     // Closed with the start, so the undo notice is in plain view for its five seconds.
     setOpened(null)
     focusNext.current = card.itemId
+  }
+
+  const hold = (card: BoardCard, choice: SentChoice | null) => {
+    const holders = card.number === null ? [] : otherHolders(card.assignees, signedInLogin)
+
+    if (holders.length > 0) {
+      setHolderWarning({ card, choice, holders })
+      return
+    }
+
+    beginRun(card, choice)
   }
 
   // `report` is where a refusal is said: the popup has its own, since the board's is behind it. The
@@ -1477,6 +1498,19 @@ export function BoardPage({
           onMerged={() => onMerged(openedCard.itemId)}
           onNotice={(title, message) => setActionNotice({ title, message })}
           onArchived={archived}
+        />
+      )}
+
+      {holderWarning !== null && holderWarning.card.number !== null && (
+        <HolderWarning
+          number={holderWarning.card.number}
+          holders={holderWarning.holders}
+          onStart={() => {
+            const held = holderWarning
+            setHolderWarning(null)
+            beginRun(held.card, held.choice)
+          }}
+          onLeave={() => setHolderWarning(null)}
         />
       )}
 

@@ -214,6 +214,7 @@ public sealed class RunStatusReporterTests
             new CardBoards(writer, client),
             boards,
             Substitute.For<IRunEventHub>(),
+            Claiming(),
             NullLogger<RunStatusReporter>.Instance);
         var run = RunBuilder.Usual().Identified("0badcafe").OnBoardItem("PVTI_card").Build();
 
@@ -241,6 +242,7 @@ public sealed class RunStatusReporterTests
             new CardBoards(writer, Client()),
             boards,
             events,
+            Claiming(),
             NullLogger<RunStatusReporter>.Instance);
         var run = RunBuilder.Usual().Identified("0badcafe").OnBoardItem("PVTI_card").Build();
         var position = run.CurrentPosition ?? run.Steps.Count - 1;
@@ -271,6 +273,7 @@ public sealed class RunStatusReporterTests
             new CardBoards(writer, Client()),
             boards,
             events,
+            Claiming(),
             NullLogger<RunStatusReporter>.Instance);
 
         var sentence = await reporter.ReportAsync(
@@ -294,6 +297,7 @@ public sealed class RunStatusReporterTests
             new CardBoards(writer, Client()),
             boards,
             Substitute.For<IRunEventHub>(),
+            Claiming(),
             NullLogger<RunStatusReporter>.Instance);
 
         var sentence = await reporter.ReportAsync(
@@ -302,6 +306,164 @@ public sealed class RunStatusReporterTests
 
         sentence.ShouldBeNull();
         writer.Moves.ShouldBe([("PVTI_card", "In progress")]);
+    }
+
+    [Fact]
+    public async Task ReportAsync_Started_CallsTheClaimOnceForTheRunsCard()
+    {
+        var claim = Substitute.For<ICardClaim>();
+
+        await Report(
+            new PretendBoardWriter(),
+            new StatusMappingOptions { RunStarted = "In progress" },
+            RunMoment.Started,
+            claim: claim);
+
+        await claim.Received(1).ClaimAsync(
+            "someone/some-repo", 36, Arg.Any<CancellationToken>());
+    }
+
+    [Theory]
+    [InlineData(RunMoment.PullRequestOpened)]
+    [InlineData(RunMoment.PullRequestMerged)]
+    [InlineData(RunMoment.Failed)]
+    public async Task ReportAsync_AnotherMoment_NeverClaims(RunMoment moment)
+    {
+        var claim = Substitute.For<ICardClaim>();
+        var mapping = new StatusMappingOptions
+        {
+            RunStarted = "In progress",
+            PullRequestOpened = "In review",
+            PullRequestMerged = "Done",
+            RunFailed = "Failed",
+        };
+
+        await Report(new PretendBoardWriter(), mapping, moment, claim: claim);
+
+        await claim.DidNotReceive().ClaimAsync(
+            Arg.Any<string>(), Arg.Any<int>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task ReportAsync_StartedWithNoColumnMapped_StillClaimsAndMovesNothing()
+    {
+        var writer = new PretendBoardWriter();
+        var claim = Substitute.For<ICardClaim>();
+
+        await Report(writer, new StatusMappingOptions(), RunMoment.Started, claim: claim);
+
+        await claim.Received(1).ClaimAsync(
+            "someone/some-repo", 36, Arg.Any<CancellationToken>());
+        writer.Moves.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task ReportAsync_ClaimReturnsASentence_PublishesTroubleAndStillMoves()
+    {
+        const string sentence =
+            "GitHub did not add alice as an assignee of acme/widgets #12; "
+            + "you may not be allowed to be assigned in that repository. The run goes on.";
+        var writer = new PretendBoardWriter();
+        var events = Substitute.For<IRunEventHub>();
+        var claim = Substitute.For<ICardClaim>();
+        claim.ClaimAsync(Arg.Any<string>(), Arg.Any<int>(), Arg.Any<CancellationToken>())
+            .Returns(sentence);
+        var reporter = new RunStatusReporter(
+            writer,
+            new CardBoards(writer, Client()),
+            ListedBoardsBuilder.Listing(
+                ListedBoardsBuilder.Entry(
+                    "acme", 1, new StatusMappingOptions { RunStarted = "In progress" })),
+            events,
+            claim,
+            NullLogger<RunStatusReporter>.Instance);
+        var run = RunBuilder.Usual()
+            .Identified("0badcafe")
+            .ForCard(36, "Write the card's status back as a run progresses")
+            .OnBoardItem("PVTI_card")
+            .Build();
+        var position = run.CurrentPosition ?? run.Steps.Count - 1;
+
+        var result = await reporter.ReportAsync(run, RunMoment.Started);
+
+        result.ShouldBeNull();
+        writer.Moves.ShouldBe([("PVTI_card", "In progress")]);
+        events.Received(1).Publish(
+            run.Id,
+            position,
+            run.Steps[position].Name,
+            Arg.Is<AgentTrouble>(trouble => trouble.Reason == sentence));
+    }
+
+    [Fact]
+    public async Task ReportAsync_ClaimThrows_StillMovesAndDoesNotThrow()
+    {
+        var writer = new PretendBoardWriter();
+        var claim = Substitute.For<ICardClaim>();
+        claim.ClaimAsync(Arg.Any<string>(), Arg.Any<int>(), Arg.Any<CancellationToken>())
+            .Returns(Task.FromException<string?>(new InvalidOperationException("The claim broke.")));
+
+        var result = await Report(
+            writer,
+            new StatusMappingOptions { RunStarted = "In progress" },
+            RunMoment.Started,
+            claim: claim);
+
+        result.ShouldBeNull();
+        writer.Moves.ShouldBe([("PVTI_card", "In progress")]);
+    }
+
+    [Fact]
+    public async Task ReportAsync_StartedWithNoCardNumber_ClaimsNothing()
+    {
+        var writer = new PretendBoardWriter();
+        var claim = Substitute.For<ICardClaim>();
+        var reporter = new RunStatusReporter(
+            writer,
+            new CardBoards(writer, Client()),
+            ListedBoardsBuilder.Listing(
+                ListedBoardsBuilder.Entry(
+                    "acme", 1, new StatusMappingOptions { RunStarted = "In progress" })),
+            Substitute.For<IRunEventHub>(),
+            claim,
+            NullLogger<RunStatusReporter>.Instance);
+        var run = RunBuilder.Usual()
+            .Identified("0badcafe")
+            .OnBoardItem("PVTI_card")
+            .Build() with
+        {
+            CardNumber = null,
+        };
+
+        await reporter.ReportAsync(run, RunMoment.Started);
+
+        await claim.DidNotReceive().ClaimAsync(
+            Arg.Any<string>(), Arg.Any<int>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task ReportAsync_NoItemId_ClaimsNothing()
+    {
+        var claim = Substitute.For<ICardClaim>();
+
+        await Report(
+            new PretendBoardWriter(),
+            new StatusMappingOptions { RunStarted = "In progress" },
+            RunMoment.Started,
+            itemId: null,
+            claim: claim);
+
+        await claim.DidNotReceive().ClaimAsync(
+            Arg.Any<string>(), Arg.Any<int>(), Arg.Any<CancellationToken>());
+    }
+
+    private static ICardClaim Claiming(string? sentence = null)
+    {
+        var claim = Substitute.For<ICardClaim>();
+        claim.ClaimAsync(Arg.Any<string>(), Arg.Any<int>(), Arg.Any<CancellationToken>())
+            .Returns(Task.FromResult(sentence));
+
+        return claim;
     }
 
     private static ListedProject Refusing(string owner, int number) => new()
@@ -318,8 +480,14 @@ public sealed class RunStatusReporterTests
         IBoardStatusWriter writer,
         StatusMappingOptions mapping,
         RunMoment moment,
-        string? itemId = "PVTI_card") =>
-        Report(writer, ListedBoardsBuilder.Listing(ListedBoardsBuilder.Entry("acme", 1, mapping)), moment, itemId);
+        string? itemId = "PVTI_card",
+        ICardClaim? claim = null) =>
+        Report(
+            writer,
+            ListedBoardsBuilder.Listing(ListedBoardsBuilder.Entry("acme", 1, mapping)),
+            moment,
+            itemId,
+            claim: claim);
 
     private static Task<string?> Report(
         IBoardStatusWriter writer,
@@ -327,7 +495,8 @@ public sealed class RunStatusReporterTests
         RunMoment moment,
         string? itemId = "PVTI_card",
         IGitHubBoardClient? client = null,
-        ILogger<RunStatusReporter>? logger = null)
+        ILogger<RunStatusReporter>? logger = null,
+        ICardClaim? claim = null)
     {
         var boardClient = client ?? Client();
         var reporter = new RunStatusReporter(
@@ -335,6 +504,7 @@ public sealed class RunStatusReporterTests
             new CardBoards(writer, boardClient),
             boards,
             Substitute.For<IRunEventHub>(),
+            claim ?? Claiming(),
             logger ?? NullLogger<RunStatusReporter>.Instance);
 
         return reporter.ReportAsync(

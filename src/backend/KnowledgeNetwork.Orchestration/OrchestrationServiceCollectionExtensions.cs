@@ -183,6 +183,8 @@ public static class OrchestrationServiceCollectionExtensions
 
         // Saying so on the project board, where a person put the card in the first place.
         services.AddSingleton<IRunStatusReporter, RunStatusReporter>();
+        services.AddSingleton<IForgeSignIn, ForgeSignIn>();
+        services.AddSingleton<ICardClaim, CardClaim>();
 
         // Runs are held in a SQLite file rather than in memory, so stopping and starting the tool
         // keeps every run. One instance for the same reason as the run event hub: the coordinator
