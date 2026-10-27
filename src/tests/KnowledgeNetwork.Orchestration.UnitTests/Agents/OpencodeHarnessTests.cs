@@ -71,7 +71,8 @@ public sealed class OpencodeHarnessTests
     public async Task RunAsync_VariantConfigured_PassesItAndReportsItAsEffort()
     {
         // opencode's variant is its word for effort, so a configured one is both passed on the
-        // command line and reported, to be recorded on the step.
+        // command line, after the model's name as opencode 2 reads it, and reported, to be
+        // recorded on the step.
         using var home = new TempFolder("kn-opencode-");
         var process = new CapturedStreamingProcessRunner();
         var harness = new OpencodeHarness(
@@ -83,11 +84,33 @@ public sealed class OpencodeHarnessTests
         await Drain(harness, new AgentRunRequest { WorkingDirectory = ".", Prompt = "hello" });
 
         var arguments = process.Launched!.Arguments.ToList();
-        var at = arguments.IndexOf("--variant");
+        var at = arguments.IndexOf("--model");
 
-        at.ShouldBeGreaterThanOrEqualTo(0, "--variant was not passed");
-        arguments[at + 1].ShouldBe("high");
+        at.ShouldBeGreaterThanOrEqualTo(0, "--model was not passed");
+        arguments[at + 1].ShouldBe($"{new OpencodeOptions().Model}#high");
+        arguments.ShouldNotContain("--variant");
         ((IAgentHarness)harness).Effort.ShouldBe("high");
+    }
+
+    [Fact]
+    public async Task RunAsync_RequestNamesAModelAndAnEffort_PutsTheEffortOnThatModel()
+    {
+        // The variant belongs to the model the step runs, not to the configured one.
+        using var home = new TempFolder("kn-opencode-");
+        var process = new CapturedStreamingProcessRunner();
+        var harness = new OpencodeHarness(
+            process,
+            new ProcessRunner(),
+            Options.Create(new OpencodeOptions { HomeFolder = home.Path }),
+            NullLogger<OpencodeHarness>.Instance);
+
+        await Drain(
+            harness,
+            new AgentRunRequest { WorkingDirectory = ".", Prompt = "hello", Model = "local/other", Effort = "max" });
+
+        var arguments = process.Launched!.Arguments.ToList();
+
+        arguments[arguments.IndexOf("--model") + 1].ShouldBe("local/other#max");
     }
 
     [Fact]
@@ -159,7 +182,8 @@ public sealed class OpencodeHarnessTests
 
         await Drain(harness, new AgentRunRequest { WorkingDirectory = ".", Prompt = "hello" });
 
-        process.Launched!.Arguments.ShouldNotContain("--variant");
+        // The model then comes from the configuration alone.
+        process.Launched!.Arguments.ShouldNotContain("--model");
         ((IAgentHarness)harness).Effort.ShouldBeNull();
     }
 
@@ -178,31 +202,11 @@ public sealed class OpencodeHarnessTests
         await Drain(harness, new AgentRunRequest { WorkingDirectory = ".", Prompt = "hello", Effort = "max" });
 
         var arguments = process.Launched!.Arguments.ToList();
-        var at = arguments.IndexOf("--variant");
+        var at = arguments.IndexOf("--model");
 
-        at.ShouldBeGreaterThanOrEqualTo(0, "--variant was not passed");
-        arguments[at + 1].ShouldBe("max");
-        arguments.ShouldNotContain("high");
-    }
-
-    [Fact]
-    public async Task RunAsync_RequestNamesAnEffortWithNoVariantConfigured_PassesIt()
-    {
-        using var home = new TempFolder("kn-opencode-");
-        var process = new CapturedStreamingProcessRunner();
-        var harness = new OpencodeHarness(
-            process,
-            new ProcessRunner(),
-            Options.Create(new OpencodeOptions { HomeFolder = home.Path }),
-            NullLogger<OpencodeHarness>.Instance);
-
-        await Drain(harness, new AgentRunRequest { WorkingDirectory = ".", Prompt = "hello", Effort = "max" });
-
-        var arguments = process.Launched!.Arguments.ToList();
-        var at = arguments.IndexOf("--variant");
-
-        at.ShouldBeGreaterThanOrEqualTo(0, "--variant was not passed");
-        arguments[at + 1].ShouldBe("max");
+        at.ShouldBeGreaterThanOrEqualTo(0, "--model was not passed");
+        arguments[at + 1].ShouldBe($"{new OpencodeOptions().Model}#max");
+        arguments.ShouldNotContain($"{new OpencodeOptions().Model}#high");
     }
 
     [Fact]
@@ -302,7 +306,7 @@ public sealed class OpencodeHarnessTests
         await ChoicesHarness(machine).ChoicesAsync("opencode");
 
         machine.Requests
-            .Any(request => request.FileName == OpencodePath && request.Arguments is ["models"])
+            .Any(request => request.FileName == OpencodePath && request.Arguments is ["models", "--standalone"])
             .ShouldBeTrue("opencode was not asked for its models");
     }
 
@@ -325,11 +329,11 @@ public sealed class OpencodeHarnessTests
     }
 
     [Fact]
-    public async Task RunAsync_Always_NamesTheWorkingCopyAsTheDirectoryAndInTheEnvironment()
+    public async Task RunAsync_Always_StartsInTheWorkingCopyAndNamesItInTheEnvironment()
     {
         // Starting the process in the folder is not enough: opencode follows an inherited PWD and
-        // would edit whichever repository the server was started from. Both are asserted because
-        // --dir covers opencode itself and the variable covers anything it starts in turn.
+        // would edit whichever repository the tool was started from. opencode 2 has no --dir, so
+        // the variable is the only way it is told.
         using var home = new TempFolder("kn-opencode-");
         var process = new CapturedStreamingProcessRunner();
         var harness = new OpencodeHarness(
@@ -342,21 +346,35 @@ public sealed class OpencodeHarnessTests
 
         await Drain(harness, new AgentRunRequest { WorkingDirectory = copy, Prompt = "hello" });
 
-        var arguments = process.Launched!.Arguments.ToList();
-        var at = arguments.IndexOf("--dir");
-
-        at.ShouldBeGreaterThanOrEqualTo(0, "--dir was not passed");
-        arguments[at + 1].ShouldBe(copy);
+        process.Launched!.Arguments.ShouldNotContain("--dir");
         process.Launched.WorkingDirectory.ShouldBe(copy);
         process.Launched.Environment!["PWD"].ShouldBe(copy);
+    }
+
+    [Fact]
+    public async Task RunAsync_Always_RunsOnAServerOfItsOwn()
+    {
+        // Without it opencode 2 hands the work to a shared background service, which ignores the
+        // environment this run hands over: the configuration home, the deny rules and the buttons.
+        using var home = new TempFolder("kn-opencode-");
+        var process = new CapturedStreamingProcessRunner();
+        var harness = new OpencodeHarness(
+            process,
+            new ProcessRunner(),
+            Options.Create(new OpencodeOptions { HomeFolder = home.Path }),
+            NullLogger<OpencodeHarness>.Instance);
+
+        await Drain(harness, new AgentRunRequest { WorkingDirectory = ".", Prompt = "hello" });
+
+        process.Launched!.Arguments.ShouldContain("--standalone");
     }
 
     [Fact]
     public async Task RunAsync_Always_PointsTheConfigFolderAtTheToolsOwn()
     {
         // Without this opencode reads the person's global configuration and every run loads their
-        // instructions, skills and MCP servers. The empty instruction file is what stops it
-        // reaching the person's, or the CLAUDE.md in their ~/.claude/ behind it.
+        // instructions, skills and MCP servers. The empty instruction file stands in for the
+        // person's global one.
         using var home = new TempFolder("kn-opencode-");
         var process = new CapturedStreamingProcessRunner();
         var harness = new OpencodeHarness(
@@ -376,11 +394,39 @@ public sealed class OpencodeHarnessTests
     }
 
     [Fact]
-    public async Task RunAsync_Always_TurnsOffThePersonsSkills()
+    public async Task RunAsync_ProcessExitsCleanlyAfterItsAnswer_FinishesTheRun()
     {
-        // The configuration home alone does not stop the person's skills loading, so they are
-        // turned off by name. OPENCODE_DISABLE_CLAUDE_CODE is deliberately not set: it would also
-        // stop a repository's own CLAUDE.md loading.
+        // opencode 2 sends no closing record, so the harness has to ask its reader for one when the
+        // process ends; without that every good run reads as one that stopped without finishing.
+        using var home = new TempFolder("kn-opencode-");
+        var harness = new OpencodeHarness(
+            new ScriptedStreamingProcessRunner(
+                new ProcessOutputLine("""{"type":"step_start","timestamp":1793075285000,"sessionID":"ses_a","part":{"type":"step-start"}}"""),
+                new ProcessOutputLine("""{"type":"text","timestamp":1793075286000,"sessionID":"ses_a","part":{"type":"text","text":"done"}}"""),
+                new ProcessEnded(ProcessOutcome.Exited, 0, "", TimeSpan.Zero)),
+            new ProcessRunner(),
+            Options.Create(new OpencodeOptions { HomeFolder = home.Path }),
+            NullLogger<OpencodeHarness>.Instance);
+
+        var events = new List<AgentEvent>();
+
+        await foreach (var next in harness.RunAsync(new AgentRunRequest { WorkingDirectory = ".", Prompt = "hello" }))
+        {
+            events.Add(next);
+        }
+
+        var finished = events.OfType<AgentRunFinished>().ShouldHaveSingleItem();
+
+        finished.Outcome.ShouldBe(AgentOutcome.Succeeded);
+        finished.Text.ShouldBe("done");
+    }
+
+    [Fact]
+    public async Task RunAsync_Always_TurnsOffClaudeCodesSkills()
+    {
+        // The configuration home alone does not stop Claude Code's skills loading, so they are
+        // turned off by name. The other skills are denied in the configuration instead
+        // (OpencodeConfigTests).
         using var home = new TempFolder("kn-opencode-");
         var process = new CapturedStreamingProcessRunner();
         var harness = new OpencodeHarness(
@@ -394,8 +440,6 @@ public sealed class OpencodeHarnessTests
         var environment = process.Launched!.Environment!;
 
         environment["OPENCODE_DISABLE_CLAUDE_CODE_SKILLS"].ShouldBe("1");
-        environment["OPENCODE_DISABLE_EXTERNAL_SKILLS"].ShouldBe("1");
-        environment.ContainsKey("OPENCODE_DISABLE_CLAUDE_CODE").ShouldBeFalse();
     }
 
     [Fact]

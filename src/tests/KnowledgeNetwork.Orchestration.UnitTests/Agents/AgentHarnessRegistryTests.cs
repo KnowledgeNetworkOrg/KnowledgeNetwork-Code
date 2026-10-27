@@ -44,7 +44,12 @@ public sealed class AgentHarnessRegistryTests
             Effort = "max",
         });
 
-        process.Launched!.Arguments.ShouldContain("max");
+        // opencode 2 takes it after the model's name, as model#max; Claude Code takes it alone.
+        var reached = name == "opencode"
+            ? process.Launched!.Arguments.Any(argument => argument.EndsWith("#max"))
+            : process.Launched!.Arguments.Contains("max");
+
+        reached.ShouldBeTrue($"the effort did not reach {name}'s command line");
     }
 
     [Theory]

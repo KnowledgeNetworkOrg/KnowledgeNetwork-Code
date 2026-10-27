@@ -29,7 +29,13 @@ namespace KnowledgeNetwork.Orchestration.Agents;
 /// opencode's default permissions are permissive, so the deny list is what makes the rule hold —
 /// everything else is allowed on purpose, because the agent needs its file tools and a shell to
 /// build and test. opencode checks each command of a chain on its own, so <c>cd x &amp;&amp; git
-/// status</c> is refused too; that was confirmed against opencode 1.18.31 on 2026-09-18.
+/// status</c> is refused too; that was confirmed against opencode 1.18.31 on 2026-09-18 and
+/// against 2.1.4 on 2026-10-27.
+/// </para>
+/// <para>
+/// The skills are denied too. opencode 2 reads the person's skills from the <c>.agents</c> folder
+/// in their home folder and has no switch to turn that off, so the agent may use none (ADR-010 §6).
+/// The skills of Claude Code are kept out by <c>OPENCODE_DISABLE_CLAUDE_CODE_SKILLS</c>.
 /// </para>
 /// </remarks>
 public static class OpencodeConfig
@@ -136,6 +142,7 @@ public static class OpencodeConfig
                             ["docker *"] = "deny",
                         },
                         ["question"] = "deny",
+                        ["skill"] = new JsonObject { ["*"] = "deny" },
                     },
                 },
             },

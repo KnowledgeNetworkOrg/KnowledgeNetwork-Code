@@ -61,7 +61,7 @@ public sealed class OpencodeHarness(
         var launch = new StreamingProcessRequest
         {
             FileName = Program,
-            Arguments = Arguments(request.WorkingDirectory, effort, request.ResumeSessionId),
+            Arguments = Arguments(model, effort, request.ResumeSessionId),
             WorkingDirectory = request.WorkingDirectory,
             StandardInput = request.Prompt,
             Timeout = request.Timeout ?? _options.StepTimeout,
@@ -71,13 +71,12 @@ public sealed class OpencodeHarness(
                     _options.AgentName, model, personal, request.ButtonsAddress),
 
                 // A home of the tool's own, so the person's instructions, commands and plugins
-                // are never read. The skills kept outside that folder — Claude Code's and
-                // external ones — are turned off by name.
+                // are never read. Claude Code's skills are turned off by name; the others are
+                // denied to the agent (see OpencodeConfig).
                 [ConfigHomeVariable] = home,
                 ["OPENCODE_DISABLE_CLAUDE_CODE_SKILLS"] = "1",
-                ["OPENCODE_DISABLE_EXTERNAL_SKILLS"] = "1",
 
-                // Both halves of saying the same thing twice — see Arguments.
+                // The only way opencode 2 is told the folder — see Arguments.
                 [WorkingDirectoryVariable] = request.WorkingDirectory,
             },
         };
@@ -87,7 +86,7 @@ public sealed class OpencodeHarness(
             model, effort, _options.AgentName, request.WorkingDirectory);
 
         await foreach (var next in AgentProcess.StreamAsync(
-            processes, launch, reader.Translate, Note, logger, cancellationToken))
+            processes, launch, reader.Translate, Note, logger, reader.Closing, cancellationToken))
         {
             yield return next;
         }
@@ -100,7 +99,7 @@ public sealed class OpencodeHarness(
             return _description;
         }
 
-        // It answers with a plain version number, e.g. "1.18.31".
+        // It answers with its name and a version, e.g. "opencode v2.1.4".
         return _description = await AgentProcess.VersionAsync(
             collect, Program, "opencode", logger, cancellationToken);
     }
@@ -111,7 +110,7 @@ public sealed class OpencodeHarness(
         var variant = Effort;
 
         var (result, trouble) = await AgentEntries.AskAsync(
-            collect, Program, ["models"], "opencode models", cancellationToken);
+            collect, Program, ["models", "--standalone"], "opencode models", cancellationToken);
 
         if (result is null)
         {
@@ -132,22 +131,21 @@ public sealed class OpencodeHarness(
     public string? Effort => string.IsNullOrWhiteSpace(_options.Variant) ? null : _options.Variant.Trim();
 
     /// <summary>
-    /// The command line, including the working copy said out loud as <c>--dir</c>.
+    /// The command line, for opencode 2. Which folder the run works in is not on it but in the
+    /// environment: see <see cref="WorkingDirectoryVariable"/> in <see cref="RunAsync"/>.
     /// </summary>
     /// <remarks>
-    /// <b>Starting the process in the folder is not enough.</b> opencode re-reads the inherited
-    /// <c>PWD</c> variable and moves its work there, so a server started somewhere else hands every
-    /// agent a stale folder and the run edits the wrong repository. Observed 2026-09-19: a run
-    /// launched correctly in its own working copy created a second instance in the folder the
-    /// server had been started from, a fraction of a second later, and committed nothing.
+    /// <b>Starting the process in the folder is not enough.</b> opencode follows the inherited
+    /// <c>PWD</c> variable over the folder it was started in, so a stale one hands the agent the
+    /// wrong repository (observed 2026-09-19, and again against opencode 2.1.4, which has no
+    /// <c>--dir</c>). The harness therefore overwrites the variable with the run's own folder.
     /// <para>
-    /// Both halves are deliberate. <c>--dir</c> is what opencode documents and what was measured to
-    /// win over the inherited variable; overwriting the variable as well means anything opencode
-    /// starts in turn, which does not get the flag, still sees the run's own folder. Claude Code
-    /// needs neither and is unaffected.
+    /// <c>--standalone</c> gives the run a server of its own. Without it opencode 2 hands the work
+    /// to one shared background service, which ignores this run's environment — the configuration
+    /// home, the deny rules and the buttons — and so runs on the person's own setup.
     /// </para>
     /// </remarks>
-    private IReadOnlyList<string> Arguments(string workingDirectory, string? effort, string? resumeSessionId)
+    private IReadOnlyList<string> Arguments(string model, string? effort, string? resumeSessionId)
     {
         // The deny rules and the model live in the config opencode reads; --agent loads the agent
         // that carries them. --auto approves anything not denied, so an ask can never hang a run
@@ -155,16 +153,17 @@ public sealed class OpencodeHarness(
         List<string> args =
         [
             "run",
+            "--standalone",
             "--format", "json",
             "--agent", _options.AgentName,
             "--auto",
-            "--dir", workingDirectory,
         ];
 
-        // Only when one is set: with none, the provider's own default applies.
+        // Only when one is set: with none, the provider's own default applies. opencode 2 has no
+        // --variant; the variant is the part of the model after a '#'.
         if (effort is { } variant)
         {
-            args.AddRange(["--variant", variant]);
+            args.AddRange(["--model", $"{model}#{variant}"]);
         }
 
         // The one extra ask continues the session the step already ran; the agent, the directory and
@@ -192,10 +191,10 @@ public sealed class OpencodeHarness(
     /// Puts an empty instruction file in the tool's own configuration home when it is missing.
     /// </summary>
     /// <remarks>
-    /// opencode reads the first personal instruction file it finds in its configuration folder, so
-    /// an empty one of the tool's own stops it reaching the person's, or the <c>CLAUDE.md</c> in
-    /// their <c>~/.claude/</c> behind it. The home also holds the <c>node_modules</c> opencode
-    /// writes for itself; those are left alone.
+    /// opencode reads one global instruction file, <c>AGENTS.md</c> in its configuration folder, so
+    /// an empty one of the tool's own stands in for the person's. (opencode 2 reads no
+    /// <c>CLAUDE.md</c>, global or in a repository.) The home also holds the <c>node_modules</c>
+    /// opencode writes for itself; those are left alone.
     /// <para>
     /// Every run shares the one home, so two first launches can race to create the file; whichever
     /// loses finds it already there, which is all it wanted.

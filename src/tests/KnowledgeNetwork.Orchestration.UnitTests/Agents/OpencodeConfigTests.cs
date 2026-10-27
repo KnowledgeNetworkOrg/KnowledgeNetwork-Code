@@ -113,4 +113,14 @@ public sealed class OpencodeConfigTests
         content["provider"].ShouldNotBeNull();
         content.ContainsKey("mcp").ShouldBeFalse();
     }
+
+    [Fact]
+    public void Content_Always_DeniesEverySkill()
+    {
+        // opencode 2 loads the skills in the person's .agents folder and has no switch to stop it,
+        // so the agent is denied the skill tool instead.
+        var content = JsonNode.Parse(OpencodeConfig.Content("knowledge-network", "some/model", []))!;
+
+        content["agent"]!["knowledge-network"]!["permission"]!["skill"]!["*"]!.GetValue<string>().ShouldBe("deny");
+    }
 }

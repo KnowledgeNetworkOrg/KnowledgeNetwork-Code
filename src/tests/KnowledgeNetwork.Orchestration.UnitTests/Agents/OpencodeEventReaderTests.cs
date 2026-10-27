@@ -1,5 +1,6 @@
 using System.Text.Json.Nodes;
 using KnowledgeNetwork.Orchestration.Agents;
+using KnowledgeNetwork.Orchestration.Processes;
 using Microsoft.Extensions.Time.Testing;
 using Shouldly;
 
@@ -10,11 +11,15 @@ namespace KnowledgeNetwork.Orchestration.UnitTests.Agents;
 /// rather than against an imagined one.
 /// </summary>
 /// <remarks>
-/// The recording was captured on 2026-09-18 from opencode 1.18.31 via <c>run --format json</c>,
-/// asked to run a git command and then an echo, so it contains every shape that matters: a denied
-/// command, a command that ran, and the closing words. It is redacted of machine paths and kept
-/// verbatim otherwise. Testing against a recording rather than hand-written JSON is the point, as it
-/// is for <see cref="AgentEventReaderTests"/>.
+/// Three recordings. <c>opencode-one-real-run.jsonl</c> is from opencode 1.18.31 (2026-09-18) and
+/// <c>opencode2-one-real-run.jsonl</c> from opencode 2.1.4 run with <c>--standalone</c> under this
+/// tool's deny rules (2026-10-27); each was asked to run a git command and then an echo, so each
+/// holds every shape that matters: a denied command, a command that ran, and the closing words. The
+/// opencode 2 one has no closing step-finish. <c>opencode2-final-step-start-lost.jsonl</c> is a
+/// shorter opencode 2.1.4 run (a question answered after one tool call) that lost the start of its
+/// last step. None holds a machine path; the first two are kept verbatim, the third was written
+/// out again by the reader's own parser. Testing against a recording rather than hand-written JSON
+/// is the point, as it is for <see cref="AgentEventReaderTests"/>.
 /// </remarks>
 public sealed class OpencodeEventReaderTests
 {
@@ -121,23 +126,28 @@ public sealed class OpencodeEventReaderTests
         finished.Usage.ShouldBeNull();
     }
 
-    // The next two lines are from a second real run, captured the same day through the same agent
-    // definition, and kept verbatim apart from the ids, which were shortened.
+    // The first row is from a second real opencode 1 run, captured the same day through the same
+    // agent definition. The second is a real opencode 2.1.4 run of a command that exits 3, captured
+    // on 2026-10-27. Both are kept verbatim apart from the ids, which were shortened, and the fields
+    // that do not matter here, which were left out.
 
-    [Fact]
-    public void Translate_CommandExitedNonZero_ReturnsFailed()
+    [Theory]
+    [InlineData(
+        """{"type":"tool_use","timestamp":1789749130279,"sessionID":"ses_f4aa","part":{"type":"tool","tool":"bash","callID":"call_7127","state":{"status":"completed","input":{"command":"dotnet build nothing-here.csproj"},"output":"MSBUILD : error MSB1009: Project file does not exist.\r\nSwitch: nothing-here.csproj\r\n","metadata":{"output":"MSBUILD : error MSB1009: Project file does not exist.\r\nSwitch: nothing-here.csproj\r\n","exit":1,"truncated":false},"title":"dotnet build nothing-here.csproj"}}}""",
+        "MSB1009")]
+    [InlineData(
+        """{"type":"tool_use","timestamp":1793076253469,"sessionID":"ses_a","part":{"type":"tool","tool":"shell","state":{"status":"completed","input":{"command":"node -e \"process.exit(3)\""},"output":"(no output)","title":"shell","metadata":{"metadata":{"status":"completed","truncated":false,"exit":3},"content":[{"type":"text","text":"(no output)"},{"type":"text","text":"Exited with code 3"}],"providerCall":{"executed":false},"providerResult":{"executed":false}},"time":{"start":1793076253261,"end":1793076253469}}}}""",
+        "no output")]
+    public void Translate_CommandExitedNonZero_ReturnsFailed(string line, string output)
     {
         // opencode calls this "completed": the command ran. Only the exit code beside the output
         // says the build failed, and a check that read this as a pass would pass a broken build.
-        var line = """
-            {"type":"tool_use","timestamp":1789749130279,"sessionID":"ses_f4aa","part":{"type":"tool","tool":"bash","callID":"call_7127","state":{"status":"completed","input":{"command":"dotnet build nothing-here.csproj"},"output":"MSBUILD : error MSB1009: Project file does not exist.\r\nSwitch: nothing-here.csproj\r\n","metadata":{"output":"MSBUILD : error MSB1009: Project file does not exist.\r\nSwitch: nothing-here.csproj\r\n","exit":1,"truncated":false},"title":"dotnet build nothing-here.csproj"}}}
-            """;
-
+        // opencode 1 keeps the code in the state's metadata, opencode 2 one level deeper.
         var events = new OpencodeEventReader(Model).Translate(JsonNode.Parse(line));
 
         var returned = events.OfType<AgentToolReturned>().ShouldHaveSingleItem();
         returned.Failed.ShouldBeTrue();
-        returned.Summary.ShouldContain("MSB1009", Case.Sensitive);
+        returned.Summary.ShouldContain(output, Case.Sensitive);
         events.ShouldNotContain(e => e is AgentRefused);
     }
 
@@ -154,15 +164,18 @@ public sealed class OpencodeEventReaderTests
         events.Skip(1).ShouldHaveSingleItem().ShouldBeOfType<AgentRefused>();
     }
 
-    [Fact]
-    public void Translate_ErrorMentionsRule_ReportsFailureNotRefusal()
+    [Theory]
+    [InlineData("Access denied: lint rule no-unused-vars failed")]
+    [InlineData("EACCES: permission denied, open 'a.txt'")]
+    public void Translate_ErrorMentionsDenialInOtherWords_ReportsFailureNotRefusal(string error)
     {
         // Words like "rule" and "denied" belong to ordinary failures too. Only opencode's own
-        // sentence means the central rule stepped in.
+        // sentences mean the central rule stepped in: opencode 1's "...a rule which prevents you..."
+        // and opencode 2's "Permission denied: shell", which is matched at the start of the message.
         var line = """
             {"type":"tool_use","part":{"type":"tool","tool":"write",
-             "state":{"status":"error","input":{"filePath":"src/a.ts"},"error":"Access denied: lint rule no-unused-vars failed"}}}
-            """;
+             "state":{"status":"error","input":{"filePath":"src/a.ts"},"error":"ERROR"}}}
+            """.Replace("ERROR", error);
 
         var events = new OpencodeEventReader(Model).Translate(JsonNode.Parse(line));
 
@@ -200,6 +213,21 @@ public sealed class OpencodeEventReaderTests
             .ShouldBeOfType<AgentTrouble>();
 
         trouble.Reason.ShouldBe("The response was blocked by the provider's content filter");
+    }
+
+    [Fact]
+    public void Translate_ErrorLineWithTheMessageInTheError_ReportsThatSentence()
+    {
+        // opencode 2 writes the sentence in error.message, with a kind beside it instead of a name.
+        var line = """
+            {"type":"error","timestamp":1793074771583,"sessionID":"ses_a","error":{"type":"provider.no-route","message":"Model unavailable: nosuch/model"}}
+            """;
+
+        var trouble = new OpencodeEventReader(Model).Translate(JsonNode.Parse(line))
+            .ShouldHaveSingleItem()
+            .ShouldBeOfType<AgentTrouble>();
+
+        trouble.Reason.ShouldBe("Model unavailable: nosuch/model");
     }
 
     [Fact]
@@ -261,18 +289,222 @@ public sealed class OpencodeEventReaderTests
         finished.Duration.ShouldBe(TimeSpan.FromSeconds(3));
     }
 
+    [Fact]
+    public void Translate_Opencode2DeniedCommand_ReportsRefusalNotFailure()
+    {
+        // opencode 2 words a denial as "Permission denied: shell" and never mentions a rule. The
+        // recording asks for git twice, which the deny list refuses both times.
+        var refusals = Replay("opencode2-one-real-run.jsonl").OfType<AgentRefused>().ToList();
+
+        refusals.Count.ShouldBe(2);
+        refusals.ShouldAllBe(refused => refused.Reason == "Permission denied: shell");
+    }
+
+    [Fact]
+    public void Closing_Opencode2RunEndedAfterItsAnswer_FinishesTheRunWithWhatWasSeen()
+    {
+        // opencode 2 sends no closing step-finish, so the run is finished by the process ending.
+        var lines = RecordingLines("opencode2-one-real-run.jsonl");
+        var reader = new OpencodeEventReader(Model);
+
+        Feed(reader, lines);
+
+        var finished = reader.Closing(ExitedCleanly).ShouldNotBeNull();
+
+        finished.Outcome.ShouldBe(AgentOutcome.Succeeded);
+        finished.Text.ShouldContain("OKMARKER");
+        finished.SessionId.ShouldNotBeNullOrWhiteSpace();
+
+        // Measured to the last line, not to the clock when the process ended.
+        finished.Duration.ShouldBe(TimeSpan.FromMilliseconds(TimestampOf(lines[^1]) - TimestampOf(lines[0])));
+
+        // Four steps started; only the three that sent a closing record were priced.
+        finished.Turns.ShouldBe(4);
+        finished.SizeInDollars.ShouldNotBeNull().ShouldBeGreaterThan(0m);
+    }
+
+    [Theory]
+    [InlineData(3)]
+    [InlineData(4)]
+    public void Closing_LastStepSaysNothing_FinishesTheRun(int lines)
+    {
+        // The recording's first lines: a step, its denied git command, the step's end wanting its
+        // tool results, and, in the second row, the next step opening. A judge told to press its
+        // button and not to write anything ends the same way, and opencode 2 sometimes loses the
+        // step_start, so how the stream ends cannot tell a silent last step from a cut-off one.
+        // The exit code and the lack of an error line are what count.
+        var reader = new OpencodeEventReader(Model);
+
+        Feed(reader, RecordingLines("opencode2-one-real-run.jsonl").Take(lines));
+
+        reader.Closing(ExitedCleanly).ShouldNotBeNull().Outcome.ShouldBe(AgentOutcome.Succeeded);
+    }
+
+    [Fact]
+    public void Closing_FinalStepStartNeverArrived_FinishesTheRunWithItsText()
+    {
+        // A real opencode 2 run (about one in eight of the same job): a step, a tool call, the
+        // step's end wanting its tool results, then the answer, with no step_start before it. When
+        // the session goes idle opencode stops reading its live events and prints what it had not
+        // yet printed from a catch-up pass, which never prints a step_start or a step_finish; the
+        // answer's part id ends in _text-0, the catch-up pass's own form. Written out again by the
+        // reader's own parser when it was captured.
+        var reader = new OpencodeEventReader(Model);
+
+        Feed(reader, RecordingLines("opencode2-final-step-start-lost.jsonl"));
+
+        var finished = reader.Closing(ExitedCleanly).ShouldNotBeNull();
+
+        finished.Outcome.ShouldBe(AgentOutcome.Succeeded);
+        finished.Text.ShouldBe("NONE");
+    }
+
+    [Fact]
+    public void Closing_AnswerWasCutOff_ReturnsNothing()
+    {
+        // A last reported step end that was for any reason but a settled answer or a tool call, such
+        // as running out of length, with nothing from the model after it, is not a finished run even
+        // though it said something. Only a step end that arrived live can be seen.
+        var reader = new OpencodeEventReader(Model);
+
+        Feed(reader,
+        [
+            """{"type":"step_start","timestamp":1793075285000,"sessionID":"ses_a","part":{"type":"step-start"}}""",
+            """{"type":"text","timestamp":1793075286000,"sessionID":"ses_a","part":{"type":"text","text":"half an ans"}}""",
+            """{"type":"step_finish","timestamp":1793075287000,"sessionID":"ses_a","part":{"type":"step-finish","reason":"length"}}""",
+        ]);
+
+        reader.Closing(ExitedCleanly).ShouldBeNull();
+    }
+
+    private const string FirstStep =
+        """{"type":"step_start","timestamp":1793075285000,"sessionID":"ses_a","part":{"type":"step-start"}}""";
+
+    private const string HalfAnAnswer =
+        """{"type":"text","timestamp":1793075286000,"sessionID":"ses_a","part":{"type":"text","text":"half an ans"}}""";
+
+    private const string CutOffByLength =
+        """{"type":"step_finish","timestamp":1793075287000,"sessionID":"ses_a","part":{"type":"step-finish","reason":"length"}}""";
+
+    public static TheoryData<string[], string> WhatTheModelDoesAfterBeingCutOff => new()
+    {
+        {
+            [
+                """{"type":"step_start","timestamp":1793075288000,"sessionID":"ses_a","part":{"type":"step-start"}}""",
+                """{"type":"text","timestamp":1793075289000,"sessionID":"ses_a","part":{"type":"text","text":"the rest of the answer"}}""",
+            ],
+            "the rest of the answer"
+        },
+        {
+            [
+                """{"type":"text","timestamp":1793075289000,"sessionID":"ses_a","part":{"type":"text","text":"the rest of the answer"}}""",
+            ],
+            "the rest of the answer"
+        },
+        {
+            [
+                """{"type":"step_start","timestamp":1793075288000,"sessionID":"ses_a","part":{"type":"step-start"}}""",
+            ],
+            "half an ans"
+        },
+        {
+            [
+                """{"type":"reasoning","timestamp":1793075288000,"sessionID":"ses_a","part":{"type":"reasoning","text":"where was I"}}""",
+            ],
+            "half an ans"
+        },
+    };
+
+    [Theory]
+    [MemberData(nameof(WhatTheModelDoesAfterBeingCutOff))]
+    public void Closing_ModelWentOnAfterBeingCutOff_FinishesTheRun(string[] afterwards, string text)
+    {
+        // As read from opencode 2's program, running out of length does not end a run: it opens
+        // another step to carry on. The next step's start is sometimes lost, so what the model
+        // does is enough to show the run went on: a step starting, words, or thinking. opencode 2
+        // writes thinking only when asked to, which this tool does not, so that row guards input
+        // nobody produces today.
+        var reader = new OpencodeEventReader(Model);
+
+        Feed(reader, [FirstStep, HalfAnAnswer, CutOffByLength, .. afterwards]);
+
+        reader.Closing(ExitedCleanly).ShouldNotBeNull().Text.ShouldBe(text);
+    }
+
+    [Fact]
+    public void Closing_BlankTextAfterBeingCutOff_ReturnsNothing()
+    {
+        // Text of only white space says nothing, so it does not show the run went on.
+        var reader = new OpencodeEventReader(Model);
+
+        Feed(reader,
+        [
+            """{"type":"step_start","timestamp":1793075285000,"sessionID":"ses_a","part":{"type":"step-start"}}""",
+            """{"type":"text","timestamp":1793075286000,"sessionID":"ses_a","part":{"type":"text","text":"half an ans"}}""",
+            """{"type":"step_finish","timestamp":1793075287000,"sessionID":"ses_a","part":{"type":"step-finish","reason":"length"}}""",
+            """{"type":"text","timestamp":1793075288000,"sessionID":"ses_a","part":{"type":"text","text":"\n\n"}}""",
+        ]);
+
+        reader.Closing(ExitedCleanly).ShouldBeNull();
+    }
+
+    [Fact]
+    public void Closing_NoStepEverStarted_ReturnsNothing()
+    {
+        // Exit 0 with nothing on the wire is not a run that finished.
+        new OpencodeEventReader(Model).Closing(ExitedCleanly).ShouldBeNull();
+    }
+
+    [Fact]
+    public void Closing_ProcessExitedWithAnError_ReturnsNothing()
+    {
+        var reader = new OpencodeEventReader(Model);
+
+        Feed(reader, RecordingLines("opencode2-one-real-run.jsonl"));
+
+        reader.Closing(new ProcessEnded(ProcessOutcome.Exited, 1, "", TimeSpan.Zero)).ShouldBeNull();
+    }
+
+    [Fact]
+    public void Closing_ErrorLineSeen_ReturnsNothing()
+    {
+        // opencode reports a provider failure as a line of its own and may still exit 0.
+        var reader = new OpencodeEventReader(Model);
+
+        Feed(reader, RecordingLines("opencode2-one-real-run.jsonl"));
+        Feed(reader, ["""{"type":"error","error":{"type":"provider.no-route","message":"Model unavailable: x"}}"""]);
+
+        reader.Closing(ExitedCleanly).ShouldBeNull();
+    }
+
+    [Fact]
+    public void Closing_StopAlreadyReported_ReturnsNothing()
+    {
+        // opencode 1 does send it, and a run is finished once.
+        var reader = new OpencodeEventReader(Model);
+
+        Feed(reader, RecordingLines("opencode-one-real-run.jsonl"));
+
+        reader.Closing(ExitedCleanly).ShouldBeNull();
+    }
+
+    private static readonly ProcessEnded ExitedCleanly = new(ProcessOutcome.Exited, 0, "", TimeSpan.Zero);
+
     private static IReadOnlyList<AgentEvent> Replay(string recording)
     {
         var reader = new OpencodeEventReader(Model);
-        var path = Path.Combine(AppContext.BaseDirectory, "Recordings", recording);
 
-        // One reader over the whole stream, because opencode keeps its closing words in the reader
-        // until the final step-finish rather than naming them in a result line of their own.
-        return
-        [
-            .. File.ReadAllLines(path)
-                .Where(line => line.Trim().Length > 0)
-                .SelectMany(line => reader.Translate(JsonNode.Parse(line))),
-        ];
+        // One reader over the whole stream, because the reader keeps the closing words and the
+        // totals until the run ends rather than opencode naming them in a result line of its own.
+        return Feed(reader, RecordingLines(recording));
     }
+
+    private static string[] RecordingLines(string recording) =>
+        [.. File.ReadAllLines(Path.Combine(AppContext.BaseDirectory, "Recordings", recording))
+            .Where(line => line.Trim().Length > 0)];
+
+    private static long TimestampOf(string line) => JsonNode.Parse(line)!["timestamp"]!.GetValue<long>();
+
+    private static IReadOnlyList<AgentEvent> Feed(OpencodeEventReader reader, IEnumerable<string> lines) =>
+        [.. lines.SelectMany(line => reader.Translate(JsonNode.Parse(line)))];
 }

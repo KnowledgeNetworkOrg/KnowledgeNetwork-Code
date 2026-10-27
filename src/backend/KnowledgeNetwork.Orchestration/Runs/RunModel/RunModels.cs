@@ -680,8 +680,8 @@ public sealed record StepRanWith
 
     /// <summary>
     /// How hard the model was told to work, as <c>xhigh</c>. Null when neither agent was given one:
-    /// Claude Code takes <c>--effort</c>, opencode takes <c>--variant</c>, and the latter is empty
-    /// unless <c>Opencode:Variant</c> is set.
+    /// Claude Code takes <c>--effort</c>, opencode takes it as the variant after the model's name
+    /// (<c>model#variant</c>), and the latter is empty unless <c>Opencode:Variant</c> is set.
     /// </summary>
     public string? Effort { get; init; }
 }

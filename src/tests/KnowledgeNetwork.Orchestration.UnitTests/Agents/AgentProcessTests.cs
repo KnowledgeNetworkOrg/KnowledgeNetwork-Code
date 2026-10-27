@@ -146,17 +146,23 @@ public sealed class AgentProcessTests
         events[0].ShouldBeOfType<AgentTrouble>().Reason.ShouldBe("claude: command not found");
     }
 
-    [Fact]
-    public async Task VersionAsync_ProbeAnswers_ReturnsLabelAndFirstWord()
+    [Theory]
+    [InlineData("2.1.265 (Claude Code)", "agent 2.1.265")]
+    [InlineData("opencode v2.1.4\r\n", "agent 2.1.4")]
+    [InlineData("1.18.31\n", "agent 1.18.31")]
+    [InlineData("unknown", "agent unknown")]
+    public async Task VersionAsync_ProbeAnswers_ReturnsLabelAndTheWordThatLooksLikeAVersion(string answer, string expected)
     {
-        // The label and the first word of the answer are what a step's commit records.
+        // The label and the version are what a step's commit records. opencode 2 puts its own name
+        // first and a v before the number; with no word that looks like a version, the first word
+        // is the best there is.
         var processes = new PretendProcesses()
-            .Answers("claude", new ProcessResult(0, "2.1.265 (Claude Code)", ""));
+            .Answers("agent", new ProcessResult(0, answer, ""));
 
         var description = await AgentProcess.VersionAsync(
-            processes, "claude", "claude-code", NullLogger.Instance);
+            processes, "agent", "agent", NullLogger.Instance);
 
-        description.ShouldBe("claude-code 2.1.265");
+        description.ShouldBe(expected);
 
         var asked = processes.Requests.ShouldHaveSingleItem();
         asked.Arguments.ShouldBe(["--version"]);
@@ -175,15 +181,80 @@ public sealed class AgentProcessTests
         description.ShouldBe("claude-code");
     }
 
+    [Fact]
+    public async Task StreamAsync_ExitWithoutFinishAndTheReaderCloses_YieldsItsRecord()
+    {
+        // A reader that knows its agent ends a good run without a closing record of its own.
+        var closing = new AgentRunFinished(AgentOutcome.Succeeded, "said it", TimeSpan.FromSeconds(2), 1, null, "ses");
+        var processes = new ScriptedStreamingProcessRunner(
+            new ProcessEnded(ProcessOutcome.Exited, 0, "", TimeSpan.Zero));
+
+        var events = await CollectAsync(processes, _ => [], ended => ended.Succeeded ? closing : null);
+
+        events.ShouldHaveSingleItem().ShouldBe(closing);
+    }
+
+    [Fact]
+    public async Task StreamAsync_ExitWithoutFinishAndTheReaderDeclines_FinishesFailed()
+    {
+        var processes = new ScriptedStreamingProcessRunner(
+            new ProcessEnded(ProcessOutcome.Exited, 0, "", TimeSpan.Zero));
+
+        var events = await CollectAsync(processes, _ => [], _ => null);
+
+        events.ShouldHaveSingleItem().ShouldBeOfType<AgentRunFinished>().Outcome.ShouldBe(AgentOutcome.Failed);
+    }
+
+    [Fact]
+    public async Task StreamAsync_FinishSeenThenCleanExit_DoesNotAskTheReaderToClose()
+    {
+        // A run that sent its closing record has nothing left for the reader to write.
+        var processes = new ScriptedStreamingProcessRunner(
+            new ProcessOutputLine("""{"done":true}"""),
+            new ProcessEnded(ProcessOutcome.Exited, 0, "", TimeSpan.Zero));
+        var asked = false;
+
+        var events = await CollectAsync(processes, Finishing, _ =>
+        {
+            asked = true;
+
+            return null;
+        });
+
+        asked.ShouldBeFalse();
+        events.OfType<AgentRunFinished>().ShouldHaveSingleItem();
+    }
+
+    [Fact]
+    public async Task StreamAsync_TimeoutWithoutFinish_DoesNotAskTheReaderToClose()
+    {
+        // The time limit beats anything the reader would say about how the run went.
+        var closing = new AgentRunFinished(AgentOutcome.Succeeded, "said it", TimeSpan.FromSeconds(2), 1, null, "ses");
+        var processes = new ScriptedStreamingProcessRunner(
+            new ProcessEnded(ProcessOutcome.TimedOut, null, "", TimeSpan.FromSeconds(5)));
+        var asked = false;
+
+        var events = await CollectAsync(processes, _ => [], _ =>
+        {
+            asked = true;
+
+            return closing;
+        });
+
+        asked.ShouldBeFalse();
+        events.ShouldHaveSingleItem().ShouldBeOfType<AgentRunFinished>().Outcome.ShouldBe(AgentOutcome.TimedOut);
+    }
+
     /// <summary>Plays a script through the shared loop and collects what comes out.</summary>
     private static async Task<List<AgentEvent>> CollectAsync(
         ScriptedStreamingProcessRunner processes,
-        Func<JsonNode?, IReadOnlyList<AgentEvent>> translate)
+        Func<JsonNode?, IReadOnlyList<AgentEvent>> translate,
+        Func<ProcessEnded, AgentRunFinished?>? close = null)
     {
         var events = new List<AgentEvent>();
 
         await foreach (var next in AgentProcess.StreamAsync(
-            processes, Launch, translate, _ => { }, NullLogger.Instance))
+            processes, Launch, translate, _ => { }, NullLogger.Instance, close))
         {
             events.Add(next);
         }

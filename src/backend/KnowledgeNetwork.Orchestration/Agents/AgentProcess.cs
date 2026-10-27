@@ -24,12 +24,30 @@ public static class AgentProcess
     /// for the length of one run.
     /// </param>
     /// <param name="note">Called with every event on its way out, for the harness's own logging.</param>
+    /// <remarks>An agent that always sends a closing record: a run without one failed.</remarks>
+    public static IAsyncEnumerable<AgentEvent> StreamAsync(
+        IStreamingProcessRunner processes,
+        StreamingProcessRequest launch,
+        Func<JsonNode?, IReadOnlyList<AgentEvent>> translate,
+        Action<AgentEvent> note,
+        ILogger logger,
+        CancellationToken cancellationToken = default) =>
+        StreamAsync(processes, launch, translate, note, logger, null, cancellationToken);
+
+    /// <summary>
+    /// The same, for an agent that may end a good run without a closing record.
+    /// </summary>
+    /// <param name="close">
+    /// Asked when the process ends having sent no closing record, for one the agent's reader is
+    /// willing to write. Null means a run with no closing record failed.
+    /// </param>
     public static async IAsyncEnumerable<AgentEvent> StreamAsync(
         IStreamingProcessRunner processes,
         StreamingProcessRequest launch,
         Func<JsonNode?, IReadOnlyList<AgentEvent>> translate,
         Action<AgentEvent> note,
         ILogger logger,
+        Func<ProcessEnded, AgentRunFinished?>? close,
         [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
         var sawFinish = false;
@@ -77,6 +95,12 @@ public static class AgentProcess
                     yield return Stopped(AgentOutcome.TimedOut, ended, "The agent ran out of time and was stopped.");
                     break;
 
+                case ProcessEnded ended when !sawFinish && close?.Invoke(ended) is { } closing:
+                    note(closing);
+
+                    yield return closing;
+                    break;
+
                 case ProcessEnded ended when !sawFinish:
                     // It died without a closing record. Standard error wins when there is some;
                     // otherwise the last trouble is the agent's own account of why.
@@ -94,9 +118,14 @@ public static class AgentProcess
     }
 
     /// <summary>
-    /// The agent's version, as <c>&lt;label&gt; &lt;first word of the answer&gt;</c>, or just the
-    /// label when the answer is empty or the probe cannot be started.
+    /// The agent's version, as <c>&lt;label&gt; &lt;the answer's first word that starts like a
+    /// version&gt;</c> without a leading <c>v</c>, or just the label when the answer is empty or the
+    /// probe cannot be started.
     /// </summary>
+    /// <remarks>
+    /// Not simply the first word: opencode 2 answers <c>opencode v2.1.4</c>. With no such word, the
+    /// first word is taken.
+    /// </remarks>
     public static async Task<string> VersionAsync(
         IProcessRunner collect,
         string fileName,
@@ -115,7 +144,11 @@ public static class AgentProcess
                 },
                 cancellationToken);
 
-            var version = result.StandardOutput.Trim().Split(' ').FirstOrDefault() ?? "";
+            var words = result.StandardOutput.Split(
+                (char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+            var version = words.FirstOrDefault(word => char.IsDigit(word.TrimStart('v').FirstOrDefault())) is { } found
+                ? found.TrimStart('v')
+                : words.FirstOrDefault() ?? "";
 
             return version.Length > 0 ? $"{label} {version}" : label;
         }

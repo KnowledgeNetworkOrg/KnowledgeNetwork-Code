@@ -87,8 +87,9 @@ public sealed class OpencodeHarnessTests
         using var home = new TempFolder("kn-opencode-");
         using var workspace = new TempFolder("kn-opencode-");
 
+        // opencode 2 hands the agent a repository's AGENTS.md, not its CLAUDE.md.
         File.WriteAllText(
-            Path.Combine(workspace.Path, "CLAUDE.md"),
+            Path.Combine(workspace.Path, "AGENTS.md"),
             "# Stand-in Repository Rules\n\nThe repository's own instructions.\n");
 
         var before = PersonSetupFiles.LastWrites();
@@ -101,7 +102,10 @@ public sealed class OpencodeHarnessTests
         var answer = await AnswerAsync(harness, new AgentRunRequest
         {
             WorkingDirectory = workspace.Path,
-            Prompt = ClaudeCodeHarnessTests.InstructionHeadingsPrompt,
+            // Told not to use tools, or the agent goes looking for instruction files and reads the
+            // person's by choice, which no setting of this tool can stop; what was handed over is
+            // what is under test.
+            Prompt = ClaudeCodeHarnessTests.InstructionHeadingsPrompt + " Do not use any tools.",
             Timeout = TimeSpan.FromMinutes(5),
         });
 
@@ -111,6 +115,46 @@ public sealed class OpencodeHarnessTests
         answer.ShouldNotContain("Personal Agent Defaults", customMessage: $"the agent answered: {answer}");
 
         PersonSetupFiles.AssertUnchanged(before);
+    }
+
+    [NeedsOpencodeCliFact]
+    public async Task RunAsync_RealOpencode_DoesNotSeeThePersonsSkills()
+    {
+        // opencode 2 reads the skills in the person's .agents folder and has no switch to stop it, so
+        // the agent is denied the skill tool. On a machine with no such skills there is nothing to
+        // see either way.
+        using var home = new TempFolder("kn-opencode-");
+        using var workspace = new TempFolder("kn-opencode-");
+
+        var personal = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".agents", "skills");
+        var names = Directory.Exists(personal)
+            ? Directory.GetDirectories(personal).Select(Path.GetFileName).OfType<string>().ToList()
+            : [];
+
+        var harness = new OpencodeHarness(
+            new StreamingProcessRunner(NullLogger<StreamingProcessRunner>.Instance),
+            new ProcessRunner(),
+            Options.Create(new OpencodeOptions { HomeFolder = home.Path }),
+            NullLogger<OpencodeHarness>.Instance);
+
+        var answer = await AnswerAsync(harness, new AgentRunRequest
+        {
+            WorkingDirectory = workspace.Path,
+            Prompt = "List the names of every skill available to you through your skill tool or your "
+                + "skill list. Reply with the names only, comma separated, and nothing else. If you have "
+                + "none, reply NONE.",
+            Timeout = TimeSpan.FromMinutes(5),
+        });
+
+        // The positive check: a run that failed to start answers with its own error, and would
+        // otherwise pass for having shown no skills.
+        answer.ShouldContain("NONE", Case.Insensitive, $"the agent answered: {answer}");
+
+        foreach (var name in names)
+        {
+            answer.ShouldNotContain(name, customMessage: $"the agent answered: {answer}");
+        }
     }
 
     private static async Task<string> AnswerAsync(IAgentHarness harness, AgentRunRequest request)
