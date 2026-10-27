@@ -103,9 +103,10 @@ public sealed class RunCoordinatorStartAsyncQueueTests : RunCoordinatorTestsBase
     }
 
     [Fact]
-    public async Task StartAsync_TwoRunsQueued_StartsTheLongestWaitingFirst()
+    public async Task StartAsync_TwoRunsQueued_ListsAndStartsTheLongestWaitingFirst()
     {
-        // Only one run can start when the first ends, and it must be the one asked for first.
+        // The order itself is RunQueueingTests' rows; this is that the queue the board reads and the
+        // run started when a place frees both take it, the one asked for first.
         await WithFreshStore(async store =>
         {
             var steps = new HeldSteps("Plan");
@@ -121,6 +122,8 @@ public sealed class RunCoordinatorStartAsyncQueueTests : RunCoordinatorTestsBase
             var second = await coordinator.StartAsync(Request());
             var third = await coordinator.StartAsync(Request());
 
+            coordinator.Queue().Waiting.ToArray().ShouldBe([second.Id, third.Id]);
+
             steps.Release();
 
             await WaitForEnd(store, third.Id);
@@ -128,40 +131,6 @@ public sealed class RunCoordinatorStartAsyncQueueTests : RunCoordinatorTestsBase
             steps.RanFor.Distinct().ToArray().ShouldBe([first.Id, second.Id, third.Id]);
 
             await EndedAndDiscarded(coordinator, store, first.Id, second.Id, third.Id);
-        });
-    }
-
-    [Fact]
-    public async Task StartAsync_RunWaitsAtAPersonsStep_KeepsItsPlace()
-    {
-        // A run waiting for a person still holds its place, so a second run must wait for it (#200).
-        await WithFreshStore(async store =>
-        {
-            using var coordinator = new RunCoordinatorBuilder(store)
-                .WithAgentSteps(new PretendSteps(PretendSteps.Fine))
-                .WithRunOptions(Limit(1))
-                .WithWorkflows(ApproveList())
-                .Build();
-
-            var first = await coordinator.StartAsync(Request());
-            await WaitForApprove(store, first.Id);
-
-            var second = await coordinator.StartAsync(Request());
-
-            // The first run still holds the one place, so the second waits and never starts.
-            second.State.ShouldBe(RunState.Queued);
-            store.Find(second.Id)!.State.ShouldBe(RunState.Queued);
-            coordinator.Queue().Waiting.ToArray().ShouldBe([second.Id]);
-            store.Moves(second.Id).ShouldBeEmpty();
-
-            // Answering the first walks it to its end, which gives up its place and starts the second.
-            (await coordinator.AnswerAsync(first.Id, "Looks good."))!.Succeeded.ShouldBeTrue();
-            await WaitForApprove(store, second.Id);
-
-            store.Find(first.Id)!.State.ShouldBe(RunState.Finished);
-
-            await Cleared(coordinator, second.Id);
-            await Cleared(coordinator, first.Id);
         });
     }
 

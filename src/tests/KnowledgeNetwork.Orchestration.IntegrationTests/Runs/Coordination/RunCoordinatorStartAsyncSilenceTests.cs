@@ -19,7 +19,7 @@ namespace KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination;
 public sealed class RunCoordinatorStartAsyncSilenceTests : RunCoordinatorTestsBase
 {
     [Fact]
-    public async Task StartAsync_AgentSilentPastTheNote_SaysSoOnTheStep()
+    public async Task StartAsync_AgentSilentPastTheNote_NotesItAndSpeakingClearsIt()
     {
         await WithFreshStore(async store =>
         {
@@ -48,35 +48,6 @@ public sealed class RunCoordinatorStartAsyncSilenceTests : RunCoordinatorTestsBa
                 clock);
 
             Step(said, "Plan").State.ShouldBe(RunStepState.Running);
-
-            await Cleared(coordinator, started.Id);
-        });
-    }
-
-    [Fact]
-    public async Task StartAsync_AgentSpeaksAfterTheNote_ClearsIt()
-    {
-        await WithFreshStore(async store =>
-        {
-            var events = new PretendEventHub();
-            var power = new PretendMachinePower();
-            var clock = new WaitedOnClock();
-            var steps = new SilentSteps(events);
-
-            using var coordinator = new RunCoordinatorBuilder(store)
-                .WithAgentSteps(steps)
-                .WithEvents(events)
-                .WithRunOptions(Silence(note: 1, stop: 5))
-                .WithPower(power)
-                .WithTime(clock)
-                .Build();
-
-            var started = await coordinator.StartAsync(Request());
-            await steps.Running.WaitAsync(TestWaits.StuckAfter);
-
-            power.Pass(TimeSpan.FromMinutes(1));
-
-            await WaitUntil(store, started.Id, run => Step(run, "Plan").Detail is not null, clock);
 
             steps.Speak(started.Id, 1);
 

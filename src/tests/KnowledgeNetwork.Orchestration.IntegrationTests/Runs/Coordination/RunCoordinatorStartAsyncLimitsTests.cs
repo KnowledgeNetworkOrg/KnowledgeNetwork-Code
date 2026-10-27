@@ -52,11 +52,11 @@ public sealed class RunCoordinatorStartAsyncLimitsTests : RunCoordinatorTestsBas
                 {
                     holding.TrySetResult();
 
-                    // A real-time ceiling, so an upkeep the limit never reaches ends and fails the
+                    // The shared stuck guard, so an upkeep the limit never reaches ends and fails the
                     // check below, instead of holding the suite for ever.
                     try
                     {
-                        await Task.Delay(TimeSpan.FromSeconds(30), token);
+                        await Task.Delay(TestWaits.StuckAfter, token);
                     }
                     finally
                     {

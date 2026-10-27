@@ -247,116 +247,82 @@ public sealed class RunCoordinatorStartAsyncWalkTests : RunCoordinatorTestsBase
         Step(run, "Land").Detail.ShouldNotBeNull().ShouldContain("could not be pushed", Case.Sensitive);
     }
 
-    [Fact]
-    public async Task StartAsync_StepSucceeds_RecordsCommitAndSession()
+    [Theory]
+    [InlineData(true, "abcdef1234567890", "sess-Plan")]
+    [InlineData(false, "1234567890abcdef", "sess-failed")]
+    public async Task StartAsync_StepEnds_RecordsItsCommitAndSession(
+        bool succeeds, string commit, string session)
     {
-        var run = await RunToCompletion(new PretendSteps(PretendSteps.Fine));
+        var steps = succeeds
+            ? new PretendSteps(PretendSteps.Fine)
+            : new PretendSteps(step => step == "Edit"
+                ? new AgentStepResult
+                {
+                    Succeeded = false,
+                    Detail = "The change step failed: the agent finished but changed no files.",
+                    Commit = commit,
+                    SessionId = session,
+                }
+                : PretendSteps.Fine(step));
 
-        var understand = Step(run, "Plan");
+        var run = await RunToCompletion(steps);
 
-        understand.Commit.ShouldBe("abcdef1234567890");
-        understand.SessionId.ShouldBe("sess-Plan");
+        var step = Step(run, succeeds ? "Plan" : "Edit");
+
+        step.Commit.ShouldBe(commit);
+        step.SessionId.ShouldBe(session);
     }
 
-    [Fact]
-    public async Task StartAsync_StepFails_RecordsCommitAndSession()
+    [Theory]
+    [InlineData("lands")]
+    [InlineData("fails")]
+    [InlineData("no pull request")]
+    public async Task StartAsync_EachEnding_TellsTheBoardItsMoments(string ending)
     {
-        var steps = new PretendSteps(step => step == "Edit"
-            ? new AgentStepResult
+        var reporter = new PretendReporter();
+
+        var steps = ending == "fails"
+            ? new PretendSteps(step => step == "Edit"
+                ? new AgentStepResult { Succeeded = false, Detail = "The change step failed." }
+                : PretendSteps.Fine(step))
+            : new PretendSteps(PretendSteps.Fine);
+
+        var landing = ending == "no pull request"
+            ? new PretendLanding(new LandingResult
             {
-                Succeeded = false,
-                Detail = "The change step failed: the agent finished but changed no files.",
-                Commit = "1234567890abcdef",
-                SessionId = "sess-failed",
-            }
-            : PretendSteps.Fine(step));
+                Succeeded = true,
+                Detail = "No pull request was opened, because the run ended where it started.",
+            })
+            : new PretendLanding();
 
-        var run = await RunToCompletion(steps);
+        await RunToCompletion(steps, landing, reporter);
 
-        var change = Step(run, "Edit");
-
-        change.Commit.ShouldBe("1234567890abcdef");
-        change.SessionId.ShouldBe("sess-failed");
-    }
-
-    [Fact]
-    public async Task StartAsync_StepThrows_MarksStepFailed()
-    {
-        // Recorded as a failed step rather than letting the exception lose the run.
-        var steps = new PretendSteps(step => step == "Plan"
-            ? throw new InvalidOperationException("something unexpected")
-            : PretendSteps.Fine(step));
-
-        var run = await RunToCompletion(steps);
-
-        State(run, "Plan").ShouldBe(RunStepState.Failed);
-        Step(run, "Plan").Detail.ShouldNotBeNull().ShouldContain("something unexpected", Case.Sensitive);
-    }
-
-    [Fact]
-    public async Task StartAsync_RunLands_ReportsStartedThenPullRequestOpened()
-    {
-        var reporter = new PretendReporter();
-
-        await RunToCompletion(new PretendSteps(PretendSteps.Fine), new PretendLanding(), reporter);
-
-        // The two moments a person reading the project board cares about. Nothing says Done:
-        // merging the pull request closes the issue and GitHub's own automation moves it.
-        reporter.Told.ShouldBe([RunMoment.Started, RunMoment.PullRequestOpened]);
-    }
-
-    [Fact]
-    public async Task StartAsync_StepFails_ReportsStartedThenFailed()
-    {
-        var reporter = new PretendReporter();
-
-        var steps = new PretendSteps(step => step == "Edit"
-            ? new AgentStepResult { Succeeded = false, Detail = "The change step failed." }
-            : PretendSteps.Fine(step));
-
-        await RunToCompletion(steps, new PretendLanding(), reporter);
-
-        reporter.Told.ShouldBe([RunMoment.Started, RunMoment.Failed]);
-    }
-
-    [Fact]
-    public async Task StartAsync_NoPullRequestOpened_ReportsOnlyStarted()
-    {
-        var reporter = new PretendReporter();
-
-        var landing = new PretendLanding(new LandingResult
+        // A card whose run opened nothing to read is not moved to a review column, and nothing says
+        // Done: merging the pull request closes the issue and GitHub's own automation moves it.
+        var moments = ending switch
         {
-            Succeeded = true,
-            Detail = "No pull request was opened, because the run ended where it started.",
-        });
+            "lands" => new[] { RunMoment.Started, RunMoment.PullRequestOpened },
+            "fails" => new[] { RunMoment.Started, RunMoment.Failed },
+            _ => new[] { RunMoment.Started },
+        };
 
-        await RunToCompletion(new PretendSteps(PretendSteps.Fine), landing, reporter);
-
-        // The run finished correctly and produced nothing to read. Moving the card to a review
-        // column would be an invitation to look at something that does not exist.
-        reporter.Told.ShouldBe([RunMoment.Started]);
+        reporter.Told.ShouldBe(moments);
     }
 
-    [Fact]
-    public async Task StartAsync_RunFinishes_ClosesEventHub()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task StartAsync_RunEnds_ClosesEventHub(bool finishes)
     {
         // So a browser tab watching this run's transcript is told the story is over, rather than
         // left waiting on a live tail that will now never arrive.
         var hub = new PretendEventHub();
 
-        var run = await RunToCompletion(new PretendSteps(PretendSteps.Fine), events: hub);
-
-        hub.Closed.ShouldContain(run.Id);
-    }
-
-    [Fact]
-    public async Task StartAsync_RunFails_ClosesEventHub()
-    {
-        var hub = new PretendEventHub();
-
-        var steps = new PretendSteps(step => step == "Edit"
-            ? new AgentStepResult { Succeeded = false, Detail = "The change step failed." }
-            : PretendSteps.Fine(step));
+        var steps = finishes
+            ? new PretendSteps(PretendSteps.Fine)
+            : new PretendSteps(step => step == "Edit"
+                ? new AgentStepResult { Succeeded = false, Detail = "The change step failed." }
+                : PretendSteps.Fine(step));
 
         var run = await RunToCompletion(steps, events: hub);
 

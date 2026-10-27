@@ -155,36 +155,6 @@ public sealed class RunCoordinatorQueueTests : RunCoordinatorTestsBase
         });
 
     [Fact]
-    public async Task Queue_TwoQueued_ListsThemInOrder()
-    {
-        await WithFreshStore(async store =>
-        {
-            var steps = new HeldSteps("Plan");
-
-            using var coordinator = new RunCoordinatorBuilder(store)
-                .WithAgentSteps(steps)
-                .WithRunOptions(Limit(1))
-                .Build();
-
-            var first = await coordinator.StartAsync(Request());
-            await steps.Holding.WaitAsync(TestWaits.StuckAfter);
-
-            var second = await coordinator.StartAsync(Request());
-            var third = await coordinator.StartAsync(Request());
-
-            var queue = coordinator.Queue();
-
-            queue.RunsAtOnce.ShouldBe(1);
-            queue.Working.ShouldBe(1);
-            queue.Held.ShouldBeFalse();
-            queue.Waiting.ToArray().ShouldBe([second.Id, third.Id]);
-
-            steps.Release();
-            await EndedAndDiscarded(coordinator, store, first.Id, second.Id, third.Id);
-        });
-    }
-
-    [Fact]
     public async Task ReleaseQueue_SameRunRunsOutAgainAfterARetry_HoldsTheQueueAgain()
     {
         // The release is marked on the step, and only a release later than the allowance move ends

@@ -393,7 +393,7 @@ public sealed class RunCoordinatorStartAsyncDraftTests : RunCoordinatorTestsBase
     }
 
     [Fact]
-    public async Task StartAsync_LandingFailsAfterTheDraftOpened_LeavesTheDescriptionAlone()
+    public async Task StartAsync_LandingFailsAfterTheDraftOpened_LeavesTheDescriptionAndDraftAlone()
     {
         // Landing's own sentence already says what is and is not published, as with the close.
         var landing = new PretendLanding(new LandingResult
@@ -419,11 +419,17 @@ public sealed class RunCoordinatorStartAsyncDraftTests : RunCoordinatorTestsBase
             landing,
             pullRequests: pullRequests,
             workflows: new ListSource(WorkflowStepsBuilder.OfKinds(
-                RunStepKind.Prepare, RunStepKind.Plan, RunStepKind.Review, RunStepKind.Land)));
+                RunStepKind.Prepare, RunStepKind.Plan, RunStepKind.Review, RunStepKind.Land)),
+            discard: false);
 
         run.State.ShouldBe(RunState.Failed);
         pullRequests.Updated.ShouldNotBeEmpty();
         updatedAfterLanding.ShouldBeFalse();
+
+        // The one exception to closing a failed run's draft: landing's own sentence already says
+        // what is and is not published, and the draft is where the run's work can be looked at. It
+        // is Discard, not the failure, that later closes it.
+        pullRequests.Closed.ShouldBeNull();
     }
 
     [Fact]
@@ -528,33 +534,6 @@ public sealed class RunCoordinatorStartAsyncDraftTests : RunCoordinatorTestsBase
             pullRequests.Calls.ShouldNotContain("close");
             pullRequests.Closed.ShouldBeNull();
         });
-    }
-
-    [Fact]
-    public async Task StartAsync_LandingFailsAfterTheDraftOpened_LeavesTheDraftAlone()
-    {
-        var pullRequests = new PretendPullRequests();
-
-        var landing = new PretendLanding(new LandingResult
-        {
-            Succeeded = false,
-            Detail = "The branch could not be pushed to GitHub, so nothing was published.",
-        });
-
-        var run = await RunToCompletion(
-            new PretendSteps(PretendSteps.Fine),
-            landing,
-            pullRequests: pullRequests,
-            workflows: new ListSource(WorkflowStepsBuilder.OfKinds(
-                RunStepKind.Prepare, RunStepKind.Plan, RunStepKind.Review, RunStepKind.Land)),
-            discard: false);
-
-        run.State.ShouldBe(RunState.Failed);
-
-        // The one exception to closing a failed run's draft: landing's own sentence already says
-        // what is and is not published, and the draft is where the run's work can be looked at. It
-        // is Discard, not the failure, that later closes it.
-        pullRequests.Closed.ShouldBeNull();
     }
 
     [Fact]

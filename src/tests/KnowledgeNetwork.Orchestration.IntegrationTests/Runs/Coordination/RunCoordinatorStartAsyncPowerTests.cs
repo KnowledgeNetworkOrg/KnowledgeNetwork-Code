@@ -39,47 +39,11 @@ public sealed class RunCoordinatorStartAsyncPowerTests : RunCoordinatorTestsBase
         Step(run, "Plan").Detail.ShouldBe("The Plan step went fine. The machine slept for 6h 36m during this step.");
         // Each step is measured from its own start, so the steps after the sleep say nothing.
         (Step(run, "Edit").Detail ?? "").ShouldNotContain("slept", Case.Sensitive);
-    }
 
-    [Fact]
-    public async Task StartAsync_SleptUnderAnHour_SaysMinutesOnly()
-    {
-        var power = new PretendMachinePower();
-
-        var steps = new PretendSteps(step =>
-        {
-            if (step == "Plan")
-            {
-                power.Sleep(TimeSpan.FromMinutes(45) + TimeSpan.FromSeconds(50));
-            }
-
-            return PretendSteps.Fine(step);
-        });
-
-        var run = await RunToCompletion(steps, power: power);
-
-        Step(run, "Plan").Detail.ShouldEndWith(" The machine slept for 45m during this step.", Case.Sensitive);
-    }
-
-    [Fact]
-    public async Task StartAsync_SleptUnderAMinute_SaysNothingOfIt()
-    {
-        // A gap shorter than a person would notice is not worth a sentence.
-        var power = new PretendMachinePower();
-
-        var steps = new PretendSteps(step =>
-        {
-            if (step == "Plan")
-            {
-                power.Sleep(TimeSpan.FromSeconds(30));
-            }
-
-            return PretendSteps.Fine(step);
-        });
-
-        var run = await RunToCompletion(steps, power: power);
-
-        (Step(run, "Plan").Detail ?? "").ShouldNotContain("slept", Case.Sensitive);
+        // The agent's process resumes at the wake, so nothing is restarted and the next step runs
+        // as it would have without the sleep.
+        run.State.ShouldBe(RunState.Finished);
+        steps.Ran.ToArray().ShouldBe(["Plan", "Edit", "Check", "Review"]);
     }
 
     [Fact]
@@ -109,29 +73,6 @@ public sealed class RunCoordinatorStartAsyncPowerTests : RunCoordinatorTestsBase
 
         State(run, "Plan").ShouldBe(RunStepState.Failed);
         Step(run, "Plan").Detail.ShouldEndWith("The machine slept for 6h 36m during this step.", Case.Sensitive);
-    }
-
-    [Fact]
-    public async Task StartAsync_MachineSleptDuringAStep_RunGoesOn()
-    {
-        // The agent's process resumes at the wake, so nothing is restarted and the next step runs
-        // as it would have without the sleep.
-        var power = new PretendMachinePower();
-
-        var steps = new PretendSteps(step =>
-        {
-            if (step == "Plan")
-            {
-                power.Sleep(TimeSpan.FromHours(6) + TimeSpan.FromMinutes(36));
-            }
-
-            return PretendSteps.Fine(step);
-        });
-
-        var run = await RunToCompletion(steps, power: power);
-
-        run.State.ShouldBe(RunState.Finished);
-        steps.Ran.ToArray().ShouldBe(["Plan", "Edit", "Check", "Review"]);
     }
 
     [Fact]

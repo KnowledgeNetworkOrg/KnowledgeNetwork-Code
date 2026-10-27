@@ -116,106 +116,66 @@ public sealed class RunCoordinatorStartAsyncMovesTests : RunCoordinatorTestsBase
         });
     }
 
-    [Fact]
-    public async Task StartAsync_StepReportsFailure_RecordsStartThenFail()
+    [Theory]
+    [InlineData("a step reports a failure", 2, "The edit step failed: the agent finished but changed no files.")]
+    [InlineData("a step throws", 1, "The plan step could not be run: Something nobody expected.")]
+    [InlineData("a step's kind cannot be run", 2, "This tool cannot run a step of kind Prepare yet.")]
+    [InlineData("landing refuses", 5, "The branch could not be pushed to GitHub, so nothing was published.")]
+    [InlineData("landing throws", 5, "The work could not be published: GitHub is down.")]
+    public async Task StartAsync_StepEndsBadly_RecordsStartThenFail(
+        string how, int position, string detail)
     {
-        // A1–A4, B3 and B7 all reach the coordinator as a step that did not succeed, with the
-        // sentence the step runner wrote.
+        // A1-A5, B3, B4, B6 and B7 all reach the coordinator as a step that did not succeed, with
+        // the sentence the step runner wrote.
         await WithFreshStore(async store =>
         {
-            var steps = new PretendSteps(step => step == "Edit"
-                ? new AgentStepResult { Succeeded = false, Detail = "The edit step failed: the agent finished but changed no files." }
-                : PretendSteps.Fine(step));
+            var steps = how switch
+            {
+                "a step reports a failure" => new PretendSteps(step => step == "Edit"
+                    ? new AgentStepResult { Succeeded = false, Detail = detail }
+                    : PretendSteps.Fine(step)),
+                "a step throws" => new PretendSteps(step => step == "Plan"
+                    ? throw new InvalidOperationException("Something nobody expected.")
+                    : PretendSteps.Fine(step)),
+                _ => new PretendSteps(PretendSteps.Fine),
+            };
 
-            var run = await RunAndKeep(store, steps, NoReviewList());
+            var workflows = how == "a step's kind cannot be run"
+                ? new ListSource(WorkflowStepsBuilder.OfKinds(
+                    RunStepKind.Prepare, RunStepKind.Plan, RunStepKind.Prepare, RunStepKind.Land))
+                : NoReviewList();
 
-            Tuples(store.Moves(run.Id)).Where(move => move.PositionWhenWritten == 2).ShouldBe([(2, RunStepState.Waiting, StepEvent.Start, RunStepState.Running), (2, RunStepState.Running, StepEvent.Fail, RunStepState.Failed)]);
+            ILandingStep? landing = how switch
+            {
+                "landing refuses" => new PretendLanding(new LandingResult
+                {
+                    Succeeded = false,
+                    Detail = detail,
+                }),
+                "landing throws" => new ThrowingLanding("GitHub is down."),
+                _ => null,
+            };
 
-            Step(run, "Edit").Detail.ShouldBe("The edit step failed: the agent finished but changed no files.");
-            State(run, "Plan").ShouldBe(RunStepState.Succeeded);
+            var run = await RunAndKeep(store, steps, workflows, landing);
+
+            Tuples(store.Moves(run.Id)).Where(move => move.PositionWhenWritten == position).ShouldBe([
+                    (position, RunStepState.Waiting, StepEvent.Start, RunStepState.Running),
+                    (position, RunStepState.Running, StepEvent.Fail, RunStepState.Failed),
+                ]);
+
+            run.Steps[position].Detail.ShouldBe(detail);
             run.State.ShouldBe(RunState.Failed);
+            run.Steps.Take(position).ShouldAllBe(step => step.State == RunStepState.Succeeded);
 
             // The steps after it stay waiting, and nothing moved them; the page draws a waiting step
-            // of an ended run as skipped, so a run that failed at step three does not leave two steps
-            // looking like they are coming.
-            run.Steps.Skip(3).ShouldAllBe(step => step.State == RunStepState.Waiting);
-            store.Moves(run.Id).ShouldNotContain(move => move.PositionWhenWritten > 2);
+            // of an ended run as skipped, so a run that failed early does not leave steps looking
+            // like they are coming.
+            run.Steps.Skip(position + 1).ShouldAllBe(step => step.State == RunStepState.Waiting);
+            store.Moves(run.Id).ShouldNotContain(move => move.PositionWhenWritten > position);
 
-            // Check never ran, rather than running and being ignored.
-            steps.Ran.ShouldNotContain("Check");
-        });
-    }
-
-    [Fact]
-    public async Task StartAsync_StepThrows_RecordsStartThenFail()
-    {
-        // B6: anything the tool did not expect while running the step.
-        await WithFreshStore(async store =>
-        {
-            var steps = new PretendSteps(step => step == "Plan"
-                ? throw new InvalidOperationException("Something nobody expected.")
-                : PretendSteps.Fine(step));
-
-            var run = await RunAndKeep(store, steps, NoReviewList());
-
-            Tuples(store.Moves(run.Id)).Where(move => move.PositionWhenWritten == 1).ShouldBe([(1, RunStepState.Waiting, StepEvent.Start, RunStepState.Running), (1, RunStepState.Running, StepEvent.Fail, RunStepState.Failed)]);
-
-            Step(run, "Plan").Detail.ShouldBe("The plan step could not be run: Something nobody expected.");
-            store.Moves(run.Id).ShouldNotContain(move => move.PositionWhenWritten > 1);
-        });
-    }
-
-    [Fact]
-    public async Task StartAsync_StepOfAKindItCannotRun_RecordsStartThenFail()
-    {
-        // B4: a list with a kind the tool cannot run in the middle of it.
-        await WithFreshStore(async store =>
-        {
-            var run = await RunAndKeep(
-                store,
-                new PretendSteps(PretendSteps.Fine),
-                new ListSource(WorkflowStepsBuilder.OfKinds(
-                    RunStepKind.Prepare, RunStepKind.Plan, RunStepKind.Prepare, RunStepKind.Land)));
-
-            Tuples(store.Moves(run.Id)).Where(move => move.PositionWhenWritten == 2).ShouldBe([(2, RunStepState.Waiting, StepEvent.Start, RunStepState.Running), (2, RunStepState.Running, StepEvent.Fail, RunStepState.Failed)]);
-
-            run.Steps[2].Detail.ShouldBe("This tool cannot run a step of kind Prepare yet.");
-            store.Moves(run.Id).ShouldNotContain(move => move.PositionWhenWritten > 2);
-        });
-    }
-
-    [Fact]
-    public async Task StartAsync_LandingRefuses_RecordsStartThenFail()
-    {
-        // A5: publishing was refused.
-        await WithFreshStore(async store =>
-        {
-            var landing = new PretendLanding(new LandingResult
-            {
-                Succeeded = false,
-                Detail = "The branch could not be pushed to GitHub, so nothing was published.",
-            });
-
-            var run = await RunAndKeep(store, new PretendSteps(PretendSteps.Fine), NoReviewList(), landing);
-
-            Tuples(store.Moves(run.Id)).Where(move => move.PositionWhenWritten == 5).ShouldBe([(5, RunStepState.Waiting, StepEvent.Start, RunStepState.Running), (5, RunStepState.Running, StepEvent.Fail, RunStepState.Failed)]);
-
-            Step(run, "Land").Detail.ShouldBe("The branch could not be pushed to GitHub, so nothing was published.");
-        });
-    }
-
-    [Fact]
-    public async Task StartAsync_LandingThrows_RecordsStartThenFail()
-    {
-        // A5: publishing went wrong.
-        await WithFreshStore(async store =>
-        {
-            var run = await RunAndKeep(
-                store, new PretendSteps(PretendSteps.Fine), NoReviewList(), new ThrowingLanding("GitHub is down."));
-
-            Tuples(store.Moves(run.Id)).Where(move => move.PositionWhenWritten == 5).ShouldBe([(5, RunStepState.Waiting, StepEvent.Start, RunStepState.Running), (5, RunStepState.Running, StepEvent.Fail, RunStepState.Failed)]);
-
-            Step(run, "Land").Detail.ShouldBe("The work could not be published: GitHub is down.");
+            // The step runner was never asked for a step after the one that ended.
+            var later = run.Steps.Skip(position + 1).Select(step => step.Name).ToHashSet();
+            steps.Ran.ShouldNotContain(name => later.Contains(name));
         });
     }
 

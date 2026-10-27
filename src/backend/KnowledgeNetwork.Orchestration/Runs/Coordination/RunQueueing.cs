@@ -56,13 +56,13 @@ public sealed class RunQueueing(
     internal static bool IsQueued(Run run) => run.State == RunState.Queued;
 
     /// <summary>Whether a run holds a place under the limit: it has started and not ended.</summary>
-    private static bool HoldsAPlace(Run run) => !IsQueued(run) && !run.State.IsEnded();
+    internal static bool HoldsAPlace(Run run) => !IsQueued(run) && !run.State.IsEnded();
 
     /// <summary>How many stored runs hold a place under the limit.</summary>
-    private static int PlacesTaken(IReadOnlyList<Run> stored) => stored.Count(HoldsAPlace);
+    internal static int PlacesTaken(IReadOnlyList<Run> stored) => stored.Count(HoldsAPlace);
 
     /// <summary>The waiting runs in the order they will start: asked for first, started first.</summary>
-    private static List<Run> QueuedOldestFirst(IReadOnlyList<Run> stored) =>
+    internal static List<Run> QueuedOldestFirst(IReadOnlyList<Run> stored) =>
         [.. stored.Where(IsQueued).OrderBy(run => run.StartedAt).ThenBy(run => run.Id, StringComparer.Ordinal)];
 
     /// <summary>

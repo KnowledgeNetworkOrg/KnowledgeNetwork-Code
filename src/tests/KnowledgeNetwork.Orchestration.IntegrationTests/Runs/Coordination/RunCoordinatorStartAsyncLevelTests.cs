@@ -7,22 +7,15 @@ namespace KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination;
 
 public sealed class RunCoordinatorStartAsyncLevelTests : RunCoordinatorTestsBase
 {
-    [Fact]
-    public async Task StartAsync_NoLevel_StartsAtBalanced()
+    [Theory]
+    [InlineData(null, ReviewLevels.BalancedName)]
+    [InlineData(ReviewLevels.StrictName, ReviewLevels.StrictName)]
+    public async Task StartAsync_LevelGivenOrNot_KeepsTheLevelThePersonPicked(
+        string? level, string expected)
     {
-        var run = await RunToCompletion(Reviewing(ReviewVerdict.Pass), request: Request(null));
+        var run = await RunToCompletion(Reviewing(ReviewVerdict.Pass), request: Request(level));
 
-        run.Level.ShouldBe(ReviewLevels.BalancedName);
-    }
-
-    [Fact]
-    public async Task StartAsync_LevelPicked_KeepsItOnTheRun()
-    {
-        var run = await RunToCompletion(
-            Reviewing(ReviewVerdict.Pass),
-            request: Request(ReviewLevels.StrictName));
-
-        run.Level.ShouldBe(ReviewLevels.StrictName);
+        run.Level.ShouldBe(expected);
     }
 
     [Fact]
