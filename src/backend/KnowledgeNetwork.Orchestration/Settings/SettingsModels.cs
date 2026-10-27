@@ -111,6 +111,8 @@ public sealed class ToolSettings
 
     public JudgeOptions Judge { get; set; } = new();
 
+    public HarnessOptions Harnesses { get; set; } = new();
+
     /// <summary>
     /// Why these settings cannot be saved, in a sentence a person reads, or null when they can.
     /// </summary>
@@ -126,6 +128,8 @@ public sealed class ToolSettings
         { Runs: null } => "The runs section is missing.",
         { Judge: null } => "The judge section is missing.",
         { Computer: null } => "The computer section is missing.",
+        { Harnesses: null } => "The harnesses section is missing.",
+        _ when Harnesses.WhyRefused() is { } why => why,
         _ when WhyProjectsRefused() is { } why => why,
         _ when Runs.RunsAtOnce < 1 => "Runs at once must be 1 or more.",
         _ when Runs.SilenceNoteMinutes < 0 || Runs.SilenceStopMinutes < 0 =>

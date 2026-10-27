@@ -434,7 +434,10 @@ public sealed class ListedProjects(
         var personal = PersonalFileIn(path);
 
         ReadIgnored(personal, [BoardOptions.SectionName, StatusMappingOptions.SectionName, "Boards"], ignored);
-        ReadIgnored(personal, ["Runs", "Judge", "Computer", "DefaultProfile"], ignored);
+        ReadIgnored(
+            personal,
+            ["Runs", "Judge", "Computer", "DefaultProfile", HarnessOptions.SectionName],
+            ignored);
 
         var shared = ReadShared(path, picked, ignored);
         var mine = ReadPersonalFile(personal);
@@ -596,7 +599,11 @@ public sealed class ListedProjects(
     {
         var name = $"{repository} at {copy.Branch}: .kncode/settings.json";
 
-        ReadIgnoredText(copy.Text!, ["Runs", "Judge", "Computer", "ActiveProfile", "Overrides"], name, ignored);
+        ReadIgnoredText(
+            copy.Text!,
+            ["Runs", "Judge", "Computer", "ActiveProfile", "Overrides", HarnessOptions.SectionName],
+            name,
+            ignored);
 
         var (entry, parsed) = ParseEntry(copy.Text!);
 
@@ -657,7 +664,10 @@ public sealed class ListedProjects(
 
         var text = document.RootElement.GetRawText();
 
-        ReadIgnored(shared, ["Runs", "Judge", "Computer", "ActiveProfile", "Overrides"], ignored);
+        ReadIgnored(
+            shared,
+            ["Runs", "Judge", "Computer", "ActiveProfile", "Overrides", HarnessOptions.SectionName],
+            ignored);
 
         var entry = ReadEntry(document);
 
@@ -856,8 +866,8 @@ public sealed class ListedProjects(
 
     private static string WhyIgnored(string key) => key switch
     {
-        "Runs" or "Judge" or "Computer" =>
-            "Computer-wide settings are read from the user and computer files, not from a project's file.",
+        "Runs" or "Judge" or "Computer" or HarnessOptions.SectionName =>
+            "These settings are read from the user and computer files, not from a project's file.",
         "DefaultProfile" =>
             "The team's default profile is named in the project's shared .kncode/settings.json.",
         "ActiveProfile" =>

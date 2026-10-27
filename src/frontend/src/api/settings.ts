@@ -71,18 +71,29 @@ export interface JudgeSettings {
   timeLimitMinutes: number
 }
 
+export interface HarnessSettings {
+  /** Each agent's compaction point in tokens; 0 is the agent's own. */
+  compactAt: Record<string, number>
+}
+
 export interface ToolSettings {
   computer: ComputerSettings
   runs: RunSettings
   judge: JudgeSettings
+  harnesses: HarnessSettings
 }
 
 /**
- * The settings as the page holds them: a judge agent or model the server sends as null is empty,
- * which means the same. The saved view and the draft both go through this, so the unsaved-changes
- * check never lights for a change nobody made, and the page always sends empty, never null.
+ * The settings as the page holds them: a server from before the Harnesses section still gives the
+ * page an empty map. The saved view and the draft both go through this, so the unsaved-changes
+ * check never lights for a change nobody made.
  */
-export const settled = (settings: ToolSettings): ToolSettings => settings
+export const settled = (settings: ToolSettings): ToolSettings => ({
+  ...settings,
+  harnesses: {
+    compactAt: settings.harnesses?.compactAt ?? {},
+  },
+})
 
 /** A mapping pointing at a column the board no longer has. */
 export interface MissingStatus {

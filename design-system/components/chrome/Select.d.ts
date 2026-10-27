@@ -29,6 +29,8 @@ export interface SelectProps {
   /** draws a sunken face and `--text-3`; the select cannot open */
   disabled?: boolean
   ariaLabel?: string
+  /** The id of the hint that explains this selector, for screen readers. */
+  describedBy?: string
   selectRef?: RefObject<HTMLSelectElement>
   /** on the wrapper (width, margin) — never on the select itself */
   style?: Record<string, string | number>

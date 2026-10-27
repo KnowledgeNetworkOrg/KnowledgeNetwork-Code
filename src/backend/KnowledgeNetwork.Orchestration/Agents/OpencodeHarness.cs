@@ -1,5 +1,6 @@
 using System.Runtime.CompilerServices;
 using KnowledgeNetwork.Orchestration.Processes;
+using KnowledgeNetwork.Orchestration.Settings;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
@@ -25,7 +26,8 @@ public sealed class OpencodeHarness(
     IProcessRunner collect,
     IOptions<OpencodeOptions> options,
     ILogger<OpencodeHarness> logger,
-    TimeProvider? time = null) : IAgentHarness, IAgentChoices
+    TimeProvider? time = null,
+    IOptionsMonitor<HarnessOptions>? harnesses = null) : IAgentHarness, IAgentChoices
 {
     /// <summary>
     /// The environment variable a shell keeps its current directory in, which opencode reads.
@@ -42,6 +44,8 @@ public sealed class OpencodeHarness(
 
     private readonly OpencodeOptions _options = options.Value;
 
+    private readonly IOptionsMonitor<HarnessOptions>? _harnesses = harnesses;
+
     private string? _description;
 
     private string Program => OpencodeExecutable.Resolve(_options.Executable);
@@ -52,6 +56,7 @@ public sealed class OpencodeHarness(
     {
         var model = request.Model ?? _options.Model;
         var effort = request.Effort ?? Effort;
+        var compactAt = _harnesses?.CurrentValue.For("opencode") ?? 0;
         var reader = new OpencodeEventReader(model, time);
 
         var home = _options.ResolveHome();
@@ -68,7 +73,7 @@ public sealed class OpencodeHarness(
             Environment = new Dictionary<string, string>
             {
                 [OpencodeConfig.Variable] = OpencodeConfig.Content(
-                    _options.AgentName, model, personal, request.ButtonsAddress),
+                    _options.AgentName, model, personal, request.ButtonsAddress, compactAt, logger),
 
                 // A home of the tool's own, so the person's instructions, commands and plugins
                 // are never read. Claude Code's skills are turned off by name; the others are

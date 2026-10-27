@@ -50,7 +50,8 @@ public static class OpencodeConfig
     private static readonly string[] Files = ["config.json", "opencode.json", "opencode.jsonc"];
 
     /// <summary>The parts of a person's opencode configuration a run keeps.</summary>
-    private static readonly string[] ProviderKeys = ["provider", "enabled_providers", "disabled_providers"];
+    private static readonly string[] ProviderKeys =
+        ["provider", "providers", "enabled_providers", "disabled_providers"];
 
     /// <summary>
     /// The settings a run keeps from the person's own opencode configuration: the model providers
@@ -59,7 +60,7 @@ public static class OpencodeConfig
     /// <remarks>
     /// A run points opencode at a configuration home of the tool's own, which would otherwise hide
     /// the person's providers and fail every run whose model comes from one they set up. Only the
-    /// three provider keys are copied; everything else of theirs stays out (ADR-010 §6). A file
+    /// provider keys are copied; everything else of theirs stays out (ADR-010 §6). A file
     /// that cannot be read or does not parse is skipped rather than failing the run.
     /// </remarks>
     public static JsonObject PersonalProviders(string folder, ILogger? logger = null)
@@ -121,7 +122,13 @@ public static class OpencodeConfig
     /// The configuration defining <paramref name="agentName"/> with the given model, and this
     /// step's buttons when it has any.
     /// </summary>
-    public static string Content(string agentName, string model, JsonObject personal, string? buttonsAddress = null)
+    public static string Content(
+        string agentName,
+        string model,
+        JsonObject personal,
+        string? buttonsAddress = null,
+        int compactAt = 0,
+        ILogger? logger = null)
     {
         var config = new JsonObject
         {
@@ -166,6 +173,98 @@ public static class OpencodeConfig
             config[key] = value?.DeepClone();
         }
 
+        if (compactAt > 0 && ApplyCompaction(config, model, compactAt, logger))
+        {
+            var compaction = config["compaction"] as JsonObject ?? new JsonObject();
+            compaction["auto"] = true;
+            config["compaction"] = compaction;
+        }
+
         return config.ToJsonString();
+    }
+
+    /// <summary>
+    /// Sets the model's context to the chosen point, so opencode compacts there. The person's
+    /// provider and model settings stay; only <c>limit.context</c> changes. Says whether a
+    /// provider map defined the model, so the limit was written.
+    /// </summary>
+    private static bool ApplyCompaction(
+        JsonObject config,
+        string model,
+        int compactAt,
+        ILogger? logger)
+    {
+        var slash = model.IndexOf('/');
+
+        // opencode's catalog names a model as provider/model; without that there is no model entry
+        // to change, so the agent keeps its own point rather than failing the launch.
+        if (slash <= 0 || slash == model.Length - 1)
+        {
+            logger?.LogWarning(
+                "The compaction point {Point} was not applied because the model {Model} is not in provider/model form.",
+                compactAt, model);
+
+            return false;
+        }
+
+        var providerName = model[..slash];
+        var modelName = model[(slash + 1)..];
+        var variant = modelName.IndexOf('#');
+
+        if (variant >= 0)
+        {
+            modelName = modelName[..variant];
+        }
+
+        if (modelName.Length == 0)
+        {
+            logger?.LogWarning(
+                "The compaction point {Point} was not applied because the model {Model} has no model name after its provider.",
+                compactAt, model);
+
+            return false;
+        }
+
+        // A bare entry under the new key would shadow a provider the person defined under the old
+        // one, dropping its package and options. Write into each map that already defines this
+        // provider, and only create a new entry when neither does.
+        var inProviders = AddLimit(config["providers"] as JsonObject, providerName, modelName, compactAt);
+        var inProvider = AddLimit(config["provider"] as JsonObject, providerName, modelName, compactAt);
+
+        if (inProviders || inProvider)
+        {
+            return true;
+        }
+
+        var providers = config["providers"] as JsonObject ?? new JsonObject();
+        var provider = new JsonObject();
+        SetLimit(provider, modelName, compactAt);
+        providers[providerName] = provider;
+        config["providers"] = providers;
+        return true;
+    }
+
+    /// <summary>Adds the limit to a provider that already exists, and says whether it did.</summary>
+    private static bool AddLimit(JsonObject? providers, string providerName, string modelName, int compactAt)
+    {
+        if (providers is null || providers[providerName] is not JsonObject provider)
+        {
+            return false;
+        }
+
+        SetLimit(provider, modelName, compactAt);
+        return true;
+    }
+
+    private static void SetLimit(JsonObject provider, string modelName, int compactAt)
+    {
+        var models = provider["models"] as JsonObject ?? new JsonObject();
+        var entry = models[modelName] as JsonObject ?? new JsonObject();
+        var limit = entry["limit"] as JsonObject ?? new JsonObject();
+
+        limit["context"] = compactAt;
+        entry["limit"] = limit;
+        models[modelName] = entry;
+        provider["models"] = models;
     }
 }

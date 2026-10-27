@@ -1,10 +1,18 @@
 import type { Page } from '@playwright/test'
-import { readBoard, settings } from './support/data'
+import { agents, readBoard, settings } from './support/data'
 import { expect, test } from './support/test'
 
 const save = (page: Page) => page.getByRole('button', { name: 'Save', exact: true })
 const projectHeading = (page: Page, name: string) =>
   page.getByRole('heading', { name, exact: true })
+
+test('A text field names itself and describes its hint once', async ({ page, app }) => {
+  await app.open('/settings')
+
+  const name = page.getByRole('textbox', { name: 'Name', exact: true })
+  await expect(name).toHaveAccessibleName('Name')
+  await expect(name).toHaveAccessibleDescription(/The name this computer is known by\./)
+})
 
 test('The projects are read-only and name the file their board comes from', async ({ page, app }) => {
   await app.open('/settings')
@@ -112,6 +120,163 @@ test('Picking the default branch over a saved pick shows the default at once', a
 
   await expect(page.getByRole('button', { name: 'main (default)' })).toBeVisible()
   await expect(save(page)).toBeEnabled()
+})
+
+test('A compaction point is saved against the agent it belongs to', async ({ page, app }) => {
+  await app.open('/settings')
+
+  const claude = page.getByLabel('Claude Code compaction point')
+  await expect(claude).toHaveValue('0')
+  await expect(claude).toHaveAccessibleDescription(/Claude caps this/)
+  await expect(page.getByRole('button', { name: 'Saved', exact: true })).toBeDisabled()
+
+  const points = await claude.locator('option').evaluateAll((all) =>
+    all.map((option) => (option as HTMLOptionElement).value),
+  )
+  expect(points).toEqual(['0', '100000', '200000', '400000', '600000', '1000000'])
+
+  await claude.selectOption('200000')
+  await expect(save(page)).toBeEnabled()
+  await save(page).click()
+
+  await expect(page.getByText('Saved at')).toBeVisible()
+  await expect(claude).toHaveValue('200000')
+
+  const sent = app.sent('PUT', '/api/settings')
+  expect(sent).toHaveLength(1)
+  expect(
+    (sent[0].body as { harnesses: { compactAt: Record<string, number> } }).harnesses.compactAt,
+  ).toEqual({ claude: 200000 })
+})
+
+test('Choosing Auto removes a saved compaction point', async ({ page, app }) => {
+  const view = settings()
+  view.settings.harnesses.compactAt = { claude: 200000 }
+  app.answer('GET', '/api/settings', { json: view })
+
+  await app.open('/settings')
+
+  const claude = page.getByLabel('Claude Code compaction point')
+  await expect(claude).toHaveValue('200000')
+
+  await claude.selectOption('0')
+  await expect(save(page)).toBeEnabled()
+  await save(page).click()
+
+  await expect(page.getByText('Saved at')).toBeVisible()
+  await expect(claude).toHaveValue('0')
+
+  const sent = app.sent('PUT', '/api/settings')
+  expect(sent).toHaveLength(1)
+  expect(
+    (sent[0].body as { harnesses: { compactAt: Record<string, number> } }).harnesses.compactAt,
+  ).toEqual({})
+})
+
+test('A saved compaction point the page does not offer is still shown', async ({ page, app }) => {
+  const view = settings()
+  view.settings.harnesses.compactAt = { claude: 300000 }
+  app.answer('GET', '/api/settings', { json: view })
+
+  await app.open('/settings')
+
+  const claude = page.getByLabel('Claude Code compaction point')
+  await expect(claude).toHaveValue('300000')
+
+  const points = await claude.locator('option').evaluateAll((all) =>
+    all.map((option) => (option as HTMLOptionElement).value),
+  )
+  expect(points).toEqual(['0', '100000', '200000', '300000', '400000', '600000', '1000000'])
+
+  await page.getByRole('textbox', { name: 'Name', exact: true }).fill('proof')
+  await save(page).click()
+  await expect(page.getByText('Saved at')).toBeVisible()
+
+  const sent = app.sent('PUT', '/api/settings')
+  expect(
+    (sent[0].body as { harnesses: { compactAt: Record<string, number> } }).harnesses.compactAt,
+  ).toEqual({ claude: 300000 })
+})
+
+test('A saved compaction point written in another case is one agent row and keeps its spelling', async ({
+  page,
+  app,
+}) => {
+  const view = settings()
+  view.settings.harnesses.compactAt = { Claude: 200000, opencode: 400000 }
+  app.answer('GET', '/api/settings', { json: view })
+
+  await app.open('/settings')
+
+  const claude = page.getByLabel('Claude Code compaction point')
+
+  await expect(claude).toHaveCount(1)
+  await expect(claude).toHaveValue('200000')
+
+  await claude.selectOption('400000')
+  await expect(save(page)).toBeEnabled()
+  await claude.selectOption('200000')
+  await expect(page.getByRole('button', { name: 'Saved', exact: true })).toBeDisabled()
+
+  await claude.selectOption('0')
+  await expect(save(page)).toBeEnabled()
+  await claude.selectOption('200000')
+  await expect(page.getByRole('button', { name: 'Saved', exact: true })).toBeDisabled()
+
+  await claude.selectOption('400000')
+  await save(page).click()
+  await expect(page.getByText('Saved at')).toBeVisible()
+
+  const sent = app.sent('PUT', '/api/settings')
+  expect(
+    (sent[0].body as { harnesses: { compactAt: Record<string, number> } }).harnesses.compactAt,
+  ).toEqual({ Claude: 400000, opencode: 400000 })
+})
+
+test('When the agents cannot be read, the usual rows and saved points remain', async ({ page, app }) => {
+  const view = settings()
+  view.settings.harnesses.compactAt = { third: 400000 }
+  app.answer('GET', '/api/settings', { json: view })
+  app.answer('GET', '/api/agents', { status: 500, json: { error: 'agents are unavailable' } })
+
+  await app.open('/settings')
+
+  await expect(page.getByText('The agents could not be read.')).toBeVisible()
+  await expect(page.getByLabel('Claude Code compaction point')).toHaveValue('0')
+  await expect(page.getByLabel('opencode compaction point')).toHaveValue('0')
+  await expect(page.getByLabel('third compaction point')).toHaveValue('400000')
+  await expect(page.getByLabel('third compaction point')).toHaveAccessibleDescription(
+    /Leave Auto for the agent's own choice\./,
+  )
+})
+
+test('A saved point with no agent says no agent reads it', async ({ page, app }) => {
+  const view = settings()
+  view.settings.harnesses.compactAt = { third: 400000 }
+  app.answer('GET', '/api/settings', { json: view })
+
+  await app.open('/settings')
+
+  await expect(page.getByLabel('third compaction point')).toHaveAccessibleDescription(
+    /No agent this tool knows reads this point\./,
+  )
+})
+
+test('An unavailable agent is marked beside its compaction point', async ({ page, app }) => {
+  const entries = agents()
+  entries[1] = {
+    ...entries[1],
+    available: false,
+    unavailableReason: 'opencode is not installed',
+    models: [],
+  }
+  app.answer('GET', '/api/agents', { json: entries })
+
+  await app.open('/settings')
+
+  await expect(page.getByLabel('opencode compaction point')).toHaveAccessibleDescription(
+    /Not available: opencode is not installed\./,
+  )
 })
 
 test('The first-start panel shows an old board with its file text', async ({ page, app }) => {

@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { Check, Plus, Save, Trash2 } from 'lucide-react'
 import clsx from 'clsx'
-import { IconButton, LoadingLine, Notice, Spinner } from '../ds/components'
+import { IconButton, LoadingLine, Notice, Select, Spinner, type SelectOption } from '../ds/components'
+import { fetchAgents, type AgentEntry } from '../api/agents'
 import { afterBranchKey, branchList } from '../api/branchList'
 import { messageOf } from '../api/http'
 import {
@@ -13,6 +14,7 @@ import {
   saveSettings,
   settled,
   type BranchList,
+  type HarnessSettings,
   type JudgeSettings,
   type ProjectView,
   type SettingsView,
@@ -22,10 +24,52 @@ import {
 const SECONDARY_BUTTON =
   'flex items-center gap-2 rounded-lg border border-rule bg-raised px-3 py-1.5 text-sm text-ink-1 transition-colors hover:bg-sunken'
 
+/** The points the page offers; 0 is the agent's own. */
+const COMPACTION_POINTS: SelectOption[] = [
+  { value: '0', label: "Auto (the agent's own)" },
+  { value: '100000', label: '100k tokens' },
+  { value: '200000', label: '200k tokens' },
+  { value: '400000', label: '400k tokens' },
+  { value: '600000', label: '600k tokens' },
+  { value: '1000000', label: '1M tokens' },
+]
+
+const HARNESS_NAMES: Record<string, string> = {
+  claude: 'Claude Code',
+  opencode: 'opencode',
+}
+
+const HARNESS_HINTS: Record<string, string> = {
+  claude: "Claude caps this at the model's real window. Auto is Claude's own choice.",
+  opencode:
+    "opencode compacts when its context reaches this point. It does not cap the point at the service's real window, so pick one the service allows. Auto is its own choice.",
+}
+
 /** A checkout path matches ignoring case and a trailing separator, as picks do on the server. */
 const samePath = (one: string, other: string) =>
   one.trim().replace(/[\\/]+$/, '').toLowerCase() ===
   other.trim().replace(/[\\/]+$/, '').toLowerCase()
+
+/** Whether two point maps hold the same points, whatever order their keys were written in. */
+const samePoints = (one: Record<string, number>, other: Record<string, number>) => {
+  const keys = Object.keys(one)
+
+  return keys.length === Object.keys(other).length && keys.every((key) => one[key] === other[key])
+}
+
+/**
+ * Whether the page holds exactly what the server sent. The point map is compared without order,
+ * because deleting and re-adding a row moves its key to the end without changing the setting.
+ */
+const sameSettings = (one: ToolSettings, other: ToolSettings) => {
+  const { harnesses: oneHarnesses, ...oneRest } = one
+  const { harnesses: otherHarnesses, ...otherRest } = other
+
+  return (
+    JSON.stringify(oneRest) === JSON.stringify(otherRest) &&
+    samePoints(oneHarnesses.compactAt, otherHarnesses.compactAt)
+  )
+}
 
 /**
  * Settings — not a third board.
@@ -41,6 +85,8 @@ const samePath = (one: string, other: string) =>
 export function SettingsPage({ onClose }: { onClose: () => void }) {
   const [view, setView] = useState<SettingsView | null>(null)
   const [draft, setDraft] = useState<ToolSettings | null>(null)
+  const [agents, setAgents] = useState<AgentEntry[] | null>(null)
+  const [agentsFailed, setAgentsFailed] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [isSaving, setIsSaving] = useState(false)
   const [savedAt, setSavedAt] = useState<Date | null>(null)
@@ -65,6 +111,20 @@ export function SettingsPage({ onClose }: { onClose: () => void }) {
     return () => controller.abort()
   }, [load])
 
+  useEffect(() => {
+    const controller = new AbortController()
+
+    fetchAgents(controller.signal)
+      .then((next) => {
+        if (!controller.signal.aborted) setAgents(next)
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setAgentsFailed(true)
+      })
+
+    return () => controller.abort()
+  }, [])
+
   const save = async () => {
     if (!draft) return
 
@@ -84,8 +144,7 @@ export function SettingsPage({ onClose }: { onClose: () => void }) {
     }
   }
 
-  const isDirty =
-    view !== null && draft !== null && JSON.stringify(view.settings) !== JSON.stringify(draft)
+  const isDirty = view !== null && draft !== null && !sameSettings(view.settings, draft)
 
   const setPath = (at: number, path: string) => {
     if (!draft) return
@@ -238,6 +297,19 @@ export function SettingsPage({ onClose }: { onClose: () => void }) {
                   runs: { ...draft.runs, runsAtOnce: Number(text.replace(/\D/g, '')) || 0 },
                 })
               }
+            />
+          </Section>
+
+          <Section
+            title="Agents"
+            blurb="Each agent compacts automatically when its context fills. Set when each compacts, or leave Auto for the agent's own choice. A point hand-edited outside 100k–1M is used, and stored as the nearest point on the next save."
+          >
+            <HarnessFields
+              harnesses={draft.harnesses}
+              saved={view.settings.harnesses}
+              agents={agents}
+              agentsFailed={agentsFailed}
+              onChange={(harnesses) => setDraft({ ...draft, harnesses })}
             />
           </Section>
 
@@ -671,6 +743,128 @@ function Row({ label, value, mono }: { label: string; value: string; mono?: bool
   )
 }
 
+/** One row per agent: how much context it plans with before it compacts. */
+function HarnessFields({
+  harnesses,
+  saved,
+  agents,
+  agentsFailed,
+  onChange,
+}: {
+  harnesses: HarnessSettings
+  /** What the server last returned, so a row can keep the spelling the file already has. */
+  saved: HarnessSettings
+  /** Null while the agents are being read, or when they could not be. */
+  agents: AgentEntry[] | null
+  agentsFailed: boolean
+  onChange: (harnesses: HarnessSettings) => void
+}) {
+  const names: string[] = []
+  const seen = new Set<string>()
+  const listed =
+    agents?.map((entry) => entry.name) ?? (agentsFailed ? Object.keys(HARNESS_NAMES) : [])
+
+  // The agent list's spelling wins, so a hand-edited `Claude` and the agent `claude` are one row.
+  for (const name of [...listed, ...Object.keys(harnesses.compactAt)]) {
+    const key = name.toLowerCase()
+
+    if (!seen.has(key)) {
+      seen.add(key)
+      names.push(name)
+    }
+  }
+
+  return (
+    <>
+      {agentsFailed && (
+        <Notice tone="caution" size="sm">
+          The agents could not be read. The usual agents and every saved point are shown.
+        </Notice>
+      )}
+
+      {agents === null && !agentsFailed && names.length === 0 && <LoadingLine />}
+
+      {agents !== null && !agentsFailed && names.length === 0 && (
+        <p className="text-sm text-ink-3">No agents are available on this computer.</p>
+      )}
+
+      {names.map((name) => {
+        const known = Object.keys(HARNESS_NAMES).find(
+          (key) => key.toLowerCase() === name.toLowerCase(),
+        )
+        const label = known === undefined ? name : HARNESS_NAMES[known]
+        const entry = agents?.find(
+          (agent) => agent.name.toLowerCase() === name.toLowerCase(),
+        )
+        const savedKey = Object.keys(saved.compactAt).find(
+          (key) => key.toLowerCase() === name.toLowerCase(),
+        )
+        const draftKey = Object.keys(harnesses.compactAt).find(
+          (key) => key.toLowerCase() === name.toLowerCase(),
+        )
+        const point = draftKey === undefined ? 0 : harnesses.compactAt[draftKey]
+        const savedValue = String(point)
+        const options = (
+          COMPACTION_POINTS.some((option) => option.value === savedValue)
+            ? COMPACTION_POINTS
+            : [
+                ...COMPACTION_POINTS,
+                { value: savedValue, label: `${point.toLocaleString()} tokens` },
+              ]
+        )
+          .slice()
+          .sort((one, other) => Number(one.value) - Number(other.value))
+        const baseHint =
+          known !== undefined
+            ? HARNESS_HINTS[known]
+            : entry || agents === null
+              ? "Leave Auto for the agent's own choice."
+              : 'No agent this tool knows reads this point.'
+        const hint = [
+          baseHint,
+          entry && !entry.available
+            ? `Not available: ${entry.unavailableReason ?? 'the reason is unknown'}.`
+            : null,
+        ]
+          .filter(Boolean)
+          .join(' ')
+
+        return (
+          <SelectField
+            key={name}
+            label={`${label} compaction point`}
+            hint={hint}
+            ariaLabel={`${label} compaction point`}
+            value={savedValue}
+            options={options}
+            onChange={(value) => {
+              const compactAt = { ...harnesses.compactAt }
+              const point = Number(value)
+
+              for (const key of Object.keys(compactAt)) {
+                if (key.toLowerCase() === name.toLowerCase()) delete compactAt[key]
+              }
+
+              // Auto is the absence of a point, so choosing it leaves no key behind and does not
+              // light Save when the row was already Auto. A saved spelling is kept, so changing a
+              // row away and back leaves the page unsaved for no reason.
+              if (point !== 0) compactAt[savedKey ?? name] = point
+
+              onChange({ ...harnesses, compactAt })
+            }}
+          />
+        )
+      })}
+
+      <p className="text-xs leading-relaxed text-ink-3">
+        A lower point can cost more, not less: each compaction is a model call, and the agent can
+        re-read what the summary dropped. It helps when a service's real limit is smaller than its
+        catalog says.
+      </p>
+    </>
+  )
+}
+
 function JudgeFields({
   judge,
   onChange,
@@ -709,6 +903,45 @@ function Section({
   )
 }
 
+// A labelled selector laid out as `Field` is: the page's `Field` takes text only.
+function SelectField({
+  label,
+  hint,
+  ariaLabel,
+  value,
+  options,
+  onChange,
+}: {
+  label: string
+  hint?: string
+  ariaLabel: string
+  value: string
+  options: SelectOption[]
+  onChange: (value: string) => void
+}) {
+  const hintId = useId()
+
+  return (
+    <label className="block">
+      <span className="text-sm font-medium text-ink-1">{label}</span>
+      <Select
+        size="md"
+        ariaLabel={ariaLabel}
+        describedBy={hint === undefined ? undefined : hintId}
+        value={value}
+        onChange={onChange}
+        options={options}
+        style={{ marginTop: 6 }}
+      />
+      {hint !== undefined && (
+        <span id={hintId} className="mt-1 block text-xs text-ink-3">
+          {hint}
+        </span>
+      )}
+    </label>
+  )
+}
+
 function Field({
   label,
   hint,
@@ -722,20 +955,27 @@ function Field({
   inputMode?: 'numeric'
   onChange: (value: string) => void
 }) {
+  const hintId = useId()
+
   return (
-    <label className="block">
-      <span className="text-sm font-medium text-ink-1">{label}</span>
-      <input
-        type="text"
-        inputMode={inputMode}
-        value={value}
-        onChange={(event) => onChange(event.target.value)}
-        className={clsx(
-          'mt-1.5 w-full rounded-lg border border-rule bg-raised px-3 py-2 text-sm text-ink-1',
-          'focus:border-primary focus:outline-none',
-        )}
-      />
-      <span className="mt-1 block text-xs text-ink-3">{hint}</span>
-    </label>
+    <div>
+      <label className="block">
+        <span className="text-sm font-medium text-ink-1">{label}</span>
+        <input
+          type="text"
+          inputMode={inputMode}
+          value={value}
+          aria-describedby={hintId}
+          onChange={(event) => onChange(event.target.value)}
+          className={clsx(
+            'mt-1.5 w-full rounded-lg border border-rule bg-raised px-3 py-2 text-sm text-ink-1',
+            'focus:border-primary focus:outline-none',
+          )}
+        />
+      </label>
+      <span id={hintId} className="mt-1 block text-xs text-ink-3">
+        {hint}
+      </span>
+    </div>
   )
 }

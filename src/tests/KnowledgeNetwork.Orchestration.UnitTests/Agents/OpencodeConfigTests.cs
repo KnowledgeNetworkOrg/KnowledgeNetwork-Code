@@ -1,5 +1,7 @@
 using System.Text.Json.Nodes;
 using KnowledgeNetwork.Orchestration.Agents;
+using KnowledgeNetwork.Orchestration.TestSupport.Fakes;
+using Microsoft.Extensions.Logging;
 using Shouldly;
 
 namespace KnowledgeNetwork.Orchestration.UnitTests.Agents;
@@ -122,5 +124,147 @@ public sealed class OpencodeConfigTests
         var content = JsonNode.Parse(OpencodeConfig.Content("knowledge-network", "some/model", []))!;
 
         content["agent"]!["knowledge-network"]!["permission"]!["skill"]!["*"]!.GetValue<string>().ShouldBe("deny");
+    }
+
+    [Fact]
+    public void Content_CompactionPointSet_AddsTheModelLimit()
+    {
+        var content = JsonNode.Parse(
+            OpencodeConfig.Content(
+                "knowledge-network", "opencode-go/deepseek-v4.1-flash", [], null, 200_000))!;
+
+        content["providers"]!["opencode-go"]!["models"]!["deepseek-v4.1-flash"]!["limit"]!["context"]!
+            .GetValue<int>().ShouldBe(200_000);
+    }
+
+    [Fact]
+    public void Content_CompactionPointSet_MergesThePersonsModelSettings()
+    {
+        var personal = JsonNode.Parse(
+            """{"providers":{"local":{"models":{"some-model":{"name":"kept","limit":{"output":4096}}}}}}""")!
+            .AsObject();
+
+        var content = JsonNode.Parse(
+            OpencodeConfig.Content("knowledge-network", "local/some-model", personal, null, 400_000))!;
+
+        var model = content["providers"]!["local"]!["models"]!["some-model"]!;
+
+        model["name"]!.GetValue<string>().ShouldBe("kept");
+        model["limit"]!["output"]!.GetValue<int>().ShouldBe(4096);
+        model["limit"]!["context"]!.GetValue<int>().ShouldBe(400_000);
+    }
+
+    [Fact]
+    public void Content_CompactionPointWithVariant_UsesTheModelWithoutTheVariant()
+    {
+        var content = JsonNode.Parse(
+            OpencodeConfig.Content(
+                "knowledge-network", "opencode-go/deepseek-v4.1-flash#high", [], null, 200_000))!;
+
+        content["providers"]!["opencode-go"]!["models"]!["deepseek-v4.1-flash"]!["limit"]!["context"]!
+            .GetValue<int>().ShouldBe(200_000);
+    }
+
+    [Fact]
+    public void Content_NoCompactionPoint_LeavesProvidersAlone()
+    {
+        var content = JsonNode.Parse(OpencodeConfig.Content("knowledge-network", "some/model", []))!;
+
+        content.AsObject().ContainsKey("providers").ShouldBeFalse();
+    }
+
+    [Fact]
+    public void Content_CompactionPointSetWithLegacyProvider_WritesTheLimitIntoTheProvider()
+    {
+        // A new providers entry beside an old provider one shadows it, dropping its package and
+        // options. The point must go where the person already defined the provider.
+        var personal = JsonNode.Parse(
+            """{"provider":{"local":{"npm":"@ai-sdk/openai-compatible","models":{"some-model":{"name":"kept"}}}}}""")!
+            .AsObject();
+
+        var content = JsonNode.Parse(
+            OpencodeConfig.Content("knowledge-network", "local/some-model", personal, null, 200_000))!;
+
+        content["provider"]!["local"]!["models"]!["some-model"]!["limit"]!["context"]!
+            .GetValue<int>().ShouldBe(200_000);
+        content["provider"]!["local"]!["models"]!["some-model"]!["name"]!.GetValue<string>().ShouldBe("kept");
+        content["provider"]!["local"]!["npm"]!.GetValue<string>().ShouldBe("@ai-sdk/openai-compatible");
+        content.AsObject().ContainsKey("providers").ShouldBeFalse();
+    }
+
+    [Fact]
+    public void Content_CompactionPointSetWithBothProviderKeys_WritesBoth()
+    {
+        var personal = JsonNode.Parse(
+            """{"provider":{"local":{"models":{"some-model":{"name":"old"}}}},"providers":{"local":{"models":{"some-model":{"name":"new"}}}}}""")!
+            .AsObject();
+
+        var content = JsonNode.Parse(
+            OpencodeConfig.Content("knowledge-network", "local/some-model", personal, null, 200_000))!;
+
+        content["provider"]!["local"]!["models"]!["some-model"]!["limit"]!["context"]!
+            .GetValue<int>().ShouldBe(200_000);
+        content["providers"]!["local"]!["models"]!["some-model"]!["limit"]!["context"]!
+            .GetValue<int>().ShouldBe(200_000);
+        content["provider"]!["local"]!["models"]!["some-model"]!["name"]!.GetValue<string>().ShouldBe("old");
+        content["providers"]!["local"]!["models"]!["some-model"]!["name"]!.GetValue<string>().ShouldBe("new");
+    }
+
+    [Fact]
+    public void Content_CompactionPointSet_KeepsAutomaticCompactionOn()
+    {
+        // A configuration that already turns compaction off must not make the point inert.
+        var personal = JsonNode.Parse("""{"compaction":{"auto":false}}""")!.AsObject();
+
+        var content = JsonNode.Parse(
+            OpencodeConfig.Content(
+                "knowledge-network", "opencode-go/deepseek-v4.1-flash", personal, null, 200_000))!;
+
+        content["compaction"]!["auto"]!.GetValue<bool>().ShouldBeTrue();
+    }
+
+    [Fact]
+    public void Content_CompactionPointWithoutProviderModel_LeavesTheProvidersAloneAndWarns()
+    {
+        // A bare model name has no provider entry to put a limit on. The launch still works, but
+        // the person must be able to find out why the point had no effect.
+        var log = new RecordingLogger<OpencodeHarness>();
+
+        var content = JsonNode.Parse(
+            OpencodeConfig.Content(
+                "knowledge-network", "plain-model", [], null, 200_000, log))!;
+
+        content.AsObject().ContainsKey("providers").ShouldBeFalse();
+        content.AsObject().ContainsKey("compaction").ShouldBeFalse();
+
+        var warning = log.Entries.ShouldHaveSingleItem();
+
+        warning.Level.ShouldBe(LogLevel.Warning);
+        warning.Message.ShouldContain("plain-model", Case.Sensitive);
+    }
+
+    [Fact]
+    public void Content_NoCompactionPoint_KeepsThePersonsProviders()
+    {
+        var personal = JsonNode.Parse("""{"providers":{"local":{"models":{"m":{}}}}}""")!.AsObject();
+
+        var content = JsonNode.Parse(OpencodeConfig.Content("knowledge-network", "some/model", personal))!;
+
+        content["providers"]!["local"].ShouldNotBeNull();
+        content.AsObject().ContainsKey("compaction").ShouldBeFalse();
+    }
+
+    [Fact]
+    public void PersonalProviders_NewPluralKey_IsCopied()
+    {
+        using var folder = new TempFolder("kn-opencode-");
+
+        File.WriteAllText(
+            Path.Combine(folder.Path, "opencode.json"),
+            """{"providers":{"local":{"models":{"m":{}}}}}""");
+
+        var providers = OpencodeConfig.PersonalProviders(folder.Path);
+
+        providers["providers"]!["local"].ShouldNotBeNull();
     }
 }

@@ -418,3 +418,15 @@ a long session can do the whole job and forget the last press. Built by #616.
 - **What shows.** The step's sentence says "The answer came on a second ask.", and the engine log
   has a line when the ask is made and one when it is answered or not. Nothing new is stored, so a
   model that keeps needing the ask is found by reading the log and the sentences.
+
+## Addendum, 2026-10-27 — the newer `providers` key is kept too
+
+Accepted 2026-10-27 with #715. opencode 2 names the provider map `providers`; the older `provider`
+key still works. §6's list named only the old key, so a run would have dropped a provider the
+person defined under the new one. The tool now copies `providers` as well as `provider`,
+`enabled_providers` and `disabled_providers`.
+
+The tool still copies nothing else. For a chosen compaction point it may add or change
+`limit.context` on the model entry, and set `compaction.auto`, inside `OPENCODE_CONFIG_CONTENT`.
+That is the generated configuration handed to the launch, not a write to the person's own files,
+and it changes only that generated configuration.

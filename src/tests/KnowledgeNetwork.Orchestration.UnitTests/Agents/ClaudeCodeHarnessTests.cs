@@ -3,6 +3,7 @@ using KnowledgeNetwork.Orchestration.Agents;
 using KnowledgeNetwork.Orchestration.Buttons;
 using KnowledgeNetwork.Orchestration.Processes;
 using KnowledgeNetwork.Orchestration.Runs.RunModel;
+using KnowledgeNetwork.Orchestration.Settings;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
@@ -92,6 +93,46 @@ public sealed class ClaudeCodeHarnessTests
 
         at.ShouldBeGreaterThanOrEqualTo(0, "the command line did not carry an effort");
         arguments[at + 1].ShouldBe("low");
+    }
+
+    [Fact]
+    public async Task RunAsync_CompactionPointSet_PutsAutocompactOnTheCommandLine()
+    {
+        var process = new CapturedStreamingProcessRunner();
+        var harness = new ClaudeCodeHarness(
+            process,
+            new ProcessRunner(),
+            Options.Create(new AgentOptions()),
+            NullLogger<ClaudeCodeHarness>.Instance,
+            new FixedOptions<HarnessOptions>(
+                new HarnessOptions { CompactAt = { ["claude"] = 200_000 } }));
+
+        await Drain(harness, new AgentRunRequest { WorkingDirectory = ".", Prompt = "hello" });
+
+        var arguments = process.Launched!.Arguments.ToList();
+        var at = arguments.IndexOf("--autocompact");
+
+        at.ShouldBeGreaterThanOrEqualTo(0, "the command line did not carry a compaction point");
+        arguments[at + 1].ShouldBe("200000");
+    }
+
+    [Fact]
+    public async Task RunAsync_NoCompactionPoint_PassesAuto()
+    {
+        var process = new CapturedStreamingProcessRunner();
+        var harness = new ClaudeCodeHarness(
+            process,
+            new ProcessRunner(),
+            Options.Create(new AgentOptions()),
+            NullLogger<ClaudeCodeHarness>.Instance);
+
+        await Drain(harness, new AgentRunRequest { WorkingDirectory = ".", Prompt = "hello" });
+
+        var arguments = process.Launched!.Arguments.ToList();
+        var at = arguments.IndexOf("--autocompact");
+
+        at.ShouldBeGreaterThanOrEqualTo(0, "the command line did not carry a compaction point");
+        arguments[at + 1].ShouldBe("auto");
     }
 
     [Fact]

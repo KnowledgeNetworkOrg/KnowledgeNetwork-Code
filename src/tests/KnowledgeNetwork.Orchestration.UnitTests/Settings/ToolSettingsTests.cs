@@ -20,11 +20,54 @@ public sealed class ToolSettingsTests
     [InlineData("""{"runs":null}""", "The runs section is missing.")]
     [InlineData("""{"runs":{"runsAtOnce":5},"judge":null}""", "The judge section is missing.")]
     [InlineData("""{"runs":{"runsAtOnce":5},"computer":null}""", "The computer section is missing.")]
+    [InlineData("""{"runs":{"runsAtOnce":5},"harnesses":null}""", "The harnesses section is missing.")]
     public void WhyRefused_SectionSentAsNull_SaysWhichIsMissing(string body, string expected)
     {
         var settings = JsonSerializer.Deserialize<ToolSettings>(body, Web)!;
 
         settings.WhyRefused().ShouldBe(expected);
+    }
+
+    [Fact]
+    public void WhyRefused_CompactionPointsSentAsNull_Refuses()
+    {
+        var settings = JsonSerializer.Deserialize<ToolSettings>(
+            """{"runs":{"runsAtOnce":5},"harnesses":{"compactAt":null}}""", Web)!;
+
+        settings.WhyRefused().ShouldBe("The harnesses' compaction points are missing.");
+    }
+
+    [Theory]
+    [InlineData(50_000)]
+    [InlineData(1_000_001)]
+    public void WhyRefused_CompactionPointOutOfRange_Refuses(int point)
+    {
+        var settings = Complete();
+        settings.Harnesses = new HarnessOptions { CompactAt = { ["claude"] = point } };
+
+        settings.WhyRefused().ShouldBe(
+            "The compaction point for claude must be Auto, or between 100k and 1M tokens.");
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(100_000)]
+    [InlineData(1_000_000)]
+    public void WhyRefused_CompactionPointInRange_ReturnsNull(int point)
+    {
+        var settings = Complete();
+        settings.Harnesses = new HarnessOptions { CompactAt = { ["opencode"] = point } };
+
+        settings.WhyRefused().ShouldBeNull();
+    }
+
+    [Fact]
+    public void WhyRefused_BlankHarnessName_Refuses()
+    {
+        var settings = Complete();
+        settings.Harnesses = new HarnessOptions { CompactAt = { ["  "] = 200_000 } };
+
+        settings.WhyRefused().ShouldBe("A harness name is blank.");
     }
 
     [Fact]

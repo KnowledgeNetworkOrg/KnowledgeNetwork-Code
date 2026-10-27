@@ -1,7 +1,9 @@
+using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using KnowledgeNetwork.Orchestration.Processes;
+using KnowledgeNetwork.Orchestration.Settings;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
@@ -11,7 +13,8 @@ public sealed class ClaudeCodeHarness(
     IStreamingProcessRunner processes,
     IProcessRunner collect,
     IOptions<AgentOptions> options,
-    ILogger<ClaudeCodeHarness> logger) : IAgentHarness, IAgentChoices
+    ILogger<ClaudeCodeHarness> logger,
+    IOptionsMonitor<HarnessOptions>? harnesses = null) : IAgentHarness, IAgentChoices
 {
     private const string Program = "claude";
 
@@ -29,6 +32,8 @@ public sealed class ClaudeCodeHarness(
         """{"type":"control_request","request_id":"kncode-models","request":{"subtype":"initialize"}}""" + "\n";
 
     private readonly AgentOptions _options = options.Value;
+
+    private readonly IOptionsMonitor<HarnessOptions>? _harnesses = harnesses;
 
     /// <summary>Worked out once. The version does not change while the application is running.</summary>
     private string? _description;
@@ -270,6 +275,7 @@ public sealed class ClaudeCodeHarness(
 
             "--model", model,
             "--effort", effort,
+            "--autocompact", Autocompact(),
             "--disallowedTools", .. Denied,
         ]);
 
@@ -283,6 +289,17 @@ public sealed class ClaudeCodeHarness(
         }
 
         return args;
+    }
+
+    /// <summary>
+    /// The point Claude Code budgets its context against. "auto" is its own choice, and Claude
+    /// caps a number at the model's real window.
+    /// </summary>
+    private string Autocompact()
+    {
+        var point = _harnesses?.CurrentValue.For("claude") ?? 0;
+
+        return point > 0 ? point.ToString(CultureInfo.InvariantCulture) : "auto";
     }
 
     /// <summary>The one MCP server this step's agent may reach, serialised inline.</summary>

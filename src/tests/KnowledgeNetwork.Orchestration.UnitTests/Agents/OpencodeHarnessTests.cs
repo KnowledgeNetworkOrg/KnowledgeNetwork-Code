@@ -3,6 +3,7 @@ using KnowledgeNetwork.Orchestration.Agents;
 using KnowledgeNetwork.Orchestration.Buttons;
 using KnowledgeNetwork.Orchestration.Processes;
 using KnowledgeNetwork.Orchestration.Runs.RunModel;
+using KnowledgeNetwork.Orchestration.Settings;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Shouldly;
@@ -65,6 +66,29 @@ public sealed class OpencodeHarnessTests
         var config = process.Launched!.Environment![OpencodeConfig.Variable];
 
         config.ShouldContain("\"model\":\"opencode-go/deepseek-v4.1-flash\"", Case.Sensitive);
+    }
+
+    [Fact]
+    public async Task RunAsync_CompactionPointSet_PutsItInTheConfiguration()
+    {
+        using var home = new TempFolder("kn-opencode-");
+        var process = new CapturedStreamingProcessRunner();
+        var harness = new OpencodeHarness(
+            process,
+            new ProcessRunner(),
+            Options.Create(new OpencodeOptions { HomeFolder = home.Path }),
+            NullLogger<OpencodeHarness>.Instance,
+            null,
+            new FixedOptions<HarnessOptions>(
+                new HarnessOptions { CompactAt = { ["opencode"] = 200_000 } }));
+
+        await Drain(harness, new AgentRunRequest { WorkingDirectory = ".", Prompt = "hello" });
+
+        var config = JsonNode.Parse(process.Launched!.Environment![OpencodeConfig.Variable])!;
+
+        config["providers"]!["opencode-go"]!["models"]!["deepseek-v4.1-flash"]!["limit"]!["context"]!
+            .GetValue<int>().ShouldBe(200_000);
+        config["compaction"]!["auto"]!.GetValue<bool>().ShouldBeTrue();
     }
 
     [Fact]

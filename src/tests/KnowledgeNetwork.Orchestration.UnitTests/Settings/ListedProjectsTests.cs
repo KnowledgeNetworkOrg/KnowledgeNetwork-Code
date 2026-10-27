@@ -66,13 +66,14 @@ public sealed class ListedProjectsTests
     {
         using var folder = new TempFolder();
         var a = Checkout(folder, "a", Board("a", 2));
-        Personal(a, """{ "Runs": {}, "Boards": [] }""");
+        Personal(a, """{ "Runs": {}, "Harnesses": {}, "Boards": [] }""");
 
         var user = UserFile(folder, """{ "Board": {}, "Boards": [] }""");
         var computer = ComputerFile(folder, """{ "StatusMapping": {} }""");
         var projects = New(folder, computer: Computer(a));
 
         projects.Ignored.ShouldContain(value => value.Key == "Runs" && value.File == PersonalPath(a));
+        projects.Ignored.ShouldContain(value => value.Key == "Harnesses" && value.File == PersonalPath(a));
         projects.Ignored.ShouldContain(value => value.Key == "Boards" && value.File == PersonalPath(a));
         projects.Ignored.ShouldContain(value => value.Key == "Board" && value.File == user);
         projects.Ignored.ShouldContain(value => value.Key == "Boards" && value.File == user);
@@ -80,14 +81,19 @@ public sealed class ListedProjectsTests
     }
 
     [Fact]
-    public void Ignored_RunsInASharedFile_ReportsIt()
+    public void Ignored_RunsAndHarnessesInASharedFile_ReportsEach()
     {
         using var folder = new TempFolder();
-        var a = Checkout(folder, "a", """{ "Board": { "Owner": "a", "ProjectNumber": 2 }, "Runs": {} }""");
+        var a = Checkout(
+            folder,
+            "a",
+            """{ "Board": { "Owner": "a", "ProjectNumber": 2 }, "Runs": {}, "Harnesses": {} }""");
         var projects = New(folder, computer: Computer(a));
 
         projects.Ignored.ShouldContain(value =>
             value.Key == "Runs" && value.File == SharedPath(a));
+        projects.Ignored.ShouldContain(value =>
+            value.Key == "Harnesses" && value.File == SharedPath(a));
     }
 
     [Fact]
@@ -381,7 +387,7 @@ public sealed class ListedProjectsTests
         var files = new PretendRepositoryFiles();
         var copies = SharedFileCopiesBuilder.Refusing(folder, files);
         files.File = new RepositoryFile(
-            """{ "Board": { "Owner": "remote", "ProjectNumber": 3 }, "Runs": {} }""",
+            """{ "Board": { "Owner": "remote", "ProjectNumber": 3 }, "Runs": {}, "Harnesses": {} }""",
             "blob",
             Unreadable: false);
         await copies.ReadAsync(a, "owner/name", null);
@@ -392,6 +398,8 @@ public sealed class ListedProjectsTests
 
         projects.Ignored.ShouldContain(value =>
             value.Key == "Runs" && value.File == "owner/name at main: .kncode/settings.json");
+        projects.Ignored.ShouldContain(value =>
+            value.Key == "Harnesses" && value.File == "owner/name at main: .kncode/settings.json");
     }
 
     [Fact]

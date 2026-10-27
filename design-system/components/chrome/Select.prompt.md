@@ -10,6 +10,7 @@ One-line: the system's dropdown — the browser's own select with `TextInput`'s 
 - **One arrow.** The browser's arrow is removed and replaced by one drawn chevron. Never add a `▾` as well.
 - **Same face and height as `TextInput`** of the same size: raised surface, hairline, `--radius-md`, `--accent-primary` edge while focused.
 - **`onChange` gets the value**, not the event.
+- **Explain a choice.** `describedBy` links the select to the id of the hint that says what the choice means.
 - **Show all options instead?** Use `RadioGroup` when the reader should see every option and why one is unavailable.
 
 **Replaces in the app:** in Knowledge Network Code (read at `e544d81`) — the `<select>` in

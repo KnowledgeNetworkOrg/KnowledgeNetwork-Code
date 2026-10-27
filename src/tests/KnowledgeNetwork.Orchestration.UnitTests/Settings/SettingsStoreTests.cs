@@ -58,6 +58,105 @@ public sealed class SettingsStoreTests
     }
 
     [Fact]
+    public async Task SaveAsync_CompactionPoints_GoToTheUserFile()
+    {
+        using var folder = new TempFolder();
+        var store = NewStore(folder);
+
+        await store.SaveAsync(new ToolSettings
+        {
+            Harnesses = new HarnessOptions
+            {
+                CompactAt = { ["claude"] = 200_000, ["opencode"] = 0 },
+            },
+        });
+
+        var points = (await Read(folder, store.UserFilePath))
+            .RootElement.GetProperty("Harnesses")
+            .GetProperty("CompactAt");
+
+        points.GetProperty("claude").GetInt32().ShouldBe(200_000);
+        points.TryGetProperty("opencode", out _).ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task SaveAsync_OutOfRangeCompactionPoint_IsStoredAsTheNearestPoint()
+    {
+        using var folder = new TempFolder();
+        var store = NewStore(folder);
+
+        await store.SaveAsync(new ToolSettings
+        {
+            Harnesses = new HarnessOptions { CompactAt = { ["claude"] = 50_000 } },
+        });
+
+        var points = (await Read(folder, store.UserFilePath))
+            .RootElement.GetProperty("Harnesses")
+            .GetProperty("CompactAt");
+
+        points.GetProperty("claude").GetInt32().ShouldBe(100_000);
+    }
+
+    [Fact]
+    public async Task SaveAsync_AllCompactionPointsAuto_LeavesTheSectionOut()
+    {
+        using var folder = new TempFolder();
+        var store = NewStore(folder);
+
+        await store.SaveAsync(new ToolSettings
+        {
+            Harnesses = new HarnessOptions { CompactAt = { ["claude"] = 0 } },
+        });
+
+        (await Read(folder, store.UserFilePath)).RootElement
+            .TryGetProperty("Harnesses", out _)
+            .ShouldBeFalse();
+    }
+
+    [Fact]
+    public void Read_CompactionPointInForce_GivesIt()
+    {
+        using var folder = new TempFolder();
+
+        var read = NewStore(
+            folder,
+            harnesses: new FixedOptions<HarnessOptions>(
+                new HarnessOptions { CompactAt = { ["opencode"] = 400_000 } })).Read();
+
+        read.Harnesses.CompactAt["opencode"].ShouldBe(400_000);
+    }
+
+    [Theory]
+    [InlineData(50_000, 100_000)]
+    [InlineData(1_500_000, 1_000_000)]
+    [InlineData(-1, 0)]
+    public void Read_CompactionPointOutOfRange_GivesTheNearestUsablePoint(
+        int saved,
+        int expected)
+    {
+        using var folder = new TempFolder();
+
+        var read = NewStore(
+            folder,
+            harnesses: new FixedOptions<HarnessOptions>(
+                new HarnessOptions { CompactAt = { ["claude"] = saved } })).Read();
+
+        read.Harnesses.CompactAt["claude"].ShouldBe(expected);
+    }
+
+    [Fact]
+    public void Read_NullCompactionPoints_GivesNone()
+    {
+        using var folder = new TempFolder();
+
+        var read = NewStore(
+            folder,
+            harnesses: new FixedOptions<HarnessOptions>(new HarnessOptions { CompactAt = null! })).Read();
+
+        read.Harnesses.CompactAt.ShouldNotBeNull().ShouldBeEmpty();
+    }
+
+    [Fact]
     public async Task SaveAsync_UnknownKeys_Survive()
     {
         using var folder = new TempFolder();
@@ -65,7 +164,7 @@ public sealed class SettingsStoreTests
 
         await File.WriteAllTextAsync(
             store.UserFilePath,
-            """{ "Review": { "Rounds": 2 }, "Runs": { "SomethingNew": 4 }, "Board": { "Owner": "kept" } }""");
+            """{ "Review": { "Rounds": 2 }, "Runs": { "SomethingNew": 4 }, "Harnesses": { "SomethingNew": 7 }, "Board": { "Owner": "kept" } }""");
         await File.WriteAllTextAsync(
             store.ComputerFilePath,
             """{ "Computer": { "SomethingElse": true }, "Runs": { "AlsoNew": 9 } }""");
@@ -77,6 +176,7 @@ public sealed class SettingsStoreTests
 
         user.GetProperty("Review").GetProperty("Rounds").GetInt32().ShouldBe(2);
         user.GetProperty("Runs").GetProperty("SomethingNew").GetInt32().ShouldBe(4);
+        user.GetProperty("Harnesses").GetProperty("SomethingNew").GetInt32().ShouldBe(7);
         user.GetProperty("Board").GetProperty("Owner").GetString().ShouldBe("kept");
         computer.GetProperty("Computer").GetProperty("SomethingElse").GetBoolean().ShouldBeTrue();
         computer.GetProperty("Runs").GetProperty("AlsoNew").GetInt32().ShouldBe(9);
@@ -159,10 +259,12 @@ public sealed class SettingsStoreTests
         TempFolder folder,
         FixedOptions<RunOptions>? runs = null,
         FixedOptions<JudgeOptions>? judge = null,
+        FixedOptions<HarnessOptions>? harnesses = null,
         FixedOptions<ComputerOptions>? computer = null) =>
         new(
             runs ?? new FixedOptions<RunOptions>(new RunOptions()),
             judge ?? new FixedOptions<JudgeOptions>(new JudgeOptions()),
+            harnesses ?? new FixedOptions<HarnessOptions>(new HarnessOptions()),
             computer ?? new FixedOptions<ComputerOptions>(new ComputerOptions()),
             UserFolder.Resolve(folder.Path),
             NullLogger<SettingsStore>.Instance);

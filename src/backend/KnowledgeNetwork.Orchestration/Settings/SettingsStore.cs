@@ -49,6 +49,7 @@ public interface ISettingsStore
 public sealed class SettingsStore(
     IOptionsMonitor<RunOptions> runs,
     IOptionsMonitor<JudgeOptions> judge,
+    IOptionsMonitor<HarnessOptions> harnesses,
     IOptionsMonitor<ComputerOptions> computer,
     UserFolder folder,
     ILogger<SettingsStore> logger) : ISettingsStore
@@ -98,6 +99,10 @@ public sealed class SettingsStore(
         Judge = new JudgeOptions
         {
             TimeLimitMinutes = judge.CurrentValue.TimeLimitMinutes,
+        },
+        Harnesses = new HarnessOptions
+        {
+            CompactAt = ReadPoints(harnesses.CurrentValue.CompactAt),
         },
     };
 
@@ -152,6 +157,31 @@ public sealed class SettingsStore(
         Set(runSection, nameof(RunOptions.StartupSweepLimitMinutes), settings.Runs.StartupSweepLimitMinutes);
         Set(runSection, nameof(RunOptions.CancelWaitSeconds), settings.Runs.CancelWaitSeconds);
         Set(runSection, nameof(RunOptions.CancelRecordLimitMinutes), settings.Runs.CancelRecordLimitMinutes);
+
+        var harnessSection = Nested(root, HarnessOptions.SectionName);
+        var compactAt = new JsonObject();
+
+        foreach (var (name, point) in (settings.Harnesses?.CompactAt ?? new Dictionary<string, int>())
+                     .Where(pair => pair.Value != 0 && !string.IsNullOrWhiteSpace(pair.Key))
+                     .OrderBy(pair => pair.Key, StringComparer.OrdinalIgnoreCase))
+        {
+            compactAt[name.Trim()] = point;
+        }
+
+        if (compactAt.Count == 0)
+        {
+            Remove(harnessSection, nameof(HarnessOptions.CompactAt));
+
+            // The section is kept when it still holds a key this version does not know.
+            if (harnessSection.Count == 0)
+            {
+                Remove(root, HarnessOptions.SectionName);
+            }
+        }
+        else
+        {
+            Set(harnessSection, nameof(HarnessOptions.CompactAt), compactAt);
+        }
 
         var judgeSection = Nested(root, JudgeOptions.SectionName);
         Set(judgeSection, nameof(JudgeOptions.TimeLimitMinutes), settings.Judge.TimeLimitMinutes);
@@ -230,7 +260,37 @@ public sealed class SettingsStore(
         {
             TimeLimitMinutes = settings.Judge.TimeLimitMinutes,
         },
+        Harnesses = new HarnessOptions
+        {
+            CompactAt = settings.Harnesses?.CompactAt is { } points
+                ? points
+                    .Where(pair => !string.IsNullOrWhiteSpace(pair.Key))
+                    .GroupBy(pair => pair.Key.Trim(), StringComparer.OrdinalIgnoreCase)
+                    .ToDictionary(
+                        group => group.Key,
+                        group => HarnessOptions.Normalise(group.Last().Value),
+                        StringComparer.OrdinalIgnoreCase)
+                : new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase),
+        },
     };
+
+    /// <summary>The points as launches read them, with a hand-edited number brought into range.</summary>
+    private static Dictionary<string, int> ReadPoints(Dictionary<string, int>? points)
+    {
+        var compactAt = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+
+        if (points is null)
+        {
+            return compactAt;
+        }
+
+        foreach (var (name, point) in points)
+        {
+            compactAt[name] = HarnessOptions.Normalise(point);
+        }
+
+        return compactAt;
+    }
 
     private static JsonObject ReadObject(string path)
     {

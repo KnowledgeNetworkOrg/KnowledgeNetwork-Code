@@ -608,6 +608,7 @@ export const settings = (): SettingsView => ({
       silenceStopMinutes: 60,
     },
     judge: { timeLimitMinutes: 15 },
+    harnesses: { compactAt: {} },
   },
   userFilePath: 'C:/kn/user/settings.json',
   computerFilePath: 'C:/kn/user/computer.json',

@@ -43,6 +43,7 @@ public static class OrchestrationServiceCollectionExtensions
         services.Configure<ComputerOptions>(configuration.GetSection(ComputerOptions.SectionName));
         services.Configure<HomeRepositoryOptions>(configuration);
         services.Configure<JudgeOptions>(configuration.GetSection(JudgeOptions.SectionName));
+        services.Configure<HarnessOptions>(configuration.GetSection(HarnessOptions.SectionName));
 
         // Every place this tool keeps something comes from the one data folder, never from a
         // setting of its own (#538).

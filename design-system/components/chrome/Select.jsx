@@ -15,13 +15,13 @@ export const SELECT_METRICS = { sm: { font: 12, padY: 5, padL: 8 }, md: { font: 
  * `options` take a bare string (value and label the same) or `{ value, label, disabled }`.
  * `onChange` hands back the VALUE, not the event — the same shape as `TextInput`.
  */
-export function Select({ value, onChange, options = [], size = 'sm', disabled = false, ariaLabel, selectRef, style }) {
+export function Select({ value, onChange, options = [], size = 'sm', disabled = false, ariaLabel, describedBy, selectRef, style }) {
   const [focused, setFocused] = React.useState(false)
   const m = SELECT_METRICS[size] || SELECT_METRICS.sm
   const list = options.map((o) => (typeof o === 'string' ? { value: o, label: o } : o))
   return (
     <div style={{ position: 'relative', ...style }}>
-      <select ref={selectRef} value={value} disabled={disabled} aria-label={ariaLabel}
+      <select ref={selectRef} value={value} disabled={disabled} aria-label={ariaLabel} aria-describedby={describedBy}
         onChange={(e) => onChange(e.target.value)} onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}
         style={{
           width: '100%', boxSizing: 'border-box', appearance: 'none', WebkitAppearance: 'none', MozAppearance: 'none',
