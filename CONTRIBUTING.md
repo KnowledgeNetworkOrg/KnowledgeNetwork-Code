@@ -44,8 +44,9 @@ Member_Context_ExpectedResult
 
 - **Member**: the method or property under test, spelled exactly as it is in the code. The class
   is already named by the test class (`SqliteRunStoreTests` tests `SqliteRunStore`), so do not
-  repeat it. Write `Constructor` for a constructor. A test checks one member: when several
-  members share a behaviour, write one test for each.
+  repeat it. Write `Constructor` for a constructor. A test checks one behaviour, on the member
+  that decides it. When several members share a behaviour, test it once where it is decided,
+  not once per caller.
 - **Context**: the input or state that makes this case different. Use `Always` when the
   expectation holds whatever the input.
 - **ExpectedResult**: what the member should do or return in that context.
@@ -82,8 +83,9 @@ of that date):
   for real: commits in a throwaway repository, a real SQLite file, a stand-in program actually
   started, a real local port, or a run walking its steps in the background.
 - **`src/tests/KnowledgeNetwork.Orchestration.TestSupport`** is the library of helpers both use.
-  It holds no tests of its own, except `StepCommitsContract`, whose facts each test project runs
-  against its own store.
+  It holds no test classes of its own. Two shared checks live there, each run by a test class in
+  the test projects: `TestRules`, the written rules, and `StepCommitsContract`, the facts each
+  project runs against its own step-commit store.
 
 A new test goes where what it touches puts it: a rule or a decision is a unit test; a step that
 really commits, a run that really walks, or a program that really starts is an integration test.
@@ -94,10 +96,11 @@ in both projects, each holding its own kind.
 
 ## What each test is for
 
-A test earns its place by proving something no other test proves, at the cheapest level that can
-prove it (decided 2026-10-24, #645; the Lean tests epic, #658). In the heaviest integration test
-classes most of the time went on tests that replay a whole run through real git to check one rule
-that another test, or a unit test, could check alone. These rules keep that from coming back:
+The goal is the smallest suite that still proves every behaviour. A test earns its place only by
+proving something no other test proves, at the cheapest level that can prove it (decided
+2026-10-24, #645; the Lean tests epic, #658). In the heaviest integration test classes most of the
+time went on tests that replay a whole run through real git to check one rule that another test,
+or a unit test, could check alone. These rules keep that from coming back:
 
 - **A rule is proven once, by a unit test on the code that decides it.** A prompt's wording, the
   verdict read from a reply, a sentence on the board, the buttons a step offers: each is tested
@@ -121,23 +124,8 @@ A test is removed, folded into another, or moved to a unit test only when its pu
 for each rule those tests proved:
 
 - the test that now proves it;
-- two or three bugs planted by hand in the code that decides it, each turned red by the remaining
-  tests, then put back (listed under the audit table: each planted change and the tests that
-  failed);
 - the integration test that still drives it through the real parts, or a line saying the rule
   reaches no real parts.
-
-A card that audits a group of tests puts one table in its pull request, a row for each test:
-
-| Test | What it proves | Kind | Action | Now proven by |
-| --- | --- | --- | --- | --- |
-| `<Class>.<Test>` | `<one line>` | one of: wiring, rule, duplicate | one of: keep, slim, move to a unit test, merge, delete | `<Class>.<Test>`, or blank when kept or slimmed |
-
-Under it, one line for each planted bug: `<the change>`, red in `<Class>.<Test>`.
-
-*Wiring* is a fit of real parts that only an integration test can show, and is kept or slimmed;
-*rule* is a decision a unit test can prove, and moves to one; *duplicate* is a check another test
-already makes, and is merged or deleted. *Slim* keeps a test but cuts its setup to what it checks.
 
 Checked in review.
 
@@ -211,9 +199,10 @@ suite to it, so every test, old or new, is written this way.
   of the test project. What differs from test to test still comes from the builders.
 - **Checks are Shouldly,** written on the value checked: `result.ShouldBe(expected)`, not
   `Assert.Equal(expected, result)`. Every test checks its result.
-- **A simple fake**, one that only returns fixed answers or records its calls, **is made with
-  NSubstitute.** Its analyzers' findings are build errors in every test project (`src/tests/.editorconfig`). A hand-written
-  simple fake becomes NSubstitute when that reads better; it is never forced.
+- **A new simple fake**, one that only returns fixed answers or records its calls, **is made with
+  NSubstitute.** Its analyzers' findings are build errors in every test project (`src/tests/.editorconfig`).
+  An existing hand-written simple fake becomes NSubstitute when that reads better; it is never
+  forced.
   - A fake that carries behaviour (it scripts a sequence, holds state, or waits to be released)
     stays hand-written. So does one that refuses calls: it fails at the call itself, while the
     code runs, for a call that must never happen. It sits in a `Fakes/` folder (see above), or nested in its
