@@ -58,6 +58,18 @@
         powershell -NoProfile -ExecutionPolicy Bypass -File src/tests/count-git-launches.ps1 `
             -Against src/tests/launch-baseline.csv
 
+    Check every test against its allowance:
+        powershell -NoProfile -ExecutionPolicy Bypass -File src/tests/count-git-launches.ps1 `
+            -Check src/tests/test-launch-exceptions.csv
+
+    A test not in that file may start 20 git programs. Its rows name a test, the allowance it
+    was given, why it still needs real git and the floor its subject needs. -Check fails the
+    run when a test is over its allowance, and reports a test that is below its floor without
+    failing: that is an improvement, and the floor is lowered in the same pull request. With
+    -Check, -Update lowers a row's allowance and floor to the counted launches and prints each
+    number it changed; it never raises one, adds a row or removes one. A listed test that did
+    not run is reported, not failed, so a filtered run judges only what it chose.
+
     -Keep leaves the counted run's folder in %TEMP% for looking at. The script deletes
     only its own folder, named count-git-launches-<guid>; it never lists, reads or
     deletes any kn-* folder, which the live tool and the tests both make.
@@ -73,7 +85,9 @@ param(
     [string]$Filter = '',
     [string]$Csv = '',
     [string]$Against = '',
+    [string]$Check = '',
     [string]$PerTest = '',
+    [switch]$Update,
     [switch]$NotQuiet,
     [switch]$Keep
 )
@@ -81,6 +95,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $invariant = [System.Globalization.CultureInfo]::InvariantCulture
 $filterApplied = -not [string]::IsNullOrWhiteSpace($Filter)
+$defaultAllowance = 20
 
 $repoRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 if ([string]::IsNullOrEmpty($repoRoot)) {
@@ -161,6 +176,296 @@ function Format-Verbs($counts) {
     }
 
     return ($parts -join ' ')
+}
+
+function Split-CsvLine([string]$line) {
+    # Import-Csv has no place for comments or line numbers, and a reason holds commas.
+    $fields = New-Object System.Collections.Generic.List[string]
+    $value = New-Object System.Text.StringBuilder
+    $quoted = $false
+    $i = 0
+
+    while ($i -lt $line.Length) {
+        $character = $line[$i]
+
+        if ($quoted) {
+            if ($character -eq '"') {
+                if ((($i + 1) -lt $line.Length) -and ($line[$i + 1] -eq '"')) {
+                    [void]$value.Append('"')
+                    $i = $i + 2
+                    continue
+                }
+
+                $quoted = $false
+                $i = $i + 1
+                continue
+            }
+
+            [void]$value.Append($character)
+            $i = $i + 1
+            continue
+        }
+
+        if ($character -eq '"') {
+            $quoted = $true
+            $i = $i + 1
+            continue
+        }
+
+        if ($character -eq ',') {
+            $fields.Add($value.ToString())
+            [void]$value.Clear()
+            $i = $i + 1
+            continue
+        }
+
+        [void]$value.Append($character)
+        $i = $i + 1
+    }
+
+    $fields.Add($value.ToString())
+
+    return $fields.ToArray()
+}
+
+function Format-ExceptionRow([string]$test, [int]$allowance, [string]$reason, [int]$floor) {
+    $reasonText = $reason
+
+    if (($reasonText.IndexOf(',') -ge 0) -or ($reasonText.IndexOf('"') -ge 0)) {
+        $reasonText = '"' + $reasonText.Replace('"', '""') + '"'
+    }
+
+    return ('{0}, {1}, {2}, {3}' -f $test, $allowance, $reasonText, $floor)
+}
+
+function Read-LaunchExceptions([string]$path) {
+    $rows = New-Object System.Collections.Generic.List[object]
+    $seen = @{}
+    $lineNumber = 0
+
+    foreach ($line in [System.IO.File]::ReadAllLines($path)) {
+        $lineNumber = $lineNumber + 1
+
+        if ([string]::IsNullOrWhiteSpace($line) -or $line.TrimStart().StartsWith('#')) {
+            continue
+        }
+
+        if ($line -match '^\s*test\s*,') {
+            continue
+        }
+
+        if ($line -match '^\s*class\s*,') {
+            throw ('{0}:{1}: this is a counted table, not an exceptions file. -Check takes a file with test, allowance, reason, floor.' -f $path, $lineNumber)
+        }
+
+        $fields = @(Split-CsvLine $line)
+
+        if ($fields.Count -ne 4) {
+            throw ('{0}:{1}: a row has {2} field(s); it needs test, allowance, reason, floor.' -f $path, $lineNumber, $fields.Count)
+        }
+
+        $test = $fields[0].Trim()
+        $allowanceText = $fields[1].Trim()
+        $reason = $fields[2].Trim()
+        $floorText = $fields[3].Trim()
+
+        if ([string]::IsNullOrEmpty($test)) {
+            throw ('{0}:{1}: the test column is empty.' -f $path, $lineNumber)
+        }
+
+        if ([string]::IsNullOrEmpty($reason)) {
+            throw ('{0}:{1}: {2} needs a reason naming what keeps it real and the git artifact it asserts.' -f $path, $lineNumber, $test)
+        }
+
+        $allowance = 0
+        $floor = 0
+
+        if (-not [int]::TryParse($allowanceText, [ref]$allowance)) {
+            throw ('{0}:{1}: "{2}" is not a whole number of launches.' -f $path, $lineNumber, $allowanceText)
+        }
+
+        if (-not [int]::TryParse($floorText, [ref]$floor)) {
+            throw ('{0}:{1}: "{2}" is not a whole number of launches.' -f $path, $lineNumber, $floorText)
+        }
+
+        if (($allowance -lt 0) -or ($floor -lt 0)) {
+            throw ('{0}:{1}: {2} has a number below zero.' -f $path, $lineNumber, $test)
+        }
+
+        if ($floor -gt $allowance) {
+            throw ('{0}:{1}: {2} has a floor of {3}, above its allowance of {4}.' -f $path, $lineNumber, $test, $floor, $allowance)
+        }
+
+        if ($seen.ContainsKey($test)) {
+            throw ('{0}:{1}: {2} is already listed on line {3}.' -f $path, $lineNumber, $test, $seen[$test])
+        }
+
+        $seen[$test] = $lineNumber
+        $rows.Add([pscustomobject]@{
+            Test = $test
+            Allowance = $allowance
+            Reason = $reason
+            Floor = $floor
+            Line = $lineNumber
+        })
+    }
+
+    return $rows
+}
+
+function Update-LaunchExceptions([string]$path, $exceptions, $testRows) {
+    $counted = @{}
+
+    foreach ($testRow in $testRows) {
+        $counted[($testRow.Class + '.' + $testRow.Test)] = $testRow.Launches
+    }
+
+    $byLine = @{}
+
+    foreach ($row in $exceptions) {
+        $byLine[$row.Line] = $row
+    }
+
+    $changes = New-Object System.Collections.Generic.List[string]
+    $lines = [System.IO.File]::ReadAllLines($path)
+    $rewritten = New-Object System.Collections.Generic.List[string]
+
+    for ($i = 0; $i -lt $lines.Count; $i++) {
+        $lineNumber = $i + 1
+
+        if (-not $byLine.ContainsKey($lineNumber)) {
+            $rewritten.Add($lines[$i])
+            continue
+        }
+
+        $row = $byLine[$lineNumber]
+        $allowance = $row.Allowance
+        $floor = $row.Floor
+
+        if ($counted.ContainsKey($row.Test)) {
+            $launches = $counted[$row.Test]
+
+            if ($launches -lt $allowance) {
+                $changes.Add(('{0}: allowance {1} -> {2}' -f $row.Test, $allowance, $launches))
+                $allowance = $launches
+            }
+
+            if ($launches -lt $floor) {
+                $changes.Add(('{0}: floor {1} -> {2}' -f $row.Test, $floor, $launches))
+                $floor = $launches
+            }
+        }
+
+        if (($allowance -eq $row.Allowance) -and ($floor -eq $row.Floor)) {
+            $rewritten.Add($lines[$i])
+            continue
+        }
+
+        $row.Allowance = $allowance
+        $row.Floor = $floor
+        $rewritten.Add((Format-ExceptionRow $row.Test $allowance $row.Reason $floor))
+    }
+
+    if ($changes.Count -eq 0) {
+        Write-Host ''
+        Write-Host ('Nothing in {0} was lowered.' -f $path)
+        return
+    }
+
+    $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+    [System.IO.File]::WriteAllLines($path, $rewritten.ToArray(), $utf8NoBom)
+
+    Write-Host ''
+    Write-Host ("Lowered numbers in {0}:" -f $path)
+
+    foreach ($change in $changes) {
+        Write-Host ('  ' + $change)
+    }
+}
+
+function Test-LaunchAllowances($exceptions, $testRows) {
+    $byTest = @{}
+
+    foreach ($row in $exceptions) {
+        $byTest[$row.Test] = $row
+    }
+
+    $ran = @{}
+    $failures = New-Object System.Collections.Generic.List[object]
+    $belowFloor = New-Object System.Collections.Generic.List[object]
+
+    foreach ($testRow in $testRows) {
+        $name = $testRow.Class + '.' + $testRow.Test
+        $ran[$name] = $true
+        $allowance = $defaultAllowance
+        $floor = 0
+        $listed = $byTest.ContainsKey($name)
+
+        if ($listed) {
+            $allowance = $byTest[$name].Allowance
+            $floor = $byTest[$name].Floor
+        }
+
+        if ($testRow.Launches -gt $allowance) {
+            $failures.Add([pscustomobject]@{
+                Test = $name
+                Launches = $testRow.Launches
+                Allowance = $allowance
+                Listed = $listed
+            })
+        } elseif ($listed -and ($testRow.Launches -lt $floor)) {
+            $belowFloor.Add([pscustomobject]@{
+                Test = $name
+                Launches = $testRow.Launches
+                Floor = $floor
+            })
+        }
+    }
+
+    $unused = @($exceptions | Where-Object { -not $ran.ContainsKey($_.Test) })
+
+    Write-Host ''
+    Write-Host ('Checked {0} counted test(s) against the {1}-launch default and {2} exception row(s).' -f $testRows.Count, $defaultAllowance, $exceptions.Count)
+
+    if ($belowFloor.Count -gt 0) {
+        Write-Host ''
+        Write-Host 'Below their floor, which is an improvement; lower the floor in the same pull request:'
+
+        foreach ($row in $belowFloor) {
+            Write-Host ('  {0}: {1} launch(es), below its floor of {2}' -f $row.Test, $row.Launches, $row.Floor)
+        }
+    }
+
+    if ($unused.Count -gt 0) {
+        Write-Host ''
+
+        if ($filterApplied) {
+            Write-Host ('Listed but not run under this filter: {0} row(s); only the tests that ran are judged.' -f $unused.Count)
+        } else {
+            Write-Host 'Listed but not run here, so nothing is said about them:'
+
+            foreach ($row in $unused) {
+                Write-Host ('  {0}' -f $row.Test)
+            }
+        }
+    }
+
+    if ($failures.Count -gt 0) {
+        Write-Host ''
+        Write-Host 'Over their allowance:'
+
+        foreach ($row in $failures) {
+            if ($row.Listed) {
+                Write-Host ('  {0}: {1} launches, over its allowance of {2}' -f $row.Test, $row.Launches, $row.Allowance) -ForegroundColor Red
+            } else {
+                Write-Host ('  {0}: {1} launches, over the {2}-launch default and with no exception row' -f $row.Test, $row.Launches, $defaultAllowance) -ForegroundColor Red
+            }
+        }
+
+        throw ('{0} test(s) are over their launch allowance.' -f $failures.Count)
+    }
+
+    Write-Host 'Every counted test is within its allowance.'
 }
 
 function Show-BusiestPrograms {
@@ -304,6 +609,39 @@ if (-not [string]::IsNullOrWhiteSpace($Against)) {
             break
         }
     }
+}
+
+$checkFullPath = ''
+$exceptions = @()
+
+if (-not [string]::IsNullOrWhiteSpace($Check)) {
+    try {
+        $checkFullPath = $PSCmdlet.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Check)
+    } catch {
+        Write-Host ("{0} is not a usable path." -f $Check) -ForegroundColor Red
+        exit 1
+    }
+
+    if (($checkFullPath -eq $perTestFullPath) -or
+        (($csvFullPath -ne '') -and ($checkFullPath -eq $csvFullPath))) {
+        Write-Host '-Check must name the exceptions file, not a file this run writes.' -ForegroundColor Red
+        exit 1
+    }
+
+    if (-not (Test-Path -LiteralPath $checkFullPath -PathType Leaf)) {
+        Write-Host ("The exceptions file {0} does not exist, or is not a file." -f $checkFullPath) -ForegroundColor Red
+        exit 1
+    }
+
+    try {
+        $exceptions = @(Read-LaunchExceptions $checkFullPath)
+    } catch {
+        Write-Host $_.Exception.Message -ForegroundColor Red
+        exit 1
+    }
+} elseif ($Update) {
+    Write-Host '-Update needs -Check, the exceptions file whose numbers it lowers.' -ForegroundColor Red
+    exit 1
 }
 
 # The build must not count its own git calls, so both variables are out of this process
@@ -1155,6 +1493,14 @@ try {
             Write-Host ''
             Write-Host ("Total now {0} against the baseline of {1}: {2}." -f $totalLaunches, $baselineTotal, $changeText)
         }
+    }
+
+    if (-not [string]::IsNullOrWhiteSpace($Check)) {
+        if ($Update) {
+            Update-LaunchExceptions $checkFullPath $exceptions $testRows
+        }
+
+        Test-LaunchAllowances $exceptions $testRows
     }
 } catch {
     Write-Host ''

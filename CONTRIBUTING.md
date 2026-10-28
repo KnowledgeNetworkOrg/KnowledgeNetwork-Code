@@ -118,7 +118,8 @@ or a unit test, could check alone. These rules keep that from coming back:
   a machine doing nothing else; a pull request that gives a cost says how it was counted. Its
   seconds in a full run say little: on a busy machine they have been six to nineteen times what
   they are on a quiet one (#647). `src/tests/count-git-launches.ps1` counts the git programs a
-  test starts.
+  test starts. When a change touches tests, the Check step runs it with
+  `-Check src/tests/test-launch-exceptions.csv`, and a test over its launch allowance fails.
 
 A test is removed, folded into another, or moved to a unit test only when its pull request shows,
 for each rule those tests proved:
