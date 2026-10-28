@@ -302,7 +302,6 @@ public sealed class AgentStepRunnerRunAsyncReviewTests : AgentStepRunnerTestsBas
         // that could not be written leaves the next step nothing to read, so the Review fails
         // itself, and an ordinary retry re-runs this step rather than the Fix after it.
         using var repository = new SeededRepository();
-        var baseCommit = await repository.Commits.HeadAsync(repository.Path);
         var run = RunBuilder.WithSteps(
                 StepBuilder.Prepare(),
                 StepBuilder.Plan(),
@@ -312,7 +311,6 @@ public sealed class AgentStepRunnerRunAsyncReviewTests : AgentStepRunnerTestsBas
                 StepBuilder.Land())
             .InDirectory(repository.Path)
             .OnBranch(RunBranch)
-            .CutFrom("main", baseCommit)
             .Build();
 
         var reviewer = ScriptedAgent.Reviewing(AgentStepRunnerBuilder.Buttons, "REVISE", "Must fix:\n1. src/Reader.cs:2 does not buffer.");
