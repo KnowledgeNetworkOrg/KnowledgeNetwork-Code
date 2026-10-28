@@ -22,7 +22,7 @@ namespace KnowledgeNetwork.Orchestration.IntegrationTests.Support.Files;
 /// restore) would come out with <c>\r\n</c> and fail a test that wrote <c>\n</c>.
 /// </para>
 /// </remarks>
-internal sealed class TempRepository : IDisposable
+internal sealed class TempRepository : ITestRepository, IDisposable
 {
     private readonly TempFolder _folder;
 

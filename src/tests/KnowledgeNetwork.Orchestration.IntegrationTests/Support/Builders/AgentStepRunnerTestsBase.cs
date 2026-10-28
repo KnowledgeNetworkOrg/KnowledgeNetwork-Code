@@ -47,7 +47,7 @@ public abstract partial class AgentStepRunnerTestsBase
     private protected static readonly IRunRecordFile Record = new RunRecordFile(NullLogger<RunRecordFile>.Instance);
 
     private protected static async Task<AgentStepResult> Run(
-        TempRepository repository,
+        ITestRepository repository,
         IAgentHarness agent,
         RunStepKind kind)
     {

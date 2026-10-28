@@ -6,11 +6,11 @@ namespace KnowledgeNetwork.Orchestration.IntegrationTests.Support.Builders;
 
 public abstract partial class AgentStepRunnerTestsBase
 {
-    /// <summary>Commits that work until a step tries to write one, where git cannot be started.</summary>
+    /// <summary>Commits that work until a step tries to write one, where the commit is refused.</summary>
     /// <remarks>
-    /// The only way to reach a step whose commit could not be written: a real repository cannot be
-    /// made to fail a commit on demand, and everything else is delegated so the step gets all the
-    /// way to the write.
+    /// The only way to reach a step whose commit could not be written: neither git nor the store
+    /// can be made to fail a commit on demand, and everything else is delegated so the step gets
+    /// all the way to the write.
     /// </remarks>
     private protected sealed class CommitsThatCannotWrite(IStepCommits real) : DelegatingStepCommits(real)
     {
@@ -54,7 +54,7 @@ public abstract partial class AgentStepRunnerTestsBase
     }
 
     /// <summary>The usual run with every kind, so the Review sits at position 3.</summary>
-    private protected static Run AllKinds(TempRepository repository) =>
+    private protected static Run AllKinds(ITestRepository repository) =>
         RunBuilder.WithSteps(
                 StepBuilder.Prepare(),
                 StepBuilder.Plan(),
