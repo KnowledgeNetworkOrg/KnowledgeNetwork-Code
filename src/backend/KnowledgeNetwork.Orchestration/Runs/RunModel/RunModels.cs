@@ -543,10 +543,10 @@ public sealed record RunStep
     public Flag? Flag { get; init; }
 
     /// <summary>
-    /// Whether a Review marked one of its Must fix findings <c>(again)</c>. False for every other
-    /// step and for every step stored before it was recorded.
+    /// True on a Review that ended at the Nit cutoff with only Nits open, which the ledger then
+    /// marks Left. False for every other step and for every step stored before it was recorded.
     /// </summary>
-    public bool HadNoProgress { get; init; }
+    public bool EndedAtNitCutoff { get; init; }
 
     /// <summary>
     /// What the step pressed about findings (#213): the findings it reported and its answers. Null

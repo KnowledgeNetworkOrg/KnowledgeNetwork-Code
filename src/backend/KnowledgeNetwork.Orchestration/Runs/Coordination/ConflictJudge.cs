@@ -480,13 +480,22 @@ public sealed class ConflictJudge(
     {
         try
         {
-            return new JudgeNumbers
+            var numbers = new JudgeNumbers
             {
                 RoundsSinceLastDecision =
                     moment == JudgeMoment.AfterRound && loop is { } named && named != RunStepOrigin.LockedFiles
                         ? LoopRules.RoundsSinceLastDecision(run, followedPosition, named)
                         : null,
             };
+
+            if (!LoopRules.IsBlockRun(run))
+            {
+                return numbers;
+            }
+
+            var (open, low) = FindingsLedger.RequiredOpen(run);
+
+            return numbers with { OpenFindings = open, LowestOpenFindings = low };
         }
         catch (Exception ex)
         {

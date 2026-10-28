@@ -264,7 +264,7 @@ public sealed class SqliteRunStoreTests : IDisposable
     }
 
     [Fact]
-    public void Find_StepsStoredWithoutAFlagOrARepeat_ReadThemAsNoFlagAndNoRepeat()
+    public void Find_StepsStoredWithoutAFlagOrACutoff_ReadThemAsNoFlagAndNoCutoff()
     {
         // A row written before they were recorded has neither field, and it reads as none rather
         // than making the row unreadable.
@@ -273,12 +273,12 @@ public sealed class SqliteRunStoreTests : IDisposable
 
         store.Add(run);
         RemoveFromStoredSteps(run.Id, "flag");
-        RemoveFromStoredSteps(run.Id, "hadNoProgress");
+        RemoveFromStoredSteps(run.Id, "endedAtNitCutoff");
 
         var found = store.Find(run.Id);
 
         found.ShouldNotBeNull();
-        found!.Steps.ShouldAllBe(step => step.Flag == null && !step.HadNoProgress);
+        found!.Steps.ShouldAllBe(step => step.Flag == null && !step.EndedAtNitCutoff);
     }
 
     [Fact]
@@ -631,8 +631,8 @@ public sealed class SqliteRunStoreTests : IDisposable
     [Fact]
     public void Find_StepsAsVersion11WroteThem_ReadBackTheSame()
     {
-        // What layout 11 wrote still means the same step, including a key #591 removed and the
-        // duration the store works out itself.
+        // What layout 11 wrote still means the same step, including keys #591 and #418 removed and
+        // the duration the store works out itself.
         const string version11 = """
             [
               {
@@ -748,7 +748,6 @@ public sealed class SqliteRunStoreTests : IDisposable
                 CheckVerdict = CheckVerdict.Fail,
                 ReviewVerdict = ReviewVerdict.Revise,
                 Flag = new Flag { Category = "scope", Question = "Is this in scope?" },
-                HadNoProgress = true,
                 Findings = new StepFindings
                 {
                     Reports =
@@ -1493,10 +1492,10 @@ public sealed class SqliteRunStoreTests : IDisposable
     }
 
     [Fact]
-    public void Move_RetryOfAReviewThatFlagged_KeepsNoFlagFromTheEarlierAttempt()
+    public void Move_RetryOfAReviewThatFlagged_KeepsNoFlagOrCutoffFromTheEarlierAttempt()
     {
         // Recording reads null as "nothing new", so a retried Review that kept the last attempt's
-        // flag would pause the round again for a question it never asked.
+        // flag or Nit cutoff would pause the round, or leave Nits, for something it never did.
         var store = NewStore();
         var run = store.Add(NewRun());
         var flag = new Flag { Category = "adr", Question = "May I change the record?" };
@@ -1506,14 +1505,15 @@ public sealed class SqliteRunStoreTests : IDisposable
         MovedRun(store.Move(
             run.Id, 1, StepEvent.Interrupt, "The tool was stopped before this step finished.",
             otherChanges: current => current.Recording(
-                1, "beefed2", "sess-1", flag: flag, hadNoProgress: true)));
+                1, "beefed2", "sess-1", flag: flag, endedAtNitCutoff: true)));
 
         store.Find(run.Id)!.Steps[1].Flag.ShouldBe(flag);
+        store.Find(run.Id)!.Steps[1].EndedAtNitCutoff.ShouldBeTrue();
 
         var retried = MovedRun(store.Move(run.Id, 1, StepEvent.Retry, startCommit: "feed003")).Steps[1];
 
         retried.Flag.ShouldBeNull();
-        retried.HadNoProgress.ShouldBeFalse();
+        retried.EndedAtNitCutoff.ShouldBeFalse();
     }
 
     [Fact]

@@ -302,6 +302,104 @@ public sealed class FindingsLedgerTests
     }
 
     [Fact]
+    public void Of_ReviewEndedAtTheNitCutoff_LeavesTheOpenNitsWithTheReason()
+    {
+        // The cutoff is a pass, so the Nits it leaves are answered NOT_FIXED with the cutoff's
+        // reason, which the pull request lists. A Must fix stays open.
+        var run = RunBuilder.WithSteps(
+                StepBuilder.Review().InStage(RunStage.Review).InTheBlock(RunStepBlockPart.Reviews))
+            .AtLevel(ReviewLevels.ExhaustiveName)
+            .Build()
+            .WithStep(0, step => step with
+            {
+                EndedAtNitCutoff = true,
+                Findings = Reported(
+                    Report("R1-1", FindingBucket.Nit),
+                    Report("R1-2", FindingBucket.MustFix)),
+            });
+
+        var findings = FindingsLedger.Of(run);
+        var nit = findings.Single(finding => finding.Id == "R1-1");
+
+        nit.Status.ShouldBe(FindingStatus.Left);
+        nit.History.Last().Answer!.Answer.ShouldBe(FindingAnswerKind.NotFixed);
+        nit.History.Last().Answer!.Because.ShouldBe(FindingsLedger.NitCutoffReason);
+        findings.Single(finding => finding.Id == "R1-2").Status.ShouldBe(FindingStatus.Open);
+    }
+
+    [Fact]
+    public void RequiredOpen_AtEachRoundEnd_CountsWhatTheLevelRequires()
+    {
+        var run = RunBuilder.WithSteps(
+                StepBuilder.Check().InStage(RunStage.Review).InTheBlock(RunStepBlockPart.Tests),
+                StepBuilder.Review().InStage(RunStage.Review).InTheBlock(RunStepBlockPart.Reviews)
+                    .InsertedBy(RunStepOrigin.ReviewLoop, 1))
+            .AtLevel(ReviewLevels.BalancedName)
+            .Build()
+            .WithStep(0, step => step with
+            {
+                CheckVerdict = CheckVerdict.Fail,
+                Findings = Reported(Report("C1-1")),
+            })
+            .WithStep(1, step => step with { Findings = Reported(Report("R1-2", FindingBucket.Optional)) });
+
+        var (open, low) = FindingsLedger.RequiredOpen(run);
+
+        open.ShouldBe(2);
+        low.ShouldBe(1);
+    }
+
+    [Fact]
+    public void RequiredOpen_ContinueWithFeedbackAtABlockDecision_StartsTheLowAgain()
+    {
+        // The low is the lowest count since the last time the person sent the block round, not
+        // since the run began, so a count of two after the answer makes the low two.
+        var run = RunBuilder.WithSteps(
+                StepBuilder.Check().InStage(RunStage.Review).InTheBlock(RunStepBlockPart.Tests),
+                StepBuilder.Decide(RunStepOrigin.ReviewLoop)
+                    .InStage(RunStage.Review).InTheBlock(RunStepBlockPart.Reviews),
+                StepBuilder.Review().InStage(RunStage.Review).InTheBlock(RunStepBlockPart.Reviews)
+                    .InsertedBy(RunStepOrigin.ReviewLoop, 1))
+            .Build()
+            .WithStep(0, step => step with
+            {
+                CheckVerdict = CheckVerdict.Fail,
+                Findings = Reported(Report("C1-1")),
+            })
+            .WithStep(1, step => step with { Decision = DecideAnswer.ContinueWithFeedback })
+            .WithStep(2, step => step with { Findings = Reported(Report("R1-2")) });
+
+        var (open, low) = FindingsLedger.RequiredOpen(run);
+
+        open.ShouldBe(2);
+        low.ShouldBe(2);
+    }
+
+    [Fact]
+    public void RequiredOpen_HeldFilesPause_DoesNotStartTheLowAgain()
+    {
+        // A held-files pause carries no part and sends the block nowhere, so the low before it stands.
+        var run = RunBuilder.WithSteps(
+                StepBuilder.Check().InStage(RunStage.Review).InTheBlock(RunStepBlockPart.Tests),
+                StepBuilder.Decide(RunStepOrigin.LockedFiles).InStage(RunStage.Review),
+                StepBuilder.Review().InStage(RunStage.Review).InTheBlock(RunStepBlockPart.Reviews)
+                    .InsertedBy(RunStepOrigin.ReviewLoop, 1))
+            .Build()
+            .WithStep(0, step => step with
+            {
+                CheckVerdict = CheckVerdict.Fail,
+                Findings = Reported(Report("C1-1")),
+            })
+            .WithStep(1, step => step with { Decision = DecideAnswer.ContinueWithFeedback })
+            .WithStep(2, step => step with { Findings = Reported(Report("R1-2")) });
+
+        var (open, low) = FindingsLedger.RequiredOpen(run);
+
+        open.ShouldBe(2);
+        low.ShouldBe(1);
+    }
+
+    [Fact]
     public void Of_StepStoredBeforeFindings_AddsNothing()
     {
         RunBuilder.Usual().Build().Findings.ShouldBeEmpty();

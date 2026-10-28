@@ -423,35 +423,35 @@ public sealed class RunEditsTests
     }
 
     [Fact]
-    public void Recording_AFlagAndARepeat_StoresThemOnTheStep()
+    public void Recording_AFlagAndTheCutoff_StoresThemOnTheStep()
     {
         var flag = new Flag { Category = "scope", Question = "Is this inside the card?" };
 
-        var recorded = NewRun().Recording(3, "abc", null, flag: flag, hadNoProgress: true).Steps[3];
+        var recorded = NewRun().Recording(3, "abc", null, flag: flag, endedAtNitCutoff: true).Steps[3];
 
         recorded.Flag.ShouldBe(flag);
-        recorded.HadNoProgress.ShouldBeTrue();
+        recorded.EndedAtNitCutoff.ShouldBeTrue();
     }
 
     [Fact]
-    public void Recording_NothingNew_LeavesTheStoredFlagAndRepeatAlone()
+    public void Recording_NothingNew_LeavesTheStoredFlagAndCutoffAlone()
     {
         var flag = new Flag { Category = "adr", Question = "May I change the record?" };
-        var run = NewRun().WithStep(3, step => step with { Flag = flag, HadNoProgress = true });
+        var run = NewRun().WithStep(3, step => step with { Flag = flag, EndedAtNitCutoff = true });
 
         var recorded = run.Recording(3, "abc", null).Steps[3];
 
         recorded.Flag.ShouldBe(flag);
-        recorded.HadNoProgress.ShouldBeTrue();
+        recorded.EndedAtNitCutoff.ShouldBeTrue();
     }
 
     [Fact]
     public void Recording_AReviewWithNoFlag_StoresNoFlag()
     {
-        var recorded = NewRun().Recording(3, "abc", null, flag: null, hadNoProgress: false).Steps[3];
+        var recorded = NewRun().Recording(3, "abc", null, flag: null, endedAtNitCutoff: false).Steps[3];
 
         recorded.Flag.ShouldBeNull();
-        recorded.HadNoProgress.ShouldBeFalse();
+        recorded.EndedAtNitCutoff.ShouldBeFalse();
     }
 
     [Fact]
@@ -468,7 +468,7 @@ public sealed class RunEditsTests
             RanWith = new StepRanWith { Program = "claude-code", Model = "claude-opus", Effort = "high" },
             ReviewVerdict = ReviewVerdict.Revise,
             Flag = new Flag { Category = "scope", Question = "Is this inside the card?" },
-            HadNoProgress = true,
+            EndedAtNitCutoff = true,
             Findings = new StepFindings { Reports = [Report("R1-1")] },
             FilesCommittedApart = ["notes.md"],
             Attempt = 2,
@@ -484,7 +484,7 @@ public sealed class RunEditsTests
         unended.RanWith.ShouldBeNull();
         unended.ReviewVerdict.ShouldBeNull();
         unended.Flag.ShouldBeNull();
-        unended.HadNoProgress.ShouldBeFalse();
+        unended.EndedAtNitCutoff.ShouldBeFalse();
         unended.Findings.ShouldBeNull();
         unended.FilesCommittedApart.ShouldBeEmpty();
 

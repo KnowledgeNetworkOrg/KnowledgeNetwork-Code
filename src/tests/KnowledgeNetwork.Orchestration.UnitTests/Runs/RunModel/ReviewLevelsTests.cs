@@ -21,7 +21,6 @@ public sealed class ReviewLevelsTests
 
         ReviewLevels.All.Select(level => level.SecondReviewerAfter).ShouldBe([2, 3, null, null, null]);
         ReviewLevels.All.Select(level => level.SignsOffWithTwo).ShouldBe([true, true, true, true, false]);
-        ReviewLevels.All.Select(level => level.Patience).ShouldBe([3, 2, 1, 1, 1]);
         ReviewLevels.All.Select(level => level.ReviewsLandChange).ShouldBe([true, false, false, false, false]);
     }
 
@@ -39,9 +38,9 @@ public sealed class ReviewLevelsTests
     }
 
     [Fact]
-    public void All_Always_OfferEveryLevelButExhaustive()
+    public void All_Always_OfferEveryLevel()
     {
-        ReviewLevels.All.Select(level => level.Offered).ShouldBe([false, true, true, true, true]);
+        ReviewLevels.All.Select(level => level.Offered).ShouldBe([true, true, true, true, true]);
     }
 
     [Fact]

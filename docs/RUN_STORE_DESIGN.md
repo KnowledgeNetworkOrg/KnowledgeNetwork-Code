@@ -1114,3 +1114,18 @@ A run may now choose where each role's agent compacts mid-run, overriding the ha
   it, including a resumed ask and a loop-inserted Fix or Check. Null is the harness setting.
 - **The layout does not change.** `Picks` and the steps are stored as JSON, so both fields need no
   new column. The store stays at version 11, and no run is wiped.
+
+## 27. Addendum, 2026-10-28 - the review loop's progress mark is gone, and its cutoff is stored (#418)
+
+The review loop no longer pauses on a repeated finding, so a step no longer records one:
+
+- **The stored step loses `hadNoProgress`.** `RunStep.HadNoProgress` goes with the `(again)` mark and
+  the reply reader that wrote it. A row still holding the key reads it as unknown and drops it.
+- **The stored step gains `endedAtNitCutoff`.** It is true on the Review that ended an Exhaustive
+  run's review loop at the Nit cutoff (ADR-013 §4), which the ledger marks the open Nits from. A
+  row written without it reads as false.
+- **A Retry clears it,** as it clears the flag: `Retry` writes both back to false, because
+  `Recording` reads null as "nothing new" and a retried Review would otherwise keep the last
+  attempt's cutoff.
+- **The layout does not change.** The steps are stored as JSON, so neither field needs a new
+  column. The store stays at version 11, and no run is wiped.

@@ -61,14 +61,6 @@ public sealed record AgentStepResult
     public Flag? Flag { get; init; }
 
     /// <summary>
-    /// Whether a repeat review marked one of its Must fix findings with <c>(again)</c>, saying it
-    /// repeats a finding that was under Must fix earlier in the review thread it was handed (#212,
-    /// #309): one that was only under Optional or Nit before is new, not a repeat. Another round
-    /// will not change it, so the coordinator asks the person rather than sending the loop round.
-    /// </summary>
-    public bool HadNoProgress { get; init; }
-
-    /// <summary>
     /// The locked files this step's commit changed, which a person must allow or drop before the
     /// change is published (ADR-010, addendum of 2026-10-13). Empty when it changed none.
     /// </summary>

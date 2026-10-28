@@ -206,22 +206,6 @@ public static class ReplyJudge
         rest.TrimEnd('.').Trim().ToLowerInvariant() is "" or "none" or "n/a" or "no" or "nothing" or "no flag";
 
     /// <summary>
-    /// Whether a review marked one of its Must fix findings with <c>(again)</c>, saying it repeats
-    /// a finding that was under Must fix earlier in the review thread it was handed (#212, #309).
-    /// Read off the marker's own text, so the exact form is what counts rather than a guess at
-    /// what the reviewer meant.
-    /// </summary>
-    internal static bool NoProgressIn(string message)
-    {
-        // The mark only means anything on a Must fix finding, and a repeat review is told to put it
-        // at the end of one. Reading the whole reply would also match "(again)" in an Optional
-        // finding, an assumption or a scope note, and a passing review would then stop the loop at
-        // a decision as though it had made no progress.
-        return StepReply.MustFixFindingsOf(message)
-            .Any(finding => finding.Contains("(again)", StringComparison.OrdinalIgnoreCase));
-    }
-
-    /// <summary>
     /// A line that is only list, heading, bold or code marks, then the word Verify, then a colon.
     /// </summary>
     /// <remarks>

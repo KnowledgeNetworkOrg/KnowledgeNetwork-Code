@@ -1104,3 +1104,39 @@ The same holding applied to the locked-files decision answered Allow or Drop as 
 before it carried concerns (ADR-014's addendum of 2026-10-14 already moves a held file into the
 round's one pause, where a person answers each file). That decision's old code is deleted too, and
 a hand-written row of that shape reads as a pause of one concern made from its sentence.
+
+## Addendum, 2026-10-28 — only the person's limit stops the review loop (#418)
+
+§6's progress measure is not built, and the review loop no longer pretends it is. The `(again)` mark is
+gone from the review prompt and the reply reader, `ReviewLevelForm.Patience` is gone, and a repeated or
+unchanged finding no longer pauses. A repeated finding is simply an open finding: the loop goes round
+until a review is clean or the step's own `MaxFixes` is reached. The limits themselves stay the
+person's settings, as the addendum of 2026-10-13 says, and the Land loop's repeat rule is untouched
+(#419 is its own card).
+
+What the limit's decision says is now filled from the ledger. Its sentence is "`N` rounds of review
+did not reach a clean review, and `M` required finding(s) ...", or that no required finding is open
+when the count is zero, where required means a bucket the
+level fixes (§3) and open means `Open` or `ClaimedFixed`. This replaces the bare sentence in §6 and
+applies to the review block and to the older non-block Review alike; the older path counts the finding
+the review has just pressed as well as what the run held before it.
+
+## Addendum, 2026-10-28 — Exhaustive's Nit cutoff, and the conflict judge's counts (#418)
+
+§4 gains a cutoff for Exhaustive, the one level that fixes Nits. When an Exhaustive review reaches its
+limit with only Nits open and a verdict that does not ask for a revision, another round is as far as it
+can get, so the loop passes instead of pausing. Passing is still the sign-off: if a Fix came after the
+Check last passed, the Check runs again, as it does after any clean review. The cutoff does not add the
+second reviewer's sign-off round: it ends at the Review that reached the limit. The step records that it
+ended at the cutoff; the ledger marks every still-open Nit `Left`
+with the answer "not fixed: past the Nit cutoff"; and "What the run did" lists those Nits, with their
+files and lines, directly after the level line.
+
+The conflict judge is now handed real `openFindings` and `lowestOpenFindings` numbers for a run that
+carries the review block. Open counts the required findings still `Open` or `ClaimedFixed`, as
+`IsClean` counts them, so a finding a Fix only claimed fixed still counts until the Check or Review
+that ends the round closes it; the low is
+the lowest such count taken at round ends from the block's first Check, and it starts again after a
+`Continue with feedback` at a block decision that is not asked again. A held-files pause, or one asked
+again, starts nothing. A run without the block gets neither number: the low is anchored at the block's
+first Check. §3's Exhaustive is also offered in the pick now that it has this cutoff.

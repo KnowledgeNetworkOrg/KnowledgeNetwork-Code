@@ -8,13 +8,13 @@ import {
 } from './levels'
 import type { ReviewLevel } from './settings'
 
-// The list as the server serves it: Exhaustive is not offered yet.
+// The list as the server serves it: every level is offered.
 const SERVED: ReviewLevel[] = [
   {
     name: 'Exhaustive',
     description: 'Fix every finding.',
     secondReviewer: 'joins after 2 reviews, and signs off',
-    offered: false,
+    offered: true,
   },
   {
     name: 'Strict',
@@ -43,8 +43,9 @@ const SERVED: ReviewLevel[] = [
 ]
 
 describe('offeredLevels', () => {
-  it('offeredLevels_ServedList_LeavesOutWhatIsNotOfferedYet', () => {
+  it('offeredLevels_ServedList_KeepsEveryOfferedLevel', () => {
     expect(offeredLevels(SERVED).map((level) => level.name)).toEqual([
+      'Exhaustive',
       'Strict',
       'Balanced',
       'Lenient',
@@ -82,8 +83,8 @@ describe('preselectedLevel', () => {
     expect(preselectedLevel(undefined, SERVED)).toBe(DEFAULT_LEVEL)
   })
 
-  it('preselectedLevel_ConfiguredExhaustive_FallsBackToBalanced', () => {
-    expect(preselectedLevel('Exhaustive', SERVED)).toBe(DEFAULT_LEVEL)
+  it('preselectedLevel_ConfiguredExhaustive_IsExhaustive', () => {
+    expect(preselectedLevel('Exhaustive', SERVED)).toBe('Exhaustive')
   })
 
   it('preselectedLevel_ConfiguredUnknown_FallsBackToBalanced', () => {
@@ -108,8 +109,8 @@ describe('levelKept', () => {
     expect(levelKept('', 'Strict', SERVED)).toBe('Strict')
   })
 
-  it('levelKept_HeldLevelNoLongerOffered_TakesThePreselectedOne', () => {
-    expect(levelKept('Exhaustive', 'Minimal', SERVED)).toBe('Minimal')
+  it('levelKept_HeldLevelNotServed_TakesThePreselectedOne', () => {
+    expect(levelKept('Sometimes', 'Minimal', SERVED)).toBe('Minimal')
   })
 
   it('levelKept_NothingServed_IsEmptySoTheServerChooses', () => {

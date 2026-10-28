@@ -621,7 +621,7 @@ export const settings = (): SettingsView => ({
       name: 'Exhaustive',
       description: 'Fix every finding, Nits included.',
       secondReviewer: 'joins after 2 reviews, and signs off',
-      offered: false,
+      offered: true,
     },
     {
       name: 'Strict',

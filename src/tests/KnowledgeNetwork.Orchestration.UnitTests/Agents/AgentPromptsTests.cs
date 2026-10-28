@@ -456,8 +456,6 @@ public sealed class AgentPromptsTests
         prompt.ShouldContain("better with it. Each names the file and line.", Case.Sensitive);
         prompt.ShouldContain("layout. Each names the file and line.", Case.Sensitive);
         prompt.ShouldContain(
-            "only under Optional or Nit before", Case.Sensitive);
-        prompt.ShouldContain(
             "the change is right without it, and better with it", Case.Sensitive);
     }
 
@@ -1324,43 +1322,15 @@ public sealed class AgentPromptsTests
     }
 
     [Fact]
-    public void Review_Always_MentionsTheFlagTheScopeHeadingAndTheAgainMark()
+    public void Review_Always_MentionsTheFlagAndTheScopeHeading()
     {
-        // A Review gets the same two, and the `(again)` mark a repeat review uses on a Must fix
-        // finding that was already under Must fix, which is what makes the loop ask the person on
-        // no progress.
+        // A Review gets the same two as a Fix: the FLAG line with the fixed category list, and the
+        // heading under which a non-blocking scope observation is written.
         var prompt = AgentPrompts.Review(Brief, "the plan", "the previous", "the change");
 
         prompt.ShouldContain("FLAG:", Case.Sensitive);
         prompt.ShouldContain("conflict, scope, ambiguous, test-contract, adr, risky, unverifiable", Case.Sensitive);
         prompt.ShouldContain("Noticed outside this card's scope", Case.Sensitive);
-        prompt.ShouldContain("(again)", Case.Sensitive);
-    }
-
-    [Fact]
-    public void Review_WithAThread_TellsTheReviewerToMarkOnlyARepeatOfAnEarlierMustFix()
-    {
-        // The prompt's rule, not a reviewer's behaviour: a finding promoted from Optional to Must
-        // fix is new as a Must fix, because the fixing step was never asked to fix it (unless a person's
-        // answer named it, which a Fix has been told to fix since the answer rule), so it earns
-        // a round rather than the stop a real repeat brings. The sentence is fixed text, so this
-        // pins it with a thread present, which is where it matters.
-        var thread = new[]
-        {
-            new AgentPrompts.ThreadEntry("Review, round 1", "REVISE\n\nMust fix:\n1. Not buffered."),
-        };
-
-        var prompt = AgentPrompts.Review(Brief, "the plan", "the previous", "the change", thread);
-
-        prompt.ShouldContain(
-            $"mark a {StepReply.MustFixHeading} finding with `(again)` at the end of that finding when it"
-            + $" repeats a finding that was under {StepReply.MustFixHeading} anywhere in the thread",
-            Case.Sensitive);
-        prompt.ShouldContain(
-            $"Do not mark one that was only under {StepReply.OptionalHeading} or {StepReply.NitHeading} before: it is new as a"
-            + $" {StepReply.MustFixHeading}, because the fixing step was never asked to fix it, unless a person's"
-            + " answer in the thread named it",
-            Case.Sensitive);
     }
 
     [Fact]
@@ -1714,7 +1684,7 @@ public sealed class AgentPromptsTests
     }
 
     [Fact]
-    public void SecondReview_Always_HoldsNoThreadAndNoAgainInstruction()
+    public void SecondReview_Always_HoldsNoThread()
     {
         var prompt = AgentPrompts.For(
             StepRole.SecondReview,
@@ -1728,7 +1698,6 @@ public sealed class AgentPromptsTests
 
         prompt.ShouldNotContain("<review-thread>", Case.Sensitive);
         prompt.ShouldNotContain("the earlier replies", Case.Sensitive);
-        prompt.ShouldNotContain("(again)", Case.Sensitive);
         prompt.ShouldNotContain("If a review thread is above", Case.Sensitive);
     }
 

@@ -9,6 +9,9 @@ namespace KnowledgeNetwork.Orchestration.Runs.RunModel;
 /// </remarks>
 public static class FindingsLedger
 {
+    /// <summary>What a Nit left past the cutoff is answered with (ADR-013 §4).</summary>
+    public const string NitCutoffReason = "past the Nit cutoff";
+
     /// <summary>The number one more than the highest any finding ID already uses, or 1.</summary>
     /// <remarks>A dropped step's numbers count too, so one is never given again.</remarks>
     public static int NextNumber(Run run)
@@ -47,6 +50,63 @@ public static class FindingsLedger
         var state = Apply(run, position + 1);
 
         return state.Order.Select(id => state.Findings[id].ToLedgerFinding()).ToList();
+    }
+
+    /// <summary>The required findings still open, and the lowest that count has been (ADR-013 §6).</summary>
+    /// <remarks>
+    /// The low is taken at each round's end from the block's first Check, and starts again after a
+    /// Continue with feedback at the block's own decision. A pause carrying only held files, or one
+    /// asked again, starts nothing.
+    /// </remarks>
+    public static (int Open, int? Low) RequiredOpen(Run run)
+    {
+        var fixes = ReviewLevels.Of(run).Fixes;
+        var open = OpenAt(run, run.Steps.Count - 1, fixes);
+        int? low = null;
+
+        for (var position = FirstBlockCheck(run); position < run.Steps.Count; position++)
+        {
+            var step = run.Steps[position];
+
+            if (ResetsTheLow(step))
+            {
+                low = null;
+            }
+            else if (LoopRules.EndsARound(run, position))
+            {
+                var count = OpenAt(run, position, fixes);
+
+                low = low is null ? count : Math.Min(low.Value, count);
+            }
+        }
+
+        return (open, low);
+    }
+
+    private static int OpenAt(Run run, int position, IReadOnlyList<FindingBucket> fixes) =>
+        position < 0
+            ? 0
+            : After(run, position).Count(finding =>
+                finding.Status is FindingStatus.Open or FindingStatus.ClaimedFixed
+                && fixes.Contains(finding.Bucket));
+
+    private static bool ResetsTheLow(RunStep step) =>
+        LoopRules.IsDecision(step)
+        && LoopRules.AnswerAt(step) == DecideAnswer.ContinueWithFeedback
+        && step.BlockPart is not null
+        && !LoopRules.IsAskedAgain(step);
+
+    private static int FirstBlockCheck(Run run)
+    {
+        for (var position = 0; position < run.Steps.Count; position++)
+        {
+            if (run.Steps[position] is { Kind: RunStepKind.Check, BlockPart: not null })
+            {
+                return position;
+            }
+        }
+
+        return 0;
     }
 
     /// <summary>What a step at <paramref name="position"/> is handed and may press about.</summary>
@@ -225,6 +285,11 @@ public static class FindingsLedger
             if (LoopRules.IsDecision(step) && LoopRules.AnswerAt(step) == DecideAnswer.ContinueWithoutResolution)
             {
                 LeaveLoop(state, step, steps, blockRun);
+            }
+
+            if (step.EndedAtNitCutoff)
+            {
+                LeaveNits(state, step);
             }
         }
 
@@ -412,6 +477,31 @@ public static class FindingsLedger
             {
                 finding.Status = FindingStatus.Left;
             }
+        }
+    }
+
+    /// <summary>Marks Left every open Nit a review left past the cutoff, with the reason the pull request reads.</summary>
+    private static void LeaveNits(State state, RunStep step)
+    {
+        foreach (var finding in state.Values)
+        {
+            if (finding.Status is not (FindingStatus.Open or FindingStatus.ClaimedFixed)
+                || finding.Bucket != FindingBucket.Nit)
+            {
+                continue;
+            }
+
+            finding.Status = FindingStatus.Left;
+            finding.History.Add(new FindingHistory
+            {
+                Step = step.Id,
+                Answer = new FindingAnswer
+                {
+                    Id = finding.Id,
+                    Answer = FindingAnswerKind.NotFixed,
+                    Because = NitCutoffReason,
+                },
+            });
         }
     }
 

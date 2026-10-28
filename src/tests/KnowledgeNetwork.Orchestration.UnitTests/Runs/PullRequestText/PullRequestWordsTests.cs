@@ -756,6 +756,50 @@ public sealed partial class PullRequestWordsTests
     }
 
     [Fact]
+    public async Task Body_ReviewEndedAtTheNitCutoff_ListsTheNitsAfterTheLevel()
+    {
+        // The cutoff is where the run stopped, so the Nits it left are named in "What the run did",
+        // beside the level that made them required.
+        var run = ReviewedRun().Recording(
+            3,
+            "review-commit",
+            null,
+            verdict: ReviewVerdict.Pass,
+            findings: new StepFindings
+            {
+                Reports =
+                [
+                    new FindingReport
+                    {
+                        Id = "R1-1",
+                        Bucket = FindingBucket.Nit,
+                        What = "The Reader's name is vague.",
+                        File = "src/Reader.cs",
+                        Line = 12,
+                        Breaks = "The card names it a buffer.",
+                    },
+                    new FindingReport
+                    {
+                        Id = "R1-2",
+                        Bucket = FindingBucket.Nit,
+                        What = "The test's name is vague.",
+                        Breaks = "The card names the test.",
+                    },
+                ],
+            },
+            endedAtNitCutoff: true) with { Level = ReviewLevels.ExhaustiveName };
+
+        var words = new PullRequestWords(new BodyCommits("PASS\n\nMust fix: none."), NullLogger<PullRequestWords>.Instance);
+        var body = await words.BodyAsync(run, DiffSize.Nothing);
+
+        var level = body.IndexOf("The review level was", StringComparison.Ordinal);
+        var cutoff = body.IndexOf("It left 2 Nits past the Nit cutoff: R1-1 (src/Reader.cs:12), R1-2.", StringComparison.Ordinal);
+
+        level.ShouldBeGreaterThanOrEqualTo(0);
+        cutoff.ShouldBeGreaterThan(level);
+    }
+
+    [Fact]
     public async Task Body_WithNoOpenFindings_OmitsTheContinuedHeading()
     {
         // A clean review has nothing open to list, even when the person continued without

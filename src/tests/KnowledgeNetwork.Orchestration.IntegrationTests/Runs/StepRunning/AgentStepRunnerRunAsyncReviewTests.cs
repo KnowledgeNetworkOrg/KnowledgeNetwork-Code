@@ -49,44 +49,6 @@ public sealed class AgentStepRunnerRunAsyncReviewTests : AgentStepRunnerTestsBas
     }
 
     [NeedsGitFact]
-    public async Task RunAsync_ReviewMarksAFindingAgain_ReadsNoProgress()
-    {
-        // A repeat review that marks a Must fix finding with `(again)` is reporting no progress, not
-        // a fresh finding: another round would not change it. This is the one runner test that the
-        // reply reaches NoProgressIn; the headings it may arrive under are ReplyJudgeTests' rows.
-        using var repository = await TempRepository.NewAsync();
-
-        var agent = ScriptedAgent.Reviewing(
-            AgentStepRunnerBuilder.Buttons, "REVISE", "Must fix:\n1. src/Reader.cs:2 does not buffer. (again)");
-        var result = await new AgentStepRunnerBuilder(new TestAgentRegistry(agent), repository.Commits)
-            .Build()
-            .RunAsync(
-                RunWithALoop(repository.Path, null, (RunStepOrigin.ReviewLoop, 0), (RunStepOrigin.ReviewLoop, 1)),
-                5,
-                Brief);
-
-        result.HadNoProgress.ShouldBeTrue();
-    }
-
-    [NeedsGitFact]
-    public async Task RunAsync_FirstReviewMarksAFindingAgain_ReadsNoProgressFalse()
-    {
-        // A run's first review has no earlier finding to repeat, so an (again) mark means nothing;
-        // reading it as no progress would pause a run that never went round. This is the guard on
-        // the reviewBefore condition written inline where the result is built.
-        using var repository = await TempRepository.NewAsync();
-
-        var agent = ScriptedAgent.Reviewing(
-            AgentStepRunnerBuilder.Buttons, "REVISE", "Must fix:\n1. src/Reader.cs:2 does not buffer. (again)");
-        var result = await new AgentStepRunnerBuilder(new TestAgentRegistry(agent), repository.Commits)
-            .Build()
-            .RunAsync(AllKinds(repository), 3, Brief);
-
-        result.Succeeded.ShouldBeTrue();
-        result.HadNoProgress.ShouldBeFalse();
-    }
-
-    [NeedsGitFact]
     public async Task RunAsync_ReviewGivesNoVerdict_RecordCarriesTheReason()
     {
         // A failed step has no later commit to fill its sentence in, so the record written before its

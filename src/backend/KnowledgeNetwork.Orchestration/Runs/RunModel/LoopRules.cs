@@ -65,16 +65,10 @@ public sealed record ReviewLevelForm
                 ? "signs off"
                 : null;
 
-    /// <summary>Rounds without progress before the run pauses, fixed in code rather than by the settings. #418 reads it.</summary>
-    public required int Patience { get; init; }
-
     /// <summary>Whether the Land loop's change is reviewed, which no review sees in this card. #422 reads it.</summary>
     public bool ReviewsLandChange { get; init; }
 
-    /// <summary>
-    /// Whether a person can pick it now. The one place that says so, served to the pick and to
-    /// Settings: #418 turns Exhaustive on by changing it here.
-    /// </summary>
+    /// <summary>Whether a person can pick it now, served to the pick and to Settings.</summary>
     public bool Offered { get; init; } = true;
 
     /// <summary>Whether a review with this verdict sends the loop round.</summary>
@@ -100,11 +94,10 @@ public static class ReviewLevels
     {
         Name = ExhaustiveName,
         Description = "Fix every finding, Nits included, and leave only what is out of scope or impossible.",
-        Offered = false,
+        Offered = true,
         Fixes = [FindingBucket.MustFix, FindingBucket.Optional, FindingBucket.Nit],
         SecondReviewerAfter = 2,
         SignsOffWithTwo = true,
-        Patience = 3,
         ReviewsLandChange = true,
     };
 
@@ -115,7 +108,6 @@ public static class ReviewLevels
         Fixes = [FindingBucket.MustFix, FindingBucket.Optional],
         SecondReviewerAfter = 3,
         SignsOffWithTwo = true,
-        Patience = 2,
         ReviewsLandChange = false,
     };
 
@@ -125,7 +117,6 @@ public static class ReviewLevels
         Description = "Fix Must fix and Optional findings; Nits may be left.",
         Fixes = [FindingBucket.MustFix, FindingBucket.Optional],
         SignsOffWithTwo = true,
-        Patience = 1,
         ReviewsLandChange = false,
     };
 
@@ -135,7 +126,6 @@ public static class ReviewLevels
         Description = "Fix Must fix findings only; Optional and Nit findings may be left.",
         Fixes = [FindingBucket.MustFix],
         SignsOffWithTwo = true,
-        Patience = 1,
         ReviewsLandChange = false,
     };
 
@@ -145,7 +135,6 @@ public static class ReviewLevels
         Description = "Fix Must fix findings only; one reviewer signs off.",
         Fixes = [FindingBucket.MustFix],
         SignsOffWithTwo = false,
-        Patience = 1,
         ReviewsLandChange = false,
     };
 
@@ -348,6 +337,9 @@ public sealed record LoopDecision
 
     /// <summary>An answer the loop could not take: logged as a warning, and nothing is written. A log message template with one placeholder, {RunId}.</summary>
     public string? NotTakenWarning { get; init; }
+
+    /// <summary>True when the loop stopped at the Nit cutoff, leaving the open Nits behind.</summary>
+    public bool LeftNitsAtCutoff { get; init; }
 }
 
 /// <summary>One decision a loop stopped at, and what a person reads and chose there.</summary>
@@ -398,8 +390,6 @@ public static class LoopRules
     /// <summary>The sentence of the one decision a round with two reviewers stops at when either asks a question.</summary>
     public const string ReviewersAskSentence = "The reviewers have something to ask the person.";
 
-    private const string RepeatedFindingReason = "The review repeated an earlier finding, so another round will not change it.";
-
     /// <summary>What an answered decision's sentence adds after its reason.</summary>
     public const string ContinueWithFeedbackEnding = " — Continued with feedback.";
 
@@ -417,10 +407,25 @@ public static class LoopRules
     public static string CheckLimitReason(int limit) =>
         $"{RoundsOf(limit)} of fixes did not make the check pass.";
 
+    /// <summary>The reason a review at its limit asks the person with, naming what it leaves open.</summary>
+    public static string ReviewLimitReason(int limit, Run run)
+    {
+        var (open, _) = FindingsLedger.RequiredOpen(run);
+
+        var left = open switch
+        {
+            0 => "no required finding is still open",
+            1 => "1 required finding is still open",
+            _ => $"{open} required findings are still open",
+        };
+
+        return $"{RoundsOf(limit)} of review did not reach a clean review, and {left}.";
+    }
+
     /// <summary>
-    /// Its limit is the judged Review's own MaxFixes, so a Review with none never adds a round, and
-    /// never stops at a decision on a FLAG or a repeated finding either. It also owns the review
-    /// block's Check (ADR-013 §1): the limit of the block's test Fixes is that Check's own MaxFixes.
+    /// Its limit is the judged Review's own MaxFixes, so a Review with none never adds a round. It
+    /// also owns the review block's Check (ADR-013 §1): the limit of the block's test Fixes is that
+    /// Check's own MaxFixes.
     /// </summary>
     public static readonly LoopForm Review = new()
     {
@@ -1299,25 +1304,30 @@ public static class LoopRules
 
         // Only a running review loop pauses: the workflow Review that starts one, with a bound, or a
         // step the loop inserted. A Review with no bound starts no loop, and a workflow step in the
-        // Review stage is not the loop's, so a flag or an (again) from either is the run's own.
+        // Review stage is not the loop's, so a flag from either is the run's own.
         if (step.Origin != RunStepOrigin.ReviewLoop && step.MaxFixes is null)
         {
             return new LoopDecision { Loop = loop, Kind = LoopDecisionKind.Nothing, Outcome = LoopOutcome.Passes };
         }
 
-        // Asking the person wins over going again, so a flag or a repeat is read first.
+        // Asking the person wins over going again, so a flag is read first.
         if (result.Flag is { } flag)
         {
             return AsksThePersonAfter(
                 run, position, loop, $"{flag.Category}: {flag.Question}", reviewerQuestion: true);
         }
 
-        if (step.Kind == RunStepKind.Review && result.HadNoProgress)
+        if (step.MaxFixes is not { } bound)
         {
-            return AsksThePersonAfter(run, position, loop, RepeatedFindingReason);
+            return new LoopDecision { Loop = loop, Kind = LoopDecisionKind.Nothing, Outcome = LoopOutcome.Passes };
         }
 
-        if (!ReviewLevels.Of(run).GoesRoundOn(result.Verdict) || step.MaxFixes is not { } bound)
+        // The review is judged with its own presses applied, so a finding it has just raised counts.
+        var judged = run.Recording(position, null, null, verdict: result.Verdict, findings: result.Findings);
+
+        // A verdict that does not go round is still no clean review while a finding the level fixes
+        // is open, so the loop goes on as the block's does.
+        if (IsClean(judged, position))
         {
             return new LoopDecision { Loop = loop, Kind = LoopDecisionKind.Nothing, Outcome = LoopOutcome.Passes };
         }
@@ -1326,8 +1336,9 @@ public static class LoopRules
         // the draft stays open, and nothing after the Review is drawn as skipped.
         if (RoundsSinceLastDecision(run, position, loop) >= bound)
         {
-            return AsksThePersonAfter(
-                run, position, loop, $"{RoundsOf(bound)} of review did not reach a clean review.");
+            return ReviewLevels.Of(run).Fixes.Contains(FindingBucket.Nit) && CleanApartFromNits(judged, position)
+                ? LeftOnlyNits(loop)
+                : AsksThePersonAfter(run, position, loop, ReviewLimitReason(bound, judged));
         }
 
         return new LoopDecision
@@ -1453,16 +1464,11 @@ public static class LoopRules
             return new LoopDecision { Loop = loop, Kind = LoopDecisionKind.Nothing, Outcome = LoopOutcome.Passes };
         }
 
-        // Asking the person wins over going again, so a flag or a repeat is read first.
+        // Asking the person wins over going again, so a flag is read first.
         if (result.Flag is { } flag)
         {
             return AsksThePersonAfter(
                 run, position, loop, $"{flag.Category}: {flag.Question}", reviewerQuestion: true, blockPart: part);
-        }
-
-        if (result.HadNoProgress)
-        {
-            return AsksThePersonAfter(run, position, loop, RepeatedFindingReason, blockPart: part);
         }
 
         if (IsClean(judged, position))
@@ -1489,8 +1495,10 @@ public static class LoopRules
 
         if (ReviewFixesSinceDecision(run, position) >= bound)
         {
-            return AsksThePersonAfter(
-                run, position, loop, $"{RoundsOf(bound)} of review did not reach a clean review.", blockPart: part);
+            return level.Fixes.Contains(FindingBucket.Nit) && CleanApartFromNits(judged, position)
+                ? SignedOff(run, position) with { LeftNitsAtCutoff = true }
+                : AsksThePersonAfter(
+                    run, position, loop, ReviewLimitReason(bound, judged), blockPart: part);
         }
 
         var secondJoins = HadSecondReviewer(run)
@@ -1515,15 +1523,15 @@ public static class LoopRules
 
     /// <summary>
     /// A round with two reviewers judged once the second has ended (ADR-013 §4, §5): a flag from
-    /// either, then a repeat from the journey reviewer, then both clean, then the round limit, and
-    /// otherwise one Fix and both again. In a sign-off round the partner is the clean journey
-    /// Review before it.
+    /// either, then both clean, then the round limit, and otherwise one Fix and both again. In a
+    /// sign-off round the partner is the clean journey Review before it.
     /// </summary>
     private static LoopDecision AfterSecondReviewer(Run run, Run judged, int position, AgentStepResult result)
     {
         var step = run.Steps[position];
         var loop = Review.Name;
         var part = step.BlockPart!.Value;
+        var level = ReviewLevels.Of(run);
         int? journey = PartnerOf(run, position) is { } partner && partner < position ? partner : null;
 
         var asked = new List<ReviewerFlag>();
@@ -1547,12 +1555,6 @@ public static class LoopRules
             };
         }
 
-        // The second reviewer has no thread to mark a repeat in, so only the journey reviewer's counts.
-        if (journey is { } repeating && run.Steps[repeating].HadNoProgress)
-        {
-            return AsksThePersonAfter(run, position, loop, RepeatedFindingReason, blockPart: part);
-        }
-
         if ((journey is not { } reviewed || IsClean(judged, reviewed)) && IsClean(judged, position))
         {
             return SignedOff(run, position);
@@ -1567,8 +1569,12 @@ public static class LoopRules
 
         if (ReviewFixesSinceDecision(run, position) >= bound)
         {
-            return AsksThePersonAfter(
-                run, position, loop, $"{RoundsOf(bound)} of review did not reach a clean review.", blockPart: part);
+            return level.Fixes.Contains(FindingBucket.Nit)
+                && (journey is not { } reviewedEarlier || CleanApartFromNits(judged, reviewedEarlier))
+                && CleanApartFromNits(judged, position)
+                    ? SignedOff(run, position) with { LeftNitsAtCutoff = true }
+                    : AsksThePersonAfter(
+                        run, position, loop, ReviewLimitReason(bound, judged), blockPart: part);
         }
 
         return new LoopDecision
@@ -1590,7 +1596,14 @@ public static class LoopRules
     /// ledger after it, and neither is any it raised again, whoever raised it first. The run must
     /// carry the step's presses.
     /// </summary>
-    private static bool IsClean(Run run, int position)
+    private static bool IsClean(Run run, int position) =>
+        IsCleanIn(run, position, ReviewLevels.Of(run).Fixes);
+
+    /// <summary>Whether the Review is clean if only the buckets given count, the Nit cutoff's own check.</summary>
+    private static bool CleanApartFromNits(Run run, int position) =>
+        IsCleanIn(run, position, [.. ReviewLevels.Of(run).Fixes.Where(bucket => bucket != FindingBucket.Nit)]);
+
+    private static bool IsCleanIn(Run run, int position, IReadOnlyList<FindingBucket> fixes)
     {
         var step = run.Steps[position];
         var level = ReviewLevels.Of(run);
@@ -1608,10 +1621,20 @@ public static class LoopRules
 
         return !FindingsLedger.After(run, position).Any(finding =>
             finding.Status is FindingStatus.Open or FindingStatus.ClaimedFixed
-            && level.Fixes.Contains(finding.Bucket)
+            && fixes.Contains(finding.Bucket)
             && ((finding.RaisedByKind == RunStepKind.Review && finding.RaisedByRole == role)
                 || raisedAgain.Contains(finding.Id)));
     }
+
+    /// <summary>A non-block Review that stops at its limit with only Nits open passes, leaving them for the pull request.</summary>
+    private static LoopDecision LeftOnlyNits(RunStepOrigin loop) =>
+        new()
+        {
+            Loop = loop,
+            Kind = LoopDecisionKind.Nothing,
+            Outcome = LoopOutcome.Passes,
+            LeftNitsAtCutoff = true,
+        };
 
     private static bool HadSecondReviewer(Run run) =>
         run.Steps.Any(step => IsBlockReview(step) && RoleOf(step) == ReviewerRole.Second);

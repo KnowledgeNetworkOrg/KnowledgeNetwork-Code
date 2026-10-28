@@ -9,10 +9,10 @@ public sealed record JudgeNumbers
     /// <summary>The rounds the loop added since its last decision; filled by this card (#440).</summary>
     public int? RoundsSinceLastDecision { get; init; }
 
-    /// <summary>The findings the ledger holds open; filled by #418.</summary>
+    /// <summary>The required findings the ledger holds open; filled by #418.</summary>
     public int? OpenFindings { get; init; }
 
-    /// <summary>The lowest the open findings have been; filled by #418.</summary>
+    /// <summary>The lowest that count has been; filled by #418.</summary>
     public int? LowestOpenFindings { get; init; }
 
     /// <summary>What the run has cost so far; filled by #411.</summary>

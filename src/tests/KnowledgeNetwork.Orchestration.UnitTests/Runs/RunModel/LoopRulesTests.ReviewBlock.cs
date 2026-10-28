@@ -410,7 +410,84 @@ public sealed partial class LoopRulesTests
 
         decision.Outcome.ShouldBe(LoopOutcome.AskThePerson);
         decision.Change!.Added[0].BlockPart.ShouldBe(ReviewsPart);
-        decision.Change.Added[0].Detail.ShouldBe("One round of review did not reach a clean review.");
+        decision.Change.Added[0].Detail.ShouldBe(
+            "One round of review did not reach a clean review, and no required finding is still open.");
+    }
+
+    [Fact]
+    public void AfterStepEnded_ReviewAtItsLimitWithARequiredFindingOpen_SaysOneIsStillOpen()
+    {
+        // The limit names what is left, counted from the ledger with the review's own presses applied.
+        var last = BlockReview(RL, 1) with { MaxFixes = 1 };
+        var run = Around(BlockCheck(W, null), BlockReview(W, null) with { MaxFixes = 1 }, BlockFix(ReviewsPart, 1), last);
+
+        var decision = Ended(
+            run,
+            Position(run, last),
+            verdict: ReviewVerdict.Revise,
+            findings: Presses(Found("R1-1", FindingBucket.MustFix)));
+
+        decision.Outcome.ShouldBe(LoopOutcome.AskThePerson);
+        decision.Change!.Added[0].Detail.ShouldBe(
+            "One round of review did not reach a clean review, and 1 required finding is still open.");
+    }
+
+    [Theory]
+    [InlineData(ReviewLevels.MinimalName, FindingBucket.Optional, ReviewVerdict.Minor)]
+    [InlineData(ReviewLevels.BalancedName, FindingBucket.Nit, ReviewVerdict.Pass)]
+    public void AfterStepEnded_ReviewWithOnlyAnUnrequiredFinding_EndsWithoutAsking(
+        string level,
+        FindingBucket bucket,
+        ReviewVerdict verdict)
+    {
+        // The clean review is decided before the limit is looked at: an Optional finding is not
+        // required at Minimal, a Nit not at Balanced, so neither sends the run to the person.
+        var last = BlockReview(RL, 1) with { MaxFixes = 1 };
+        var run = AtLevel(
+            level,
+            BlockCheck(W, null),
+            BlockReview(W, null) with { MaxFixes = 1 },
+            BlockFix(ReviewsPart, 1),
+            last);
+
+        var decision = Ended(
+            run,
+            6,
+            verdict: verdict,
+            findings: Presses(Found("R1-1", bucket)));
+
+        decision.Outcome.ShouldNotBe(LoopOutcome.AskThePerson);
+        (decision.Change?.Added ?? []).ShouldNotContain(step => step.Kind == RunStepKind.Edit);
+    }
+
+    [Fact]
+    public void AfterStepEnded_ExhaustiveReviewAtItsLimitWithOnlyNits_PassesAtTheCutoffAndStillAddsTheCheck()
+    {
+        // Under Exhaustive a Nit is required, but a round that left only Nits is as far as another
+        // round can get, so it passes and the Nits are listed on the pull request instead. Passing
+        // is still the sign-off, so a Fix that came after the Check brings the Check back.
+        var last = BlockReview(RL, 1) with { MaxFixes = 1 };
+        var run = AtLevel(
+            ReviewLevels.ExhaustiveName,
+            BlockCheck(W, null),
+            BlockReview(W, null) with { MaxFixes = 1 },
+            BlockFix(ReviewsPart, 1),
+            last);
+
+        var decision = Ended(
+            run,
+            6,
+            verdict: ReviewVerdict.Pass,
+            findings: Presses(Found("R1-1", FindingBucket.Nit)));
+
+        decision.Kind.ShouldBe(LoopDecisionKind.CheckAgain);
+        decision.Outcome.ShouldBe(LoopOutcome.Again);
+        decision.LeftNitsAtCutoff.ShouldBeTrue();
+        decision.SentenceAdded.ShouldBeNull();
+
+        var added = decision.Change!.Added.ShouldHaveSingleItem();
+
+        (added.Kind, added.BlockPart).ShouldBe((RunStepKind.Check, TestsPart));
     }
 
     [Fact]
@@ -500,6 +577,30 @@ public sealed partial class LoopRulesTests
     }
 
     [Fact]
+    public void AfterStepEnded_ContinueWithFeedbackAtTheLimit_GrantsAnotherBatch()
+    {
+        // The limit is per pause: answering its decision with feedback gives the reviews another
+        // batch of the same size rather than one more round at the limit.
+        var atLimit = BlockReview(RL, 2) with { MaxFixes = 2 };
+        var run = Around(
+            BlockCheck(W, null) with { MaxFixes = 2 }, BlockReview(W, null) with { MaxFixes = 2 },
+            BlockFix(ReviewsPart, 1), BlockReview(RL, 1) with { MaxFixes = 2 },
+            BlockFix(ReviewsPart, 2), atLimit);
+
+        Ended(run, Position(run, atLimit), verdict: ReviewVerdict.Revise).Outcome.ShouldBe(LoopOutcome.AskThePerson);
+
+        var last = BlockReview(RL, 3) with { MaxFixes = 2 };
+        var continued = Around(
+            BlockCheck(W, null) with { MaxFixes = 2 }, BlockReview(W, null) with { MaxFixes = 2 },
+            BlockFix(ReviewsPart, 1), BlockReview(RL, 1) with { MaxFixes = 2 },
+            BlockFix(ReviewsPart, 2), atLimit,
+            BlockDecision(ReviewsPart, 2, DecideAnswer.ContinueWithFeedback),
+            BlockFix(ReviewsPart, 3), last);
+
+        Ended(continued, Position(continued, last), verdict: ReviewVerdict.Revise).Outcome.ShouldBe(LoopOutcome.Again);
+    }
+
+    [Fact]
     public void AfterStepEnded_ReviewRaisesAFlag_AsksThePersonInTheReviewsPart()
     {
         var run = Around(BlockCheck(W, null), BlockReview(W, null));
@@ -524,17 +625,6 @@ public sealed partial class LoopRulesTests
         decision.Outcome.ShouldBe(LoopOutcome.AskThePerson);
         AssertDecision(decision.Change!.Added[0], RL, 1, "risky: May I delete the table?");
         decision.Change.Added[0].BlockPart.ShouldBe(ReviewsPart);
-    }
-
-    [Fact]
-    public void AfterStepEnded_RepeatReviewMarkedAgain_AsksThePersonInTheReviewsPart()
-    {
-        var run = Around(BlockCheck(W, null), BlockReview(W, null), BlockFix(ReviewsPart, 1), BlockReview(RL, 1));
-
-        var decision = Ended(run, 6, verdict: ReviewVerdict.Revise, noProgress: true);
-
-        decision.Outcome.ShouldBe(LoopOutcome.AskThePerson);
-        decision.Change!.Added[0].BlockPart.ShouldBe(ReviewsPart);
     }
 
     [Fact]

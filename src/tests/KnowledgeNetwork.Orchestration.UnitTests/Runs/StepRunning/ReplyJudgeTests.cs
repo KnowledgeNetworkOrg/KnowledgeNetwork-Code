@@ -70,18 +70,6 @@ public sealed partial class ReplyJudgeTests
         ReplyJudge.FlagOf($"Must fix: none.\n\n{line}").ShouldBeNull();
     }
 
-    [Theory]
-    [InlineData("Must fix:\n1. src/Reader.cs:2 does not buffer. (again)", true)]
-    [InlineData("**Must fix:**\n1. src/Reader.cs:2 does not buffer. (again)", true)]
-    [InlineData("## Must fix:\n1. src/Reader.cs:2 does not buffer. (again)", true)]
-    [InlineData("**Must fix**\n1. src/Reader.cs:2 does not buffer. (again)", true)]
-    [InlineData("Must fix: none.\n\nOptional:\n1. Consider buffering the reader (again).", false)]
-    [InlineData("Must fix:\n1. src/Reader.cs:2 does not buffer.\n\nAssumptions: the cache is shared (again).", false)]
-    public void NoProgressIn_MarkOnAMustFixFinding_ReadsIt(string reply, bool expected)
-    {
-        ReplyJudge.NoProgressIn(reply).ShouldBe(expected);
-    }
-
     [Fact]
     public void Judge_CheckPass_SucceedsAndStagesNothing()
     {

@@ -179,7 +179,7 @@ public static class AgentPrompts
         {questionsFile}{heldFilesFile}
         These are what the numbers mean:
         - `roundsSinceLastDecision`: how many rounds the loop has added since its last decision. It is 0 after the workflow's own Review or Check.
-        - `openFindings` and `lowestOpenFindings`: how many findings the run holds open, and the lowest that count has been. Empty until the tool keeps them.
+        - `openFindings` and `lowestOpenFindings`: how many required findings the run holds open, and the lowest that count has been. A number is empty only when the tool does not keep it.
         - `runCostSoFar` and `stepsWithoutCost`: what the run has cost so far, and how many agent steps reported no cost. Empty until the tool keeps them.
 
         For every one of these, an empty number is unknown, never zero.
@@ -703,7 +703,7 @@ public static class AgentPrompts
         {VerdictPress}
 
         {ReviewFindingPresses(findings)}Reply with:
-        {ReviewReply(AgainMarking)}
+        {ReviewReply()}
         """;
 
     /// <summary>
@@ -713,9 +713,8 @@ public static class AgentPrompts
     /// <remarks>
     /// Handed a summary of the history and not the history, so it does not simply agree with it: the
     /// card, the plan, the change, the step before and every finding the ledger knows, each with its
-    /// status and answer and the reviewer that raised it. There is no thread, so there is no
-    /// <c>(again)</c> to write either: it re-raises a problem under its existing id, and a repeat is
-    /// read from the reviewer alone. Its reply keeps the Review's headings, because the run reads the
+    /// status and answer and the reviewer that raised it. There is no thread: it re-raises a problem
+    /// under its existing id. Its reply keeps the Review's headings, because the run reads the
     /// same Must fix list from both.
     /// </remarks>
     public static string SecondReview(
@@ -756,17 +755,16 @@ public static class AgentPrompts
         {VerdictPress}
 
         {ReviewFindingPresses(findings, raiseAgain: SecondReviewRaiseAgain)}Reply with:
-        {ReviewReply("")}
+        {ReviewReply()}
         """;
 
     /// <summary>
     /// A Review's reply sections, shared with the second reviewer so the run reads the same Must fix
-    /// list from either. <paramref name="repeatMarking"/> is the sentence about marking a repeat, which
-    /// only a reviewer with a thread has.
+    /// list from either.
     /// </summary>
-    private static string ReviewReply(string repeatMarking) =>
+    private static string ReviewReply() =>
         $"""
-        1. A heading "{StepReply.MustFixHeading}:" and a numbered list. Only gaps that affect correctness or a requirement the card states; a change that breaks something that worked is always a {StepReply.MustFixHeading}. Each names the file and line, and either quotes the card line it breaks or states the exact behaviour that goes wrong. Write "none" if there are none.{repeatMarking}
+        1. A heading "{StepReply.MustFixHeading}:" and a numbered list. Only gaps that affect correctness or a requirement the card states; a change that breaks something that worked is always a {StepReply.MustFixHeading}. Each names the file and line, and either quotes the card line it breaks or states the exact behaviour that goes wrong. Write "none" if there are none.
         2. A heading "{StepReply.OptionalHeading}:" and a numbered list of findings worth fixing: the change is right without it, and better with it. Each names the file and line.
         3. A heading "{StepReply.NitHeading}:" and a numbered list of minor findings, such as wording, naming and layout. Each names the file and line. A finding that does not meet the {StepReply.MustFixHeading} rule goes under {StepReply.OptionalHeading} or {StepReply.NitHeading}, whichever fits.
         4. {FlagInstruction}
@@ -780,10 +778,6 @@ public static class AgentPrompts
     /// </summary>
     private static readonly string VerdictPress =
         $"Before you end, press the `submit_verdict` button once with your verdict: REVISE if there is at least one {StepReply.MustFixHeading} finding, MINOR if there is no {StepReply.MustFixHeading} finding and at least one {StepReply.OptionalHeading} finding, PASS if there is no {StepReply.MustFixHeading} and no {StepReply.OptionalHeading} finding; {StepReply.NitHeading}s may remain. If a press is refused, read why and press again. Do not write the verdict in your reply.";
-
-    /// <summary>For a Review with a thread: how it marks a Must fix finding that repeats one.</summary>
-    private static readonly string AgainMarking =
-        $" If a review thread is above, mark a {StepReply.MustFixHeading} finding with `(again)` at the end of that finding when it repeats a finding that was under {StepReply.MustFixHeading} anywhere in the thread. Do not mark one that was only under {StepReply.OptionalHeading} or {StepReply.NitHeading} before: it is new as a {StepReply.MustFixHeading}, because the fixing step was never asked to fix it, unless a person's answer in the thread named it.";
 
     /// <summary>
     /// What the second reviewer is for: it checks the answers against the code, because the reply

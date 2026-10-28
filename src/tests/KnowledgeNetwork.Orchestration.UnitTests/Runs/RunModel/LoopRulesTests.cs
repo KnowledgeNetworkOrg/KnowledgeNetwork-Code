@@ -331,24 +331,6 @@ public sealed partial class LoopRulesTests
     }
 
     [Fact]
-    public void AfterStepEnded_ReviewMarksAFindingAgain_AsksThePerson()
-    {
-        // A repeated finding won't change in another round, so going again only spends the bound.
-        var run = Around(ReviewStep(W, null), CheckStep(W, null, stage: RunStage.Review));
-
-        var decision = Ended(run, 3, verdict: ReviewVerdict.Revise, noProgress: true);
-
-        decision.Loop.ShouldBe(RL);
-        decision.Outcome.ShouldBe(LoopOutcome.AskThePerson);
-        AssertChange(decision.Change, 3, 6, RunStepKind.Review, RunStage.Review, added: 1);
-        AssertDecision(
-            decision.Change!.Added[0],
-            RL,
-            0,
-            "The review repeated an earlier finding, so another round will not change it.");
-    }
-
-    [Fact]
     public void AfterStepEnded_ReviseWithRoundsLeft_AddsAFixAndAReview()
     {
         // The fresh Review keeps the judged one's MaxFixes, or the next round would have no bound.
@@ -368,6 +350,48 @@ public sealed partial class LoopRulesTests
     }
 
     [Fact]
+    public void AfterStepEnded_ReviewRepeatsAFindingBelowItsLimit_GoesAgain()
+    {
+        // A finding that comes back is the round's work, not a reason to stop: only the limit asks
+        // the person now that the (again) mark is gone.
+        var run = Around(ReviewStep(W, null), CheckStep(W, null, stage: RunStage.Review));
+
+        var decision = Ended(
+            run,
+            3,
+            verdict: ReviewVerdict.Revise,
+            findings: Presses(Found("R0-1", FindingBucket.MustFix) with { RaisedAgain = true }));
+
+        decision.Kind.ShouldBe(LoopDecisionKind.FixAndReviewAgain);
+        decision.Outcome.ShouldBe(LoopOutcome.Again);
+        decision.Change!.AddsADecision.ShouldBeFalse();
+    }
+
+    [Fact]
+    public void AfterStepEnded_ReviseAtItsLimit_CountsTheFindingItJustRaised()
+    {
+        // The review's own press is in the count, not only what the run held before it: the limit
+        // says one required finding is open, not none.
+        var run = Around(
+            ReviewStep(W, null),
+            Fix(RL, 1), ReviewStep(RL, 1) with { MaxFixes = 1 },
+            CheckStep(W, null, stage: RunStage.Review));
+
+        var decision = Ended(
+            run,
+            5,
+            verdict: ReviewVerdict.Revise,
+            findings: Presses(Found("R1-1", FindingBucket.MustFix)));
+
+        decision.Outcome.ShouldBe(LoopOutcome.AskThePerson);
+        AssertDecision(
+            decision.Change!.Added[0],
+            RL,
+            1,
+            "One round of review did not reach a clean review, and 1 required finding is still open.");
+    }
+
+    [Fact]
     public void AfterStepEnded_ReviseWithNoRoundsLeft_AsksThePerson()
     {
         // Reaching the bound asks the person rather than failing the run, so the draft stays open (#165). Two
@@ -383,7 +407,11 @@ public sealed partial class LoopRulesTests
         decision.Loop.ShouldBe(RL);
         decision.Outcome.ShouldBe(LoopOutcome.AskThePerson);
         AssertChange(decision.Change, 7, 10, RunStepKind.Review, RunStage.Review, added: 1);
-        AssertDecision(decision.Change!.Added[0], RL, 2, "Two rounds of review did not reach a clean review.");
+        AssertDecision(
+            decision.Change!.Added[0],
+            RL,
+            2,
+            "Two rounds of review did not reach a clean review, and no required finding is still open.");
     }
 
     [Fact]
@@ -407,18 +435,6 @@ public sealed partial class LoopRulesTests
         var flag = new Flag { Category = "scope", Question = "Is this inside the card?" };
 
         var decision = Ended(run, 3, flag: flag);
-
-        decision.Outcome.ShouldBe(LoopOutcome.Passes);
-        decision.Change.ShouldBeNull();
-    }
-
-    [Fact]
-    public void AfterStepEnded_NoBoundReviewMarksAFindingAgain_DoesNotAskThePerson()
-    {
-        // The same rule for an (again) mark: with no loop to send round, there is no no-progress to act on.
-        var run = Around(ReviewStep(W, null) with { MaxFixes = null }, CheckStep(W, null, stage: RunStage.Review));
-
-        var decision = Ended(run, 3, verdict: ReviewVerdict.Revise, noProgress: true);
 
         decision.Outcome.ShouldBe(LoopOutcome.Passes);
         decision.Change.ShouldBeNull();
@@ -450,6 +466,73 @@ public sealed partial class LoopRulesTests
         var decision = Ended(run, 3, verdict: ReviewVerdict.Pass);
 
         decision.Outcome.ShouldBe(LoopOutcome.Passes);
+        decision.Change.ShouldBeNull();
+    }
+
+    [Fact]
+    public void AfterStepEnded_ReviewPassesWithARequiredFindingOpen_GoesAgain()
+    {
+        // The verdict alone is no clean review: a finding the level fixes still open sends it round.
+        var run = Around(
+            ReviewStep(W, null),
+            Fix(RL, 1), ReviewStep(RL, 1),
+            CheckStep(W, null, stage: RunStage.Review));
+
+        var decision = Ended(
+            run,
+            5,
+            verdict: ReviewVerdict.Pass,
+            findings: Presses(Found("R1-1", FindingBucket.MustFix)));
+
+        decision.Kind.ShouldBe(LoopDecisionKind.FixAndReviewAgain);
+        decision.Outcome.ShouldBe(LoopOutcome.Again);
+    }
+
+    [Fact]
+    public void AfterStepEnded_ReviewPassesAtItsLimitWithARequiredFindingOpen_AsksThePerson()
+    {
+        var last = ReviewStep(RL, 2);
+        var run = Around(
+            ReviewStep(W, null),
+            Fix(RL, 1), ReviewStep(RL, 1),
+            Fix(RL, 2), last,
+            CheckStep(W, null, stage: RunStage.Review));
+
+        var decision = Ended(
+            run,
+            Position(run, last),
+            verdict: ReviewVerdict.Pass,
+            findings: Presses(Found("R2-1", FindingBucket.MustFix)));
+
+        decision.Outcome.ShouldBe(LoopOutcome.AskThePerson);
+        AssertDecision(
+            decision.Change!.Added[0],
+            RL,
+            2,
+            "Two rounds of review did not reach a clean review, and 1 required finding is still open.");
+    }
+
+    [Fact]
+    public void AfterStepEnded_NonBlockExhaustiveReviewAtItsLimitWithOnlyNits_PassesAtTheCutoff()
+    {
+        // The older non-block Review has the cutoff too: a round that left only Nits is as far as
+        // another can get, so it passes and the Nits are listed on the pull request instead.
+        var last = ReviewStep(RL, 2);
+        var run = Around(
+            ReviewStep(W, null),
+            Fix(RL, 1), ReviewStep(RL, 1),
+            Fix(RL, 2), last,
+            CheckStep(W, null, stage: RunStage.Review)) with { Level = ReviewLevels.ExhaustiveName };
+
+        var decision = Ended(
+            run,
+            Position(run, last),
+            verdict: ReviewVerdict.Pass,
+            findings: Presses(Found("R2-1", FindingBucket.Nit)));
+
+        decision.Kind.ShouldBe(LoopDecisionKind.Nothing);
+        decision.Outcome.ShouldBe(LoopOutcome.Passes);
+        decision.LeftNitsAtCutoff.ShouldBeTrue();
         decision.Change.ShouldBeNull();
     }
 
@@ -810,18 +893,6 @@ public sealed partial class LoopRulesTests
     }
 
     [Fact]
-    public void AfterStepEnded_FlagWithAFindingMarkedAgain_AsksWithTheFlagsReason()
-    {
-        // The flag is the person's question; the repeated-finding reason would hide it.
-        var run = Around(ReviewStep(W, null), CheckStep(W, null, stage: RunStage.Review));
-        var flag = new Flag { Category = "conflict", Question = "Which wins?" };
-
-        var decision = Ended(run, 3, verdict: ReviewVerdict.Revise, flag: flag, noProgress: true);
-
-        decision.Change!.Added[0].Detail.ShouldBe("conflict: Which wins?");
-    }
-
-    [Fact]
     public void AfterStepEnded_StepFailedThatIsNotAFailingCheck_PassesWithNoChange()
     {
         // The coordinator stops a run only on a failed step its loop passes; a loop that answered
@@ -829,7 +900,7 @@ public sealed partial class LoopRulesTests
         var run = Around(ReviewStep(W, null), CheckStep(W, null, stage: RunStage.Review));
         var flag = new Flag { Category = "scope", Question = "Is this inside the card?" };
 
-        var decision = Ended(run, 3, succeeded: false, verdict: ReviewVerdict.Revise, flag: flag, noProgress: true);
+        var decision = Ended(run, 3, succeeded: false, verdict: ReviewVerdict.Revise, flag: flag);
 
         decision.Outcome.ShouldBe(LoopOutcome.Passes);
         decision.Change.ShouldBeNull();
@@ -2383,7 +2454,6 @@ public sealed partial class LoopRulesTests
         CheckVerdict? check = null,
         ReviewVerdict? verdict = null,
         Flag? flag = null,
-        bool noProgress = false,
         IReadOnlyList<string>? held = null,
         StepFindings? findings = null) =>
         LoopRules.AfterStepEnded(
@@ -2396,7 +2466,6 @@ public sealed partial class LoopRulesTests
                 CheckVerdict = check,
                 Verdict = verdict,
                 Flag = flag,
-                HadNoProgress = noProgress,
                 Held = held ?? [],
                 Findings = findings,
             });

@@ -593,48 +593,6 @@ public sealed partial class LoopRulesTests
     }
 
     [Fact]
-    public void AfterStepEnded_JourneyReviewerRepeatedAFinding_AsksOnceTheSecondHasEnded()
-    {
-        var run = AtLevel(
-            ReviewLevels.BalancedName,
-            BlockCheck(W, null), BlockReview(W, null) with { HadNoProgress = true }, SecondReview(0));
-
-        var decision = Ended(run, 5, verdict: ReviewVerdict.Pass);
-
-        decision.Outcome.ShouldBe(LoopOutcome.AskThePerson);
-        decision.Change!.Added.ShouldHaveSingleItem().Detail.ShouldBe(
-            "The review repeated an earlier finding, so another round will not change it.");
-        decision.ReviewerQuestions.ShouldBeNull();
-    }
-
-    [Fact]
-    public void AfterStepEnded_SecondReviewerMarksARepeat_IsIgnored()
-    {
-        // It has no thread, so it never marks one (#568); a repeat stored on it is not read.
-        var run = AtLevel(
-            ReviewLevels.BalancedName,
-            BlockCheck(W, null), BlockReview(W, null) with { ReviewVerdict = ReviewVerdict.Pass }, SecondReview(0));
-
-        var decision = Ended(run, 5, verdict: ReviewVerdict.Pass, noProgress: true);
-
-        decision.Outcome.ShouldBe(LoopOutcome.Passes);
-        decision.Change.ShouldBeNull();
-    }
-
-    [Fact]
-    public void AfterStepEnded_FlagWinsOverARepeat_InARoundWithTwoReviewers()
-    {
-        var run = AtLevel(
-            ReviewLevels.BalancedName,
-            BlockCheck(W, null), BlockReview(W, null) with { HadNoProgress = true }, SecondReview(0));
-
-        var decision = Ended(run, 5, flag: AdrFlag);
-
-        decision.ReviewerQuestions.ShouldNotBeNull();
-        decision.Change!.Added.ShouldHaveSingleItem().Detail.ShouldBe(LoopRules.ReviewersAskSentence);
-    }
-
-    [Fact]
     public void AfterStepEnded_RoundWithBothReachesTheLimit_AsksThePersonOnce()
     {
         var run = AtLevel(
@@ -649,8 +607,50 @@ public sealed partial class LoopRulesTests
 
         var asked = decision.Change!.Added.ShouldHaveSingleItem();
 
-        asked.Detail.ShouldBe("One round of review did not reach a clean review.");
+        asked.Detail.ShouldBe(
+            "One round of review did not reach a clean review, and no required finding is still open.");
         asked.BlockPart.ShouldBe(ReviewsPart);
+    }
+
+    [Fact]
+    public void AfterStepEnded_ExhaustiveRoundWithBothAtTheLimitWithOnlyNits_PassesAtTheCutoffAndStillAddsTheCheck()
+    {
+        // Both readers left only Nits, so another round is as far as it can get: the round passes
+        // and the Nits are listed on the pull request instead. Passing is the sign-off, so the
+        // Check comes back after a review Fix.
+        var run = AtLevel(
+            ReviewLevels.ExhaustiveName,
+            BlockCheck(W, null), BlockReview(W, null) with { MaxFixes = 1 }, BlockFix(ReviewsPart, 1),
+            BlockReview(RL, 1) with { MaxFixes = 1 }, SecondReview(1) with { MaxFixes = 1 });
+
+        var decision = Ended(
+            run, 7, verdict: ReviewVerdict.Pass, findings: Presses(Found("R1-2", FindingBucket.Nit)));
+
+        decision.Kind.ShouldBe(LoopDecisionKind.CheckAgain);
+        decision.Outcome.ShouldBe(LoopOutcome.Again);
+        decision.LeftNitsAtCutoff.ShouldBeTrue();
+
+        var added = decision.Change!.Added.ShouldHaveSingleItem();
+
+        (added.Kind, added.BlockPart).ShouldBe((RunStepKind.Check, TestsPart));
+    }
+
+    [Fact]
+    public void AfterStepEnded_ExhaustiveRoundWithBothAtTheLimitWithAMustFix_AsksThePerson()
+    {
+        // Only a Nit is left for the cutoff: a Must fix still open is the person's to decide.
+        var run = AtLevel(
+            ReviewLevels.ExhaustiveName,
+            BlockCheck(W, null), BlockReview(W, null) with { MaxFixes = 1 }, BlockFix(ReviewsPart, 1),
+            BlockReview(RL, 1) with { MaxFixes = 1 }, SecondReview(1) with { MaxFixes = 1 });
+
+        var decision = Ended(
+            run, 7, verdict: ReviewVerdict.Pass, findings: Presses(Found("R1-2", FindingBucket.MustFix)));
+
+        decision.Outcome.ShouldBe(LoopOutcome.AskThePerson);
+        decision.LeftNitsAtCutoff.ShouldBeFalse();
+        decision.Change!.Added.ShouldHaveSingleItem().Detail.ShouldBe(
+            "One round of review did not reach a clean review, and 1 required finding is still open.");
     }
 
     [Fact]

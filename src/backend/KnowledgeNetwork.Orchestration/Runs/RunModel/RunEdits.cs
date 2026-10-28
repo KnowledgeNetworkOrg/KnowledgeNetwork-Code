@@ -53,9 +53,9 @@ public static class RunEdits
         });
 
     /// <summary>
-    /// The step as it read before it ended: running, with no finish, sentence, commit, verdict, flag
-    /// or findings. The run's record file is rebuilt from this while the step's partner reads it, so
-    /// the partner's ending is not on the page (ADR-013 §5).
+    /// The step as it read before it ended: running, with no finish, sentence, commit, verdict, flag,
+    /// Nit cutoff or findings. The run's record file is rebuilt from this while the step's partner
+    /// reads it, so the partner's ending is not on the page (ADR-013 §5).
     /// </summary>
     public static Run Unended(this Run run, int position) =>
         run.WithStep(position, step => step with
@@ -67,7 +67,7 @@ public static class RunEdits
             RanWith = null,
             ReviewVerdict = null,
             Flag = null,
-            HadNoProgress = false,
+            EndedAtNitCutoff = false,
             Findings = null,
             FilesCommittedApart = Array.Empty<string>(),
         });
@@ -239,7 +239,7 @@ public static class RunEdits
         ReviewVerdict? verdict = null,
         StepFindings? findings = null,
         Flag? flag = null,
-        bool? hadNoProgress = null) =>
+        bool? endedAtNitCutoff = null) =>
         run.WithStep(position, step => step with
         {
             Commit = commit ?? step.Commit,
@@ -249,7 +249,7 @@ public static class RunEdits
             FilesCommittedApart = filesCommittedApart ?? step.FilesCommittedApart,
             ReviewVerdict = verdict ?? step.ReviewVerdict,
             Flag = flag ?? step.Flag,
-            HadNoProgress = hadNoProgress ?? step.HadNoProgress,
+            EndedAtNitCutoff = endedAtNitCutoff ?? step.EndedAtNitCutoff,
             Findings = findings is null ? step.Findings : NumberedFindings(run, position, step, findings),
         });
 

@@ -579,6 +579,79 @@ public sealed class ConflictJudgeTests : IDisposable
     }
 
     [Fact]
+    public async Task RunAsync_ABlockRun_HandsTheJudgeTheOpenAndLowCounts()
+    {
+        // A block run's numbers come from the ledger: the Check's failure keeps one open at its
+        // round end, and the Review's finding makes the open count two by the last step.
+        var folder = NewFolder();
+        string? written = null;
+        var (judge, store, _, _) = Make(folder, _ => new ScriptedAgent(request =>
+        {
+            written = File.ReadAllText(Path.Combine(request.WorkingDirectory, "numbers.json"));
+
+            return Task.FromResult<IReadOnlyList<AgentEvent>>(
+                [new AgentRunFinished(AgentOutcome.Succeeded, "judged", TimeSpan.FromSeconds(2), 3, 0.1m, "session")]);
+        }));
+
+        var run = RunBuilder.WithSteps(
+                StepBuilder.Of(RunStepKind.Prepare),
+                StepBuilder.Of(RunStepKind.Plan),
+                StepBuilder.Of(RunStepKind.Edit),
+                StepBuilder.Check().InStage(RunStage.Review).InTheBlock(RunStepBlockPart.Tests),
+                StepBuilder.Review().InStage(RunStage.Review).InTheBlock(RunStepBlockPart.Reviews),
+                StepBuilder.Of(RunStepKind.Land))
+            .Identified("a3f21b9c")
+            .JudgedBy("claude", "haiku")
+            .Build()
+            .WithStep(3, step => step with
+            {
+                CheckVerdict = CheckVerdict.Fail,
+                Findings = new StepFindings
+                {
+                    Reports =
+                    [
+                        new FindingReport
+                        {
+                            Id = "C1-1",
+                            Bucket = FindingBucket.MustFix,
+                            What = "The reader does not buffer.",
+                            File = "src/Reader.cs",
+                            Line = 2,
+                            Breaks = "The card asks for buffering.",
+                        },
+                    ],
+                },
+            })
+            .WithStep(4, step => step with
+            {
+                Findings = new StepFindings
+                {
+                    Reports =
+                    [
+                        new FindingReport
+                        {
+                            Id = "R1-2",
+                            Bucket = FindingBucket.MustFix,
+                            What = "The writer does not flush.",
+                            File = "src/Writer.cs",
+                            Line = 3,
+                            Breaks = "The card asks for flushing.",
+                        },
+                    ],
+                },
+            });
+
+        store.Add(run);
+
+        await judge.RunAsync(run.Id, JudgeMoment.BeforeLand, 4, null);
+
+        using var file = JsonDocument.Parse(written!);
+
+        file.RootElement.GetProperty("openFindings").GetInt32().ShouldBe(2);
+        file.RootElement.GetProperty("lowestOpenFindings").GetInt32().ShouldBe(1);
+    }
+
+    [Fact]
     public async Task RunAsync_TheNumbersFile_HoldsAllFiveFields()
     {
         var folder = NewFolder();

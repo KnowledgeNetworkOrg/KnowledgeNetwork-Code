@@ -918,7 +918,7 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts, IJudgeSessions
                 CheckVerdict = null,
                 ReviewVerdict = null,
                 Flag = null,
-                HadNoProgress = false,
+                EndedAtNitCutoff = false,
                 Findings = null,
                 FilesCommittedApart = Array.Empty<string>(),
             },

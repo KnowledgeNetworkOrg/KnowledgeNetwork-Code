@@ -134,11 +134,6 @@ public sealed class AgentStepRunner(
         var directory = run.Directory!;
         var stepBase = await commits.HeadAsync(directory, cancellationToken);
 
-        // A repeat review is one the review loop inserted, so it has an earlier review in its own
-        // thread to repeat. A workflow Review starts a thread of its own (ADR-008, addendum of
-        // 2026-09-30), so whatever it marks with (again) has nothing before it in that thread.
-        var reviewBefore = step.Origin == RunStepOrigin.ReviewLoop;
-
         WatchedAgent watched;
 
         // This step's buttons, open only while the agent works, and the last valid press read off
@@ -491,8 +486,6 @@ public sealed class AgentStepRunner(
                     && succeeded
                     ? ReplyJudge.FlagOf(watched.Message)
                     : null,
-                HadNoProgress = step.Kind == RunStepKind.Review && succeeded && reviewBefore
-                    && ReplyJudge.NoProgressIn(watched.Message),
             };
         }
     }

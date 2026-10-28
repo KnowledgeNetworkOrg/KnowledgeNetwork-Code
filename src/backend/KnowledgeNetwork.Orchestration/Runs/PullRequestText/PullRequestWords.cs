@@ -326,6 +326,12 @@ public sealed class PullRequestWords(
         var level = ReviewLevels.Of(run);
         body.AppendLine($"The review level was **{level.Name}**: {level.Description}");
 
+        if (NitsLeftAtCutoff(run) is { } cutoff)
+        {
+            body.AppendLine();
+            body.AppendLine(cutoff);
+        }
+
         var howItWent = HowItWent(run);
 
         if (howItWent.Count > 0)
@@ -404,6 +410,28 @@ public sealed class PullRequestWords(
         // The run itself, for a computer that has no record of it. An HTML comment, so GitHub shows
         // the readable account above and not this.
         return Fitted(body.ToString(), Environment.NewLine + runBlock + Environment.NewLine);
+    }
+
+    /// <summary>The Nits the run left at the cutoff, listed, or null when it left none.</summary>
+    private static string? NitsLeftAtCutoff(Run run)
+    {
+        var left = FindingsLedger.Of(run)
+            .Where(finding => finding.Status == FindingStatus.Left
+                && finding.History.LastOrDefault(history => history.Answer is not null)?.Answer?.Because
+                    == FindingsLedger.NitCutoffReason)
+            .ToList();
+
+        if (left.Count == 0)
+        {
+            return null;
+        }
+
+        var listed = left.Select(finding => finding.File is { Length: > 0 } file
+            ? $"{finding.Id} ({file}{(finding.Line is { } line ? $":{line}" : "")})"
+            : finding.Id);
+
+        return $"It left {(left.Count == 1 ? "1 Nit" : $"{left.Count} Nits")} past the Nit cutoff: "
+            + $"{string.Join(", ", listed)}.";
     }
 
     /// <summary>Which profile the run used, and what the person's override or the Run choices changed.</summary>
