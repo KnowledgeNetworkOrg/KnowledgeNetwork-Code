@@ -10,7 +10,7 @@ namespace KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning;
 
 public sealed class AgentStepRunnerRunAsyncCommitTests : AgentStepRunnerTestsBase
 {
-    [Theory]
+    [NeedsGitFactTheory]
     [InlineData(true)]
     [InlineData(false)]
     public async Task RunAsync_AStepEnds_PushesTheBranch(bool succeeds)

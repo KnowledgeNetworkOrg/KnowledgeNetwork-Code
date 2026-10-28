@@ -82,6 +82,28 @@ internal sealed class TempRepository : IDisposable
             .ToDictionary(parts => parts[0].Trim(), parts => parts[1].Trim());
     }
 
+    /// <summary>
+    /// The trailer keys on the most recent commit, in the order git writes them, with a repeated
+    /// key kept once for each time it appears.
+    /// </summary>
+    /// <remarks>
+    /// <see cref="TrailersOfHeadAsync"/> answers a dictionary, which loses the order and cannot
+    /// hold two <c>Held</c> trailers. This reads the same block and keeps both.
+    /// </remarks>
+    public async Task<IReadOnlyList<string>> TrailerKeysOfHeadAsync()
+    {
+        var result = await Git.RunAsync(
+            Path,
+            ["log", "-1", "--format=%(trailers:only=true,unfold=true)"]);
+
+        return result.StandardOutput
+            .Split('\n', StringSplitOptions.RemoveEmptyEntries)
+            .Select(line => line.Split(':', 2))
+            .Where(parts => parts.Length == 2)
+            .Select(parts => parts[0].Trim())
+            .ToList();
+    }
+
     public async Task<string> MessageOfHeadAsync()
     {
         var result = await Git.RunAsync(Path, ["log", "-1", "--format=%B"]);

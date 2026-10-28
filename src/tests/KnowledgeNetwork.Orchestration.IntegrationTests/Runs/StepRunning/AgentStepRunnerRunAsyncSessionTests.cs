@@ -35,7 +35,7 @@ public sealed class AgentStepRunnerRunAsyncSessionTests : AgentStepRunnerTestsBa
         page.StandardOutput.ShouldContain("### 3. edit \u2014 agent \u2014 interrupted", Case.Sensitive);
     }
 
-    [Theory]
+    [NeedsGitFactTheory]
     [InlineData(false, AgentOutcome.Succeeded)]
     [InlineData(true, AgentOutcome.Failed)]
     [InlineData(true, AgentOutcome.CouldNotRun)]
@@ -200,7 +200,7 @@ public sealed class AgentStepRunnerRunAsyncSessionTests : AgentStepRunnerTestsBa
         (result.RanWith?.Model).ShouldBeNull();
     }
 
-    [Theory]
+    [NeedsGitFactTheory]
     [InlineData(1, "card")]
     [InlineData(2, "person")]
     public async Task RunAsync_EachAttempt_WritesTheAttemptAndItsCauseInItsCommit(int attempt, string cause)

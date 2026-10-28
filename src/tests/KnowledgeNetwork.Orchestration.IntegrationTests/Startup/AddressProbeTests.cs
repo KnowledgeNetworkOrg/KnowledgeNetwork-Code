@@ -29,8 +29,7 @@ public sealed class AddressProbeTests
     [Fact]
     public async Task AnswersAsync_ServerReplies_ReturnsTrue()
     {
-        var port = LocalAddresses.FreePort();
-        using var server = LocalAddresses.Serve(port, HttpStatusCode.OK);
+        using var server = LocalAddresses.ServeOnFreePort(HttpStatusCode.OK, out var port);
 
         (await AddressProbe.AnswersAsync(
             $"http://localhost:{port}", TestPatience, CancellationToken.None)).ShouldBeTrue();
@@ -39,8 +38,7 @@ public sealed class AddressProbeTests
     [Fact]
     public async Task AnswersAsync_ServerRepliesWithError_ReturnsTrue()
     {
-        var port = LocalAddresses.FreePort();
-        using var server = LocalAddresses.Serve(port, HttpStatusCode.InternalServerError);
+        using var server = LocalAddresses.ServeOnFreePort(HttpStatusCode.InternalServerError, out var port);
 
         // The question is whether something is there, not whether it is happy. A dev server that
         // is serving a compile error is still a dev server, and still holds the address.

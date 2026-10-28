@@ -60,4 +60,62 @@ public sealed class StepSealTests
         committed.StandardOutput.ShouldContain(RunRecordFile.RelativePathOf(run), Case.Sensitive);
         committed.StandardOutput.ShouldContain(wordsFile, Case.Sensitive);
     }
+
+    [NeedsGitFact]
+    public async Task CommitAsync_EveryOptionalTrailer_KeepsTheOrderGitReads()
+    {
+        using var repository = await TempRepository.NewAsync();
+
+        var run = RunBuilder.Usual()
+            .InDirectory(repository.Path)
+            .OnBranch("run/31-the-title")
+            .OnBoardItem("PVTI_test")
+            .Build();
+        var step = run.Steps[1];
+        var stepBase = await repository.Commits.HeadAsync(repository.Path);
+
+        var record = new RunRecordFile(NullLogger<RunRecordFile>.Instance);
+        await record.WriteAsync(run, repository.Path, CancellationToken.None);
+
+        var seal = new StepSeal(repository.Commits, record, NullLogger<StepSeal>.Instance);
+
+        var commit = await seal.CommitAsync(
+            new StepSealRequest
+            {
+                Run = run,
+                Step = step,
+                Position = 1,
+                StepBase = stepBase,
+                Directory = repository.Path,
+                Verb = "Change",
+                Outcome = StepOutcome.Succeeded,
+                Agent = "opencode 2.1.4",
+                Session = "session-1",
+
+                // Attempt 2 makes Cause "person", so the pair is exercised rather than absent.
+                Attempt = 2,
+                Held = ["CLAUDE.md", "docs/ADR-014-new.md"],
+            },
+            CancellationToken.None);
+
+        commit.ShouldNotBeNull();
+
+        (await repository.TrailerKeysOfHeadAsync()).ShouldBe(
+        [
+            "Run-Id",
+            "Step",
+            "Step-Id",
+            "Step-Position",
+            "Step-Base",
+            "Card",
+            "Board-Item",
+            "Agent",
+            "Session",
+            "Attempt",
+            "Cause",
+            "Held",
+            "Held",
+            "Outcome",
+        ]);
+    }
 }

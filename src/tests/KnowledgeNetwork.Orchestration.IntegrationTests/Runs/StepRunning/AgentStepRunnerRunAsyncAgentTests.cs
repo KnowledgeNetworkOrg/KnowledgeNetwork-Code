@@ -6,7 +6,7 @@ namespace KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning;
 
 public sealed class AgentStepRunnerRunAsyncAgentTests : AgentStepRunnerTestsBase
 {
-    [Theory]
+    [NeedsGitFactTheory]
     [InlineData("opencode", null, "opencode")]
     [InlineData("claude", "opencode", "opencode")]
     [InlineData("opencode", "claude", "claude")]
@@ -48,7 +48,7 @@ public sealed class AgentStepRunnerRunAsyncAgentTests : AgentStepRunnerTestsBase
         notSent.Prompts.ShouldBeEmpty();
     }
 
-    [Theory]
+    [NeedsGitFactTheory]
     [InlineData("opus", null, null, null, "opus", null, "opus", null)]
     [InlineData(null, "max", "announced-model", null, null, "max", "announced-model", "max")]
     [InlineData(null, null, "claude-sonnet-5", "xhigh", null, null, "claude-sonnet-5", "xhigh")]
@@ -105,7 +105,7 @@ public sealed class AgentStepRunnerRunAsyncAgentTests : AgentStepRunnerTestsBase
         });
     }
 
-    [Theory]
+    [NeedsGitFactTheory]
     [InlineData(null)]
     [InlineData(0)]
     [InlineData(200_000)]

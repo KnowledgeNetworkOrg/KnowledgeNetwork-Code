@@ -171,7 +171,8 @@ public sealed partial class TestRulesTests
         const string runs = "src/backend/KnowledgeNetwork.Orchestration/Runs/";
 
         // The seal itself, and the three commits that are no step's ending: the run's own commit at
-        // landing, a retry's go-back, and what a conflict judge's session left behind.
+        // landing, a retry's go-back, and what a conflict judge's session left behind. Each writes
+        // exactly one request; one more in any of them is a second writer inside a named place.
         string[] named =
         [
             "BranchRecord/StepSeal.cs",
@@ -183,13 +184,104 @@ public sealed partial class TestRulesTests
         // Built from two pieces so this file does not hold the text it searches for.
         var taken = "new " + "StepCommitRequest";
 
-        var offenders = RepositoryFiles(root, engine)
-            .Where(path => path.EndsWith(".cs", StringComparison.Ordinal))
-            .Where(path => !named.Contains(path[runs.Length..]))
-            .Where(path => File.ReadAllText(Path.Combine(root, path)).Contains(taken, StringComparison.Ordinal))
-            .Select(path => $"{path}: writes a step's commit outside StepSeal");
+        var offenders = new List<string>();
+
+        foreach (var path in RepositoryFiles(root, engine)
+            .Where(path => path.EndsWith(".cs", StringComparison.Ordinal)))
+        {
+            var within = path[runs.Length..];
+            var count = File.ReadAllText(Path.Combine(root, path))
+                .Split(taken, StringSplitOptions.None)
+                .Length - 1;
+            var commits = count == 1 ? "commit" : "commits";
+
+            if (named.Contains(within) && count != 1)
+            {
+                offenders.Add($"{path}: writes {count} step {commits}, and its named place may write exactly one");
+            }
+            else if (!named.Contains(within) && count > 0)
+            {
+                offenders.Add($"{path}: writes {count} step {commits} outside StepSeal");
+            }
+        }
 
         AssertNone(offenders, "A step's ending is committed through StepSeal alone. These write one themselves:");
+    }
+
+    [Fact]
+    public void StepEndings_Always_WrittenAndPushedOnlyWhereNamed()
+    {
+        var root = RepositoryRoot();
+        var engine = Path.Combine(root, "src/backend/KnowledgeNetwork.Orchestration/Runs");
+        const string runs = "src/backend/KnowledgeNetwork.Orchestration/Runs/";
+
+        // Every write and push call in the run engine, by file and receiver, with how many times
+        // that file makes it. A call a file does not name, or one more than it names, fails. The
+        // receiver is counted rather than skipped, so a renamed store cannot slip past: four
+        // IStepCommits writes, two direct pushes, six pushes through the seal, eight other writes.
+        // The raw count below is the second net: it sees a call whatever its receiver, so a
+        // `commits!.WriteAsync(` or a call through a cast cannot be missed by the receiver scan.
+        (string File, string Call, int Count)[] named =
+        [
+            ("BranchRecord/StepSeal.cs", "commits.WriteAsync(", 1),
+            ("BranchRecord/StepSeal.cs", "commits.PushAsync(", 1),
+            ("Coordination/ConflictJudge.cs", "runRecord.WriteAsync(", 1),
+            ("Coordination/ConflictJudge.cs", "commits.WriteAsync(", 1),
+            ("Coordination/RetryCommits.cs", "commits.WriteAsync(", 1),
+            ("Coordination/RetryCommits.cs", "seal.PushAsync(", 2),
+            ("StepRunning/AgentStepRunner.cs", "record.WriteAsync(", 2),
+            ("StepRunning/AgentStepRunner.cs", "seal.PushAsync(", 2),
+            ("StepRunning/LandingStep.cs", "commits.WriteAsync(", 1),
+            ("StepRunning/LandingStep.cs", "commits.PushAsync(", 1),
+            ("StepRunning/PersonStepRunner.cs", "record.WriteAsync(", 2),
+            ("StepRunning/PersonStepRunner.cs", "seal.PushAsync(", 1),
+            ("StepRunning/PersonStepRunner.cs", "StepFiles.WriteAsync(", 1),
+            ("StepRunning/ResolveStep.cs", "seal.PushAsync(", 1),
+            ("StepRunning/ReviewerIsolation.cs", "record.WriteAsync(", 1),
+            ("StepRunning/ReviewerIsolation.cs", "_record.WriteAsync(", 1),
+        ];
+
+        var call = new Regex(@"(\w+)\.(WriteAsync|PushAsync)\(", RegexOptions.CultureInvariant);
+        var anyCall = new Regex(@"\.\s*(?:WriteAsync|PushAsync)\s*\(", RegexOptions.CultureInvariant);
+        var found = new Dictionary<string, int>(StringComparer.Ordinal);
+        var totals = new Dictionary<string, int>(StringComparer.Ordinal);
+
+        foreach (var path in RepositoryFiles(root, engine)
+            .Where(path => path.EndsWith(".cs", StringComparison.Ordinal)))
+        {
+            var within = path[runs.Length..];
+            var text = File.ReadAllText(Path.Combine(root, path));
+
+            totals[within] = anyCall.Matches(text).Count;
+
+            foreach (Match match in call.Matches(text))
+            {
+                var key = $"{within}: {match.Groups[1].Value}.{match.Groups[2].Value}(";
+                found[key] = found.GetValueOrDefault(key) + 1;
+            }
+        }
+
+        var expected = named.ToDictionary(
+            row => $"{row.File}: {row.Call}",
+            row => row.Count,
+            StringComparer.Ordinal);
+
+        var expectedByFile = named
+            .GroupBy(row => row.File, StringComparer.Ordinal)
+            .ToDictionary(group => group.Key, group => group.Sum(row => row.Count), StringComparer.Ordinal);
+
+        var offenders = expected
+            .Where(row => found.GetValueOrDefault(row.Key) != row.Value)
+            .Select(row => $"{row.Key} expected {row.Value}, found {found.GetValueOrDefault(row.Key)}")
+            .Concat(found.Keys
+                .Except(expected.Keys, StringComparer.Ordinal)
+                .Select(key => $"{key} is not a named call"))
+            .Concat(totals
+                .Where(row => expectedByFile.GetValueOrDefault(row.Key) != row.Value)
+                .Select(row => $"{row.Key} makes {row.Value} writes or pushes, and its named rows hold {expectedByFile.GetValueOrDefault(row.Key)}"))
+            .ToList();
+
+        AssertNone(offenders, "Only the named step-commit writes and pushes are made in the run engine. These differ:");
     }
 
     [Fact]

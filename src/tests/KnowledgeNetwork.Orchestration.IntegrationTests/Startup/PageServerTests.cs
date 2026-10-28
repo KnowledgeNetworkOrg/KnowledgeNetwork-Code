@@ -25,9 +25,8 @@ public sealed class PageServerTests
     [Fact]
     public async Task AddressAsync_BoardAnswers_ReportsServing()
     {
-        var port = LocalAddresses.FreePort();
+        using var server = LocalAddresses.ServeOnFreePort(HttpStatusCode.OK, out var port);
         var configured = $"http://localhost:{port}";
-        using var server = LocalAddresses.Serve(port, HttpStatusCode.OK);
 
         var address = await PageServerWith(configured).AddressAsync();
 

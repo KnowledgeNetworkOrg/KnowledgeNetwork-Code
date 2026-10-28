@@ -34,14 +34,8 @@ internal sealed class ButtonListener : IDisposable
     public string Address { get; }
 
     /// <summary>Starts listening on a free port and points <paramref name="server"/> at it.</summary>
-    public static ButtonListener Start(ButtonServer server)
-    {
-        var listener = new HttpListener();
-        listener.Prefixes.Add($"http://localhost:{LocalAddresses.FreePort()}/");
-        listener.Start();
-
-        return new ButtonListener(server, listener);
-    }
+    public static ButtonListener Start(ButtonServer server) =>
+        new(server, LocalAddresses.Listen(out _));
 
     private async Task AcceptAsync()
     {

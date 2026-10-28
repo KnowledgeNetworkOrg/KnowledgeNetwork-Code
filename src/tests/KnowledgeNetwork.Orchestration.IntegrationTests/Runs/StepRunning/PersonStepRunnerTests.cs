@@ -101,7 +101,7 @@ public sealed class PersonStepRunnerTests
         (await repository.Commits.AnythingChangedAsync(repository.Path)).ShouldBeTrue();
     }
 
-    [Theory]
+    [NeedsGitFactTheory]
     [InlineData("gone", "could not be read", null, null)]
     [InlineData("write", "could not be written", 1, null)]
     [InlineData("commit", "could not be committed", 1, "approve — person — waiting")]
@@ -193,7 +193,7 @@ public sealed class PersonStepRunnerTests
         result.Detail.ShouldContain("working copy", Case.Sensitive);
     }
 
-    [Theory]
+    [NeedsGitFactTheory]
     [InlineData(false, "no held change")]
     [InlineData(true, "could not be put back")]
     public async Task AnswerAsync_ACauseStopsADrop_RefusesAndKeepsTheHeldFile(bool withGuard, string sentence)

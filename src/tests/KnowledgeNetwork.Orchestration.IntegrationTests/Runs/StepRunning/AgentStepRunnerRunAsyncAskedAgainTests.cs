@@ -125,7 +125,7 @@ public sealed class AgentStepRunnerRunAsyncAskedAgainTests : AgentStepRunnerTest
         blocking.Requests.Count.ShouldBe(2);
     }
 
-    [Theory]
+    [NeedsGitFactTheory]
     [InlineData(RunStepKind.Check)]
     [InlineData(RunStepKind.Review)]
     public async Task RunAsync_AskedAgain_KeepsTheFirstRunsWordsAndDropsTheSecondsClosingWords(RunStepKind kind)
@@ -158,7 +158,7 @@ public sealed class AgentStepRunnerRunAsyncAskedAgainTests : AgentStepRunnerTest
         words.ShouldNotContain("SECOND-RUN-WORDS", Case.Sensitive);
     }
 
-    [Theory]
+    [NeedsGitFactTheory]
     [InlineData(SecondAskMode.Check)]
     [InlineData(SecondAskMode.Review)]
     [InlineData(SecondAskMode.LoopReview)]
@@ -240,7 +240,7 @@ public sealed class AgentStepRunnerRunAsyncAskedAgainTests : AgentStepRunnerTest
         result.Detail.ShouldContain("ReaderTests.Buffers", Case.Sensitive);
     }
 
-    [Theory]
+    [NeedsGitFactTheory]
     [InlineData(RunStepKind.Check)]
     [InlineData(RunStepKind.Review)]
     public async Task RunAsync_EndsWithoutItsAnswerAndCannotBeAsked_IsNotAskedAgain(RunStepKind kind)
