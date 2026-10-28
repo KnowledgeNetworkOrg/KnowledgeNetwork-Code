@@ -1,5 +1,9 @@
 using KnowledgeNetwork.Orchestration.Runs.Coordination;
 using KnowledgeNetwork.Orchestration.Runs.RunModel;
+using KnowledgeNetwork.Orchestration.Runs.Storage;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Time.Testing;
+using NSubstitute;
 using Shouldly;
 
 namespace KnowledgeNetwork.Orchestration.UnitTests.Runs.Coordination;
@@ -82,6 +86,45 @@ public sealed class RunQueueingTests
 
         RunQueueing.QueuedOldestFirst(stored).Select(run => run.Id).ShouldBe(
             ["aaaaaa01", "bbbbbbbb", "cccccccc"]);
+    }
+
+    [Fact]
+    public void StartOrQueue_OneWaitingWithRoomToSpare_QueuesTheNewRunAndOffersTheWaitingOneFirst()
+    {
+        var waiting = RunBuilder.Usual().Identified("bbbbbbbb").Build();
+        var newRun = RunBuilder.Usual().Identified("aaaaaaaa").Build();
+
+        var store = Substitute.For<IRunStore>();
+        store.All().Returns([waiting]);
+
+        // Both start values answer, so a run that starts by mistake is caught by the check that it
+        // was stored waiting, not by a log line reading a null stand-in.
+        store.Add(Arg.Any<Run>(), Arg.Any<bool>()).Returns(call => call.Arg<Run>());
+
+        var queueing = new RunQueueing(
+            store,
+            new FixedOptions<RunOptions>(new RunOptions { RunsAtOnce = 2 }),
+            new FakeTimeProvider(),
+            NullLogger<RunQueueing>.Instance);
+
+        var started = new List<string>();
+        var offered = new List<string>();
+
+        var result = queueing.StartOrQueue(
+            newRun,
+            started.Add,
+            id =>
+            {
+                offered.Add(id);
+
+                return false;
+            },
+            CancellationToken.None);
+
+        store.Received(1).Add(newRun, false);
+        started.ShouldBeEmpty();
+        offered.ShouldBe([waiting.Id]);
+        result.ShouldBeSameAs(newRun);
     }
 
     private static Run Queued() => RunBuilder.Usual().Build();
