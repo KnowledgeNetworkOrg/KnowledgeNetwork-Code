@@ -1,5 +1,7 @@
 using System.Diagnostics;
 using KnowledgeNetwork.Orchestration.Processes;
+using KnowledgeNetwork.Orchestration.TestSupport.Conditions;
+using KnowledgeNetwork.Orchestration.TestSupport.Files;
 using Microsoft.Extensions.Logging.Abstractions;
 using Shouldly;
 
@@ -114,16 +116,47 @@ public sealed class StreamingProcessRunnerTests(FakeAgentRun run) : IClassFixtur
     }
 
     [NeedsNodeFact]
-    public void StreamAsync_ProgramStillRunning_HandsOverOutput()
+    public async Task StreamAsync_ProgramStillRunning_HandsOverOutputBeforeItEnds()
     {
         // The point of the whole card. If events only arrived at exit, this would be a waiting
-        // tool rather than a watching one.
-        var lastArrival = run.Arrivals[^1];
-        var arrivedEarly = run.Arrivals.Count(at => at < lastArrival - TimeSpan.FromMilliseconds(400));
+        // tool rather than a watching one. The stand-in writes one record, then waits for a file
+        // this test creates only after that record arrives, so the program cannot have ended by
+        // the time it is read.
+        using var folder = new TempFolder("kn-stream-live-");
+        var release = Path.Combine(folder.Path, "release");
+        var events = new List<ProcessEvent>();
 
-        arrivedEarly.ShouldBeGreaterThanOrEqualTo(
-            3,
-            $"expected several events well before the run ended, saw {arrivedEarly} of {run.Arrivals.Count}");
+        await foreach (var next in NewRunner().StreamAsync(new StreamingProcessRequest
+        {
+            FileName = "node",
+            Arguments =
+            [
+                "-e",
+                """
+                const fs = require('fs');
+                process.stdout.write(JSON.stringify({ type: 'assistant', text: 'live' }) + '\n');
+                const timer = setInterval(() => {
+                  if (fs.existsSync(process.argv[1])) {
+                    clearInterval(timer);
+                    process.exit(0);
+                  }
+                }, 20);
+                """,
+                release,
+            ],
+            Timeout = TestWaits.StuckAfter,
+        }).AsJsonLines())
+        {
+            events.Add(next);
+
+            if (next is JsonOutputLine line && (string?)line.Json["text"] == "live")
+            {
+                await File.WriteAllTextAsync(release, "");
+            }
+        }
+
+        events.OfType<JsonOutputLine>().ShouldContain(line => (string?)line.Json["text"] == "live");
+        events.OfType<ProcessEnded>().ShouldHaveSingleItem().Outcome.ShouldBe(ProcessOutcome.Exited);
     }
 
     [NeedsNodeFact]
