@@ -24,13 +24,30 @@ const card: BoardCard = {
 
 const held = (choice: SentChoice | null): HeldStart => ({ id: 1, card, choice })
 
+const agent = (name: string, model: string, effort = '', compactAt: number | null = null) => ({
+  agent: name,
+  model,
+  effort,
+  compactAt,
+})
+
+const untouched = {
+  writing: false,
+  reviewing: false,
+  secondReviewing: false,
+  writingCompactAt: false,
+  reviewingCompactAt: false,
+  secondReviewingCompactAt: false,
+  level: false,
+}
+
 describe('startRequestOf', () => {
   it('names the second reviewer with its model and effort', () => {
     const request = startRequestOf(
       held({
-        writing: { agent: 'claude', model: 'sonnet', effort: 'xhigh' },
-        reviewing: { agent: 'opencode', model: 'opencode/big-pickle', effort: '' },
-        secondReviewing: { agent: 'claude', model: 'opus', effort: 'high' },
+        writing: agent('claude', 'sonnet', 'xhigh'),
+        reviewing: agent('opencode', 'opencode/big-pickle'),
+        secondReviewing: agent('claude', 'opus', 'high'),
         level: 'standard',
       }),
     )
@@ -52,9 +69,9 @@ describe('startRequestOf', () => {
   it('leaves an empty model or effort to the server', () => {
     const request = startRequestOf(
       held({
-        writing: { agent: 'claude', model: '', effort: '' },
-        reviewing: { agent: 'claude', model: '', effort: '' },
-        secondReviewing: { agent: 'opencode', model: '', effort: '' },
+        writing: agent('claude', ''),
+        reviewing: agent('claude', ''),
+        secondReviewing: agent('opencode', ''),
         level: '',
       }),
     )
@@ -67,8 +84,8 @@ describe('startRequestOf', () => {
   it('startRequestOf_NoSecondReviewerSent_NamesNone', () => {
     const request = startRequestOf(
       held({
-        writing: { agent: 'claude', model: 'sonnet', effort: '' },
-        reviewing: { agent: 'opencode', model: '', effort: '' },
+        writing: agent('claude', 'sonnet'),
+        reviewing: agent('opencode', ''),
         secondReviewing: null,
         level: 'Minimal',
       }),
@@ -91,11 +108,11 @@ describe('startRequestOf', () => {
   it('startRequestOf_UntouchedPanel_SendsNoRolesAndNoLevel', () => {
     const request = startRequestOf(
       held({
-        writing: { agent: 'claude', model: 'sonnet', effort: 'xhigh' },
-        reviewing: { agent: 'opencode', model: '', effort: '' },
-        secondReviewing: { agent: 'claude', model: 'opus', effort: 'high' },
+        writing: agent('claude', 'sonnet', 'xhigh'),
+        reviewing: agent('opencode', ''),
+        secondReviewing: agent('claude', 'opus', 'high'),
         level: 'Balanced',
-        changed: { writing: false, reviewing: false, secondReviewing: false, level: false },
+        changed: { ...untouched },
       }),
     )
 
@@ -103,16 +120,17 @@ describe('startRequestOf', () => {
     expect(request).not.toHaveProperty('reviewer')
     expect(request).not.toHaveProperty('secondReviewer')
     expect(request).not.toHaveProperty('level')
+    expect(request).not.toHaveProperty('compactAt')
   })
 
   it('startRequestOf_ChangedWriter_SendsOnlyTheWriter', () => {
     const request = startRequestOf(
       held({
-        writing: { agent: 'claude', model: 'opus', effort: '' },
-        reviewing: { agent: 'opencode', model: '', effort: '' },
-        secondReviewing: { agent: 'claude', model: 'sonnet', effort: '' },
+        writing: agent('claude', 'opus'),
+        reviewing: agent('opencode', ''),
+        secondReviewing: agent('claude', 'sonnet'),
         level: 'Balanced',
-        changed: { writing: true, reviewing: false, secondReviewing: false, level: false },
+        changed: { ...untouched, writing: true },
       }),
     )
 
@@ -120,5 +138,72 @@ describe('startRequestOf', () => {
     expect(request).not.toHaveProperty('reviewer')
     expect(request).not.toHaveProperty('secondReviewer')
     expect(request).not.toHaveProperty('level')
+  })
+
+  it('startRequestOf_OnlyThePointChanged_SendsOnlyThePoint', () => {
+    const request = startRequestOf(
+      held({
+        writing: agent('claude', 'sonnet', 'xhigh', 200_000),
+        reviewing: agent('opencode', '', '', 400_000),
+        secondReviewing: agent('claude', 'opus', 'high', 1_000_000),
+        level: 'Balanced',
+        changed: {
+          ...untouched,
+          writingCompactAt: true,
+          reviewingCompactAt: true,
+          secondReviewingCompactAt: true,
+        },
+      }),
+    )
+
+    expect(request.compactAt).toBe(200_000)
+    expect(request.reviewerCompactAt).toBe(400_000)
+    expect(request.secondReviewerCompactAt).toBe(1_000_000)
+    expect(request).not.toHaveProperty('agent')
+    expect(request).not.toHaveProperty('reviewer')
+    expect(request).not.toHaveProperty('secondReviewer')
+    expect(request).not.toHaveProperty('level')
+  })
+
+  it('startRequestOf_AutoChosen_SendsZeroRatherThanLeavingItOut', () => {
+    const request = startRequestOf(
+      held({
+        writing: agent('claude', 'sonnet', 'xhigh', 0),
+        reviewing: agent('opencode', ''),
+        secondReviewing: agent('claude', 'opus'),
+        level: 'Balanced',
+        changed: { ...untouched, writingCompactAt: true },
+      }),
+    )
+
+    expect(request.compactAt).toBe(0)
+  })
+
+  it('startRequestOf_HarnessDefaultChosen_SendsNoPoint', () => {
+    const request = startRequestOf(
+      held({
+        writing: agent('claude', 'sonnet', 'xhigh'),
+        reviewing: agent('opencode', ''),
+        secondReviewing: agent('claude', 'opus'),
+        level: 'Balanced',
+        changed: { ...untouched, writingCompactAt: true },
+      }),
+    )
+
+    expect(request).not.toHaveProperty('compactAt')
+  })
+
+  it('startRequestOf_SecondReviewerNotSent_SendsNoSecondReviewerPoint', () => {
+    const request = startRequestOf(
+      held({
+        writing: agent('claude', 'sonnet'),
+        reviewing: agent('opencode', ''),
+        secondReviewing: null,
+        level: 'Minimal',
+        changed: { ...untouched, secondReviewingCompactAt: true },
+      }),
+    )
+
+    expect(request).not.toHaveProperty('secondReviewerCompactAt')
   })
 })

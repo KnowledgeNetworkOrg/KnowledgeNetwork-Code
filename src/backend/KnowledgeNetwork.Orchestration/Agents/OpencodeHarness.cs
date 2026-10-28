@@ -56,7 +56,8 @@ public sealed class OpencodeHarness(
     {
         var model = request.Model ?? _options.Model;
         var effort = request.Effort ?? Effort;
-        var compactAt = _harnesses?.CurrentValue.For("opencode") ?? 0;
+        var compactAt = HarnessOptions.Normalise(
+            request.CompactAt ?? _harnesses?.CurrentValue.For("opencode") ?? 0);
         var reader = new OpencodeEventReader(model, time);
 
         var home = _options.ResolveHome();

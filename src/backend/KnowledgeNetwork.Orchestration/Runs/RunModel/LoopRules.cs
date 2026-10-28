@@ -720,8 +720,8 @@ public static class LoopRules
     /// </summary>
     /// <remarks>
     /// <paramref name="judgedPosition"/> is where copies are read from: the step being judged, the
-    /// decision being answered, or Land. A Fix and a Check copy their agent, model and effort from
-    /// the step of their kind before them (ADR-006). A journey Review copies the journey Review
+    /// decision being answered, or Land. A Fix and a Check copy their agent, model, effort and point
+    /// from the step of their kind before them (ADR-006). A journey Review copies the journey Review
     /// before it, which carries the run's pick or the agent its workflow step names, and a
     /// second-reviewer Review takes the run's second-reviewer pick. So whoever was chosen to fix and
     /// to review keeps doing so every round.
@@ -764,7 +764,7 @@ public static class LoopRules
 
     /// <summary>
     /// The steps the review block adds, each carrying its part and the round given, and copying its
-    /// agent, model and effort as <see cref="AddSomeSteps(Run, RunStepOrigin, int, int, int)"/> does.
+    /// agent, model, effort and point as <see cref="AddSomeSteps(Run, RunStepOrigin, int, int, int)"/> does.
     /// </summary>
     /// <remarks>
     /// The caller gives the round: a Fix and the step that judges it share one new number, and a
@@ -824,8 +824,8 @@ public static class LoopRules
 
     /// <summary>
     /// The Review the loop adds for <paramref name="role"/> in <paramref name="round"/>, as a block
-    /// Review. It takes its agent, model and effort from its own role's pick, never from the Review
-    /// just before it (ADR-013 §4).
+    /// Review. It takes its agent, model, effort and point from its own role's pick, never from the
+    /// Review just before it (ADR-013 §4).
     /// </summary>
     /// <exception cref="InvalidOperationException">The run has no Review at or before the position.</exception>
     public static RunStep AddedReview(Run run, int position, ReviewerRole role, int round) =>
@@ -1204,6 +1204,7 @@ public static class LoopRules
             Agent = check?.Agent,
             Model = check?.Model,
             Effort = check?.Effort,
+            CompactAt = check?.CompactAt,
             MaxFixes = check?.MaxFixes,
             Origin = RunStepOrigin.LandLoop,
             Round = LatestResolveRound(run),
@@ -2192,7 +2193,7 @@ public static class LoopRules
             Added = added,
         };
 
-    /// <summary>A Fix, or a Resolve, copying its agent, model and effort from the nearest Edit before a position.</summary>
+    /// <summary>A Fix, or a Resolve, copying its agent, model, effort and point from the nearest Edit before a position.</summary>
     private static RunStep FixOf(Run run, int position, string name, RunStepOrigin loop, int round)
     {
         var edit = run.Steps.Take(position).LastOrDefault(step => step.Kind == RunStepKind.Edit);
@@ -2206,6 +2207,7 @@ public static class LoopRules
             Agent = edit?.Agent,
             Model = edit?.Model,
             Effort = edit?.Effort,
+            CompactAt = edit?.CompactAt,
             Origin = loop,
             Round = round,
         };
@@ -2213,7 +2215,7 @@ public static class LoopRules
 
     /// <summary>
     /// A fresh Review or Check, restating the nearest one at or before a position. A Review takes its
-    /// agent, model and effort from its role's pick, while a Check copies the nearest Check as before.
+    /// agent, model, effort and point from its role's pick, while a Check copies the nearest Check as before.
     /// </summary>
     private static RunStep JudgeOf(
         Run run,
@@ -2226,9 +2228,9 @@ public static class LoopRules
         var judge = run.Steps.Take(position + 1).LastOrDefault(step => step.Kind == kind)
             ?? throw new InvalidOperationException($"The run has no {kind} at or before position {position} to copy.");
 
-        var (agent, model, effort) = kind == RunStepKind.Review
+        var (agent, model, effort, compactAt) = kind == RunStepKind.Review
             ? ReviewerChoice(run, position, role, judge)
-            : (judge.Agent, judge.Model, judge.Effort);
+            : (judge.Agent, judge.Model, judge.Effort, judge.CompactAt);
 
         return new RunStep
         {
@@ -2238,6 +2240,7 @@ public static class LoopRules
             Agent = agent,
             Model = model,
             Effort = effort,
+            CompactAt = compactAt,
             MaxFixes = judge.MaxFixes,
             Origin = loop,
             Round = round,
@@ -2245,17 +2248,18 @@ public static class LoopRules
         };
     }
 
-    private static (string? Agent, string? Model, string? Effort) ReviewerChoice(
+    private static (string? Agent, string? Model, string? Effort, int? CompactAt) ReviewerChoice(
         Run run, int position, ReviewerRole role, RunStep nearestReview)
     {
         if (run.Picks is null)
         {
-            return (nearestReview.Agent, nearestReview.Model, nearestReview.Effort);
+            return (nearestReview.Agent, nearestReview.Model, nearestReview.Effort, nearestReview.CompactAt);
         }
 
         if (role == ReviewerRole.Second)
         {
-            return (run.Picks.SecondReviewer.Agent, run.Picks.SecondReviewer.Model, run.Picks.SecondReviewer.Effort);
+            return (run.Picks.SecondReviewer.Agent, run.Picks.SecondReviewer.Model,
+                run.Picks.SecondReviewer.Effort, run.Picks.SecondReviewer.CompactAt);
         }
 
         // A journey Review carries the agent its workflow step names (ADR-006); the nearest earlier
@@ -2266,8 +2270,9 @@ public static class LoopRules
                 && (step.ReviewerRole ?? ReviewerRole.Journey) == ReviewerRole.Journey);
 
         return journey is null
-            ? (run.Picks.Reviewer.Agent, run.Picks.Reviewer.Model, run.Picks.Reviewer.Effort)
-            : (journey.Agent, journey.Model, journey.Effort);
+            ? (run.Picks.Reviewer.Agent, run.Picks.Reviewer.Model, run.Picks.Reviewer.Effort,
+                run.Picks.Reviewer.CompactAt)
+            : (journey.Agent, journey.Model, journey.Effort, journey.CompactAt);
     }
 
     private static bool IsBlockReview(RunStep step) =>

@@ -1668,6 +1668,24 @@ public sealed partial class LoopRulesTests
     }
 
     [Fact]
+    public void AfterAnswer_DropAtAJudgesDecisionBeforeLand_TheCheckCopiesTheChecksPoint()
+    {
+        // The Land loop's Check restates the run's own Check, point included.
+        var run = Around(
+            CheckStep(W, null, CheckAgent, CheckModel, RunStage.Review) with { CompactAt = 200_000 },
+            ConflictJudgeDecision(RunStage.Delivery));
+
+        var decision = LoopRules.AfterAnswer(
+            run,
+            4,
+            DecideAnswer.ContinueWithFeedback,
+            ["CLAUDE.md"],
+            []);
+
+        decision.Change!.Added.ShouldHaveSingleItem().CompactAt.ShouldBe(200_000);
+    }
+
+    [Fact]
     public void AfterAnswer_DropAtAJudgesDecisionBeforeLand_AddsTheCheckBeforeLand()
     {
         var run = Around(ConflictJudgeDecision(RunStage.Delivery));

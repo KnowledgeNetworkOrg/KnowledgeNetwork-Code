@@ -1101,3 +1101,16 @@ row written before this card reads with none of them:
 
 The layout does not change: `Picks` is stored as JSON, so a field added to a pick needs no new
 layout. The store stays at version 11, and no run is wiped.
+
+## 26. Addendum, 2026-10-27 - a compaction point for each role (#716)
+
+A run may now choose where each role's agent compacts mid-run, overriding the harness setting
+(#715) for that run.
+
+- **`AgentPick.CompactAt`** is the point chosen for the writer, the journey reviewer and the second
+  reviewer: null means the harness's setting, 0 means Auto, and a positive number is a token count.
+  It is null in a row written before this card, which reads as the harness setting.
+- **`RunStep.CompactAt`** carries the point the step's role chose, so every launch of that step uses
+  it, including a resumed ask and a loop-inserted Fix or Check. Null is the harness setting.
+- **The layout does not change.** `Picks` and the steps are stored as JSON, so both fields need no
+  new column. The store stays at version 11, and no run is wiped.

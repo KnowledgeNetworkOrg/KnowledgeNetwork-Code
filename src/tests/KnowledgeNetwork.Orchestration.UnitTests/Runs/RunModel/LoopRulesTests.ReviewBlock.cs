@@ -64,11 +64,37 @@ public sealed partial class LoopRulesTests
         decision.Change!.Added[0].Effort.ShouldBe("xhigh");
     }
 
-    private static Run WithEditEffort(Run run, string effort)
+    [Fact]
+    public void AfterStepEnded_BlockCheckFails_TheTestFixCopiesTheEditsPoint()
+    {
+        var run = WithEditPoint(Around(BlockCheck(W, null), BlockReview(W, null, RunStepState.Waiting)), 200_000);
+
+        var decision = Ended(run, 3, check: CheckVerdict.Fail);
+
+        decision.Change!.Added[0].CompactAt.ShouldBe(200_000);
+    }
+
+    [Fact]
+    public void AfterStepEnded_ReviewRevises_TheFixCopiesTheEditsPoint()
+    {
+        var run = WithEditPoint(Around(ReviewStep(W, null), CheckStep(W, null, stage: RunStage.Review)), 200_000);
+
+        var decision = Ended(run, 3, verdict: ReviewVerdict.Revise);
+
+        decision.Change!.Added[0].CompactAt.ShouldBe(200_000);
+    }
+
+    private static Run WithEditEffort(Run run, string effort) =>
+        WithEdit(run, step => step with { Effort = effort });
+
+    private static Run WithEditPoint(Run run, int point) =>
+        WithEdit(run, step => step with { CompactAt = point });
+
+    private static Run WithEdit(Run run, Func<RunStep, RunStep> change)
     {
         var steps = run.Steps.ToList();
         var edit = steps.FindIndex(step => step.Kind == RunStepKind.Edit);
-        steps[edit] = steps[edit] with { Effort = effort };
+        steps[edit] = change(steps[edit]);
 
         return run with { Steps = [.. steps] };
     }

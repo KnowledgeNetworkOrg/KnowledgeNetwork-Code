@@ -102,6 +102,7 @@ export function step(
     stage,
     agent: null,
     model: null,
+    compactAt: null,
     maxFixes: null,
     origin: 'Workflow',
     round: null,

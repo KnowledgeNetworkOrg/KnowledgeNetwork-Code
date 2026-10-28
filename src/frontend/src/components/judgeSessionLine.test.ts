@@ -12,6 +12,7 @@ const step = (id: number, name: string): RunStep => ({
   stage: 'Implementation',
   agent: null,
   model: null,
+  compactAt: null,
   maxFixes: null,
   origin: 'Workflow',
   round: null,

@@ -374,6 +374,7 @@ export function OpenedCard({
     choice,
     setChoice,
     levels,
+    harnessPoints,
     defaults,
     refusal,
     reviewerPicked,
@@ -810,6 +811,7 @@ export function OpenedCard({
             agents={agents}
             choice={choice}
             levels={levels}
+            harnessPoints={harnessPoints}
             defaults={defaults}
             reviewerPicked={reviewerPicked}
             secondReviewerPicked={secondReviewerPicked}

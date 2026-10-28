@@ -518,7 +518,8 @@ public sealed class AgentStepRunner(
         CancellationToken cancellationToken)
     {
         var first = await watch.WatchAsync(
-            agent, run.Id, position, step.Name, directory, prompt, step.Model, step.Effort, buttonsAddress, cancellationToken);
+            agent, run.Id, position, step.Name, directory, prompt, step.Model, step.Effort, step.CompactAt,
+            buttonsAddress, cancellationToken);
 
         if (opened is null
             || step.Kind is not (RunStepKind.Check or RunStepKind.Review)
@@ -545,6 +546,7 @@ public sealed class AgentStepRunner(
             AgentPrompts.AnswerMissing(step.Kind, opened.Set != ButtonSet.Verdict),
             step.Model,
             step.Effort,
+            step.CompactAt,
             buttonsAddress,
             cancellationToken,
             resumeSessionId: session,

@@ -449,6 +449,23 @@ public sealed class AgentStepRunnerRunAsyncAskedAgainTests : AgentStepRunnerTest
     }
 
     [NeedsGitFact]
+    public async Task RunAsync_ReviewAskedAgain_SendsTheSamePointOnBothLaunches()
+    {
+        using var repository = await TempRepository.NewAsync();
+
+        var agent = ScriptedAgent.AskedAgain(AgentStepRunnerBuilder.Buttons, [VerdictPress("PASS")]);
+        var plain = PlainReviewRun(repository);
+        var run = plain with { Steps = [plain.Steps[0] with { CompactAt = 200_000 }] };
+
+        var result = await RunAt(repository, agent, run, 0);
+
+        result.Succeeded.ShouldBeTrue(result.Detail);
+        agent.Requests.Count.ShouldBe(2);
+        agent.Requests[0].CompactAt.ShouldBe(200_000);
+        agent.Requests[1].CompactAt.ShouldBe(200_000);
+    }
+
+    [NeedsGitFact]
     public async Task RunAsync_ReviewTheLoopOwns_FindingsWithoutAVerdictAreNotTheAnswer()
     {
         using var repository = await TempRepository.NewAsync();

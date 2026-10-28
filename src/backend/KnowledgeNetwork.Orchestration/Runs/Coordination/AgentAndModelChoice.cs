@@ -4,8 +4,8 @@ using KnowledgeNetwork.Orchestration.Runs.RunModel;
 namespace KnowledgeNetwork.Orchestration.Runs.Coordination;
 
 /// <summary>
-/// The pure part of starting a run: choosing the agent, model and effort, and writing that choice
-/// onto the workflow's steps.
+/// The pure part of starting a run: choosing the agent, model, effort and compaction point, and
+/// writing that choice onto the workflow's steps.
 /// </summary>
 public static class AgentAndModelChoice
 {
@@ -218,6 +218,16 @@ public static class AgentAndModelChoice
             + $", which does not offer that model. Its models: {ModelsOf(entry)}."
             + (review && reviewer is null ? PickedBecause(writing, reviewing, listed) : ""));
     }
+
+    /// <summary>
+    /// A run step with the point chosen for its role: the reviewer's on a Review, the writer's on
+    /// every other agent step. The point is the role's, so a step that names another agent still
+    /// takes it. A step performed by a person or the tool carries none.
+    /// </summary>
+    internal static RunStep WithCompactAt(RunStep step, int? writing, int? reviewing) =>
+        step.Performer == RunPerformer.Agent
+            ? step with { CompactAt = step.Kind == RunStepKind.Review ? reviewing : writing }
+            : step;
 
     /// <summary>
     /// Why a reviewer nobody named is the one it is, said after a refusal that names it, because

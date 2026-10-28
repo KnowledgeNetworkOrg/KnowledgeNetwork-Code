@@ -105,6 +105,31 @@ public sealed class AgentStepRunnerRunAsyncAgentTests : AgentStepRunnerTestsBase
         });
     }
 
+    [Theory]
+    [InlineData(null)]
+    [InlineData(0)]
+    [InlineData(200_000)]
+    public async Task RunAsync_StepCompactAt_ReachesTheRequest(int? compactAt)
+    {
+        using var repository = await TempRepository.NewAsync();
+
+        var agent = Announcing(null, null);
+        var runner = new AgentStepRunnerBuilder(new TestAgentRegistry(agent), repository.Commits).Build();
+
+        var run = RunBuilder.WithSteps(
+                StepBuilder.Prepare(),
+                StepBuilder.Plan().CompactingAt(compactAt),
+                StepBuilder.Land())
+            .InDirectory(repository.Path)
+            .OnBranch(RunBranch)
+            .Build();
+
+        var result = await runner.RunAsync(run, 1, Brief);
+
+        result.Succeeded.ShouldBeTrue(result.Detail);
+        agent.Requests.ShouldHaveSingleItem().CompactAt.ShouldBe(compactAt);
+    }
+
     private static ScriptedAgent Announcing(string? model, string? effort) =>
         new(_ => Task.FromResult<IReadOnlyList<AgentEvent>>(
         [

@@ -6,10 +6,13 @@ import { fetchAgents, type AgentEntry } from '../api/agents'
 import { afterBranchKey, branchList } from '../api/branchList'
 import { messageOf } from '../api/http'
 import {
+  COMPACTION_POINTS,
   MOMENTS,
   MOMENT_TEXT,
+  compactionName,
   fetchBranches,
   fetchSettings,
+  harnessKeyFor,
   projectName,
   saveSettings,
   settled,
@@ -25,13 +28,12 @@ const SECONDARY_BUTTON =
   'flex items-center gap-2 rounded-lg border border-rule bg-raised px-3 py-1.5 text-sm text-ink-1 transition-colors hover:bg-sunken'
 
 /** The points the page offers; 0 is the agent's own. */
-const COMPACTION_POINTS: SelectOption[] = [
+const COMPACTION_OPTIONS: SelectOption[] = [
   { value: '0', label: "Auto (the agent's own)" },
-  { value: '100000', label: '100k tokens' },
-  { value: '200000', label: '200k tokens' },
-  { value: '400000', label: '400k tokens' },
-  { value: '600000', label: '600k tokens' },
-  { value: '1000000', label: '1M tokens' },
+  ...COMPACTION_POINTS.map((point) => ({
+    value: String(point),
+    label: `${compactionName(point)} tokens`,
+  })),
 ]
 
 const HARNESS_NAMES: Record<string, string> = {
@@ -796,19 +798,15 @@ function HarnessFields({
         const entry = agents?.find(
           (agent) => agent.name.toLowerCase() === name.toLowerCase(),
         )
-        const savedKey = Object.keys(saved.compactAt).find(
-          (key) => key.toLowerCase() === name.toLowerCase(),
-        )
-        const draftKey = Object.keys(harnesses.compactAt).find(
-          (key) => key.toLowerCase() === name.toLowerCase(),
-        )
+        const savedKey = harnessKeyFor(saved.compactAt, name)
+        const draftKey = harnessKeyFor(harnesses.compactAt, name)
         const point = draftKey === undefined ? 0 : harnesses.compactAt[draftKey]
         const savedValue = String(point)
         const options = (
-          COMPACTION_POINTS.some((option) => option.value === savedValue)
-            ? COMPACTION_POINTS
+          COMPACTION_OPTIONS.some((option) => option.value === savedValue)
+            ? COMPACTION_OPTIONS
             : [
-                ...COMPACTION_POINTS,
+                ...COMPACTION_OPTIONS,
                 { value: savedValue, label: `${point.toLocaleString()} tokens` },
               ]
         )

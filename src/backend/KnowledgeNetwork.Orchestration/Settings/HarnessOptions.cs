@@ -25,6 +25,17 @@ public sealed class HarnessOptions
     public Dictionary<string, int> CompactAt { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>
+    /// The points a caller may ask for, as a sentence continues after "must be": Auto, or a point
+    /// between the page's lowest and highest.
+    /// </summary>
+    public static string RangeWords =>
+        $"Auto, or between {PointWord(LowestPoint)} and {PointWord(HighestPoint)} tokens";
+
+    /// <summary>Whether a point is one the page offers: Auto, or a point in its range.</summary>
+    public static bool IsUsablePoint(int point) =>
+        point == 0 || point is >= LowestPoint and <= HighestPoint;
+
+    /// <summary>
     /// A point a launch can use. A hand-edited number below the page's range is raised to its
     /// lowest point, one above it is lowered to its highest, and 0 or less means Auto.
     /// </summary>
@@ -73,10 +84,9 @@ public sealed class HarnessOptions
                 return "A harness name is blank.";
             }
 
-            if (point != 0 && (point < LowestPoint || point > HighestPoint))
+            if (!IsUsablePoint(point))
             {
-                return $"The compaction point for {name.Trim()} must be Auto, or between "
-                       + $"{PointWord(LowestPoint)} and {PointWord(HighestPoint)} tokens.";
+                return $"The compaction point for {name.Trim()} must be {RangeWords}.";
             }
         }
 

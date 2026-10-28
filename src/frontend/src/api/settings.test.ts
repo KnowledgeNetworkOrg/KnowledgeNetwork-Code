@@ -1,5 +1,31 @@
 import { describe, expect, it } from 'vitest'
-import { projectName, settled, type ToolSettings } from './settings'
+import { compactionName, harnessKeyFor, harnessPointFor, projectName, settled, type ToolSettings } from './settings'
+
+describe('compactionName', () => {
+  it('compactionName_Zero_IsAuto', () => {
+    expect(compactionName(0)).toBe('Auto')
+  })
+
+  it('compactionName_AWholeThousand_IsShort', () => {
+    expect(compactionName(200_000)).toBe('200k')
+    expect(compactionName(1_000_000)).toBe('1M')
+    expect(compactionName(300_000)).toBe('300k')
+  })
+})
+
+describe('harnessPointFor', () => {
+  it('harnessPointFor_NameInAnotherCase_GivesThePoint', () => {
+    expect(harnessPointFor({ Claude: 200_000 }, 'claude')).toBe(200_000)
+  })
+
+  it('harnessPointFor_NoSavedPoint_IsAuto', () => {
+    expect(harnessPointFor({ opencode: 400_000 }, 'claude')).toBe(0)
+  })
+
+  it('harnessKeyFor_NameInAnotherCase_KeepsTheStoredSpelling', () => {
+    expect(harnessKeyFor({ Claude: 200_000 }, 'claude')).toBe('Claude')
+  })
+})
 
 describe('projectName', () => {
   it('projectName_ATitle_UsesTheOwnerTitleAndNumber', () => {

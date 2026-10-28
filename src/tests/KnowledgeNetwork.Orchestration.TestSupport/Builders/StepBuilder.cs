@@ -24,6 +24,8 @@ internal sealed class StepBuilder
 
     private string? effort;
 
+    private int? compactAt;
+
     private int? maxFixes;
 
     private RunStepOrigin origin = RunStepOrigin.Workflow;
@@ -99,6 +101,14 @@ internal sealed class StepBuilder
         return this;
     }
 
+    /// <summary>The point the step compacts at: 0 is Auto, and null leaves the harness's setting.</summary>
+    public StepBuilder CompactingAt(int? compactAt)
+    {
+        this.compactAt = compactAt;
+
+        return this;
+    }
+
     /// <summary>
     /// How many rounds of fixes the step's loop may run before it asks the person: on a Review,
     /// fixes after a REVISE (a Review without one starts no loop); on a Check, fixes after a FAIL;
@@ -158,6 +168,7 @@ internal sealed class StepBuilder
         Agent = agent,
         Model = model,
         Effort = effort,
+        CompactAt = compactAt,
         MaxFixes = maxFixes,
         Origin = origin,
         Round = round,

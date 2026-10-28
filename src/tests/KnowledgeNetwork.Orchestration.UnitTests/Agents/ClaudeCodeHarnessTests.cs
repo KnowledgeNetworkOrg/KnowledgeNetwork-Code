@@ -117,6 +117,75 @@ public sealed class ClaudeCodeHarnessTests
     }
 
     [Fact]
+    public async Task RunAsync_RequestNamesACompactionPoint_BeatsTheHarnessSetting()
+    {
+        var process = new CapturedStreamingProcessRunner();
+        var harness = new ClaudeCodeHarness(
+            process,
+            new ProcessRunner(),
+            Options.Create(new AgentOptions()),
+            NullLogger<ClaudeCodeHarness>.Instance,
+            new FixedOptions<HarnessOptions>(
+                new HarnessOptions { CompactAt = { ["claude"] = 200_000 } }));
+
+        await Drain(
+            harness,
+            new AgentRunRequest { WorkingDirectory = ".", Prompt = "hello", CompactAt = 400_000 });
+
+        var arguments = process.Launched!.Arguments.ToList();
+        var at = arguments.IndexOf("--autocompact");
+
+        at.ShouldBeGreaterThanOrEqualTo(0, "the command line did not carry a compaction point");
+        arguments[at + 1].ShouldBe("400000");
+    }
+
+    [Fact]
+    public async Task RunAsync_RequestNamesAutoAndTheHarnessHasAPoint_PassesAuto()
+    {
+        var process = new CapturedStreamingProcessRunner();
+        var harness = new ClaudeCodeHarness(
+            process,
+            new ProcessRunner(),
+            Options.Create(new AgentOptions()),
+            NullLogger<ClaudeCodeHarness>.Instance,
+            new FixedOptions<HarnessOptions>(
+                new HarnessOptions { CompactAt = { ["claude"] = 200_000 } }));
+
+        await Drain(
+            harness,
+            new AgentRunRequest { WorkingDirectory = ".", Prompt = "hello", CompactAt = 0 });
+
+        var arguments = process.Launched!.Arguments.ToList();
+        var at = arguments.IndexOf("--autocompact");
+
+        at.ShouldBeGreaterThanOrEqualTo(0, "the command line did not carry a compaction point");
+        arguments[at + 1].ShouldBe("auto");
+    }
+
+    [Fact]
+    public async Task RunAsync_RequestPointBelowTheRange_ClampsIt()
+    {
+        // A point a stored run holds is clamped like a hand-edited setting, so one bad number never
+        // reaches Claude Code as a flag it refuses.
+        var process = new CapturedStreamingProcessRunner();
+        var harness = new ClaudeCodeHarness(
+            process,
+            new ProcessRunner(),
+            Options.Create(new AgentOptions()),
+            NullLogger<ClaudeCodeHarness>.Instance);
+
+        await Drain(
+            harness,
+            new AgentRunRequest { WorkingDirectory = ".", Prompt = "hello", CompactAt = 50_000 });
+
+        var arguments = process.Launched!.Arguments.ToList();
+        var at = arguments.IndexOf("--autocompact");
+
+        at.ShouldBeGreaterThanOrEqualTo(0, "the command line did not carry a compaction point");
+        arguments[at + 1].ShouldBe("100000");
+    }
+
+    [Fact]
     public async Task RunAsync_NoCompactionPoint_PassesAuto()
     {
         var process = new CapturedStreamingProcessRunner();

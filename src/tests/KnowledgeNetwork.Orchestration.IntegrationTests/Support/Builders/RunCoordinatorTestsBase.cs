@@ -113,9 +113,10 @@ public abstract partial class RunCoordinatorTestsBase
     /// Starts a run on <see cref="FlaggingOnce"/>'s steps, waits for its Decide, and answers it with
     /// Pause, so the run rests there. The coordinator must be built with those steps.
     /// </summary>
-    private protected static async Task<Run> PausedAtADecide(RunCoordinator coordinator, WatchedRunStore store)
+    private protected static async Task<Run> PausedAtADecide(
+        RunCoordinator coordinator, WatchedRunStore store, StartRunRequest? request = null)
     {
-        var started = await coordinator.StartAsync(Request());
+        var started = await coordinator.StartAsync(request ?? Request());
         await WaitForDecide(store, started.Id);
 
         (await coordinator.AnswerAsync(started.Id, "", DecideAnswer.Pause))!.Succeeded.ShouldBeTrue();

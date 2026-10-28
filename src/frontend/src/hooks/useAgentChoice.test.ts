@@ -40,6 +40,7 @@ describe('defaultFor', () => {
       agent: 'claude',
       model: 'sonnet',
       effort: 'xhigh',
+      compactAt: null,
     })
   })
 
@@ -48,6 +49,7 @@ describe('defaultFor', () => {
       agent: 'opencode',
       model: 'opencode/big-pickle',
       effort: '',
+      compactAt: null,
     })
   })
 
@@ -56,11 +58,21 @@ describe('defaultFor', () => {
       agent: 'mystery',
       model: '',
       effort: '',
+      compactAt: null,
     })
+  })
+
+  it('leaves the point to the harness setting', () => {
+    expect(defaultFor([claude], 'claude').compactAt).toBeNull()
   })
 })
 
-const pick = (agent: string, model: string, effort = ''): AgentChoice => ({ agent, model, effort })
+const pick = (agent: string, model: string, effort = ''): AgentChoice => ({
+  agent,
+  model,
+  effort,
+  compactAt: null,
+})
 
 describe('secondReviewerFor', () => {
   const twoModels: AgentEntry = { ...claude, models: ['sonnet', 'opus'] }
@@ -72,7 +84,7 @@ describe('secondReviewerFor', () => {
       pick('opencode', 'opencode/big-pickle'),
     )
 
-    expect(second).toEqual({ agent: 'claude', model: 'opus', effort: 'xhigh' })
+    expect(second).toEqual({ agent: 'claude', model: 'opus', effort: 'xhigh', compactAt: null })
   })
 
   it('takes an agent’s default model when it fits, and its first fitting model when it does not', () => {
@@ -83,11 +95,13 @@ describe('secondReviewerFor', () => {
       agent: 'claude',
       model: 'sonnet',
       effort: 'xhigh',
+      compactAt: null,
     })
     expect(secondReviewerFor([claude, opencode], writing, reviewing)).toEqual({
       agent: 'claude',
       model: 'fable',
       effort: 'xhigh',
+      compactAt: null,
     })
   })
 
@@ -96,7 +110,7 @@ describe('secondReviewerFor', () => {
 
     expect(
       secondReviewerFor([away, opencode, claude], pick('claude', 'sonnet'), pick('claude', 'opus')),
-    ).toEqual({ agent: 'opencode', model: 'opencode/big-pickle', effort: '' })
+    ).toEqual({ agent: 'opencode', model: 'opencode/big-pickle', effort: '', compactAt: null })
   })
 
   it('falls back to any model but the reviewer’s when none is also the writer’s to avoid', () => {
@@ -106,6 +120,7 @@ describe('secondReviewerFor', () => {
       agent: 'claude',
       model: 'sonnet',
       effort: 'xhigh',
+      compactAt: null,
     })
   })
 
@@ -123,7 +138,7 @@ describe('secondReviewerFor', () => {
 
     const second = secondReviewerFor([only, alike], pick('claude', 'SONNET'), pick('opencode', 'sonnet'))
 
-    expect(second).toEqual({ agent: 'claude', model: 'sonnet', effort: 'xhigh' })
+    expect(second).toEqual({ agent: 'claude', model: 'sonnet', effort: 'xhigh', compactAt: null })
   })
 })
 
@@ -144,6 +159,19 @@ describe('withSecondReviewer', () => {
     expect(withSecondReviewer(agents, reviewerOnClaude, false).secondReviewing).toEqual(
       pick('opencode', 'opencode/big-pickle'),
     )
+  })
+
+  it('keeps the second reviewer’s point while its agent and model follow', () => {
+    const chosen: RunChoice = {
+      ...choice,
+      writing: pick('claude', 'opus', 'xhigh'),
+      secondReviewing: { ...choice.secondReviewing, compactAt: 600_000 },
+    }
+
+    const next = withSecondReviewer(agents, chosen, false).secondReviewing
+
+    expect(next.model).toBe('sonnet')
+    expect(next.compactAt).toBe(600_000)
   })
 
   it('leaves the second reviewer as the person picked it', () => {
@@ -224,14 +252,32 @@ describe('defaultChoice', () => {
   it('defaultChoice_TheServedDefaults_PreselectsTheirRolesAndLevel', () => {
     const choice = defaultChoice([claude, opencode], levels, defaults())
 
-    expect(choice.writing).toEqual({ agent: 'opencode', model: 'opencode/big-pickle', effort: '' })
-    expect(choice.reviewing).toEqual({ agent: 'opencode', model: 'opencode/big-pickle', effort: '' })
-    expect(choice.secondReviewing).toEqual({ agent: 'claude', model: 'sonnet', effort: 'xhigh' })
+    expect(choice.writing).toEqual({
+      agent: 'opencode',
+      model: 'opencode/big-pickle',
+      effort: '',
+      compactAt: null,
+    })
+    expect(choice.reviewing).toEqual({
+      agent: 'opencode',
+      model: 'opencode/big-pickle',
+      effort: '',
+      compactAt: null,
+    })
+    expect(choice.secondReviewing).toEqual({
+      agent: 'claude',
+      model: 'sonnet',
+      effort: 'xhigh',
+      compactAt: null,
+    })
     expect(choice.level).toBe('Minimal')
     expect(choice.changed).toEqual({
       writing: false,
       reviewing: false,
       secondReviewing: false,
+      writingCompactAt: false,
+      reviewingCompactAt: false,
+      secondReviewingCompactAt: false,
       level: false,
     })
   })
@@ -275,5 +321,17 @@ describe('reviewerAfterWriter', () => {
 
     expect(next).toEqual(choice.reviewing)
     expect(next.agent).toBe('opencode')
+  })
+
+  it('reviewerAfterWriter_AnAutomaticReviewer_KeepsThePointThePersonChose', () => {
+    const choice: RunChoice = {
+      ...defaultChoice([claude, opencode], levels, defaults()),
+      reviewing: { ...pick('opencode', ''), compactAt: 400_000 },
+    }
+
+    const next = reviewerAfterWriter([claude, opencode], choice, 'opencode', false)
+
+    expect(next.agent).toBe('claude')
+    expect(next.compactAt).toBe(400_000)
   })
 })

@@ -33,6 +33,12 @@ public sealed record AgentRunRequest
     public string? Effort { get; init; }
 
     /// <summary>
+    /// The point this step compacts at: 0 is the agent's own, a positive number is a token count,
+    /// and null leaves the harness's own setting to decide.
+    /// </summary>
+    public int? CompactAt { get; init; }
+
+    /// <summary>
     /// The address of this step's buttons, or null when the step has none (ADR-010).
     /// </summary>
     public string? ButtonsAddress { get; init; }

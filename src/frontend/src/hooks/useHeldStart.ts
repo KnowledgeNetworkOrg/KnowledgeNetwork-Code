@@ -3,11 +3,13 @@ import type { BoardCard } from '../api/board'
 import { reasonOf } from '../api/http'
 import { startRun, type Run, type StartRunRequest } from '../api/runs'
 
-/** An agent and the model and effort it runs with. */
+/** An agent and the model, effort and compaction point it runs with. */
 export interface AgentChoice {
   agent: string
   model: string
   effort: string
+  /** The run's point: 0 is Auto, a positive number is tokens, and null is the harness's setting. */
+  compactAt: number | null
 }
 
 /** Which of a panel's values the person changed, so a start names only those. */
@@ -15,6 +17,9 @@ export interface RunChanges {
   writing: boolean
   reviewing: boolean
   secondReviewing: boolean
+  writingCompactAt: boolean
+  reviewingCompactAt: boolean
+  secondReviewingCompactAt: boolean
   level: boolean
 }
 
@@ -83,6 +88,9 @@ export const startRequestOf = (start: HeldStart): StartRunRequest => {
                 effort: start.choice.writing.effort || undefined,
               }
             : {}),
+          ...(names('writingCompactAt') && start.choice.writing.compactAt !== null
+            ? { compactAt: start.choice.writing.compactAt }
+            : {}),
           ...(names('reviewing')
             ? {
                 reviewer: start.choice.reviewing.agent,
@@ -90,12 +98,20 @@ export const startRequestOf = (start: HeldStart): StartRunRequest => {
                 reviewerEffort: start.choice.reviewing.effort || undefined,
               }
             : {}),
+          ...(names('reviewingCompactAt') && start.choice.reviewing.compactAt !== null
+            ? { reviewerCompactAt: start.choice.reviewing.compactAt }
+            : {}),
           ...(names('secondReviewing') && start.choice.secondReviewing
             ? {
                 secondReviewer: start.choice.secondReviewing.agent,
                 secondReviewerModel: start.choice.secondReviewing.model || undefined,
                 secondReviewerEffort: start.choice.secondReviewing.effort || undefined,
               }
+            : {}),
+          ...(names('secondReviewingCompactAt') &&
+          start.choice.secondReviewing &&
+          start.choice.secondReviewing.compactAt !== null
+            ? { secondReviewerCompactAt: start.choice.secondReviewing.compactAt }
             : {}),
           ...(names('level') ? { level: start.choice.level || undefined } : {}),
         }

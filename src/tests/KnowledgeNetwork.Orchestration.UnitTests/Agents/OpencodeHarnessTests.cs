@@ -92,6 +92,94 @@ public sealed class OpencodeHarnessTests
     }
 
     [Fact]
+    public async Task RunAsync_RequestNamesACompactionPoint_BeatsTheHarnessSetting()
+    {
+        using var home = new TempFolder("kn-opencode-");
+        var process = new CapturedStreamingProcessRunner();
+        var harness = new OpencodeHarness(
+            process,
+            new ProcessRunner(),
+            Options.Create(new OpencodeOptions { HomeFolder = home.Path }),
+            NullLogger<OpencodeHarness>.Instance,
+            null,
+            new FixedOptions<HarnessOptions>(
+                new HarnessOptions { CompactAt = { ["opencode"] = 200_000 } }));
+
+        await Drain(
+            harness,
+            new AgentRunRequest
+            {
+                WorkingDirectory = ".",
+                Prompt = "hello",
+                Model = "opencode-go/deepseek-v4.1-flash",
+                CompactAt = 400_000,
+            });
+
+        var config = JsonNode.Parse(process.Launched!.Environment![OpencodeConfig.Variable])!;
+
+        config["providers"]!["opencode-go"]!["models"]!["deepseek-v4.1-flash"]!["limit"]!["context"]!
+            .GetValue<int>().ShouldBe(400_000);
+    }
+
+    [Fact]
+    public async Task RunAsync_RequestNamesAutoAndTheHarnessHasAPoint_WritesNoLimit()
+    {
+        using var home = new TempFolder("kn-opencode-");
+        var process = new CapturedStreamingProcessRunner();
+        var harness = new OpencodeHarness(
+            process,
+            new ProcessRunner(),
+            Options.Create(new OpencodeOptions { HomeFolder = home.Path }),
+            NullLogger<OpencodeHarness>.Instance,
+            null,
+            new FixedOptions<HarnessOptions>(
+                new HarnessOptions { CompactAt = { ["opencode"] = 200_000 } }));
+
+        await Drain(
+            harness,
+            new AgentRunRequest
+            {
+                WorkingDirectory = ".",
+                Prompt = "hello",
+                Model = "opencode-go/deepseek-v4.1-flash",
+                CompactAt = 0,
+            });
+
+        var config = JsonNode.Parse(process.Launched!.Environment![OpencodeConfig.Variable])!;
+
+        config["providers"].ShouldBeNull();
+        config["compaction"].ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task RunAsync_RequestPointAboveTheRange_ClampsIt()
+    {
+        using var home = new TempFolder("kn-opencode-");
+        var process = new CapturedStreamingProcessRunner();
+        var harness = new OpencodeHarness(
+            process,
+            new ProcessRunner(),
+            Options.Create(new OpencodeOptions { HomeFolder = home.Path }),
+            NullLogger<OpencodeHarness>.Instance,
+            null);
+
+        await Drain(
+            harness,
+            new AgentRunRequest
+            {
+                WorkingDirectory = ".",
+                Prompt = "hello",
+                Model = "opencode-go/deepseek-v4.1-flash",
+                CompactAt = 1_500_000,
+            });
+
+        var config = JsonNode.Parse(process.Launched!.Environment![OpencodeConfig.Variable])!;
+
+        config["providers"]!["opencode-go"]!["models"]!["deepseek-v4.1-flash"]!["limit"]!["context"]!
+            .GetValue<int>().ShouldBe(1_000_000);
+    }
+
+    [Fact]
     public async Task RunAsync_VariantConfigured_PassesItAndReportsItAsEffort()
     {
         // opencode's variant is its word for effort, so a configured one is both passed on the

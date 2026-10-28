@@ -464,6 +464,13 @@ public sealed record RunStep
     public string? Effort { get; init; }
 
     /// <summary>
+    /// The point this step compacts at, chosen for its role when the run started: 0 is the agent's
+    /// own point, a positive number is a token count, and null leaves the harness's setting to
+    /// decide.
+    /// </summary>
+    public int? CompactAt { get; init; }
+
+    /// <summary>
     /// The limit of the loop that judges this step, copied from the person's settings when the run
     /// started: on a Review, the most Fix steps its loop may insert; on a Check, the most fixes a
     /// failing Check gets; on Land, the most tries at a merge conflict. Null on a Review means a
@@ -1107,7 +1114,7 @@ public sealed record ProfileUsed
     public string? ContextBlob { get; init; }
 }
 
-/// <summary>One agent, model and effort a run picked at the start.</summary>
+/// <summary>One agent, model, effort and compaction point a run picked at the start.</summary>
 public sealed record AgentPick
 {
     public required string Agent { get; init; }
@@ -1115,6 +1122,13 @@ public sealed record AgentPick
     public string? Model { get; init; }
 
     public string? Effort { get; init; }
+
+    /// <summary>
+    /// The point this role compacts at, chosen for the run: 0 is Auto, a positive number is a token
+    /// count, and null leaves the harness's setting to decide. Null for a run stored before a run
+    /// could choose one.
+    /// </summary>
+    public int? CompactAt { get; init; }
 
     /// <summary>Where this pick came from, or null for a run stored before sources existed.</summary>
     public ValueSource? From { get; init; }
@@ -1473,6 +1487,12 @@ public sealed record StartRunRequest
     public string? Effort { get; init; }
 
     /// <summary>
+    /// The point <see cref="Agent"/> compacts at. Null means the harness's setting, 0 means Auto,
+    /// and a positive number must be between 100k and 1M tokens.
+    /// </summary>
+    public int? CompactAt { get; init; }
+
+    /// <summary>
     /// The review level this run uses, by name (ADR-013 §3). Empty means the person's override, the
     /// profile or the shipped default profile, and an unknown name is refused.
     /// </summary>
@@ -1494,6 +1514,12 @@ public sealed record StartRunRequest
     public string? ReviewerEffort { get; init; }
 
     /// <summary>
+    /// The point <see cref="Reviewer"/> compacts at. Null means the harness's setting, 0 means
+    /// Auto, and a positive number must be between 100k and 1M tokens.
+    /// </summary>
+    public int? ReviewerCompactAt { get; init; }
+
+    /// <summary>
     /// The second reviewer's agent. Empty means the person's override, the profile, or one
     /// preselected on a model other than the writer's and the reviewer's (ADR-013 §4).
     /// </summary>
@@ -1506,6 +1532,12 @@ public sealed record StartRunRequest
     /// The effort <see cref="SecondReviewer"/> runs with. Empty means that agent's configured effort.
     /// </summary>
     public string? SecondReviewerEffort { get; init; }
+
+    /// <summary>
+    /// The point <see cref="SecondReviewer"/> compacts at. Null means the harness's setting, 0 means
+    /// Auto, and a positive number must be between 100k and 1M tokens.
+    /// </summary>
+    public int? SecondReviewerCompactAt { get; init; }
 
     /// <summary>The board that card was started from, so the run can find its project.</summary>
     public string? BoardOwner { get; init; }

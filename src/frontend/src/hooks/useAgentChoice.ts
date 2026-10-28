@@ -22,6 +22,9 @@ export function useAgentChoice(card?: BoardCard | null, enabled = true) {
   // Empty when the settings could not be read: the pick is then left out and a start names no level,
   // so the server applies the person's default rather than this panel overriding it.
   const [levels, setLevels] = useState<ReviewLevel[]>([])
+  // Null when the settings could not be read, so the panel shows the harness default without
+  // claiming what it is.
+  const [harnessPoints, setHarnessPoints] = useState<Record<string, number> | null>(null)
   const [defaults, setDefaults] = useState<RunDefaults | null>(null)
   // A defaults read that fails still stops Start: the start would meet the same GitHub failure.
   const [defaultsError, setDefaultsError] = useState<string | null>(null)
@@ -59,6 +62,9 @@ export function useAgentChoice(card?: BoardCard | null, enabled = true) {
         setSecondReviewerPicked((was) => was || keptBySetting(served?.secondReviewer?.from))
         const levelList = settings?.levels ?? []
         setLevels(levelList)
+        // A failed re-read clears the points rather than leaving the last read's label: the harness
+        // reads its current setting at launch, so the stale one would claim a value it may not use.
+        setHarnessPoints(settings ? settings.settings.harnesses?.compactAt ?? {} : null)
         // A choice the person already made stands: asking again must not undo it. Only its level is
         // judged again, against the list just served.
         setChoice((current) =>
@@ -81,6 +87,7 @@ export function useAgentChoice(card?: BoardCard | null, enabled = true) {
     choice,
     setChoice,
     levels,
+    harnessPoints,
     defaults,
     refusal: defaultsError ?? defaults?.refusal ?? null,
     fallback: defaults?.fallback ?? null,
@@ -113,7 +120,16 @@ export const reviewerAfterWriter = (
   choice: RunChoice,
   writer: string,
   reviewerPicked: boolean,
-) => (reviewerPicked ? choice.reviewing : defaultFor(agents, otherThan(agents, writer)))
+) => {
+  if (reviewerPicked) return choice.reviewing
+
+  // The reviewer's agent, model and effort follow the writer; its point is the person's own choice
+  // for the role and stays where they put it.
+  return {
+    ...defaultFor(agents, otherThan(agents, writer)),
+    compactAt: choice.reviewing.compactAt,
+  }
+}
 
 const sameName = (a: string, b: string) => a.toLowerCase() === b.toLowerCase()
 
@@ -150,21 +166,29 @@ export const secondReviewerFor = (
         agent: entry.name,
         model,
         effort: entry.efforts.find((candidate) => sameName(candidate, effort)) ?? effort,
+        compactAt: null,
       }
     }
   }
 
-  return { ...reviewing }
+  return { ...reviewing, compactAt: null }
 }
 
 /**
  * A choice whose second reviewer follows its writer and reviewer: preselected again for them, unless
- * the person picked it themselves and it stays what they picked.
+ * the person picked it themselves and it stays what they picked. Its point is the person's own
+ * choice for the role, so it stays even while the agent, model and effort follow.
  */
 export const withSecondReviewer = (agents: AgentEntry[], choice: RunChoice, picked: boolean): RunChoice =>
   picked
     ? choice
-    : { ...choice, secondReviewing: secondReviewerFor(agents, choice.writing, choice.reviewing) }
+    : {
+        ...choice,
+        secondReviewing: {
+          ...secondReviewerFor(agents, choice.writing, choice.reviewing),
+          compactAt: choice.secondReviewing.compactAt,
+        },
+      }
 
 /** An agent with its own default model and effort. */
 export const defaultFor = (agents: AgentEntry[], agent: string): AgentChoice => {
@@ -174,11 +198,14 @@ export const defaultFor = (agents: AgentEntry[], agent: string): AgentChoice => 
     agent,
     model: entry?.defaultModel ?? '',
     effort: entry?.defaultEffort ?? '',
+    compactAt: null,
   }
 }
 
 const fromPanel = (role: { agent: string; model: string | null; effort: string | null } | null | undefined) =>
-  role ? { agent: role.agent, model: role.model ?? '', effort: role.effort ?? '' } : null
+  role
+    ? { agent: role.agent, model: role.model ?? '', effort: role.effort ?? '', compactAt: null }
+    : null
 
 export const defaultChoice = (agents: AgentEntry[], levels: ReviewLevel[], defaults: RunDefaults | null): RunChoice => {
   const first = agents.find((entry) => entry.available)?.name ?? agents[0]?.name ?? ''
@@ -193,7 +220,15 @@ export const defaultChoice = (agents: AgentEntry[], levels: ReviewLevel[], defau
     reviewing,
     secondReviewing,
     level: preselectedLevel(defaults?.level, levels),
-    changed: { writing: false, reviewing: false, secondReviewing: false, level: false },
+    changed: {
+      writing: false,
+      reviewing: false,
+      secondReviewing: false,
+      writingCompactAt: false,
+      reviewingCompactAt: false,
+      secondReviewingCompactAt: false,
+      level: false,
+    },
   }
 }
 

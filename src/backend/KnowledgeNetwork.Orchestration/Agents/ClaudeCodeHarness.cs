@@ -71,7 +71,7 @@ public sealed class ClaudeCodeHarness(
         var launch = new StreamingProcessRequest
         {
             FileName = Program,
-            Arguments = Arguments(model, effort, request.ButtonsAddress, request.ResumeSessionId),
+            Arguments = Arguments(model, effort, request.CompactAt, request.ButtonsAddress, request.ResumeSessionId),
             WorkingDirectory = request.WorkingDirectory,
             StandardInput = request.Prompt,
             Timeout = request.Timeout ?? _options.StepTimeout,
@@ -244,7 +244,12 @@ public sealed class ClaudeCodeHarness(
         "--settings", Settings(),
     ];
 
-    private IReadOnlyList<string> Arguments(string model, string effort, string? buttonsAddress, string? resumeSessionId)
+    private IReadOnlyList<string> Arguments(
+        string model,
+        string effort,
+        int? compactAt,
+        string? buttonsAddress,
+        string? resumeSessionId)
     {
         var args = new List<string>
         {
@@ -275,7 +280,7 @@ public sealed class ClaudeCodeHarness(
 
             "--model", model,
             "--effort", effort,
-            "--autocompact", Autocompact(),
+            "--autocompact", Autocompact(compactAt),
             "--disallowedTools", .. Denied,
         ]);
 
@@ -292,12 +297,12 @@ public sealed class ClaudeCodeHarness(
     }
 
     /// <summary>
-    /// The point Claude Code budgets its context against. "auto" is its own choice, and Claude
-    /// caps a number at the model's real window.
+    /// The point Claude Code budgets its context against. A run's own point wins over the harness's
+    /// setting; "auto" is its own choice, and Claude caps a number at the model's real window.
     /// </summary>
-    private string Autocompact()
+    private string Autocompact(int? chosen)
     {
-        var point = _harnesses?.CurrentValue.For("claude") ?? 0;
+        var point = HarnessOptions.Normalise(chosen ?? _harnesses?.CurrentValue.For("claude") ?? 0);
 
         return point > 0 ? point.ToString(CultureInfo.InvariantCulture) : "auto";
     }

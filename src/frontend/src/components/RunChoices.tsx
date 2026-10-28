@@ -2,7 +2,7 @@ import { RadioGroup, Select } from '../ds/components'
 import type { AgentEntry } from '../api/agents'
 import { offeredLevels, secondReviewerPart } from '../api/levels'
 import { mostRecentFirst, type Run, type RunDefaults, type ValueSource } from '../api/runs'
-import type { ReviewLevel } from '../api/settings'
+import { COMPACTION_POINTS, compactionName, harnessPointFor, type ReviewLevel } from '../api/settings'
 import { defaultFor, reviewerAfterWriter, withSecondReviewer } from '../hooks/useAgentChoice'
 import type { AgentChoice, RunChanges, RunChoice } from '../hooks/useHeldStart'
 
@@ -17,6 +17,7 @@ export function RunChoices({
   agents,
   choice,
   levels,
+  harnessPoints,
   defaults,
   reviewerPicked,
   secondReviewerPicked,
@@ -28,6 +29,8 @@ export function RunChoices({
   choice: RunChoice
   /** The review levels the server serves; empty when the settings could not be read. */
   levels: ReviewLevel[]
+  /** Each harness's saved point, or null when the settings could not be read. */
+  harnessPoints?: Record<string, number> | null
   /** The person picked the reviewer themselves, so changing the agent no longer overrides it. */
   reviewerPicked: boolean
   /** The person picked the second reviewer themselves, so changing the others no longer overrides it. */
@@ -46,7 +49,8 @@ export function RunChoices({
     change(
       {
         ...choice,
-        writing: defaultFor(agents, agent),
+        // The point is the person's choice for the role, so a different agent keeps it.
+        writing: { ...defaultFor(agents, agent), compactAt: choice.writing.compactAt },
         reviewing: reviewerAfterWriter(agents, choice, agent, reviewerPicked),
       },
       'writing',
@@ -63,6 +67,24 @@ export function RunChoices({
     onChange(changed({ ...choice, secondReviewing }, 'secondReviewing'))
   }
 
+  // A point is the person's choice for the role, not a pick of its agent: the role keeps following
+  // the writer (or, for the second reviewer, the writer and reviewer) after a point-only change.
+  const pickReviewerCompactAt = (compactAt: number | null) =>
+    change({ ...choice, reviewing: { ...choice.reviewing, compactAt } }, 'reviewingCompactAt')
+
+  const pickSecondReviewerCompactAt = (compactAt: number | null) =>
+    onChange(
+      changed(
+        { ...choice, secondReviewing: { ...choice.secondReviewing, compactAt } },
+        'secondReviewingCompactAt',
+      ),
+    )
+
+  const harnessPointOf = (agent: string) =>
+    harnessPoints === null || harnessPoints === undefined
+      ? undefined
+      : harnessPointFor(harnessPoints, agent)
+
   const secondPart = secondReviewerPart(choice.level, levels)
 
   return (
@@ -73,10 +95,14 @@ export function RunChoices({
         agents={agents}
         choice={choice.writing}
         source={defaults?.writer?.from}
-        changed={choice.changed?.writing}
+        changed={choice.changed?.writing || choice.changed?.writingCompactAt}
+        harnessPoint={harnessPointOf(choice.writing.agent)}
         onAgent={pickWriter}
         onModel={(model) => change({ ...choice, writing: { ...choice.writing, model } }, 'writing')}
         onEffort={(effort) => change({ ...choice, writing: { ...choice.writing, effort } }, 'writing')}
+        onCompactAt={(compactAt) =>
+          change({ ...choice, writing: { ...choice.writing, compactAt } }, 'writingCompactAt')
+        }
       />
       <Role
         title="Reviewer"
@@ -84,10 +110,14 @@ export function RunChoices({
         agents={agents}
         choice={choice.reviewing}
         source={defaults?.reviewer?.from}
-        changed={choice.changed?.reviewing}
-        onAgent={(agent) => pickReviewer(defaultFor(agents, agent))}
+        changed={choice.changed?.reviewing || choice.changed?.reviewingCompactAt}
+        harnessPoint={harnessPointOf(choice.reviewing.agent)}
+        onAgent={(agent) =>
+          pickReviewer({ ...defaultFor(agents, agent), compactAt: choice.reviewing.compactAt })
+        }
         onModel={(model) => pickReviewer({ ...choice.reviewing, model })}
         onEffort={(effort) => pickReviewer({ ...choice.reviewing, effort })}
+        onCompactAt={pickReviewerCompactAt}
       />
       {secondPart !== null && (
         <Role
@@ -96,10 +126,17 @@ export function RunChoices({
           agents={agents}
           choice={choice.secondReviewing}
           source={defaults?.secondReviewer?.from}
-          changed={choice.changed?.secondReviewing}
-          onAgent={(agent) => pickSecondReviewer(defaultFor(agents, agent))}
+          changed={choice.changed?.secondReviewing || choice.changed?.secondReviewingCompactAt}
+          harnessPoint={harnessPointOf(choice.secondReviewing.agent)}
+          onAgent={(agent) =>
+            pickSecondReviewer({
+              ...defaultFor(agents, agent),
+              compactAt: choice.secondReviewing.compactAt,
+            })
+          }
           onModel={(model) => pickSecondReviewer({ ...choice.secondReviewing, model })}
           onEffort={(effort) => pickSecondReviewer({ ...choice.secondReviewing, effort })}
+          onCompactAt={pickSecondReviewerCompactAt}
         />
       )}
 
@@ -150,10 +187,31 @@ const changed = (choice: RunChoice, what: keyof RunChanges): RunChoice => ({
     writing: choice.changed?.writing ?? false,
     reviewing: choice.changed?.reviewing ?? false,
     secondReviewing: choice.changed?.secondReviewing ?? false,
+    writingCompactAt: choice.changed?.writingCompactAt ?? false,
+    reviewingCompactAt: choice.changed?.reviewingCompactAt ?? false,
+    secondReviewingCompactAt: choice.changed?.secondReviewingCompactAt ?? false,
     level: choice.changed?.level ?? false,
     [what]: true,
   },
 })
+
+/** The compaction choices: the harness's own setting first, then Auto and the offered points. */
+const compactOptions = (harnessPoint: number | undefined, chosen: number | null) => {
+  const defaultLabel =
+    harnessPoint === undefined
+      ? 'The harness default'
+      : `The harness default (${compactionName(harnessPoint)})`
+  const steps: number[] = [...COMPACTION_POINTS]
+
+  if (chosen !== null && chosen !== 0 && !steps.includes(chosen)) steps.push(chosen)
+  steps.sort((one, other) => one - other)
+
+  return [
+    { value: '', label: defaultLabel },
+    { value: '0', label: 'Auto (the agent’s own)' },
+    ...steps.map((point) => ({ value: String(point), label: `${compactionName(point)} tokens` })),
+  ]
+}
 
 /** Where a value came from, in the few words the panel shows. */
 const sourceText = (source: ValueSource) => {
@@ -184,9 +242,11 @@ function Role({
   choice,
   source,
   changed,
+  harnessPoint,
   onAgent,
   onModel,
   onEffort,
+  onCompactAt,
 }: {
   title: string
   purpose: string
@@ -194,9 +254,12 @@ function Role({
   choice: AgentChoice
   source?: ValueSource | null
   changed?: boolean
+  /** The harness's saved point for this role's agent, or undefined when it is not known. */
+  harnessPoint?: number
   onAgent: (agent: string) => void
   onModel: (model: string) => void
   onEffort: (effort: string) => void
+  onCompactAt: (point: number | null) => void
 }) {
   const chosen = agents.find((entry) => entry.name === choice.agent)
 
@@ -221,8 +284,8 @@ function Role({
         }))}
       />
 
-      {chosen && (chosen.models.length > 0 || chosen.efforts.length > 0) && (
-        <div className="flex gap-2" style={{ marginTop: 4 }}>
+      {chosen && (
+        <div className="flex flex-wrap gap-2" style={{ marginTop: 4 }}>
           {chosen.models.length > 0 && (
             <Select
               size="sm"
@@ -248,6 +311,14 @@ function Role({
               }))}
             />
           )}
+
+          <Select
+            size="sm"
+            value={choice.compactAt === null ? '' : String(choice.compactAt)}
+            onChange={(value) => onCompactAt(value === '' ? null : Number(value))}
+            ariaLabel={`${title} compaction point`}
+            options={compactOptions(harnessPoint, choice.compactAt)}
+          />
         </div>
       )}
     </div>

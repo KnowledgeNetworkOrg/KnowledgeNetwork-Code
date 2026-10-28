@@ -8,6 +8,7 @@ const review = (over: Partial<RunStep> = {}) =>
     performer: 'Agent',
     agent: 'claude',
     model: 'opus',
+    compactAt: null,
     ranWith: null,
     reviewerRole: null,
     durationSeconds: null,
@@ -36,6 +37,20 @@ describe('factsOf', () => {
 
     expect(factsOf(run, review({ reviewerRole: 'Journey' }))).toEqual(expected)
     expect(factsOf(run, review({ reviewerRole: null }))).toEqual(expected)
+  })
+
+  it('shows the point a run chose, and leaves out the one the harness setting decides', () => {
+    expect(factsOf(run, review({ compactAt: 200_000 }))).toContainEqual({
+      label: 'compact at',
+      value: '200k',
+    })
+    expect(factsOf(run, review({ compactAt: 0 }))).toContainEqual({
+      label: 'compact at',
+      value: 'Auto',
+    })
+    expect(factsOf(run, review({ compactAt: null }))).not.toContainEqual(
+      expect.objectContaining({ label: 'compact at' }),
+    )
   })
 })
 

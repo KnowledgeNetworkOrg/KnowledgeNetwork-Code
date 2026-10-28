@@ -14,6 +14,7 @@ import {
   progress,
   run,
   runDefaults,
+  settings,
   workflow,
 } from './support/data'
 import { expect, test, type App } from './support/test'
@@ -103,6 +104,111 @@ test('The run panel offers a second reviewer that follows the other choices unti
     secondReviewerModel: 'claude-opus-5-5',
     secondReviewerEffort: 'xhigh',
   })
+})
+
+test('The run panel shows the writer’s and reviewer’s harness points, and the start sends the points chosen', async ({
+  page,
+  app,
+}) => {
+  // The default names the harness's own setting, so a person knows what leaving it alone means.
+  app.answer('GET', '/api/settings', () => {
+    const read = settings()
+
+    return {
+      json: {
+        ...read,
+        settings: {
+          ...read.settings,
+          harnesses: { compactAt: { claude: 200_000, opencode: 400_000 } },
+        },
+      },
+    }
+  })
+
+  await app.open()
+  await page.getByRole('button', { name: CARD_TITLE }).click()
+  await grown(page).getByRole('button', { name: /run/ }).click()
+
+  const writerCompact = page.getByLabel('Agent compaction point', { exact: true })
+  const reviewerCompact = page.getByLabel('Reviewer compaction point', { exact: true })
+
+  await expect(writerCompact).toHaveValue('')
+  await expect(writerCompact.locator('option[value=""]')).toHaveText('The harness default (200k)')
+  await expect(reviewerCompact.locator('option[value=""]')).toHaveText('The harness default (400k)')
+
+  await writerCompact.selectOption('400000')
+  await reviewerCompact.selectOption('0')
+
+  await page.getByRole('button', { name: 'Start', exact: true }).click()
+  for (let past = 0; app.sent('POST', '/api/runs').length === 0 && past < UNDO_MS + 500; past += 100) {
+    await page.clock.runFor(100)
+    await app.settle()
+  }
+
+  expect(app.sent('POST', '/api/runs')).toHaveLength(1)
+
+  const body = app.sent('POST', '/api/runs')[0].body as Record<string, unknown>
+  expect(body).toMatchObject({ compactAt: 400_000, reviewerCompactAt: 0 })
+  expect(body).not.toHaveProperty('agent')
+  expect(body).not.toHaveProperty('reviewer')
+})
+
+test('A role picked a point still follows the writer, and the second reviewer keeps its point', async ({
+  page,
+  app,
+}) => {
+  // A point is chosen for the role, not for its agent: it must not stop the reviewer following a
+  // writer change, or make the panel disagree with the run the server starts.
+  app.answer('GET', '/api/runs/defaults', () => ({
+    json: runDefaults({
+      reviewer: {
+        agent: 'opencode',
+        model: 'opencode/big-pickle',
+        effort: '',
+        from: 'Automatic',
+      },
+    }),
+  }))
+
+  await app.open()
+  await page.getByRole('button', { name: CARD_TITLE }).click()
+  await grown(page).getByRole('button', { name: /run/ }).click()
+
+  const agent = page.getByRole('group', { name: /^Agent/ })
+  const reviewer = page.getByRole('group', { name: /^Reviewer/ })
+  const writerCompact = page.getByLabel('Agent compaction point', { exact: true })
+  const reviewerCompact = page.getByLabel('Reviewer compaction point', { exact: true })
+  const secondCompact = page.getByLabel('Second reviewer compaction point', { exact: true })
+
+  await expect(reviewer.getByRole('radio', { name: 'opencode' })).toBeChecked()
+  await writerCompact.selectOption('200000')
+  await reviewerCompact.selectOption('400000')
+  await secondCompact.selectOption('600000')
+
+  await agent.getByRole('radio', { name: 'opencode' }).check()
+
+  await expect(reviewer.getByRole('radio', { name: 'claude' })).toBeChecked()
+  await expect(writerCompact).toHaveValue('200000')
+  await expect(reviewerCompact).toHaveValue('400000')
+  await expect(secondCompact).toHaveValue('600000')
+
+  // The request names the writer but neither reviewer, so the server's automatic picks are the ones
+  // the panel now shows: a point never froze a role.
+  await page.getByRole('button', { name: 'Start', exact: true }).click()
+  for (let past = 0; app.sent('POST', '/api/runs').length === 0 && past < UNDO_MS + 500; past += 100) {
+    await page.clock.runFor(100)
+    await app.settle()
+  }
+
+  const body = app.sent('POST', '/api/runs')[0].body as Record<string, unknown>
+  expect(body).toMatchObject({
+    agent: 'opencode',
+    compactAt: 200_000,
+    reviewerCompactAt: 400_000,
+    secondReviewerCompactAt: 600_000,
+  })
+  expect(body).not.toHaveProperty('reviewer')
+  expect(body).not.toHaveProperty('secondReviewer')
 })
 
 test('The Run panel says where each role and the level came from, and why it fell back', async ({

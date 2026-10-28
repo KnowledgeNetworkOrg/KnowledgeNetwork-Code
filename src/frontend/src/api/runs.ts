@@ -139,6 +139,11 @@ export interface RunStep {
   /** The model this step asked for, when it named its own. Null means the configured one. */
   model: string | null
   /**
+   * The point this step compacts at, chosen for its role when the run started: 0 is Auto, a
+   * positive number is a token count, and null leaves the harness's setting to decide.
+   */
+  compactAt: number | null
+  /**
    * On a Review, the most Fix steps its loop may insert (ADR-008). Null means the step starts no
    * loop, which is every other step and every run stored before the loop existed.
    */
@@ -305,6 +310,8 @@ export interface StartRunRequest {
   model?: string
   /** The effort `agent` runs with. Omitted means that agent's configured effort. */
   effort?: string
+  /** `agent`'s compaction point: omitted is the harness's setting, 0 is Auto, else 100k–1M tokens. */
+  compactAt?: number
   /** The review level for this run. Omitted means the default in Settings. */
   level?: string
   /**
@@ -316,6 +323,8 @@ export interface StartRunRequest {
   reviewerModel?: string
   /** The effort `reviewer` runs with. Omitted means that agent's configured effort. */
   reviewerEffort?: string
+  /** `reviewer`'s compaction point: omitted is the harness's setting, 0 is Auto, else 100k–1M tokens. */
+  reviewerCompactAt?: number
   /**
    * The agent for the second reviewer. Omitted means one is preselected on a model other than the
    * writer's and the reviewer's, when one can run (ADR-013 §4).
@@ -325,6 +334,8 @@ export interface StartRunRequest {
   secondReviewerModel?: string
   /** The effort `secondReviewer` runs with. Omitted means that agent's configured effort. */
   secondReviewerEffort?: string
+  /** `secondReviewer`'s compaction point: omitted is the harness's setting, 0 is Auto, else 100k–1M tokens. */
+  secondReviewerCompactAt?: number
 }
 
 /**

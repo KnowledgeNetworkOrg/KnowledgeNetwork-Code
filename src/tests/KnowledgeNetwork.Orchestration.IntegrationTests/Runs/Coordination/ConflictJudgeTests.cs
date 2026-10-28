@@ -344,6 +344,8 @@ public sealed class ConflictJudgeTests : IDisposable
         asked.ShouldNotBeNull();
         asked.WorkingDirectory.ShouldBe(Path.Combine(folder.Path, "judge", run.Id, "1"));
         asked.Model.ShouldBe("haiku");
+        // A judge has no run point of its own: null leaves the harness setting to decide.
+        asked.CompactAt.ShouldBeNull();
         asked.Timeout.ShouldBe(TimeSpan.FromMinutes(15));
         asked.ButtonsAddress.ShouldNotBeNullOrWhiteSpace();
         asked.Prompt.ShouldContain("not one of the run's steps", Case.Sensitive);

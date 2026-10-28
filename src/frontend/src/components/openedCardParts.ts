@@ -20,6 +20,7 @@ import {
   type RunStepKind,
   type WorkflowStepApi,
 } from '../api/runs'
+import { compactionName } from '../api/settings'
 import type { RunChoice } from '../hooks/useHeldStart'
 import { repeatOf, timesOf } from './stepRepeats'
 
@@ -173,6 +174,10 @@ export const factsOf = (run: Run, step: RunStep) => {
 
     const model = step.ranWith?.model ?? step.model
     if (model) facts.push({ label: 'model', value: model })
+
+    if (typeof step.compactAt === 'number') {
+      facts.push({ label: 'compact at', value: compactionName(step.compactAt) })
+    }
   }
 
   if (step.durationSeconds !== null) {

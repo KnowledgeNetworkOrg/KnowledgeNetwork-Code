@@ -32,6 +32,22 @@ public sealed partial class LoopRulesTests
     }
 
     [Fact]
+    public void AddedReview_Second_TakesTheRunsSecondReviewerPoint()
+    {
+        var added = LoopRules.AddedReview(TwoReviewers(), 1, ReviewerRole.Second, 2);
+
+        added.CompactAt.ShouldBe(600_000);
+    }
+
+    [Fact]
+    public void AddedReview_Journey_TakesTheJourneyReviewsPoint()
+    {
+        var added = LoopRules.AddedReview(TwoReviewers(), 1, ReviewerRole.Journey, 2);
+
+        added.CompactAt.ShouldBe(300_000);
+    }
+
+    [Fact]
     public void AddedReview_Always_CopiesTheNearestReviewsNamePerformerAndMaxFixes()
     {
         var run = TwoReviewers();
@@ -63,6 +79,22 @@ public sealed partial class LoopRulesTests
         var added = LoopRules.AddedReview(run, 1, ReviewerRole.Journey, 2);
 
         (added.Agent, added.Model).ShouldBe(("second-agent", "second-model"));
+    }
+
+    [Fact]
+    public void AddedReview_RunHasNoPicks_CopiesTheNearestReviewsPoint()
+    {
+        var run = RunBuilder.WithSteps(
+                StepBuilder.Review().InStage(RunStage.Review).InTheBlock(RunStepBlockPart.Reviews)
+                    .ByAgent("journey-agent").UsingModel("journey-model"),
+                StepBuilder.Review().InStage(RunStage.Review).InTheBlock(RunStepBlockPart.Reviews)
+                    .InsertedBy(RunStepOrigin.ReviewLoop, 1).AsReviewer(ReviewerRole.Second)
+                    .ByAgent("second-agent").UsingModel("second-model").CompactingAt(200_000))
+            .Build();
+
+        var added = LoopRules.AddedReview(run, 1, ReviewerRole.Journey, 2);
+
+        added.CompactAt.ShouldBe(200_000);
     }
 
     [Fact]
@@ -140,7 +172,7 @@ public sealed partial class LoopRulesTests
     private static Run TwoReviewers() => RunBuilder.WithSteps(
             StepBuilder.Review().InStage(RunStage.Review).InTheBlock(RunStepBlockPart.Reviews)
                 .InsertedBy(RunStepOrigin.ReviewLoop, 1).ByAgent("journey-agent").UsingModel("journey-model")
-                .UsingEffort("high").AllowingFixes(4),
+                .UsingEffort("high").CompactingAt(300_000).AllowingFixes(4),
             StepBuilder.Review().InStage(RunStage.Review).InTheBlock(RunStepBlockPart.Reviews)
                 .InsertedBy(RunStepOrigin.ReviewLoop, 1).AsReviewer(ReviewerRole.Second)
                 .ByAgent("second-agent").UsingModel("second-model").UsingEffort("max").AllowingFixes(6))
@@ -149,8 +181,26 @@ public sealed partial class LoopRulesTests
 
     private static RunPicks OurPicks() => new()
     {
-        Writer = new AgentPick { Agent = "writer-agent", Model = "writer-model", Effort = "low" },
-        Reviewer = new AgentPick { Agent = "picked-journey", Model = "picked-journey-model", Effort = "high" },
-        SecondReviewer = new AgentPick { Agent = "picked-second", Model = "picked-model", Effort = "max" },
+        Writer = new AgentPick
+        {
+            Agent = "writer-agent",
+            Model = "writer-model",
+            Effort = "low",
+            CompactAt = 100_000,
+        },
+        Reviewer = new AgentPick
+        {
+            Agent = "picked-journey",
+            Model = "picked-journey-model",
+            Effort = "high",
+            CompactAt = 400_000,
+        },
+        SecondReviewer = new AgentPick
+        {
+            Agent = "picked-second",
+            Model = "picked-model",
+            Effort = "max",
+            CompactAt = 600_000,
+        },
     };
 }

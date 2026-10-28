@@ -76,6 +76,24 @@ export interface HarnessSettings {
   compactAt: Record<string, number>
 }
 
+/** The points the Settings page and the Run choices offer, in tokens. 0, Auto, is separate. */
+export const COMPACTION_POINTS = [100_000, 200_000, 400_000, 600_000, 1_000_000] as const
+
+/** A point as a person reads it: 0 is Auto, 100000 is "100k", 1000000 is "1M". */
+export const compactionName = (point: number) =>
+  point === 0 ? 'Auto' : point % 1_000_000 === 0 ? `${point / 1_000_000}M` : `${point / 1_000}k`
+
+/** The key a harness's saved point is stored under, matched to an agent name ignoring case. */
+export const harnessKeyFor = (points: Record<string, number>, agent: string) =>
+  Object.keys(points).find((name) => name.toLowerCase() === agent.toLowerCase())
+
+/** A harness's saved point, matched to an agent name ignoring case; 0 when it has none. */
+export const harnessPointFor = (points: Record<string, number>, agent: string) => {
+  const key = harnessKeyFor(points, agent)
+
+  return key === undefined ? 0 : points[key]
+}
+
 export interface ToolSettings {
   computer: ComputerSettings
   runs: RunSettings

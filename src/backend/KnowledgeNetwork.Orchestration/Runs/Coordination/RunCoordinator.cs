@@ -338,6 +338,9 @@ public sealed class RunCoordinator(
         }
 
         var values = new RunValues(found.Profile, found.Overrides, found.PersonalFile ?? "");
+        var writerCompactAt = CompactionPoint(request.CompactAt, "writer");
+        var reviewerCompactAt = CompactionPoint(request.ReviewerCompactAt, "reviewer");
+        var secondCompactAt = CompactionPoint(request.SecondReviewerCompactAt, "second reviewer");
         var writerValue = values.Role("Writer", request.Agent, request.Model, request.Effort);
         var reviewerValue = values.Role(
             "Reviewer", request.Reviewer, request.ReviewerModel, request.ReviewerEffort);
@@ -440,7 +443,9 @@ public sealed class RunCoordinator(
         var checkFixes = values.Limit("CheckFixes");
         var conflictRounds = values.Limit("ConflictRounds");
         var numbered = Workflow.NewSteps(steps.Select(step =>
-            AgentAndModelChoice.Limited(step, reviewRounds.Value, checkFixes.Value, conflictRounds.Value)));
+                AgentAndModelChoice.Limited(step, reviewRounds.Value, checkFixes.Value, conflictRounds.Value)))
+            .Select(step => AgentAndModelChoice.WithCompactAt(step, writerCompactAt, reviewerCompactAt))
+            .ToList();
 
         // The level is resolved for this run and stamped on it, so a profile changed later never
         // changes what an existing run does.
@@ -491,6 +496,7 @@ public sealed class RunCoordinator(
                     Agent = writing.Agent,
                     Model = writing.Model,
                     Effort = writing.Effort,
+                    CompactAt = writerCompactAt,
                     From = writerValue.Source,
                 },
                 Reviewer = new AgentPick
@@ -498,6 +504,7 @@ public sealed class RunCoordinator(
                     Agent = reviewing.Agent,
                     Model = reviewing.Model,
                     Effort = reviewing.Effort,
+                    CompactAt = reviewerCompactAt,
                     From = reviewerValue.Source,
                 },
                 SecondReviewer = new AgentPick
@@ -505,6 +512,7 @@ public sealed class RunCoordinator(
                     Agent = second.Agent,
                     Model = second.Model,
                     Effort = second.Effort,
+                    CompactAt = secondCompactAt,
                     From = secondValue.Source,
                 },
                 Profile = values.Profile,
@@ -538,6 +546,18 @@ public sealed class RunCoordinator(
         {
             throw new ArgumentException(ex.Message + values.SourceWords(source), ex);
         }
+    }
+
+    /// <summary>A point the Run choices named, or a refusal before any agent is asked.</summary>
+    private static int? CompactionPoint(int? point, string role)
+    {
+        if (point is not { } chosen || HarnessOptions.IsUsablePoint(chosen))
+        {
+            return point;
+        }
+
+        throw new ArgumentException(
+            $"The {role}'s compaction point must be {HarnessOptions.RangeWords}.");
     }
 
     /// <summary>Makes a fresh attempt for a run the queue is starting, and launches its work.</summary>

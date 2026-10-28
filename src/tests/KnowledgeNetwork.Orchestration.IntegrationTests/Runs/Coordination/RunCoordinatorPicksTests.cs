@@ -18,10 +18,23 @@ public sealed class RunCoordinatorPicksTests : RunCoordinatorTestsBase
                 .WithAgentModels(BothListed())
                 .Build();
 
-            var paused = await PausedAtADecide(coordinator, store);
+            var paused = await PausedAtADecide(
+                coordinator,
+                store,
+                Request() with
+                {
+                    Agent = "claude",
+                    Reviewer = "claude",
+                    CompactAt = 200_000,
+                    ReviewerCompactAt = 400_000,
+                    SecondReviewerCompactAt = 600_000,
+                });
             var picks = paused.Picks;
 
             picks.ShouldNotBeNull();
+            picks!.Writer.CompactAt.ShouldBe(200_000);
+            picks.Reviewer.CompactAt.ShouldBe(400_000);
+            picks.SecondReviewer.CompactAt.ShouldBe(600_000);
             store.Find(paused.Id)!.Picks.ShouldBe(picks);
 
             await WaitUntilNoPassUnderWay(coordinator);

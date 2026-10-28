@@ -382,6 +382,58 @@ public sealed class AgentAndModelChoiceTests
         stamped.Effort.ShouldBe("max");
     }
 
+    [Theory]
+    [InlineData(RunStepKind.Plan)]
+    [InlineData(RunStepKind.Edit)]
+    [InlineData(RunStepKind.Check)]
+    public void WithCompactAt_WritingSteps_TakeTheWritingPoint(RunStepKind kind)
+    {
+        AgentAndModelChoice.WithCompactAt(RunStepOf(kind), 200_000, 400_000)
+            .CompactAt.ShouldBe(200_000);
+    }
+
+    [Fact]
+    public void WithCompactAt_Review_TakesTheReviewingPoint()
+    {
+        AgentAndModelChoice.WithCompactAt(RunStepOf(RunStepKind.Review), 200_000, 400_000)
+            .CompactAt.ShouldBe(400_000);
+    }
+
+    [Theory]
+    [InlineData(RunStepKind.Prepare)]
+    [InlineData(RunStepKind.Land)]
+    [InlineData(RunStepKind.Approve)]
+    public void WithCompactAt_NonAgentStep_CarriesNoPoint(RunStepKind kind)
+    {
+        AgentAndModelChoice.WithCompactAt(RunStepOf(kind), 200_000, 400_000)
+            .CompactAt.ShouldBeNull();
+    }
+
+    [Fact]
+    public void WithCompactAt_StepThatNamesItsOwnAgent_StillTakesTheRolePoint()
+    {
+        // The point is the role's, not its agent's: a workflow step that names another agent still
+        // runs under the choice this run made for the role.
+        var step = RunStepOf(RunStepKind.Edit) with { Agent = "opencode" };
+
+        AgentAndModelChoice.WithCompactAt(step, 200_000, 400_000).CompactAt.ShouldBe(200_000);
+    }
+
+    [Fact]
+    public void WithCompactAt_NeitherPointChosen_LeavesTheHarnessSettingToDecide()
+    {
+        AgentAndModelChoice.WithCompactAt(RunStepOf(RunStepKind.Edit), null, null)
+            .CompactAt.ShouldBeNull();
+    }
+
+    private static RunStep RunStepOf(RunStepKind kind) => new()
+    {
+        Id = 1,
+        Name = kind.ToString(),
+        Kind = kind,
+        Performer = Workflow.PerformerOf(kind),
+    };
+
     private static AgentChoice Writing() => new("claude", "sonnet", "xhigh");
 
     private static AgentChoice Reviewing() => new("opencode", "opencode/big-pickle", null);

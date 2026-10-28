@@ -31,6 +31,7 @@ export function RunPanel({
     choice,
     setChoice,
     levels,
+    harnessPoints,
     defaults,
     refusal,
     reviewerPicked,
@@ -46,6 +47,7 @@ export function RunPanel({
           agents={agents}
           choice={choice}
           levels={levels}
+          harnessPoints={harnessPoints}
           defaults={defaults}
           reviewerPicked={reviewerPicked}
           secondReviewerPicked={secondReviewerPicked}
