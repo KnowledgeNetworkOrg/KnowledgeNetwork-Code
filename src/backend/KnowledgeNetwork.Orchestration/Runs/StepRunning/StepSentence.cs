@@ -177,10 +177,11 @@ public static class StepSentence
     /// Whether the fixer's own reply said there was nothing to fix.
     /// </summary>
     /// <remarks>
-    /// The prompt asks for exactly those words when there are no Must fix findings, and for one
-    /// line per finding otherwise, so the claim is read from the reply's first line. Searching the
-    /// whole reply would also match a decline reason that happens to mention fixing nothing, and
-    /// the board would then print "Nothing to fix." over a finding the fixer declined.
+    /// The prompt asks for exactly those words when there is no finding in the level's fixed buckets
+    /// and, with a person's answer, nothing in that answer to do, and for one line per finding
+    /// otherwise, so the claim is read from the reply's first line. Searching the whole reply would
+    /// also match a decline reason that happens to mention fixing nothing, and the board would then
+    /// print "Nothing to fix." over a finding the fixer declined.
     /// </remarks>
     private static bool SaysNothingToFix(string message) =>
         ReplyJudge.FirstLine(message).StartsWith("Nothing to fix", StringComparison.OrdinalIgnoreCase);

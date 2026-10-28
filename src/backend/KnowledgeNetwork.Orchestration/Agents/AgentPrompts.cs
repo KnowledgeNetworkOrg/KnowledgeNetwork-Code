@@ -299,9 +299,9 @@ public static class AgentPrompts
     /// </summary>
     /// <remarks>
     /// Handed the plan and the review, and deliberately not the diff: the findings name file and
-    /// line, and the working copy is the change. A step that finds no Must fix finding changes
-    /// nothing and says so, and that is a success — the review found nothing to fix rather than
-    /// the step failing.
+    /// line, and the working copy is the change. A step that finds nothing in the level's fixed
+    /// buckets, and nothing the person's answer asks for, changes nothing and says so, and that is a
+    /// success — the review found nothing to fix rather than the step failing.
     /// <para>
     /// A Fix after the loop's first round is also handed the rounds before the review it answers, so
     /// a finding that comes back after an earlier fix said why it was wrong is answered against
@@ -447,9 +447,13 @@ public static class AgentPrompts
     /// </summary>
     private static string FixReply(ReviewLevelForm level, string answer)
     {
+        var nothingToFix = answer.Length > 0
+            ? "Write \"Nothing to fix.\" only if there were none and the person's answer asks for nothing."
+            : "Write \"Nothing to fix.\" if there were none.";
+
         var lines = new List<string>
         {
-            $"1. One line per {BucketsNamed(level.Fixes)} finding, by its id, or by its number when it has none: \"fixed\", or \"not fixed:\" and why, citing the file and line. Write \"Nothing to fix.\" if there were none.",
+            $"1. One line per {BucketsNamed(level.Fixes)} finding, by its id, or by its number when it has none: \"fixed\", or \"not fixed:\" and why, citing the file and line. {nothingToFix}",
         };
 
         if (answer.Length > 0)

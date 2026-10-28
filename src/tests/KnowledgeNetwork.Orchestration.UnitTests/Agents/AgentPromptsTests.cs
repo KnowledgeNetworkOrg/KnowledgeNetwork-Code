@@ -825,6 +825,20 @@ public sealed class AgentPromptsTests
     }
 
     [Fact]
+    public void Fix_WithAnAnswer_OnlySaysNothingToFixWhenTheAnswerAsksForNothing()
+    {
+        // Item 1 counts the level's fixed buckets, and the answer can name a finding outside them:
+        // "Nothing to fix." there would hide the reply's own answer to the person.
+        var prompt = AgentPrompts.Fix(
+            Brief, "1. Buffer the reads.", "REVISE\n\nMust fix:\n1. Not buffered.", "Fix optional 4-6.",
+            level: ReviewLevels.Minimal);
+
+        prompt.ShouldContain(
+            "Write \"Nothing to fix.\" only if there were none and the person's answer asks for nothing.",
+            Case.Sensitive);
+    }
+
+    [Fact]
     public void Fix_WithAThread_SaysTheAnswerWinsOverTheReviewsList()
     {
         // The thread sentence tells a Fix to work from the review's Must fix list alone. Where the
@@ -854,6 +868,9 @@ public sealed class AgentPromptsTests
         prompt.ShouldContain("You may leave findings under \"Optional\" and \"Nit\" alone. If a", Case.Sensitive);
         prompt.ShouldContain("1. One line per \"Must fix\" finding, by its id", Case.Sensitive);
         prompt.ShouldContain("and why, citing the file and line", Case.Sensitive);
+        prompt.ShouldContain(
+            "and why, citing the file and line. Write \"Nothing to fix.\" if there were none.",
+            Case.Sensitive);
         prompt.ShouldContain("2. If this step is stuck", Case.Sensitive);
     }
 
