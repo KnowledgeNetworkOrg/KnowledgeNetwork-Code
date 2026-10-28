@@ -291,7 +291,10 @@ export function CardPopup({ number, status, done = false, state, title, chips, m
         </div> : null}
         </>}
       </div>
-      {sheet ? <div style={{ position: 'absolute', left: 18, right: 18, bottom: 60, zIndex: 2, background: 'var(--surface-raised)', border: '1px solid var(--border-rule)', borderRadius: 14, boxShadow: 'var(--lift-3)', padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 12 }}>{sheet}</div> : null}
+      {/* The popup clips whatever leaves its box, so a sheet taller than the popup used to lose its top
+          edge where no scroll could reach it. 76 is the 60 it stands above the footer plus 16 of the
+          popup's own top, which keeps that edge in sight. */}
+      {sheet ? <div style={{ position: 'absolute', left: 18, right: 18, bottom: 60, zIndex: 2, background: 'var(--surface-raised)', border: '1px solid var(--border-rule)', borderRadius: 14, boxShadow: 'var(--lift-3)', padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 12, maxHeight: 'calc(100% - 76px)', overflowY: 'auto' }}>{sheet}</div> : null}
       {(footer && !viewing) || footLink ? <div style={{ flex: 'none', display: 'flex', alignItems: 'center', justifyContent: 'flex-end', flexWrap: 'wrap', gap: 8, padding: '10px 18px', borderTop: '1px solid var(--border-hair)' }}>
         {footLink ? <IssueLink href={footLink} /> : null}
         {viewing ? null : footer}
