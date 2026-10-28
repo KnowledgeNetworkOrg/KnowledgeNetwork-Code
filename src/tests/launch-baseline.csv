@@ -5,7 +5,7 @@
 # quiet: quiet
 # git version: git version 2.43.0.windows.1
 # other programs: only programs other than git started through the git runner; programs a test starts through its own process runner are not counted.
-# target: 5400
+# The target line was removed on 2026-10-27: it was a tentative goal, not a gate. The measured rows are unchanged.
 class,tests,git_launches,launches_per_test,other_programs,quiet_seconds
 KnowledgeNetwork.Orchestration.IntegrationTests.Agents.ClaudeCodeHarnessTests,3,0,0.00,0,0.0
 KnowledgeNetwork.Orchestration.IntegrationTests.Agents.OpencodeHarnessTests,3,0,0.00,0,0.0

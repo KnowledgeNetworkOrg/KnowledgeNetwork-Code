@@ -25,11 +25,10 @@
     are seen, so a program a test starts through its own ProcessRunner does not appear.
     The column is that narrower count, not every program the suite starts.
 
-    Why the machine must be quiet. Launch counts do not depend on it; seconds do. Only
-    launches carry a target, but the seconds in the table are still read, so a busy
-    machine makes them meaningless. The script refuses to start unless the average of
-    five CPU readings is 10% or less. -NotQuiet goes ahead and stamps the result "not
-    quiet".
+    Why the machine must be quiet. Launch counts do not depend on it; seconds do. The
+    seconds in the table are still read, so a busy machine makes them meaningless. The
+    script refuses to start unless the average of five CPU readings is 10% or less.
+    -NotQuiet goes ahead and stamps the result "not quiet".
 
     Run it by hand:
         powershell -NoProfile -ExecutionPolicy Bypass -File src/tests/count-git-launches.ps1
@@ -41,6 +40,19 @@
     Write a count to a file (always a new one: a measured file is never written over):
         powershell -NoProfile -ExecutionPolicy Bypass -File src/tests/count-git-launches.ps1 `
             -Csv src/tests/launch-after-649.csv
+
+    That also writes a per-test table beside it, at <Csv>.tests.csv. Name it yourself with
+    -PerTest:
+        powershell -NoProfile -ExecutionPolicy Bypass -File src/tests/count-git-launches.ps1 `
+            -Csv src/tests/launch-after-649.csv `
+            -PerTest src/tests/launch-after-649.by-test.csv
+
+    The table holds one row per test method that ran: the launches it started and the count of
+    each git verb. The verb comes from git's own trace, so a second program git starts for
+    itself appears under its own verb (a commit, then the tidy-up check). A theory's cases fold
+    into the method that runs them, because the call record names only the method. A test that
+    ran and started no git keeps its row with a zero, which is how a move off real git is shown
+    to have worked; a skipped test has no row, because it did not run.
 
     Compare a run with a baseline:
         powershell -NoProfile -ExecutionPolicy Bypass -File src/tests/count-git-launches.ps1 `
@@ -61,6 +73,7 @@ param(
     [string]$Filter = '',
     [string]$Csv = '',
     [string]$Against = '',
+    [string]$PerTest = '',
     [switch]$NotQuiet,
     [switch]$Keep
 )
@@ -78,6 +91,76 @@ $project = Join-Path $PSScriptRoot 'KnowledgeNetwork.Orchestration.IntegrationTe
 
 function Format-Number([double]$value, [int]$digits) {
     return $value.ToString('F' + $digits, $invariant)
+}
+
+function Get-GitVerb($argv) {
+    # A program started by its dashed name carries its verb there, not in the first argument:
+    # git clone starts git-upload-pack.exe <path>. A commit starts a second program to see
+    # whether it should tidy up, and that program has its own verb.
+    $arguments = @($argv)
+
+    if ($arguments.Count -lt 1) {
+        return '(unknown)'
+    }
+
+    $program = [System.IO.Path]::GetFileName([string]$arguments[0]) -replace '\.exe$', ''
+
+    if ($program -match '^git-(.+)$') {
+        return $Matches[1]
+    }
+
+    if ($arguments.Count -lt 2) {
+        return '(unknown)'
+    }
+
+    $i = 1
+
+    while ($i -lt $arguments.Count) {
+        $argument = [string]$arguments[$i]
+
+        if (($argument -eq '-C') -or
+            ($argument -eq '-c') -or
+            ($argument -eq '--git-dir') -or
+            ($argument -eq '--work-tree') -or
+            ($argument -eq '--namespace')) {
+            $i = $i + 2
+            continue
+        }
+
+        if ($argument.StartsWith('--git-dir=') -or
+            $argument.StartsWith('--work-tree=') -or
+            $argument.StartsWith('--namespace=')) {
+            $i = $i + 1
+            continue
+        }
+
+        if ($argument.StartsWith('-')) {
+            $i = $i + 1
+            continue
+        }
+
+        if ($argument.Contains('\') -or $argument.Contains('/')) {
+            return '(unknown)'
+        }
+
+        return $argument
+    }
+
+    return '(unknown)'
+}
+
+function Format-Verbs($counts) {
+    if ($counts.Count -eq 0) {
+        return ''
+    }
+
+    $parts = @()
+
+    foreach ($verb in ($counts.Keys | Sort-Object -Property @{ Expression = { $counts[$_] }; Descending = $true }, @{ Expression = { $_ } })) {
+        $parts += ('{0}:{1}' -f $verb, $counts[$verb])
+    }
+
+    return ($parts -join ' ')
 }
 
 function Show-BusiestPrograms {
@@ -144,11 +227,83 @@ function Read-CpuLoad {
     }
 }
 
-# A measured file is never edited: a later count is a new file, so -Csv refuses to write over
-# one that is there, which also stops -Csv and -Against naming the same file.
-if (-not [string]::IsNullOrWhiteSpace($Csv) -and (Test-Path -LiteralPath $Csv)) {
-    Write-Host ("{0} is already there. Write a new count to a new file; a measured baseline is never edited." -f $Csv) -ForegroundColor Red
-    exit 1
+# A measured file is never edited: a later count is a new file, so every path this run writes is
+# checked before the build, and so is a baseline that would collide with one. Each path is
+# resolved once here and used as that same full path when the file is written or read.
+$csvFullPath = ''
+
+if (-not [string]::IsNullOrWhiteSpace($Csv)) {
+    try {
+        $csvFullPath = $PSCmdlet.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Csv)
+    } catch {
+        Write-Host ("{0} is not a usable path." -f $Csv) -ForegroundColor Red
+        exit 1
+    }
+
+    if (Test-Path -LiteralPath $csvFullPath) {
+        Write-Host ("{0} is already there. Write a new count to a new file; a measured baseline is never edited." -f $csvFullPath) -ForegroundColor Red
+        exit 1
+    }
+}
+
+$perTestPath = $PerTest
+
+if ([string]::IsNullOrWhiteSpace($perTestPath) -and (-not [string]::IsNullOrWhiteSpace($Csv))) {
+    $perTestPath = $Csv + '.tests.csv'
+}
+
+$perTestFullPath = ''
+
+if (-not [string]::IsNullOrWhiteSpace($perTestPath)) {
+    try {
+        $perTestFullPath = $PSCmdlet.SessionState.Path.GetUnresolvedProviderPathFromPSPath($perTestPath)
+    } catch {
+        Write-Host ("{0} is not a usable path." -f $perTestPath) -ForegroundColor Red
+        exit 1
+    }
+
+    if (($csvFullPath -ne '') -and ($perTestFullPath -eq $csvFullPath)) {
+        Write-Host '-Csv and -PerTest name the same file.' -ForegroundColor Red
+        exit 1
+    }
+
+    if (Test-Path -LiteralPath $perTestFullPath) {
+        Write-Host ("{0} is already there. Write a new count to a new file; a measured baseline is never edited." -f $perTestFullPath) -ForegroundColor Red
+        exit 1
+    }
+}
+
+$againstFullPath = ''
+
+if (-not [string]::IsNullOrWhiteSpace($Against)) {
+    try {
+        $againstFullPath = $PSCmdlet.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Against)
+    } catch {
+        Write-Host ("{0} is not a usable path." -f $Against) -ForegroundColor Red
+        exit 1
+    }
+
+    if (($againstFullPath -eq $perTestFullPath) -or
+        (($csvFullPath -ne '') -and ($againstFullPath -eq $csvFullPath))) {
+        Write-Host '-Against must name a baseline, not a file this run writes.' -ForegroundColor Red
+        exit 1
+    }
+
+    if (-not (Test-Path -LiteralPath $againstFullPath -PathType Leaf)) {
+        Write-Host ("The baseline {0} does not exist, or is not a file." -f $againstFullPath) -ForegroundColor Red
+        exit 1
+    }
+
+    foreach ($line in [System.IO.File]::ReadAllLines($againstFullPath)) {
+        if ($line -match '^class,test,') {
+            Write-Host ("{0} is a per-test table; -Against takes the class table beside it." -f $againstFullPath) -ForegroundColor Red
+            exit 1
+        }
+
+        if ((-not $line.StartsWith('#')) -and (-not [string]::IsNullOrWhiteSpace($line))) {
+            break
+        }
+    }
 }
 
 # The build must not count its own git calls, so both variables are out of this process
@@ -341,21 +496,45 @@ try {
 
     $launchesByClass = @{}
     $launchesByToken = @{}
+    $verbsByToken = @{}
     $unattributed = 0
 
     foreach ($file in $traceFiles) {
         $sid = ''
+        $verb = '(unknown)'
         $reader = $null
 
         try {
             $reader = [System.IO.File]::OpenText($file.FullName)
-            $firstLine = $reader.ReadLine()
 
-            if (-not [string]::IsNullOrWhiteSpace($firstLine)) {
-                $record = $firstLine | ConvertFrom-Json
+            # The file opens with a version record, then the start record that carries argv; the
+            # start record is not always the first line, so a few are read.
+            for ($lineIndex = 0; $lineIndex -lt 10; $lineIndex++) {
+                $text = $reader.ReadLine()
 
-                if ($null -ne $record.sid) {
+                if ($null -eq $text) {
+                    break
+                }
+
+                if ([string]::IsNullOrWhiteSpace($text)) {
+                    continue
+                }
+
+                $record = $null
+
+                try {
+                    $record = $text | ConvertFrom-Json
+                } catch {
+                    continue
+                }
+
+                if ([string]::IsNullOrEmpty($sid) -and ($null -ne $record.sid)) {
                     $sid = [string]$record.sid
+                }
+
+                if ($null -ne $record.argv) {
+                    $verb = Get-GitVerb $record.argv
+                    break
                 }
             }
         } catch {
@@ -391,6 +570,16 @@ try {
             }
 
             $launchesByToken[$first] = $launchesByToken[$first] + 1
+
+            if (-not $verbsByToken.ContainsKey($first)) {
+                $verbsByToken[$first] = @{}
+            }
+
+            if (-not $verbsByToken[$first].ContainsKey($verb)) {
+                $verbsByToken[$first][$verb] = 0
+            }
+
+            $verbsByToken[$first][$verb] = $verbsByToken[$first][$verb] + 1
         } else {
             $unattributed = $unattributed + 1
 
@@ -466,6 +655,7 @@ try {
     }
 
     $definitions = @{}
+    $testMethods = @{}
 
     foreach ($unitTest in $trx.SelectNodes('//t:TestDefinitions/t:UnitTest', $namespaces)) {
         $id = $unitTest.GetAttribute('id')
@@ -474,12 +664,14 @@ try {
 
         if ($null -ne $method) {
             $className = $method.GetAttribute('className')
+            $testMethods[$id] = $method.GetAttribute('name')
         }
 
         $definitions[$id] = $className
     }
 
     $stats = @{}
+    $ranTests = @{}
 
     foreach ($result in $trx.SelectNodes('//t:Results/t:UnitTestResult', $namespaces)) {
         $testId = $result.GetAttribute('testId')
@@ -514,6 +706,18 @@ try {
         $entry.Seconds = $entry.Seconds + $seconds
 
         if ($result.GetAttribute('outcome') -ne 'NotExecuted') {
+            $methodName = ''
+
+            if ($testMethods.ContainsKey($testId)) {
+                $methodName = $testMethods[$testId]
+            }
+
+            if ([string]::IsNullOrEmpty($methodName)) {
+                $methodName = $result.GetAttribute('testName')
+            }
+
+            $ranTests[($className + "`t" + $methodName)] = $true
+
             $startText = $result.GetAttribute('startTime')
             $endText = $result.GetAttribute('endTime')
 
@@ -603,10 +807,10 @@ try {
             $other = $otherCallsByClass[$className]
         }
 
-        $perTest = 0.0
+        $launchesPerTest = 0.0
 
         if ($tests -gt 0) {
-            $perTest = $launches / $tests
+            $launchesPerTest = $launches / $tests
         }
 
         $display = $className
@@ -620,7 +824,7 @@ try {
             Class = $display
             Tests = $tests
             Launches = $launches
-            PerTest = $perTest
+            PerTest = $launchesPerTest
             Other = $other
             Seconds = $seconds
         }
@@ -644,28 +848,62 @@ try {
         $totalPerTest = $totalLaunches / $totalTests
     }
 
-    $top = @()
+    $testRows = @()
+    $testByKey = @{}
 
     foreach ($token in $launchesByToken.Keys) {
-        $className = '(no class)'
-        $testName = '(no test)'
+        $className = $tokenToClass[$token]
+        $testName = $tokenToTest[$token]
+        $key = $className + "`t" + $testName
 
-        if ($tokenToClass.ContainsKey($token)) {
-            $className = $tokenToClass[$token]
+        if (-not $testByKey.ContainsKey($key)) {
+            $testRow = [pscustomobject]@{
+                Class = $className
+                Test = $testName
+                Launches = 0
+                VerbCounts = @{}
+            }
+
+            $testByKey[$key] = $testRow
+            $testRows += $testRow
         }
 
-        if ($tokenToTest.ContainsKey($token)) {
-            $testName = $tokenToTest[$token]
-        }
+        $testRow = $testByKey[$key]
+        $testRow.Launches = $testRow.Launches + $launchesByToken[$token]
 
-        $top += [pscustomobject]@{
-            Class = $className
-            Test = $testName
-            Launches = $launchesByToken[$token]
+        if ($verbsByToken.ContainsKey($token)) {
+            foreach ($verb in $verbsByToken[$token].Keys) {
+                if (-not $testRow.VerbCounts.ContainsKey($verb)) {
+                    $testRow.VerbCounts[$verb] = 0
+                }
+
+                $testRow.VerbCounts[$verb] = $testRow.VerbCounts[$verb] + $verbsByToken[$token][$verb]
+            }
         }
     }
 
-    $top = @($top | Sort-Object -Property Launches -Descending | Select-Object -First 10)
+    # A test that started no git still keeps its row: a zero is the answer an audit wants after
+    # moving a class off real git.
+    foreach ($key in $ranTests.Keys) {
+        if ($testByKey.ContainsKey($key)) {
+            continue
+        }
+
+        $parts = $key -split "`t", 2
+
+        $testRow = [pscustomobject]@{
+            Class = $parts[0]
+            Test = $parts[1]
+            Launches = 0
+            VerbCounts = @{}
+        }
+
+        $testByKey[$key] = $testRow
+        $testRows += $testRow
+    }
+
+    $testRows = @($testRows | Sort-Object -Property @{ Expression = 'Launches'; Descending = $true }, Class, Test)
+    $top = @($testRows | Where-Object { $_.Launches -gt 0 } | Select-Object -First 10)
 
     Write-Host ''
     Write-Host ("{0,-70} {1,6} {2,13} {3,10} {4,18} {5,10}" -f 'Class', 'Tests', 'Git launches', 'Per test', 'Other (git runner)', 'Seconds')
@@ -738,14 +976,10 @@ try {
     }
 
     $date = Get-Date -Format 'yyyy-MM-dd'
-    $target = [int]([math]::Floor(($totalLaunches * 0.4) / 100) * 100)
+    $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
 
     if (-not [string]::IsNullOrWhiteSpace($Csv)) {
-        $csvPath = $Csv
-
-        if (-not [System.IO.Path]::IsPathRooted($csvPath)) {
-            $csvPath = Join-Path (Get-Location).Path $csvPath
-        }
+        $csvPath = $csvFullPath
 
         $csvFolder = Split-Path -Parent $csvPath
 
@@ -768,8 +1002,6 @@ try {
 
         if ($filterApplied) {
             $lines.Add(('# filter: {0}' -f $Filter))
-        } else {
-            $lines.Add(('# target: {0}' -f $target))
         }
 
         $lines.Add('class,tests,git_launches,launches_per_test,other_programs,quiet_seconds')
@@ -786,36 +1018,60 @@ try {
             $lines.Add(('# {0}  {1}.{2}' -f $test.Launches, $test.Class, $test.Test))
         }
 
-        $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
         [System.IO.File]::WriteAllLines($csvPath, $lines, $utf8NoBom)
         Write-Host ("Wrote {0}." -f $csvPath)
+    }
 
-        if (-not $filterApplied) {
-            Write-Host ("Proposed target: {0} git launches for the integration suite (40% of {1}, rounded down to a whole hundred)." -f $target, $totalLaunches)
+    if (-not [string]::IsNullOrWhiteSpace($perTestPath)) {
+        $perTestFolder = Split-Path -Parent $perTestFullPath
+
+        if (-not [string]::IsNullOrEmpty($perTestFolder)) {
+            New-Item -ItemType Directory -Path $perTestFolder -Force | Out-Null
         }
+
+        $testSum = 0
+
+        foreach ($testRow in $testRows) {
+            $testSum = $testSum + $testRow.Launches
+        }
+
+        $testLines = New-Object System.Collections.Generic.List[string]
+        $testLines.Add(('# commit: {0}' -f $commit))
+        $testLines.Add(('# based on: {0}' -f $basedOn))
+        $testLines.Add(('# date: {0}' -f $date))
+        $testLines.Add(('# cpu average: {0}' -f $cpuAverageText))
+        $testLines.Add(('# quiet: {0}' -f $(if ($quiet) { 'quiet' } else { 'not quiet' })))
+        $testLines.Add(('# git version: {0}' -f $gitVersion))
+
+        if ($failedTests -gt 0) {
+            $testLines.Add(('# failed tests: {0}' -f $failedTests))
+        }
+
+        if ($filterApplied) {
+            $testLines.Add(('# filter: {0}' -f $Filter))
+        }
+
+        $testLines.Add(('# attributed git launches: {0}' -f $totalLaunches))
+        $testLines.Add(('# launches in these rows: {0}' -f $testSum))
+        $testLines.Add(('# unattributed git launches: {0}' -f $unattributed))
+        $testLines.Add('# verbs: the git program each launch started, read from git''s own trace; a program git starts for itself appears under its own verb, and (unknown) means the trace named no verb this script could read.')
+        $testLines.Add('class,test,launches,verbs')
+
+        foreach ($testRow in $testRows) {
+            $testLines.Add(('{0},{1},{2},{3}' -f $testRow.Class, $testRow.Test, $testRow.Launches, (Format-Verbs $testRow.VerbCounts)))
+        }
+
+        [System.IO.File]::WriteAllLines($perTestFullPath, $testLines, $utf8NoBom)
+        Write-Host ("Wrote {0}." -f $perTestFullPath)
     }
 
     if (-not [string]::IsNullOrWhiteSpace($Against)) {
-        $againstPath = $Against
-
-        if (-not [System.IO.Path]::IsPathRooted($againstPath)) {
-            $againstPath = Join-Path (Get-Location).Path $againstPath
-        }
-
-        if (-not (Test-Path -LiteralPath $againstPath)) {
-            throw ('The baseline {0} does not exist.' -f $againstPath)
-        }
+        $againstPath = $againstFullPath
 
         $baseline = @{}
-        $baselineTarget = $null
 
         foreach ($line in [System.IO.File]::ReadAllLines($againstPath)) {
             if ([string]::IsNullOrWhiteSpace($line)) {
-                continue
-            }
-
-            if ($line -match '^#\s*target:\s*(\d+)') {
-                $baselineTarget = [int]$Matches[1]
                 continue
             }
 
@@ -892,9 +1148,12 @@ try {
         Write-Host ('{0,-70} {1,10} {2,10} {3,10}' -f ('-' * 70), ('-' * 10), ('-' * 10), ('-' * 10))
         Write-Host ("{0,-70} {1,10} {2,10} {3,10}" -f 'TOTAL', $baselineTotal, $totalLaunches, ($totalLaunches - $baselineTotal))
 
-        if (-not $filterApplied -and $null -ne $baselineTarget) {
+        if (-not $filterApplied) {
+            $change = $totalLaunches - $baselineTotal
+            $changeText = if ($change -lt 0) { "{0} fewer" -f [math]::Abs($change) } elseif ($change -gt 0) { "{0} more" -f $change } else { 'the same' }
+
             Write-Host ''
-            Write-Host ("Total now {0} against the target of {1}: {2}." -f $totalLaunches, $baselineTarget, $(if ($totalLaunches -le $baselineTarget) { 'at or under the target' } else { 'over the target' }))
+            Write-Host ("Total now {0} against the baseline of {1}: {2}." -f $totalLaunches, $baselineTotal, $changeText)
         }
     }
 } catch {
