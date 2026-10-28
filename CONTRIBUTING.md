@@ -225,14 +225,15 @@ suite to it, so every test, old or new, is written this way.
 - **A run in the background is waited on, never timed.** A coordinator test that waits for a run
   to get somewhere uses the shared waits (`WaitUntil`, `WaitForEnd`, `WaitForDecide`, `Cleared`
   and the rest). They look again each time the store is written and each time a run's work comes
-  to rest (`RunCoordinator.WorkUnderWay` and `AllWorkUnderWay`), never on a timer, and fail at once, saying where
-  the run stands, once nothing is under way and the run is not there. A step a test holds open
-  says so itself, through a signal on its stand-in. No test counts tries or elapsed time to decide
-  that a run is done; a test that never comes back is stopped by the one limit on a run, ten
-  minutes, which the integration project's `hang-limit.runsettings` sets. A wait on a stand-in's
-  own signal (a step held open) gives up after `TestWaits.StuckAfter`, two minutes, the one
-  give-up time of the tests: it catches a test that is stuck, never one that is slow,
-  and no test types its own.
+  to rest (`RunCoordinator.WorkUnderWay` and `AllWorkUnderWay`), only on a write, a rest, or a
+  stand-in's signal, and fail at once, saying where the run stands, once nothing is under way and
+  the run is not there. A step a test holds open says so itself, through a signal on its stand-in.
+  No test counts tries or elapsed time to decide that a run is done. A wait for a run to reach a
+  state, and a wait on a stand-in's own signal (a step held open), give up after
+  `TestWaits.StuckAfter`, two minutes, the one give-up time of the tests: it catches a test that
+  is stuck, never one that is slow, and no test types its own. The ten-minute hang limit, set by
+  the integration project's `hang-limit.runsettings`, is the outer net for everything else,
+  including a wait on a run's own work in `AtRest` or `Discarded` that never comes to rest.
 - **A short real wait may stay only to show something did not happen** (a held action is still
   held, a queued run still waits): on a slow machine it proves less, but it cannot fail a change
   that is right.

@@ -339,3 +339,45 @@ which ends the whole run.
 **The process runner's time limit is tested on a pretend clock.** `ProcessRunner` takes an optional
 `TimeProvider` (the real clock when none is given), so its time-limit test runs out the limit only
 once the program has started, however slowly that is.
+
+## Addendum, 2026-10-26 — the run-state waits give up too, in two minutes
+
+Decided in card #696, after two planted silence bugs twice stalled a whole integration test command
+for ten minutes instead of failing one test, and a queue bug kept the Coordination tests running for
+over six minutes before it was stopped by hand (#683).
+
+**What changes.** The 2026-10-23 addendum left `RunCoordinatorTestsBase.WaitUntil` with no give-up
+time. The other run-state waits, `WaitForEnd`, `WaitForDecide`, `WaitForApprove` and `WaitForClose`,
+are built on it, as are about sixty direct calls; `Cleared` already gives up through `Rested`. It
+failed at once only once the run's work had come to rest without getting there and the run was not
+waiting in the queue; while a step was held open, or a run never came to rest, it looped for ever,
+and the ten-minute hang limit then ended the whole run. `WaitUntil` now gives up at
+`TestWaits.StuckAfter`, two minutes from the call, failing the test that waited with its state and
+the step it rests on. It still looks again on every write and every rest; the give-up time is a
+timer only because in the stuck case nothing is written and nothing comes to rest, so nothing else
+would ever wake the wait to see it.
+
+A wait on the run's work coming to rest, in `AtRest` or `Discarded`, is not changed by this card;
+the ten-minute hang limit remains its outer net, and it is left for a follow-up card.
+
+**A wait that moves the pretend clock also stops after a bounded number of looks.**
+`MostPollsWaited`, beside `SilencePoll`, allows twenty looks that do not reach the state, ten
+pretend minutes, counted per call over every look made with a clock; the next look may still pass.
+Past it the wait fails the same way, naming the cap. A look on a pretend clock can come back at
+once, so a timer alone would never fire there; the deadline is still checked on every look, and the
+cap fails a missing note in seconds rather than two minutes. Every caller that passes a clock stays
+well under twenty looks.
+
+**This is not the 30-second limit the 2026-10-23 addendum rejected.** That was a longer guess on
+the same loop: it fails a busier machine and delays every truly stuck test. This is the shared
+two-minute give-up time the 2026-10-24 addendum set for stand-in waits: it names the test that
+waited rather than ending the run, and the waits still look again on writes and rests.
+
+**The ten-minute hang limit is no longer "the only limit on a run".** It stays as the outer net for
+anything else that never comes back, its setting unchanged in `hang-limit.runsettings`.
+
+**The 2026-10-24 addendum names the wrong home.** `TestWaits.StuckAfter` is in
+`KnowledgeNetwork.Orchestration.TestSupport/Conditions/TestWaits.cs`, which both test projects
+share, not in the integration project's `Support/Conditions/`. The rule that refuses a typed
+give-up time is in the unit project's `TestRulesTests`, which checks the integration project's
+files.

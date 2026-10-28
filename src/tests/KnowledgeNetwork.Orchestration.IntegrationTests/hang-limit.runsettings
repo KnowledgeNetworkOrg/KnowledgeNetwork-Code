@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The one time limit on a run in the integration tests (#620). No test here waits on a clock
-     to decide a run is done: each waits on the run's own writes and background work. A test that
-     never comes back is caught here instead: past ten minutes it is stopped, named, and a dump of
+<!-- The outer net for a run in the integration tests (#620). No test here waits on a clock to
+     decide a run is done: each waits on the run's own writes and background work. The run-state
+     waits give up after two minutes (TestWaits.StuckAfter); a wait on a run's own work in `AtRest`
+     or `Discarded` that never comes to rest is left to this limit. Past ten minutes a test is stopped, named, and a dump of
      the test process is written under TestResults/ to show where it was stuck. It is the limit the
      blame-hang-timeout option of `dotnet test` sets, kept here so the plain command carries it. -->
 <RunSettings>

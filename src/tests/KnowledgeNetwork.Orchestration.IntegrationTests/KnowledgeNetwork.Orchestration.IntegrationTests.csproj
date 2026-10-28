@@ -10,7 +10,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <IsPackable>false</IsPackable>
-    <!-- The one hang limit on these tests; the file says why there is no other. -->
+    <!-- The outer net on these tests; the file says why it is not the first one. -->
     <RunSettingsFilePath>$(MSBuildProjectDirectory)\hang-limit.runsettings</RunSettingsFilePath>
   </PropertyGroup>
 

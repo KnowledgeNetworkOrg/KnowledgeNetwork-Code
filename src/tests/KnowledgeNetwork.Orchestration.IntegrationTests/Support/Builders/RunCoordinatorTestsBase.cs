@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Diagnostics;
 using KnowledgeNetwork.Orchestration.Agents;
 using KnowledgeNetwork.Orchestration.Git;
 using KnowledgeNetwork.Orchestration.GitHub;
@@ -49,6 +50,13 @@ public abstract partial class RunCoordinatorTestsBase
     /// coordinator's own, which the tests cannot read.
     /// </summary>
     private protected static readonly TimeSpan SilencePoll = TimeSpan.FromSeconds(30);
+
+    /// <summary>
+    /// How many looks a wait may take when it moves a pretend clock on without reaching the state:
+    /// a missing note that the clock alone would never show has to fail in seconds, not in the
+    /// give-up time.
+    /// </summary>
+    private protected const int MostPollsWaited = 20;
 
     /// <summary>
     /// A clock move far past one look of the silence watch, for a test that moves the clock once
@@ -507,21 +515,31 @@ public abstract partial class RunCoordinatorTestsBase
     /// <summary>
     /// Waits for a run to reach a state the test is waiting on, rather than assuming a background
     /// task finished. It looks again each time the store is written and each time the work under
-    /// way comes to rest, never on a timer, so a slow machine only makes it wait longer.
+    /// way comes to rest, and gives up at <see cref="TestWaits.StuckAfter"/> if the run never gets
+    /// there; a wait that moves a pretend clock also gives up on the look past
+    /// <see cref="MostPollsWaited"/>.
     /// </summary>
     /// <remarks>
     /// Once no work is under way, nothing but the test can move the run, so a run that is not there
     /// and not waiting in the queue fails the test at once, saying where it stands. A run that never
-    /// comes to rest is caught by the hang limit on the whole test command instead.
+    /// comes to rest fails the test that waited, with its state and the step it rests on, once
+    /// <see cref="TestWaits.StuckAfter"/> has passed: nothing is written and nothing rests in that
+    /// case, so only a timer wakes the wait to see it. A wait kept awake by writes sees the deadline
+    /// on its next look. The hang limit is the outer net for whatever else never comes back.
     /// </remarks>
     /// <param name="clock">
     /// The fake clock the coordinator was given, when the state waited on comes of its silence watch:
     /// a fake clock fires nothing by itself, so each look moves it on by one poll, and the next look
-    /// comes when the watch waits on the clock again.
+    /// comes when the watch waits on the clock again. A wait that moves a clock fails on the look
+    /// past <see cref="MostPollsWaited"/> if it has not reached the state, since such a look can
+    /// come back at once.
     /// </param>
     private protected static async Task<Run> WaitUntil(
         WatchedRunStore store, string id, Func<Run, bool> ready, WaitedOnClock? clock = null)
     {
+        var since = Stopwatch.StartNew();
+        var looks = 0;
+
         while (true)
         {
             // Taken before the look, so a write or a wait made while it reads still wakes it.
@@ -547,11 +565,47 @@ public abstract partial class RunCoordinatorTestsBase
                     $"Run {id} came to rest without getting where the test waits for it: {WhereItStands(current)}.");
             }
 
+            if (clock is not null && ++looks > MostPollsWaited)
+            {
+                throw new ShouldAssertException(
+                    $"Run {id} was not where the test waits for it within {MostPollsWaited} looks at the "
+                    + $"pretend clock: {WhereItStands(current)}.");
+            }
+
+            // A write or a rest that has already happened wakes the wait at once, so it can keep
+            // coming back without the timer ever firing. Check the deadline on every look.
+            if (since.Elapsed >= TestWaits.StuckAfter)
+            {
+                var now = store.Find(id) ?? current;
+
+                if (ready(now))
+                {
+                    return now;
+                }
+
+                throw new ShouldAssertException(
+                    $"Run {id} was not where the test waits for it within {TestWaits.StuckAfter}: {WhereItStands(now)}.");
+            }
+
             clock?.Advance(SilencePoll);
 
             // A queued run's pass is not under way yet, so only a write, the one that starts it, can
-            // move it on.
-            await Task.WhenAny(new[] { written, rested ? null : underWay, waitedOn }.OfType<Task>());
+            // move it on. In the stuck case nothing is written and nothing rests, so the give-up time
+            // is the one timer this wait has.
+            var remaining = TestWaits.StuckAfter - since.Elapsed;
+
+            try
+            {
+                await Task.WhenAny(new[] { written, rested ? null : underWay, waitedOn }.OfType<Task>())
+                    .WaitAsync(remaining > TimeSpan.Zero ? remaining : TimeSpan.Zero);
+            }
+            catch (TimeoutException)
+            {
+                var now = store.Find(id) ?? current;
+
+                throw new ShouldAssertException(
+                    $"Run {id} was not where the test waits for it within {TestWaits.StuckAfter}: {WhereItStands(now)}.");
+            }
         }
     }
 
