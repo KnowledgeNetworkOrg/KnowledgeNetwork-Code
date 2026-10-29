@@ -28,12 +28,12 @@ public sealed class AgentStepRunnerRunAsyncCheckTests : AgentStepRunnerTestsBase
         (await repository.MessageOfHeadAsync()).Split('\n')[0].ShouldStartWith("Blocked check #31", Case.Sensitive);
     }
 
-    [NeedsGitFact]
+    [Fact]
     public async Task RunAsync_CheckWithoutButtons_DoesNotRunTheAgent()
     {
         // As for a Review: a Check told to press buttons whose presses nobody reads would always fail
         // for no press, so it does not run at all (#420).
-        using var repository = await TempRepository.NewAsync();
+        using var repository = new SeededRepository();
 
         var agent = ScriptedAgent.Checking(AgentStepRunnerBuilder.Buttons, "PASS", "dotnet test");
         var result = await new AgentStepRunnerBuilder(new TestAgentRegistry(agent), repository.Commits)
@@ -47,10 +47,10 @@ public sealed class AgentStepRunnerRunAsyncCheckTests : AgentStepRunnerTestsBase
         agent.Prompts.ShouldBeEmpty();
     }
 
-    [NeedsGitFact]
+    [Fact]
     public async Task RunAsync_CheckPressesFailAndTwoFailures_StoresBothAndTheLedgerHoldsBoth()
     {
-        using var repository = await TempRepository.NewAsync();
+        using var repository = new SeededRepository();
         var run = RunBuilder.Usual().InDirectory(repository.Path).OnBranch(RunBranch).Build();
         var position = run.Steps.ToList().FindIndex(step => step.Kind == RunStepKind.Check);
 
@@ -110,13 +110,13 @@ public sealed class AgentStepRunnerRunAsyncCheckTests : AgentStepRunnerTestsBase
         file.ShouldContain("\"failure\":\"unnamed failure\"", Case.Sensitive);
     }
 
-    [NeedsGitFact]
+    [Fact]
     public async Task RunAsync_CheckPassesWithAVerifyLine_SaysItBesideThePass()
     {
         // The board's sentence, and the pull request's line for the step, carry the Check's own
         // Verify line, so "passed" is never read over a plan's check that was not run. The wordings
         // that line may arrive in are StepSentenceTests' rows; this is the wiring that reaches them.
-        using var repository = await TempRepository.NewAsync();
+        using var repository = new SeededRepository();
         var run = RunBuilder.WithSteps(
                 StepBuilder.Prepare(),
                 StepBuilder.Edit(),
@@ -138,12 +138,12 @@ public sealed class AgentStepRunnerRunAsyncCheckTests : AgentStepRunnerTestsBase
         result.Detail.ShouldStartWith("The build and tests passed. Verify: not run — needs a browser. Recorded as ", Case.Sensitive);
     }
 
-    [NeedsGitFact]
+    [Fact]
     public async Task RunAsync_CheckCommitCannotBeWritten_Fails()
     {
         // A Check's words are what a Fix after it answers, so a Check whose commit could not be
         // written fails the same way a Review does, whatever the check pressed.
-        using var repository = await TempRepository.NewAsync();
+        using var repository = new SeededRepository();
 
         var checker = ScriptedAgent.Checking(AgentStepRunnerBuilder.Buttons, "PASS", "dotnet test");
         var checkedResult = await new AgentStepRunnerBuilder(
@@ -157,12 +157,13 @@ public sealed class AgentStepRunnerRunAsyncCheckTests : AgentStepRunnerTestsBase
         checkedResult.Detail.ShouldContain("Its words could not be sealed by a commit, so no later step could read them.", Case.Sensitive);
     }
 
-    [NeedsGitFact]
+    [Fact]
     public async Task RunAsync_CheckWhoseCommitFails_HandsNoFindingsAndItsFileCarriesThem()
     {
         // The file carries the presses before the commit is tried, so a lost commit leaves the
-        // branch copy but not the step's result, which no later step can reach without the commit.
-        using var repository = await TempRepository.NewAsync();
+        // working copy's file but not the step's result, which no later step can reach without the
+        // commit.
+        using var repository = new SeededRepository();
 
         var checker = ScriptedAgent.Checking(
             AgentStepRunnerBuilder.Buttons, "FAIL", "FAIL\nReaderTests fails.", failures: ["ReaderTests fails."]);
@@ -181,12 +182,12 @@ public sealed class AgentStepRunnerRunAsyncCheckTests : AgentStepRunnerTestsBase
         words.ShouldContain("ReaderTests fails", Case.Sensitive);
     }
 
-    [NeedsGitFact]
+    [Fact]
     public async Task RunAsync_CheckPressesFailAndCommitCannotBeWritten_ReturnsNoCheckVerdict()
     {
         // The Check loop goes round on a FAIL answer, but a Check that lost its words has no
         // verdict to give it, so the run does not continue into a Fix.
-        using var repository = await TempRepository.NewAsync();
+        using var repository = new SeededRepository();
 
         var checker = ScriptedAgent.Checking(
             AgentStepRunnerBuilder.Buttons, "FAIL", "FAIL\nReaderTests fails.", failures: ["ReaderTests fails."]);
@@ -225,13 +226,13 @@ public sealed class AgentStepRunnerRunAsyncCheckTests : AgentStepRunnerTestsBase
         checkedResult.Detail.ShouldContain("Its words could not be written to its file, so no later step could read them.", Case.Sensitive);
     }
 
-    [NeedsGitFact]
+    [Fact]
     public async Task RunAsync_CheckLeftNoWords_FailsWithoutAskingTheAgent()
     {
         // A fix after a check is told what the check found, so a check whose words were never
         // sealed leaves it nothing to go on. It fails without running, the way a fix after a
         // review that left no words does.
-        using var repository = await TempRepository.NewAsync();
+        using var repository = new SeededRepository();
         var run = RunBuilder.WithSteps(
                 StepBuilder.Prepare(),
                 StepBuilder.Plan(),
@@ -257,12 +258,12 @@ public sealed class AgentStepRunnerRunAsyncCheckTests : AgentStepRunnerTestsBase
         fixedResult.Detail.ShouldContain("The check this step answers left no words", Case.Sensitive);
     }
 
-    [NeedsGitFact]
+    [Fact]
     public async Task RunAsync_CheckGivesAVerdict_ReturnsIt()
     {
         // The Check loop fixes and checks again on a FAIL and nowhere else (ADR-008), so the
         // verdict travels back as a value rather than only as a word in the step's sentence.
-        using var repository = await TempRepository.NewAsync();
+        using var repository = new SeededRepository();
 
         var passed = await Run(
             repository,
@@ -278,12 +279,12 @@ public sealed class AgentStepRunnerRunAsyncCheckTests : AgentStepRunnerTestsBase
         failed.CheckVerdict.ShouldBe(CheckVerdict.Fail);
     }
 
-    [NeedsGitFact]
+    [Fact]
     public async Task RunAsync_CheckGivesNoVerdict_ReturnsNone()
     {
         // A check with no press fails the run at once rather than going round: running it again
         // would not change anything.
-        using var repository = await TempRepository.NewAsync();
+        using var repository = new SeededRepository();
 
         var result = await Run(repository, ScriptedAgent.Saying("I ran the build."), RunStepKind.Check);
 

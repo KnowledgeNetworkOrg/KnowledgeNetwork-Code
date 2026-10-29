@@ -1,0 +1,20 @@
+# commit: 8d3b61e5
+# based on: 48e16ab88147c99a0c1b6cf6ed72c997e4ee508f
+# date: 2026-10-28
+# cpu average: 4.8
+# quiet: quiet
+# git version: git version 2.43.0.windows.1
+# filter: FullyQualifiedName~AgentStepRunnerRunAsyncFixTests
+# attributed git launches: 74
+# launches in these rows: 74
+# unattributed git launches: 2
+# verbs: the git program each launch started, read from git's own trace; a program git starts for itself appears under its own verb, and (unknown) means the trace named no verb this script could read.
+class,test,launches,verbs
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncFixTests,RunAsync_FixAfterCheckWritesAFlagLine_RaisesNoFlag,29,add:8 commit:6 rev-parse:6 config:3 diff:1 init:1 interpret-trailers:1 push:1 show:1 status:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncFixTests,RunAsync_FixChangesNoFiles_SucceedsWithNothingToFix,28,add:7 commit:5 rev-parse:5 config:3 show:2 diff:1 init:1 interpret-trailers:1 log:1 push:1 status:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncFixTests,RunAsync_CheckFailsWithTheLoopUnused_CommitsItsRecordAsFixRequested,17,add:3 config:3 commit:2 rev-parse:2 status:2 diff:1 init:1 interpret-trailers:1 push:1 show:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncFixTests,RunAsync_EditAfterAPlanReview_OffersNoFindingButtons,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncFixTests,RunAsync_FixAfterACheck_OffersAnswerFinding,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncFixTests,RunAsync_FixAnswers_HandsThemBack,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncFixTests,RunAsync_FixWhoseWordsCannotBeWritten_StillHandsItsAnswersToTheStore,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncFixTests,RunAsync_FixWithoutButtons_DoesNotRunTheAgent,0,

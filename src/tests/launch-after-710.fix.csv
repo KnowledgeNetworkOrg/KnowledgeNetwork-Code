@@ -1,0 +1,16 @@
+# commit: 8d3b61e5
+# based on: 48e16ab88147c99a0c1b6cf6ed72c997e4ee508f
+# date: 2026-10-28
+# cpu average: 4.8
+# quiet: quiet
+# git version: git version 2.43.0.windows.1
+# other programs: only programs other than git started through the git runner; programs a test starts through its own process runner are not counted.
+# filter: FullyQualifiedName~AgentStepRunnerRunAsyncFixTests
+class,tests,git_launches,launches_per_test,other_programs,quiet_seconds
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncFixTests,8,74,9.25,0,9.9
+TOTAL,8,74,9.25,0,9.9
+# unattributed git launches: 2
+# costliest tests:
+# 29  KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncFixTests.RunAsync_FixAfterCheckWritesAFlagLine_RaisesNoFlag
+# 28  KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncFixTests.RunAsync_FixChangesNoFiles_SucceedsWithNothingToFix
+# 17  KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncFixTests.RunAsync_CheckFailsWithTheLoopUnused_CommitsItsRecordAsFixRequested

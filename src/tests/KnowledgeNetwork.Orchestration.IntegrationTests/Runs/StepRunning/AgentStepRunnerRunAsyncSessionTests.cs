@@ -35,7 +35,7 @@ public sealed class AgentStepRunnerRunAsyncSessionTests : AgentStepRunnerTestsBa
         page.StandardOutput.ShouldContain("### 3. edit \u2014 agent \u2014 interrupted", Case.Sensitive);
     }
 
-    [NeedsGitFactTheory]
+    [Theory]
     [InlineData(false, AgentOutcome.Succeeded)]
     [InlineData(true, AgentOutcome.Failed)]
     [InlineData(true, AgentOutcome.CouldNotRun)]
@@ -45,7 +45,7 @@ public sealed class AgentStepRunnerRunAsyncSessionTests : AgentStepRunnerTestsBa
     {
         // Off unless a Development start turns it on (#202); a failed step still spent (#197); and
         // no agent ran, so a row of zeroes would read as a step that spent nothing.
-        using var repository = await TempRepository.NewAsync();
+        using var repository = new SeededRepository();
 
         var canStart = outcome != AgentOutcome.CouldNotRun;
         var recorded = recordRunActivity && canStart;
@@ -73,10 +73,10 @@ public sealed class AgentStepRunnerRunAsyncSessionTests : AgentStepRunnerTestsBa
         }
     }
 
-    [NeedsGitFact]
+    [Fact]
     public async Task RunAsync_SwitchOn_RecordsTheStepsCost()
     {
-        using var repository = await TempRepository.NewAsync();
+        using var repository = new SeededRepository();
 
         var usage = new AgentUsage(11, 12, 13, 14, 15, TimeSpan.FromMilliseconds(1600));
         var agent = new ScriptedAgent(_ => Task.FromResult<IReadOnlyList<AgentEvent>>(
@@ -157,12 +157,12 @@ public sealed class AgentStepRunnerRunAsyncSessionTests : AgentStepRunnerTestsBa
         page.StandardOutput.ShouldContain("03:04\u201303:04 UTC (0.0s)", Case.Sensitive);
     }
 
-    [NeedsGitFact]
+    [Fact]
     public async Task RunAsync_CostCannotBeWritten_LogsOneWarningAndKeepsTheOutcome()
     {
         // Bookkeeping never harms a step. Logging once is the cost row's unit row; this is the
         // runner handing it a logger that reaches its own.
-        using var repository = await TempRepository.NewAsync();
+        using var repository = new SeededRepository();
 
         var agent = ScriptedAgent.Saying("1. Read the card.\nAssumptions: none");
         var run = RunBuilder.Usual().InDirectory(repository.Path).OnBranch(RunBranch).Build();
@@ -181,18 +181,19 @@ public sealed class AgentStepRunnerRunAsyncSessionTests : AgentStepRunnerTestsBa
         refused.Succeeded.ShouldBe(plain.Succeeded);
         refused.Outcome.ShouldBe(plain.Outcome);
 
-        // The sentence carries the commit, which two runs never share.
+        // The store numbers its commits, so both runs' short ids read `0000000`; the replacement
+        // still leaves the rest of the sentence to compare.
         refused.Detail.Replace(refused.Commit![..7], "C").ShouldBe(plain.Detail.Replace(plain.Commit![..7], "C"));
 
         factory.Entries.Where(entry => entry.Level == LogLevel.Warning).ShouldHaveSingleItem();
     }
 
-    [NeedsGitFact]
+    [Fact]
     public async Task RunAsync_AgentCannotStart_StillRecordsProgram()
     {
         // A step that failed to start is exactly the one someone wants to explain, so what it was
         // launched as is kept even though the agent never said which model it had.
-        using var repository = await TempRepository.NewAsync();
+        using var repository = new SeededRepository();
 
         var result = await Run(repository, ScriptedAgent.ThatCannotStart("not installed"), RunStepKind.Plan);
 
@@ -263,12 +264,12 @@ public sealed class AgentStepRunnerRunAsyncSessionTests : AgentStepRunnerTestsBa
         result.Outcome.ShouldBe(AgentOutcome.CouldNotRun);
     }
 
-    [NeedsGitFact]
+    [Fact]
     public async Task RunAsync_AgentEvents_PublishedToHub()
     {
         // Agent events must reach the hub a browser tab watches, not only this step's own
         // success/failure check.
-        using var repository = await TempRepository.NewAsync();
+        using var repository = new SeededRepository();
         var hub = new RunEventHub();
         var runId = RunBuilder.Usual().InDirectory(repository.Path).OnBranch(RunBranch).Build().Id;
 
@@ -293,12 +294,12 @@ public sealed class AgentStepRunnerRunAsyncSessionTests : AgentStepRunnerTestsBa
         finished.Position.ShouldBe(1);
     }
 
-    [NeedsGitFact]
+    [Fact]
     public async Task RunAsync_AgentCannotStart_PublishesTrouble()
     {
         // Without this, a step whose agent never launched opens onto an empty pane: the run board
         // says the step failed, and the one place that could say why shows nothing at all.
-        using var repository = await TempRepository.NewAsync();
+        using var repository = new SeededRepository();
         var hub = new RunEventHub();
         var runId = RunBuilder.Usual().InDirectory(repository.Path).OnBranch(RunBranch).Build().Id;
 

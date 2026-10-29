@@ -1,0 +1,24 @@
+## Must fix:
+
+none.
+
+I checked the card against the change itself, not only the thread: all six classes exist and are green (I built `src/KnowledgeNetwork.sln` and ran all six classes: 74 cases passed); the four replays in Fix and Asked-again use `BeforeTheFixSeededAsync` and no `BeforeTheFixAsync` call remains in either class (only `AgentStepRunnerRunAsyncThreadTests.cs:94`); the 43 of 74 cases that read no real commit run on `SeededRepository` (36 seeded methods, plus 2 with no repository), and the 26 that stayed real each read what the card keeps real (or, for the flag row, the review-loop flag); `test-launch-exceptions.csv` has a row for every one of the 13 tests over 20, with floors below the measurements; the planted-bug table's six production sites are back to their correct form and the final diff has no production change; and the audit's arithmetic (1,896→661, 75→74, the 248 of 13 floors, the 213 of 13 under-20 real tests, 461) reconciles.
+
+## Optional:
+
+none.
+
+## Nit:
+
+1. `PersonStepRunnerTests.cs:17` — the class remark lists "the working copy" among the things that send a test to real git, but the clock test it excepts reads the record file on disk (`PersonStepRunnerTests.cs:173-174`) and runs seeded. Say "the files a run changed" or "a held file on disk", so the remark matches its own exception and the audit's "record file on disk" row.
+2. `launch-after-710.audit.md:85` — the Asked-again row says `RunAsync_PlanEditOrFixThatPressesNothing_IsNeverAskedAgain` has its "earlier plan, edit and review seeded directly", but the test runs its Plan and Edit through the runner (`AgentStepRunnerRunAsyncAskedAgainTests.cs:292-298`); only the fix's earlier steps are seeded. Say "runs plan and edit; the fix's earlier steps seeded".
+
+The three open findings are answered: R5-21 and R5-22 are fixed as described in the audit, and R5-24's rename is in the test and recorded against the counted CSV's old name (I could not press its answer, since the tool only takes it from the reviewer that raised it).
+
+Noticed outside this card's scope: `AgentStepRunnerRunAsyncResolveTests.RunAsync_LandFixAfterACheck_RunsAsAFixWithoutOpeningTheBaseMerge` shares the now-seeded `BeforeTheCheckFixAsync`, so its `test-launch-exceptions.csv` row (allowance 61, floor 20) is looser than the test now needs; it is not one of the six and still passes `-Check`. The full-suite flake in `RunCoordinatorRetryAsyncTests` remains unrelated.
+
+Assumptions: `#706`'s verb table and `#708`'s per-test table are not in this checkout, so I judged levels, artifacts and verbs from the six files, the measured CSVs and `test-launch-exceptions.csv`. I treated an in-memory commit read as the seeded level. I did not re-run the launch counter, so the launch and seconds figures rest on the recorded `b5b2c02b` run; the restored `RunAsync_EditAfterAPlanReview_OffersNoFindingButtons` runs green on the seeded store and starts no git.
+
+<!-- kncode-findings
+{"reports":[{"id":"R6-25","raisedAgain":false,"bucket":"Nit","what":"The class remark still lists \u0027the working copy\u0027 among the things that send a test to real git, but the clock test it names as the seeded exception asserts the record file on disk (PersonStepRunnerTests.cs:173-174). Limit the phrase to the files a run changed, or to a held file, so the remark matches its own exception and the audit row that says \u0027record file on disk\u0027.","file":"src/tests/KnowledgeNetwork.Orchestration.IntegrationTests/Runs/StepRunning/PersonStepRunnerTests.cs","line":17,"breaks":"Doc accuracy only: the remark contradicts the clock test it excepts.","failure":null},{"id":"R6-26","raisedAgain":false,"bucket":"Nit","what":"The row\u0027s reason says this test\u0027s \u0027earlier plan, edit and review\u0027 are \u0027seeded directly\u0027, but the test runs its Plan and Edit through the runner to show they are never asked again (AgentStepRunnerRunAsyncAskedAgainTests.cs:292-298); only the fix\u0027s earlier steps are seeded. Say \u0027runs plan and edit; the fix\u0027s earlier steps seeded\u0027, so the level row does not claim a seeding the test does not do.","file":"src/tests/launch-after-710.audit.md","line":85,"breaks":"Audit accuracy only: the row for a level the card asks to be checkable describes a setup other than the test\u0027s.","failure":null}],"answers":[{"id":"R5-21","answer":"Fixed","because":"src/tests/launch-after-710.audit.md:55-61 now says the test asks git nothing on its answer path, that its 14 launches are TempRepository\u0027s own setup, and that its row reads the held file on disk; the false \u0027also starts no git\u0027 and the free-14-launches implication are gone.","duplicateOf":null},{"id":"R5-22","answer":"Fixed","because":"src/tests/launch-after-710.audit.md:35-39 now splits the 26 real rows as twenty-four commit reads, one on-disk held-file read, and the flag row that reads neither, so the count matches the table.","duplicateOf":null}]}
+-->

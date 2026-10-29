@@ -113,6 +113,80 @@ public abstract partial class AgentStepRunnerTestsBase
     }
 
     /// <summary>
+    /// Seeds a step that an earlier step's words stand in for: its words file is written, committed
+    /// with that file alone and recorded against the run, so the next step reads the words as it
+    /// would read a run step's. The commit carries no record page, unlike a real step's.
+    /// </summary>
+    /// <remarks>
+    /// A step seeded with a <paramref name="ranWith"/> is named for its model the way a real one is,
+    /// so a later step computes the same file name. The findings section is written before
+    /// <c>Recording</c> numbers the reports, so a report seeded without an id shows a null id in the
+    /// file while the run holds the assigned one; no test reads that section back from a seeded file.
+    /// </remarks>
+    private protected static async Task<Run> SeededAsync(
+        ITestRepository repository,
+        Run run,
+        int position,
+        string words,
+        ReviewVerdict? verdict = null,
+        CheckVerdict? checkVerdict = null,
+        StepFindings? findings = null,
+        StepRanWith? ranWith = null)
+    {
+        if (ranWith is not null)
+        {
+            run = run.Recording(position, commit: null, sessionId: null, ranWith: ranWith);
+        }
+
+        var step = run.Steps[position];
+        var path = StepFiles.PathOf(run, step.Id, step);
+
+        await StepFiles.WriteAsync(
+            repository.Path, path, StepFiles.WithFindings(words, findings), CancellationToken.None);
+
+        var commit = await repository.Commits.WriteAsync(new StepCommitRequest
+        {
+            Directory = repository.Path,
+            Subject = $"{step.Name} #31",
+            AlsoStage = [path],
+        });
+
+        return run
+            .Succeeded(position, words)
+            .Recording(
+                position,
+                commit,
+                sessionId: null,
+                ranWith: ranWith,
+                checkVerdict: checkVerdict,
+                verdict: verdict,
+                findings: findings);
+    }
+
+    /// <summary>
+    /// A run whose plan, change and review are seeded, so the Edit at position 4 has both the plan
+    /// and the review to be handed.
+    /// </summary>
+    /// <param name="reviewRaisesFindings">
+    /// Whether the seeded review pressed a Must fix finding for the Edit to answer. False seeds a
+    /// review that pressed nothing, for the Edit that finds nothing to fix.
+    /// </param>
+    private protected static async Task<Run> BeforeTheFixSeededAsync(
+        ITestRepository repository, Run run, bool reviewRaisesFindings = true)
+    {
+        run = await SeededAsync(repository, run, 1, "1. Buffer the reads.\nAssumptions: none");
+        run = await SeededAsync(repository, run, 2, "Done.");
+
+        return await SeededAsync(
+            repository,
+            run,
+            3,
+            reviewRaisesFindings ? "Must fix:\n1. src/Reader.cs:2 does not buffer." : "Must fix: none.",
+            verdict: ReviewVerdict.Revise,
+            findings: reviewRaisesFindings ? new StepFindings { Reports = [Report("R0-1")] } : null);
+    }
+
+    /// <summary>
     /// A run walked through a plan, a change and a review, so the Edit at position 4 has both the
     /// plan and the review to be handed.
     /// </summary>
@@ -144,45 +218,34 @@ public abstract partial class AgentStepRunnerTestsBase
     }
 
     /// <summary>
-    /// A run whose Review is followed by a Check and only then by an Edit, walked through a plan, a
-    /// change, a clean review and a check that gave the reply scripted, so the Edit at position 5
-    /// has that check's words to be handed.
+    /// A run whose Review is followed by a Check and only then by an Edit, with the earlier plan,
+    /// change and clean review seeded, so the Edit at position 5 has that check's words to be handed.
     /// </summary>
     /// <remarks>
-    /// The check is marked succeeded whatever it said. The coordinator records a Check that goes
-    /// round the Check loop as fix requested, but the step after it is handed the same words either way:
-    /// the lookup reads commits, not states.
+    /// The check carries the failed verdict and the finding the Fix must answer. Its step state is
+    /// left succeeded: later steps read commits for the words and the ledger for the findings, not
+    /// the state a coordinator would have moved.
     /// </remarks>
     private protected static async Task<Run> BeforeTheCheckFixAsync(
-        TempRepository repository,
+        ITestRepository repository,
         Run run,
         string checkReply,
         string failure = "ReaderTests fails.")
     {
-        var planner = ScriptedAgent.Saying("1. Buffer the reads.\nAssumptions: none");
-        var planned = await new AgentStepRunnerBuilder(new TestAgentRegistry(planner), repository.Commits)
-            .Build()
-            .RunAsync(run, 1, Brief);
+        run = await SeededAsync(repository, run, 1, "1. Buffer the reads.\nAssumptions: none");
+        run = await SeededAsync(repository, run, 2, "Done.");
+        run = await SeededAsync(repository, run, 3, "Must fix: none.", verdict: ReviewVerdict.Pass);
 
-        var editor = ScriptedAgent.Editing("src/Reader.cs", "one\n", "Done.");
-        var edited = await new AgentStepRunnerBuilder(new TestAgentRegistry(editor), repository.Commits)
-            .Build()
-            .RunAsync(After(run, (1, planned)), 2, Brief);
-
-        var reviewer = ScriptedAgent.Reviewing(AgentStepRunnerBuilder.Buttons, "PASS", "Must fix: none.");
-        var reviewed = await new AgentStepRunnerBuilder(new TestAgentRegistry(reviewer), repository.Commits)
-            .Build()
-            .RunAsync(After(run, (1, planned), (2, edited)), 3, Brief);
-
-        var checker = ScriptedAgent.Checking(
-            AgentStepRunnerBuilder.Buttons, "FAIL", checkReply, failures: [failure]);
-        var checkedResult = await new AgentStepRunnerBuilder(new TestAgentRegistry(checker), repository.Commits)
-            .Build()
-            .RunAsync(After(run, (1, planned), (2, edited), (3, reviewed)), 4, Brief);
-
-        checkedResult.Commit.ShouldNotBeNull();
-
-        return After(run, (1, planned), (2, edited), (3, reviewed), (4, checkedResult));
+        return await SeededAsync(
+            repository,
+            run,
+            4,
+            checkReply,
+            checkVerdict: CheckVerdict.Fail,
+            findings: new StepFindings
+            {
+                Reports = [new FindingReport { Bucket = FindingBucket.MustFix, What = failure, Failure = failure }],
+            });
     }
 
     /// <summary>

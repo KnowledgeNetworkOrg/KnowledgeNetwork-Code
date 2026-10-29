@@ -27,10 +27,10 @@ public sealed class AgentStepRunnerRunAsyncSecondReviewerTests : AgentStepRunner
         });
 
     /// <summary>
-    /// A run walked through a plan, a change and a clean review, which ends with a commit and a words
+    /// A run whose plan, change and clean review are seeded, which ends with a commit and a words
     /// file, so the second reviewer is next at position 4 and its partner is at 3.
     /// </summary>
-    private static async Task<Run> ThroughACleanReviewAsync(TempRepository repository)
+    private static async Task<Run> ThroughACleanReviewAsync(ITestRepository repository)
     {
         var baseCommit = await repository.Commits.HeadAsync(repository.Path);
 
@@ -46,11 +46,10 @@ public sealed class AgentStepRunnerRunAsyncSecondReviewerTests : AgentStepRunner
             .CutFrom("main", baseCommit)
             .Build();
 
-        run = await RanAsync(repository, run, 1, ScriptedAgent.Saying("1. Buffer the reads.\nAssumptions: none"));
-        run = await RanAsync(repository, run, 2, ScriptedAgent.Editing("src/Reader.cs", "one\n", "Changed the reader."));
+        run = await SeededAsync(repository, run, 1, "1. Buffer the reads.\nAssumptions: none");
+        run = await SeededAsync(repository, run, 2, "Changed the reader.");
 
-        return await RanAsync(
-            repository, run, 3, ScriptedAgent.Reviewing(AgentStepRunnerBuilder.Buttons, "PASS", "Must fix: none."));
+        return await SeededAsync(repository, run, 3, "Must fix: none.", verdict: ReviewVerdict.Pass);
     }
 
     private static async Task AssertPartnerWordsFileUntouchedAsync(TempRepository repository, Run run, string wordsBefore)
@@ -145,11 +144,12 @@ public sealed class AgentStepRunnerRunAsyncSecondReviewerTests : AgentStepRunner
             [new AgentRunFinished(AgentOutcome.Succeeded, "Must fix: none.", TimeSpan.FromSeconds(2), 3, 0.1m, "session")]);
     }
 
-    // The reviewer's real commit: it holds both steps' endings, though the partner had none when it ran.
-    [NeedsGitFact]
-    public async Task RunAsync_SecondReviewer_SeesItsPartnerRunningWithNoEndingAndTheCommitShowsBoth()
+    // The reviewer's commit holds both steps' endings, though the partner's own commit carries no
+    // record page.
+    [Fact]
+    public async Task RunAsync_SecondReviewer_SeesItsPartnerEndedAndTheCommitShowsBoth()
     {
-        using var repository = await TempRepository.NewAsync();
+        using var repository = new SeededRepository();
 
         var run = await ThroughACleanReviewAsync(repository);
         var partner = run.Steps[3];
@@ -170,14 +170,15 @@ public sealed class AgentStepRunnerRunAsyncSecondReviewerTests : AgentStepRunner
 
         result.Succeeded.ShouldBeTrue(result.Detail);
 
-        // The reviewer's own commit holds both endings, as it does for every step.
+        // The reviewer's own commit holds both endings, as it does for every step. The store numbers
+        // its commits, so every short id reads `0000000` and a check for the partner's would pass
+        // without its line; the two headings and the partner's detail show the page carries both.
         var page = await repository.Commits.FileAsync(
             repository.Path, result.Commit!, RunRecordFile.RelativePathOf(run));
 
         page.ShouldContain("### 4. review — agent — succeeded", Case.Sensitive);
         page.ShouldContain("### 5. review — agent — succeeded", Case.Sensitive);
         page.ShouldContain(partner.Detail!, Case.Sensitive);
-        page.ShouldContain(partner.Commit![..7], Case.Sensitive);
     }
 
     [NeedsGitFact]

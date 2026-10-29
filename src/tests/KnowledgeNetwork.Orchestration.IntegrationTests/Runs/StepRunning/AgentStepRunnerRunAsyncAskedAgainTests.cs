@@ -45,25 +45,25 @@ public sealed class AgentStepRunnerRunAsyncAskedAgainTests : AgentStepRunnerTest
     }
 
     /// <summary>A Review outside any loop, which is offered only the verdict button.</summary>
-    private static Run PlainReviewRun(TempRepository repository) =>
+    private static Run PlainReviewRun(ITestRepository repository) =>
         RunBuilder.WithSteps(StepBuilder.Review().InStage(RunStage.PlanReview))
             .InDirectory(repository.Path)
             .OnBranch(RunBranch)
             .Build();
 
-    private static Run LoopReviewRun(TempRepository repository) =>
+    private static Run LoopReviewRun(ITestRepository repository) =>
         RunBuilder.WithSteps(StepBuilder.Review().InStage(RunStage.Review).InsertedBy(RunStepOrigin.ReviewLoop, 1))
             .InDirectory(repository.Path)
             .OnBranch(RunBranch)
             .Build();
 
     private static Task<AgentStepResult> RunAt(
-        TempRepository repository, IAgentHarness agent, Run run, int position, CancellationToken cancellationToken = default) =>
+        ITestRepository repository, IAgentHarness agent, Run run, int position, CancellationToken cancellationToken = default) =>
         new AgentStepRunnerBuilder(new TestAgentRegistry(agent), repository.Commits)
             .Build()
             .RunAsync(run, position, Brief, cancellationToken);
 
-    private static Task<string> WordsOfAsync(TempRepository repository, Run run, int position, AgentStepResult result) =>
+    private static Task<string> WordsOfAsync(ITestRepository repository, Run run, int position, AgentStepResult result) =>
         repository.Commits.FileAsync(
             repository.Path,
             result.Commit!,
@@ -101,12 +101,12 @@ public sealed class AgentStepRunnerRunAsyncAskedAgainTests : AgentStepRunnerTest
         (await repository.MessageOfHeadAsync()).Split('\n')[0].ShouldStartWith("Check #31", Case.Sensitive);
     }
 
-    [NeedsGitFact]
+    [Fact]
     public async Task RunAsync_CheckFailsOrIsBlockedOnTheSecondAsk_KeepsThatAnswerAndSaysSo()
     {
-        // The kept real-git proof that a named failure and a BLOCKED reason the runner read reach
-        // the board's own sentence, second ask included.
-        using var repository = await TempRepository.NewAsync();
+        // The proof that a named failure and a BLOCKED reason the runner read reach the board's
+        // own sentence, second ask included.
+        using var repository = new SeededRepository();
 
         var failing = ScriptedAgent.AskedAgain(
             AgentStepRunnerBuilder.Buttons, [FailurePress("ReaderTests.Buffers"), CheckPress("FAIL")]);
@@ -158,18 +158,13 @@ public sealed class AgentStepRunnerRunAsyncAskedAgainTests : AgentStepRunnerTest
         words.ShouldNotContain("SECOND-RUN-WORDS", Case.Sensitive);
     }
 
-    [NeedsGitFactTheory]
+    [Theory]
     [InlineData(SecondAskMode.Check)]
     [InlineData(SecondAskMode.Review)]
     [InlineData(SecondAskMode.LoopReview)]
     public async Task RunAsync_PressesNothingOnTheSecondAskEither_FailsAfterTwoRequests(SecondAskMode mode)
     {
-        if (!Toolchain.HasGit)
-        {
-            throw Xunit.Sdk.SkipException.ForSkip("git is not on PATH, and these tests write real commits.");
-        }
-
-        using var repository = await TempRepository.NewAsync();
+        using var repository = new SeededRepository();
 
         var agent = mode switch
         {
@@ -200,10 +195,10 @@ public sealed class AgentStepRunnerRunAsyncAskedAgainTests : AgentStepRunnerTest
         agent.Requests.Count.ShouldBe(2);
     }
 
-    [NeedsGitFact]
+    [Fact]
     public async Task RunAsync_CheckPressesThenEndsFailedOrTimedOutOnTheSecondAsk_StaysFailed()
     {
-        using var repository = await TempRepository.NewAsync();
+        using var repository = new SeededRepository();
 
         foreach (var ending in new[] { AgentOutcome.Failed, AgentOutcome.TimedOut })
         {
@@ -220,10 +215,10 @@ public sealed class AgentStepRunnerRunAsyncAskedAgainTests : AgentStepRunnerTest
         }
     }
 
-    [NeedsGitFact]
+    [Fact]
     public async Task RunAsync_CheckPressedAFailureButNoAnswer_KeepsTheFailureWhenTheAnswerComesOnTheSecondAsk()
     {
-        using var repository = await TempRepository.NewAsync();
+        using var repository = new SeededRepository();
 
         var agent = ScriptedAgent.AskedAgain(
             AgentStepRunnerBuilder.Buttons,
@@ -240,17 +235,12 @@ public sealed class AgentStepRunnerRunAsyncAskedAgainTests : AgentStepRunnerTest
         result.Detail.ShouldContain("ReaderTests.Buffers", Case.Sensitive);
     }
 
-    [NeedsGitFactTheory]
+    [Theory]
     [InlineData(RunStepKind.Check)]
     [InlineData(RunStepKind.Review)]
     public async Task RunAsync_EndsWithoutItsAnswerAndCannotBeAsked_IsNotAskedAgain(RunStepKind kind)
     {
-        if (!Toolchain.HasGit)
-        {
-            throw Xunit.Sdk.SkipException.ForSkip("git is not on PATH, and these tests write real commits.");
-        }
-
-        using var repository = await TempRepository.NewAsync();
+        using var repository = new SeededRepository();
 
         var endings = new (string Name, AgentOutcome Outcome, string? Session)[]
         {
@@ -272,10 +262,10 @@ public sealed class AgentStepRunnerRunAsyncAskedAgainTests : AgentStepRunnerTest
         }
     }
 
-    [NeedsGitFact]
+    [Fact]
     public async Task RunAsync_CheckCancelledAsItFinishes_IsNotAskedAgain()
     {
-        using var repository = await TempRepository.NewAsync();
+        using var repository = new SeededRepository();
         using var cancel = new CancellationTokenSource();
 
         var agent = new ScriptedAgent(_ =>
@@ -294,10 +284,10 @@ public sealed class AgentStepRunnerRunAsyncAskedAgainTests : AgentStepRunnerTest
         agent.Requests.ShouldHaveSingleItem();
     }
 
-    [NeedsGitFact]
+    [Fact]
     public async Task RunAsync_PlanEditOrFixThatPressesNothing_IsNeverAskedAgain()
     {
-        using var repository = await TempRepository.NewAsync();
+        using var repository = new SeededRepository();
 
         var planner = ScriptedAgent.Saying("1. Read the card.\nAssumptions: none");
         (await Run(repository, planner, RunStepKind.Plan)).Succeeded.ShouldBeTrue();
@@ -307,7 +297,7 @@ public sealed class AgentStepRunnerRunAsyncAskedAgainTests : AgentStepRunnerTest
         (await Run(repository, editor, RunStepKind.Edit)).Succeeded.ShouldBeFalse();
         editor.Requests.ShouldHaveSingleItem().ButtonsAddress.ShouldBeNull();
 
-        using var fixRepository = await TempRepository.NewAsync();
+        using var fixRepository = new SeededRepository();
         var run = RunBuilder.WithSteps(
                 StepBuilder.Prepare(),
                 StepBuilder.Plan(),
@@ -320,7 +310,7 @@ public sealed class AgentStepRunnerRunAsyncAskedAgainTests : AgentStepRunnerTest
             .OnBranch(RunBranch)
             .Build();
 
-        var before = await BeforeTheFixAsync(fixRepository, run);
+        var before = await BeforeTheFixSeededAsync(fixRepository, run);
         var fixer = ScriptedAgent.Saying("Nothing to fix.");
         var fixedResult = await RunAt(fixRepository, fixer, before, 4);
 
@@ -328,10 +318,10 @@ public sealed class AgentStepRunnerRunAsyncAskedAgainTests : AgentStepRunnerTest
         fixer.Requests.ShouldHaveSingleItem();
     }
 
-    [NeedsGitFact]
+    [Fact]
     public async Task RunAsync_CheckAskedAgain_RecordsOneCostWithTheSumOfBothRuns()
     {
-        using var repository = await TempRepository.NewAsync();
+        using var repository = new SeededRepository();
 
         var costs = new PretendStepCosts();
         var run = RunBuilder.Usual().InDirectory(repository.Path).OnBranch(RunBranch).Build();
@@ -354,10 +344,10 @@ public sealed class AgentStepRunnerRunAsyncAskedAgainTests : AgentStepRunnerTest
         cost.Outcome.ShouldBe(AgentOutcome.Succeeded);
     }
 
-    [NeedsGitFact]
+    [Fact]
     public async Task RunAsync_CheckAskedAgain_PublishesBothRunsUnderTheSameStep()
     {
-        using var repository = await TempRepository.NewAsync();
+        using var repository = new SeededRepository();
         var hub = new RunEventHub();
         var run = RunBuilder.Usual().InDirectory(repository.Path).OnBranch(RunBranch).Build();
         var position = run.Steps.ToList().FindIndex(step => step.Kind == RunStepKind.Check);
@@ -384,10 +374,10 @@ public sealed class AgentStepRunnerRunAsyncAskedAgainTests : AgentStepRunnerTest
         finished.ShouldAllBe(e => e.Step == "Check" && e.Position == position);
     }
 
-    [NeedsGitFact]
+    [Fact]
     public async Task RunAsync_CheckAskedAgain_LogsTheAskAndHowItEnded()
     {
-        using var repository = await TempRepository.NewAsync();
+        using var repository = new SeededRepository();
         var run = RunBuilder.Usual().InDirectory(repository.Path).OnBranch(RunBranch).Build();
         var position = run.Steps.ToList().FindIndex(step => step.Kind == RunStepKind.Check);
 
@@ -425,10 +415,10 @@ public sealed class AgentStepRunnerRunAsyncAskedAgainTests : AgentStepRunnerTest
         unanswered.Answer.ShouldContain("was not answered", Case.Sensitive);
     }
 
-    [NeedsGitFact]
+    [Fact]
     public async Task RunAsync_ReviewPressesOnTheSecondAsk_EndsWithItsVerdictAndSaysSo()
     {
-        using var repository = await TempRepository.NewAsync();
+        using var repository = new SeededRepository();
 
         foreach (var (press, verdict) in new[] { ("PASS", ReviewVerdict.Pass), ("MINOR", ReviewVerdict.Minor), ("REVISE", ReviewVerdict.Revise) })
         {
@@ -448,10 +438,10 @@ public sealed class AgentStepRunnerRunAsyncAskedAgainTests : AgentStepRunnerTest
         }
     }
 
-    [NeedsGitFact]
+    [Fact]
     public async Task RunAsync_ReviewAskedAgain_SendsTheSamePointOnBothLaunches()
     {
-        using var repository = await TempRepository.NewAsync();
+        using var repository = new SeededRepository();
 
         var agent = ScriptedAgent.AskedAgain(AgentStepRunnerBuilder.Buttons, [VerdictPress("PASS")]);
         var plain = PlainReviewRun(repository);
@@ -465,10 +455,10 @@ public sealed class AgentStepRunnerRunAsyncAskedAgainTests : AgentStepRunnerTest
         agent.Requests[1].CompactAt.ShouldBe(200_000);
     }
 
-    [NeedsGitFact]
+    [Fact]
     public async Task RunAsync_ReviewTheLoopOwns_FindingsWithoutAVerdictAreNotTheAnswer()
     {
-        using var repository = await TempRepository.NewAsync();
+        using var repository = new SeededRepository();
 
         var agent = ScriptedAgent.AskedAgain(
             AgentStepRunnerBuilder.Buttons,
@@ -486,10 +476,10 @@ public sealed class AgentStepRunnerRunAsyncAskedAgainTests : AgentStepRunnerTest
         agent.Requests[1].Prompt.ShouldBe(AgentPrompts.AnswerMissing(RunStepKind.Review, findingButtons: true));
     }
 
-    [NeedsGitFact]
+    [Fact]
     public async Task RunAsync_ReviewPressedBeforeItEnded_IsNotAskedAgain()
     {
-        using var repository = await TempRepository.NewAsync();
+        using var repository = new SeededRepository();
 
         var agent = ScriptedAgent.Reviewing(AgentStepRunnerBuilder.Buttons, "PASS", "Must fix: none.");
         var result = await RunAt(repository, agent, AllKinds(repository), 3);

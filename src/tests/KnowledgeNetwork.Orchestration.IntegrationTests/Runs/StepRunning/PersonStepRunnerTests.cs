@@ -13,9 +13,11 @@ namespace KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning;
 /// What happens to a person's answer: it becomes the step's words, sealed by a commit.
 /// </summary>
 /// <remarks>
-/// The same path an agent's words take (<c>ADR-007-step-words-live-in-files.md</c> §6), checked with
-/// real git because what ends up in the commit is the whole subject. The words of a person's step
-/// are the only handover it has, so a file that could not be written means the answer was not taken.
+/// The same path an agent's words take (<c>ADR-007-step-words-live-in-files.md</c> §6). Where the
+/// assertion reads what ends up in the commit, its trailers or a held file, the test runs on real
+/// git; the clock test reads the record file it wrote and runs on the seeded store. The words of
+/// a person's step are the only handover it has, so a file that could not be written means the
+/// answer was not taken.
 /// </remarks>
 public sealed class PersonStepRunnerTests
 {
@@ -146,12 +148,12 @@ public sealed class PersonStepRunnerTests
         }
     }
 
-    [NeedsGitFact]
+    [Fact]
     public async Task AnswerAsync_Always_StampsTheFinishedStepFromTheRunnersClock()
     {
         // The record is what a person reads to see when the step ended, so its time has to come from
         // the runner's one clock rather than the machine's.
-        using var repository = await TempRepository.NewAsync();
+        using var repository = new SeededRepository();
 
         var time = new FakeTimeProvider(new DateTimeOffset(2026, 1, 2, 3, 4, 5, TimeSpan.Zero));
         var runRecord = new RunRecordFile(NullLogger<RunRecordFile>.Instance);
@@ -565,7 +567,7 @@ public sealed class PersonStepRunnerTests
         return WaitingRun(directory) with { Steps = steps, NextStepId = 6, BaseCommit = baseCommit };
     }
 
-    private static PersonStepRunner New(TempRepository repository)
+    private static PersonStepRunner New(ITestRepository repository)
     {
         var record = new RunRecordFile(NullLogger<RunRecordFile>.Instance);
 
