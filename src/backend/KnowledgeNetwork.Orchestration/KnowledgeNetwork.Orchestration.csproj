@@ -4,6 +4,8 @@
     <TargetFramework>net10.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
+    <!-- A switch over a kind or a role must name every member, so a new one fails the build. -->
+    <WarningsAsErrors>CS8509</WarningsAsErrors>
   </PropertyGroup>
 
   <ItemGroup>

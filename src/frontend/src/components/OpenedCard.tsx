@@ -83,13 +83,9 @@ const attemptsOf = (run: Run) => run.steps.reduce((sum, step) => sum + step.atte
 // The picked stop's owner when the pull request's run is shown: it has no id of its own.
 const PR_RUN = 'pull-request'
 
-/** What a refused button at a decision says went wrong, by the choice it sent. */
-const DECIDE_REFUSED: Record<
-  Extract<DecideAnswer, 'Pause' | 'ContinueWithoutResolution'>,
-  string
-> = {
+/** What a refused pause says went wrong. */
+const DECIDE_REFUSED: Record<Extract<DecideAnswer, 'Pause'>, string> = {
   Pause: 'Could not pause the run',
-  ContinueWithoutResolution: 'Could not continue without resolution',
 }
 
 // The board sits inside the shell's sliding pair, whose transform would make a fixed box fixed to
@@ -522,12 +518,9 @@ export function OpenedCard({
       }
     }, reasonOf)
 
-  const decide = (
-    run: Run,
-    answer: Extract<DecideAnswer, 'Pause' | 'ContinueWithoutResolution'>,
-  ) =>
-    act(DECIDE_REFUSED[answer], async () => {
-      await answerRun(run.id, '', answer, heldAnswersAtGate(run), cardAnswerAtGate(run))
+  const decide = (run: Run) =>
+    act(DECIDE_REFUSED.Pause, async () => {
+      await answerRun(run.id, '', 'Pause', heldAnswersAtGate(run), cardAnswerAtGate(run))
       setHeldChoices({})
       onChanged(false)
     })
@@ -678,22 +671,11 @@ export function OpenedCard({
         return (
           <>
             {pause !== undefined ? (
-              <>
-                {pause.choices.includes('Pause') && (
-                  <PillButton disabled={busy} onClick={() => void decide(latest, 'Pause')}>
-                    pause run
-                  </PillButton>
-                )}
-                {pause.choices.includes('ContinueWithoutResolution') && (
-                  <PillButton
-                    disabled={busy || offline}
-                    title={offline ? CARD_DROP_REASONS.offline : undefined}
-                    onClick={() => void decide(latest, 'ContinueWithoutResolution')}
-                  >
-                    continue without resolution
-                  </PillButton>
-                )}
-              </>
+              pause.choices.includes('Pause') && (
+                <PillButton disabled={busy} onClick={() => void decide(latest)}>
+                  pause run
+                </PillButton>
+              )
             ) : (
               canCancel(latest) && cancelButton(latest)
             )}

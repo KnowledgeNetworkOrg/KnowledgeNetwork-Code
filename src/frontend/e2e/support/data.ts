@@ -194,6 +194,7 @@ function pausesOf(steps: RunStep[], at: number | null): RunPause[] {
       choices: DECISION_CHOICES,
       waiting: position === at && (one.state === 'Waiting' || one.state === 'Paused'),
       answer: one.decision,
+      ifContinuedWithoutResolution: null,
       concerns:
         one.concerns ??
         [

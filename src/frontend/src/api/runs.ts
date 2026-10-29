@@ -240,6 +240,8 @@ export interface RunPause {
   choices: DecideAnswer[]
   waiting: boolean
   answer: DecideAnswer | null
+  /** What continue anyway would end here and what comes next; null when it would not be taken. */
+  ifContinuedWithoutResolution: string | null
   /** Every concern this pause asks about, each with its own id. */
   concerns: RunPauseConcern[]
 }

@@ -158,6 +158,8 @@ public static class AgentPrompts
 
               Ask the person with `{JudgeButtons.AskPerson}` when the run would otherwise spend effort that cannot lead anywhere, or has done something the rules forbid. Ask about one thing per press, quoting the record as evidence in `evidence`, saying what you saw in `seen`, and putting the question in `question`. Do not ask again about something `questions.json` already shows answered, unless something new has happened. There is no limit on how often you ask.
 
+              The person answers each pause with one of three choices. Continue with feedback hands their words to the next step and skips nothing. Continue without resolution, shown to the person as "continue anyway", ends the loop whose added steps come next, or the part being worked, leaving its open findings recorded, but never skips a step the workflow placed. Pause run rests the run. Write a question so that one of the three choices answers it. When your question is "should the run skip, end or go past something", the person's yes is "continue anyway"; you never say the run cannot skip a loop.
+
               """
             : "";
 
@@ -216,16 +218,17 @@ public static class AgentPrompts
 
         Read the words against each question in `answer.json`. Press `{JudgeButtons.StillOpen}` once for each question the words leave unanswered, giving its id in `concern` and saying in `missing` what the answer did not answer. Leave a question alone when the words settle it, even if you would have answered it differently. A question the words do not mention at all is unanswered.
 
+        Continue with feedback skips nothing and ends no loop, so a question that asks whether to skip or end something is not settled by words that say "skip"; press `{JudgeButtons.StillOpen}` for it and say in `missing` that "continue anyway" is the button that ends it.
+
         Press `{JudgeButtons.Done}` once at the end, whether or not you pressed anything. Nothing you write in your reply is read; only your presses count.
         """;
 
     /// <summary>The prompt for a step, chosen by its job.</summary>
     /// <remarks>
     /// The one place the mapping from <see cref="StepRole"/> to prompt lives, so the engine and its
-    /// tests cannot disagree about what a step is told. A role with no arm is a compile-time warning,
-    /// and the test over every role fails.
+    /// tests cannot disagree about what a step is told. A role with no arm does not compile.
     /// </remarks>
-#pragma warning disable CS8524 // An unnamed role cannot reach here, but a new named one must be a warning.
+#pragma warning disable CS8524 // An unnamed role cannot reach here, but a new named one must not compile.
     public static string For(StepRole role, TaskBrief brief, PromptInput input) => role switch
     {
         StepRole.Plan => Plan(brief, input.Answer),

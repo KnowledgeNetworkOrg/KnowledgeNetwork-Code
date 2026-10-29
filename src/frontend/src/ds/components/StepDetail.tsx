@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { CSSProperties, ReactNode } from 'react'
 import { RunChip, CardLink, STATUS_DOT } from './IssueCard'
 import type { IssueCardRun } from './IssueCard'
@@ -38,6 +38,17 @@ export interface StepAsk {
   onSend?: (text: string) => void
   /** true while the host is still delivering: shows "Sent" instead of the box */
   sending?: boolean
+  /** a second, quieter choice under the box, which asks once before it acts */
+  ending?: StepEnding
+}
+/** The choice under the answer box that ends something rather than answering with words. */
+export interface StepEnding {
+  /** what it would end and what comes next, in the rule's own words */
+  sentence: ReactNode
+  /** why it cannot be pressed, or null when it can */
+  refused?: string | null
+  /** called only on the second press */
+  onChoose: () => void
 }
 export interface StepFailure {
   /** what failed, in plain words: "git could not ask for a password". Never the raw error */
@@ -128,9 +139,22 @@ function EventRow({ e, first, open, onToggle }: { e: StepEvent; first: boolean; 
 function AnswerBox({ ask }: { ask: StepAsk }) {
   const [text, setText] = useState('')
   const [sent, setSent] = useState(false)
+  const [chosen, setChosen] = useState(false)
   const [focus, setFocus] = useState(false)
+  const [confirming, setConfirming] = useState(false)
+  // The trigger is replaced by the confirmation, so focus is placed by hand and given back on "keep answering".
+  const triggerBox = useRef<HTMLSpanElement>(null)
+  const confirmBox = useRef<HTMLDivElement>(null)
+  const wasConfirming = useRef(false)
+  useEffect(() => {
+    if (confirming) confirmBox.current?.querySelector('button')?.focus()
+    else if (wasConfirming.current) triggerBox.current?.querySelector('button')?.focus()
+    wasConfirming.current = confirming
+  }, [confirming])
   const send = () => { const t = text.trim(); if (!t) return; setSent(true); ask.onSend?.(t) }
   if (sent || ask.sending) return <span style={{ fontSize: 13, color: 'var(--text-2)' }}>Sent. The step goes on once the agent has your answer.</span>
+  if (chosen) return <span style={{ fontSize: 13, color: 'var(--text-2)' }}>Sent. The run goes on.</span>
+  const ending = ask.ending
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 4 }}>
       <textarea value={text} rows={STEP_ANSWER_ROWS} placeholder={ask.placeholder || 'Your answer'} aria-label="Your answer"
@@ -141,6 +165,30 @@ function AnswerBox({ ask }: { ask: StepAsk }) {
         <span style={{ marginRight: 'auto', fontSize: 12, color: 'var(--text-3)' }}>{ask.where || 'Posted on the issue as a comment.'}</span>
         <PillButton tone="primary" disabled={!text.trim()} onClick={send}>{ask.sendLabel || 'send answer'}</PillButton>
       </div>
+      {ending ? (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 6, paddingTop: 8, borderTop: '1px solid var(--border-hair)', fontSize: 12.5, lineHeight: 1.5, color: 'var(--text-2)' }}>
+          {ending.refused ? (
+            <>
+              <span>{ending.sentence}</span>
+              <span style={{ color: 'var(--text-3)' }}>{ending.refused}</span>
+              <span><PillButton size="sm" disabled title={ending.refused}>continue anyway</PillButton></span>
+            </>
+          ) : confirming ? (
+            <div ref={confirmBox} role="group" aria-label="confirm continue anyway" style={{ display: 'flex', flexDirection: 'column', gap: 6, padding: '8px 10px', border: '1px solid var(--border-rule)', borderRadius: 8, background: 'var(--surface-paper)' }}>
+              <span>{ending.sentence}</span>
+              <div style={{ display: 'flex', gap: 8 }}>
+                <PillButton size="sm" tone="primary" onClick={() => { setChosen(true); ending.onChoose() }}>continue anyway</PillButton>
+                <PillButton size="sm" onClick={() => setConfirming(false)}>keep answering</PillButton>
+              </div>
+            </div>
+          ) : (
+            <>
+              <span>{ending.sentence}</span>
+              <span ref={triggerBox}><PillButton size="sm" onClick={() => setConfirming(true)}>continue anyway</PillButton></span>
+            </>
+          )}
+        </div>
+      ) : null}
     </div>
   )
 }

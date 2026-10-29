@@ -364,6 +364,12 @@ public sealed record PauseFacts
     /// <summary>The answer once given, or null while it waits.</summary>
     public DecideAnswer? Answer { get; init; }
 
+    /// <summary>
+    /// What Continue without resolution would end here and what comes next, in a sentence for the
+    /// person. Null while the pause is not waiting, and when the answer would not be taken.
+    /// </summary>
+    public string? IfContinuedWithoutResolution { get; init; }
+
     /// <summary>Every concern the person is asked about, each with its own id.</summary>
     public IReadOnlyList<PauseConcern> Concerns { get; init; } = [];
 }
@@ -562,18 +568,138 @@ public static class LoopRules
         return pauses;
     }
 
-    private static PauseFacts FactsOf(Run run, int position, RunStep step) => new()
+    private static PauseFacts FactsOf(Run run, int position, RunStep step)
     {
-        Position = position,
-        Loop = step.EndedLoop ?? step.Origin,
-        Round = step.Round,
-        Reason = ReasonOf(step),
-        Choices = ChoicesAt(step),
-        Waiting = run.CurrentPosition == position
-            && step.State is RunStepState.Waiting or RunStepState.Paused,
-        Answer = AnswerAt(step),
-        Concerns = ConcernsOf(step),
+        var waiting = run.CurrentPosition == position
+            && step.State is RunStepState.Waiting or RunStepState.Paused;
+
+        return new()
+        {
+            Position = position,
+            Loop = step.EndedLoop ?? step.Origin,
+            Round = step.Round,
+            Reason = ReasonOf(step),
+            Choices = ChoicesAt(step),
+            Waiting = waiting,
+            Answer = AnswerAt(step),
+            IfContinuedWithoutResolution = waiting ? ContinuedWithoutResolution(run, position, step) : null,
+            Concerns = ConcernsOf(step),
+        };
+    }
+
+    /// <summary>
+    /// Read from the same rule that applies the answer, so the sentence cannot drift from what the
+    /// press does. It is written only where the answer is taken, so it never promises a move that
+    /// would be refused.
+    /// </summary>
+    private static string? ContinuedWithoutResolution(Run run, int position, RunStep step)
+    {
+        var decided = AfterAnswer(run, position, DecideAnswer.ContinueWithoutResolution);
+
+        if (decided.NotTakenWarning is not null)
+        {
+            return null;
+        }
+
+        var applied = decided.Change is null ? run : run.Applying(decided.Change);
+        var next = applied.Steps.Skip(position + 1).FirstOrDefault(one => !one.State.IsDone());
+
+#pragma warning disable CS8524 // An unnamed kind cannot reach here, but a new named one must be an error.
+        var sentence = decided.Kind switch
+        {
+            LoopDecisionKind.Nothing => "Nothing is skipped and no loop ends.",
+            LoopDecisionKind.EndedWithoutAPassingCheck when decided.Loop == RunStepOrigin.LandLoop =>
+                "The run lands without a passing check, and the pull request will record that.",
+            LoopDecisionKind.EndedWithoutAPassingCheck => EndsTheTests(next),
+            LoopDecisionKind.EndedWithOpenFindings => EndsTheReviews(next),
+            LoopDecisionKind.LandedWithoutTheBase =>
+                "The run lands without the base branch merged in, and the pull request will record that.",
+            LoopDecisionKind.JudgeContinuedWithoutResolution => JudgeContinues(step, decided, next),
+            LoopDecisionKind.AsksThePerson => NotAnAnswer(decided),
+            LoopDecisionKind.FixAndCheckAgain => NotAnAnswer(decided),
+            LoopDecisionKind.CheckAgain => NotAnAnswer(decided),
+            LoopDecisionKind.SecondReviewerSignsOff => NotAnAnswer(decided),
+            LoopDecisionKind.ReviewAgain => NotAnAnswer(decided),
+            LoopDecisionKind.BothReviewersAgain => NotAnAnswer(decided),
+            LoopDecisionKind.FixAndBothReviewers => NotAnAnswer(decided),
+            LoopDecisionKind.FixAndReviewAgain => NotAnAnswer(decided),
+            LoopDecisionKind.CheckAgainAfterBlocked => NotAnAnswer(decided),
+            LoopDecisionKind.FixAndCheckFromTheDecision => NotAnAnswer(decided),
+            LoopDecisionKind.FixAndReviewFromTheDecision => NotAnAnswer(decided),
+            LoopDecisionKind.FixAndBothReviewersFromTheDecision => NotAnAnswer(decided),
+            LoopDecisionKind.ResolveAgain => NotAnAnswer(decided),
+            LoopDecisionKind.JudgeFeedback => NotAnAnswer(decided),
+        };
+#pragma warning restore CS8524
+
+        if (step.Concerns?.Any(concern =>
+                concern.Kind == PauseConcernKind.LockedFiles && concern.Answer is null) == true)
+        {
+            sentence += " Continue anyway is refused until each held file has its Allow or Drop.";
+        }
+
+        if (step.Concerns?.Any(concern =>
+                concern.Kind == PauseConcernKind.OutsideCard && concern.Answer is null) == true)
+        {
+            sentence += " Continue anyway is refused until the card written by someone outside the "
+                + "repository has its Allow or Drop.";
+        }
+
+        if (QuestionsOf(step).Any(concern => concern.Answer is null))
+        {
+            sentence += " The questions still open are recorded on the pull request as left open.";
+        }
+
+        return sentence;
+    }
+
+    private static string EndsTheTests(RunStep? next) =>
+        "The tests end here, and the check that did not pass is left and recorded on the pull request. "
+        + (next?.Kind == RunStepKind.Review
+            ? "The reviews come next."
+            : "The run goes on past the review block.");
+
+    private static string EndsTheReviews(RunStep? next) =>
+        "The review ends here, and its open findings are left and recorded on the pull request. "
+        + (next?.Kind == RunStepKind.Check
+            ? "The tests run once more first."
+            : "The run goes on.");
+
+    private static string JudgeContinues(RunStep step, LoopDecision decided, RunStep? next)
+    {
+        if (decided.Change?.EndedLoop is not { } ended)
+        {
+            return "Nothing is skipped: the run carries on as Continue with feedback would, with no words."
+                + NextStepAfter(next);
+        }
+
+        if (ended == RunStepOrigin.LandLoop)
+        {
+            return decided.Change.ForACheck == true
+                ? "The run lands without a passing check, and the pull request will record that."
+                : "The run lands without the base branch merged in, and the pull request will record that.";
+        }
+
+        return ended == RunStepOrigin.ReviewLoop
+            ? step.BlockPart == RunStepBlockPart.Tests ? EndsTheTests(next) : EndsTheReviews(next)
+            : "Nothing is skipped and no loop ends.";
+    }
+
+    private static string NextStepAfter(RunStep? next) => next?.Kind switch
+    {
+        RunStepKind.Review => " The reviews come next.",
+        RunStepKind.Check => " The tests come next.",
+        RunStepKind.Land => " The run goes on to land.",
+        RunStepKind.Edit => " A fix comes next.",
+        RunStepKind.Plan => " The plan comes next.",
+        RunStepKind.Prepare => " Preparation comes next.",
+        RunStepKind.Approve => " Another pause comes next.",
+        _ => "",
     };
+
+    private static string NotAnAnswer(LoopDecision decided) =>
+        throw new InvalidOperationException(
+            $"Continue without resolution cannot decide {decided.Kind}.");
 
     /// <summary>
     /// The concerns a pause shows: the ones it stores, or one made from its own sentence otherwise.

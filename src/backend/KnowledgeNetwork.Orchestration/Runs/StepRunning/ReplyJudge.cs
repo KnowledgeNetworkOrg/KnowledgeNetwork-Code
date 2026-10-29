@@ -37,7 +37,7 @@ public static class ReplyJudge
                 null);
         }
 
-#pragma warning disable CS8524 // An unnamed role cannot reach here, but a new named one must be a warning.
+#pragma warning disable CS8524 // An unnamed role cannot reach here, but a new named one must not compile.
         return role switch
         {
             StepRole.Plan => new StepJudgement(

@@ -17,6 +17,43 @@ import {
 
 const LABEL = 'text-[10.5px] font-semibold tracking-wide text-ink-3 uppercase'
 
+function endingRefusal(
+  pause: Run['pauses'][number],
+  choices: Record<string, 'Allow' | 'Drop'>,
+  offline: boolean,
+): string | null {
+  if (offline) return CARD_DROP_REASONS.offline
+
+  const held = pause.concerns.find(
+    (concern) =>
+      concern.kind === 'LockedFiles' &&
+      concern.answer === null &&
+      concern.file !== null &&
+      choices[concern.id] === undefined,
+  )
+  if (held) return `Continue anyway is refused while ${held.file} has neither Allow nor Drop.`
+
+  const card = pause.concerns.find(
+    (concern) =>
+      concern.kind === 'OutsideCard' &&
+      concern.answer === null &&
+      choices[concern.id] === undefined,
+  )
+  if (card) {
+    return 'Continue anyway is refused until the card written by someone outside the repository has its Allow or Drop.'
+  }
+
+  return null
+}
+
+// The rule writes the sentence, refusal clause and all, when the pause is made; the reason beside the
+// button follows the answers given since, so the sentence leaves that clause to it. Two backend tests
+// pin these exact words (LoopRulesTests.WithoutResolution), so a reword fails there rather than
+// silently leaving the clause behind.
+function endingSentence(sentence: string): string {
+  return sentence.replace(/(^|\. )Continue anyway is refused [^.]*\.\s?/g, '$1').trimEnd()
+}
+
 // A step's words are named for what the step is, so a reader knows whose they are.
 const WORDS_LABEL: Partial<Record<string, string>> = {
   Plan: 'the plan',
@@ -29,7 +66,7 @@ const WORDS_LABEL: Partial<Record<string, string>> = {
  * doing or why it failed, what it produced, and its events.
  *
  * A person's step asks here, in the answer box, and Send is the answer. At a decision Send is the
- * Continue with feedback answer; Continue without resolution and Pause run are the footer's.
+ * Continue with feedback answer, the ending choice sits under the box, and Pause run is the footer's.
  */
 export function StepStop({
   run,
@@ -112,6 +149,33 @@ export function StepStop({
     }
   }
 
+  const continueAnyway = async () => {
+    setRefusal(null)
+
+    try {
+      await answerRun(
+        run.id,
+        '',
+        'ContinueWithoutResolution',
+        heldAnswers(pause, heldChoices),
+        cardAnswerOf(pause, heldChoices),
+      )
+      onAnswered()
+    } catch (caught) {
+      setRefusal({ message: messageOf(caught), text: '' })
+      setRefusals((count) => count + 1)
+    }
+  }
+
+  const ending =
+    pause !== undefined && pause.ifContinuedWithoutResolution !== null
+      ? {
+          sentence: endingSentence(pause.ifContinuedWithoutResolution),
+          refused: endingRefusal(pause, heldChoices, offline),
+          onChoose: () => void continueAnyway(),
+        }
+      : undefined
+
   const said = words?.find((one) => one.position === position)?.words
   const label = WORDS_LABEL[step.kind]
   const sentence = state === 'running' || state === 'asks' || state === 'failed' ? null : step.detail
@@ -135,18 +199,21 @@ export function StepStop({
                 context: refusal ? (
                   <>
                     <span className="block text-danger">{refusal.message}</span>
-                    <span className="mt-1 block break-words whitespace-pre-wrap text-ink-2">
-                      Your answer, not sent: {refusal.text}
-                    </span>
+                    {refusal.text.length > 0 && (
+                      <span className="mt-1 block break-words whitespace-pre-wrap text-ink-2">
+                        Your answer, not sent: {refusal.text}
+                      </span>
+                    )}
                   </>
                 ) : decision ? (
-                  'Continue with feedback carries on with your words. You can also continue without resolution, or pause the run.'
+                  'Continue with feedback carries on with your words. You can also continue anyway, or pause the run.'
                 ) : undefined,
                 who: 'the run',
                 // The server posts no comment for an answer, so the box's own line would be untrue.
                 where: 'Your answer goes to the run, which carries on.',
                 sendLabel: decision ? 'continue with feedback' : undefined,
                 onSend: (text) => void send(text),
+                ending,
               }
             : undefined
         }

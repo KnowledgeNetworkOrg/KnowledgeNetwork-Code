@@ -20,7 +20,16 @@ import {
   reviewedRun,
 } from './support/data'
 import { expect, test } from './support/test'
-import type { JudgeSession, PullRequestRun } from '../src/api/runs'
+import type { JudgeSession, PullRequestRun, Run } from '../src/api/runs'
+
+const ENDING_SENTENCE =
+  'The tests end here, and the check that did not pass is left and recorded on the pull request. The reviews come next.'
+
+/** The same run with a pause that says what its ending choice would do. */
+const withEnding = (run: Run, sentence = ENDING_SENTENCE): Run => ({
+  ...run,
+  pauses: run.pauses.map((pause) => ({ ...pause, ifContinuedWithoutResolution: sentence })),
+})
 
 // The start sheet has no role of its own; it is the outermost box in the popup that holds a cancel button.
 const startSheet = (page: Page) =>
@@ -262,19 +271,83 @@ test('A card that has never run shows the steps start would run, none of them ca
   ])
 })
 
-test('At a decision the popup’s send button reads Continue with feedback, its footer has pause run and continue without resolution, and it has no cancel run', async ({
+test('At a waiting decision the popup shows what continue anyway would end, under the answer box', async ({
   page,
   app,
 }) => {
-  // The popup is the second place a decision is answered, and it has to offer the same three answers as the run page and no fourth.
+  app.runs = [withEnding(decidingRun())]
+  await app.open()
+  await openPopup(page)
+
+  const answer = dialog(page).getByRole('textbox', { name: 'Your answer' })
+  const ending = dialog(page).getByRole('button', { name: 'continue anyway', exact: true })
+
+  await expect(answer).toBeVisible()
+  await expect(ending).toBeVisible()
+  await expect(dialog(page)).toContainText(ENDING_SENTENCE)
+
+  const [box, button] = await Promise.all([answer.boundingBox(), ending.boundingBox()])
+  if (box === null || button === null) throw new Error('the answer box or the ending choice is not on the page')
+  expect(button.y).toBeGreaterThan(box.y)
+})
+
+test('At a waiting decision the footer offers pause run and not the ending choice', async ({ page, app }) => {
+  app.runs = [withEnding(decidingRun())]
+  await app.open()
+  await openPopup(page)
+
+  const pause = dialog(page).getByRole('button', { name: 'pause run', exact: true })
+  await expect(dialog(page).getByRole('button', { name: 'Continue with feedback' })).toBeVisible()
+  await expect(pause).toBeVisible()
+  await expect(pause.locator('..').getByRole('button', { name: 'continue anyway', exact: true })).toHaveCount(0)
+  await expect(dialog(page).getByRole('button', { name: 'continue without resolution', exact: true })).toHaveCount(0)
+  await expect(dialog(page).getByRole('button', { name: /cancel/ })).toHaveCount(0)
+})
+
+test('Pressing continue anyway asks first and sends nothing until it is confirmed', async ({ page, app }) => {
+  app.runs = [withEnding(decidingRun())]
+  await app.open()
+  await openPopup(page)
+
+  await dialog(page).getByRole('button', { name: 'continue anyway', exact: true }).click()
+
+  const asking = dialog(page).getByRole('group', { name: 'confirm continue anyway' })
+  await expect(asking).toContainText(ENDING_SENTENCE)
+  // The trigger is unmounted into the confirmation, so a keyboard user needs focus placed inside it.
+  await expect(asking.getByRole('button', { name: 'continue anyway', exact: true })).toBeFocused()
+  await expect(asking.getByRole('button', { name: 'keep answering', exact: true })).toBeVisible()
+  expect(app.sent('POST', '/api/runs/run-1/answer')).toHaveLength(0)
+
+  await asking.getByRole('button', { name: 'keep answering', exact: true }).click()
+  await expect(asking).toHaveCount(0)
+  await expect(
+    dialog(page).getByRole('button', { name: 'continue anyway', exact: true }),
+  ).toBeFocused()
+  expect(app.sent('POST', '/api/runs/run-1/answer')).toHaveLength(0)
+
+  await dialog(page).getByRole('button', { name: 'continue anyway', exact: true }).click()
+  await dialog(page)
+    .getByRole('group', { name: 'confirm continue anyway' })
+    .getByRole('button', { name: 'continue anyway', exact: true })
+    .click()
+
+  await expect
+    .poll(() => app.sent('POST', '/api/runs/run-1/answer').map(({ body }) => body))
+    .toEqual([{ words: '', answer: 'ContinueWithoutResolution' }])
+})
+
+test('At a decision with no such sentence the popup shows the usual line and no ending button', async ({
+  page,
+  app,
+}) => {
   app.runs = [decidingRun()]
   await app.open()
   await openPopup(page)
 
-  await expect(dialog(page).getByRole('button', { name: 'Continue with feedback' })).toBeVisible()
-  await expect(dialog(page).getByRole('button', { name: 'pause run', exact: true })).toBeVisible()
-  await expect(dialog(page).getByRole('button', { name: 'continue without resolution', exact: true })).toBeVisible()
-  await expect(dialog(page).getByRole('button', { name: /cancel/ })).toHaveCount(0)
+  await expect(dialog(page)).toContainText(
+    'Continue with feedback carries on with your words. You can also continue anyway, or pause the run.',
+  )
+  await expect(dialog(page).getByRole('button', { name: 'continue anyway', exact: true })).toHaveCount(0)
 })
 
 test('At the conflict judge\'s pause the popup lists each concern with its id and an asked session says so', async ({
@@ -451,16 +524,33 @@ test('At a pause carrying a locked file, the popup lists it with Allow and Drop 
   page,
   app,
 }) => {
-  app.runs = [heldFilesRun()]
+  app.runs = [
+    withEnding(
+      heldFilesRun(),
+      ENDING_SENTENCE + ' Continue anyway is refused until each held file has its Allow or Drop.',
+    ),
+  ]
   await app.open()
   await openPopup(page)
 
   await expect(dialog(page)).toContainText('5.1')
   await expect(dialog(page)).toContainText('CLAUDE.md')
   await expect(dialog(page)).toContainText('no longer applies')
+  await expect(dialog(page)).toContainText(
+    'Continue anyway is refused while CLAUDE.md has neither Allow nor Drop.',
+  )
 
   await dialog(page).getByRole('button', { name: 'allow', exact: true }).click()
-  await dialog(page).getByRole('button', { name: 'continue without resolution', exact: true }).click()
+
+  // The rule wrote that sentence at the pause; the file answered here must not leave it saying the choice is refused.
+  await expect(dialog(page)).toContainText(ENDING_SENTENCE)
+  await expect(dialog(page)).not.toContainText('refused')
+
+  await dialog(page).getByRole('button', { name: 'continue anyway', exact: true }).click()
+  await dialog(page)
+    .getByRole('group', { name: 'confirm continue anyway' })
+    .getByRole('button', { name: 'continue anyway', exact: true })
+    .click()
 
   await expect
     .poll(() => app.sent('POST', '/api/runs/run-1/answer').map(({ body }) => body))
@@ -473,33 +563,32 @@ test('At a pause carrying a locked file, the popup lists it with Allow and Drop 
     ])
 })
 
-test('A pause carrying a locked file shows the server\'s refusal when the file is unanswered', async ({
+test('At a decision whose ending choice is refused the button says why it cannot be pressed', async ({
   page,
   app,
 }) => {
-  app.runs = [heldFilesRun()]
-  app.answer('POST', '/api/runs/run-1/answer', {
-    status: 409,
-    json: {
-      error:
-        'Continue without resolution is refused while `CLAUDE.md` has neither Allow nor Drop: a held file is never published unanswered.',
-    },
-  })
+  app.runs = [withEnding(heldFilesRun())]
   await app.open()
   await openPopup(page)
 
-  await dialog(page).getByRole('button', { name: 'continue without resolution', exact: true }).click()
-
+  await expect(dialog(page).getByRole('button', { name: 'continue anyway', exact: true })).toBeDisabled()
   await expect(dialog(page)).toContainText(
-    'Continue without resolution is refused while `CLAUDE.md` has neither Allow nor Drop',
+    'Continue anyway is refused while CLAUDE.md has neither Allow nor Drop.',
   )
+  expect(app.sent('POST', '/api/runs/run-1/answer')).toHaveLength(0)
 })
 
 test('At an outside-card pause, the popup names the writer and sends Allow beside the choice', async ({
   page,
   app,
 }) => {
-  app.runs = [outsideCardRun()]
+  app.runs = [
+    withEnding(
+      outsideCardRun(),
+      ENDING_SENTENCE
+        + ' Continue anyway is refused until the card written by someone outside the repository has its Allow or Drop.',
+    ),
+  ]
   await app.open()
   await openPopup(page)
 
@@ -519,7 +608,16 @@ test('At an outside-card pause, the popup names the writer and sends Allow besid
   await expect(dialog(page)).toContainText('The card has changed on GitHub since the run asked.')
 
   await dialog(page).getByRole('button', { name: 'allow', exact: true }).click()
-  await dialog(page).getByRole('button', { name: 'continue without resolution', exact: true }).click()
+
+  // The rule wrote that sentence at the pause; the card answered here must not leave it saying the choice is refused.
+  await expect(dialog(page)).toContainText(ENDING_SENTENCE)
+  await expect(dialog(page)).not.toContainText('refused')
+
+  await dialog(page).getByRole('button', { name: 'continue anyway', exact: true }).click()
+  await dialog(page)
+    .getByRole('group', { name: 'confirm continue anyway' })
+    .getByRole('button', { name: 'continue anyway', exact: true })
+    .click()
 
   await expect
     .poll(() => app.sent('POST', '/api/runs/run-1/answer').map(({ body }) => body))
@@ -555,26 +653,19 @@ test('At an outside-card pause, Drop then Send sends the card answer with the ch
     ])
 })
 
-test("An outside-card pause shows the server's refusal when Continue without resolution has no answer", async ({
+test("At an outside-card pause whose answer is missing the ending choice says why it cannot be pressed", async ({
   page,
   app,
 }) => {
-  app.runs = [outsideCardRun()]
-  app.answer('POST', '/api/runs/run-1/answer', {
-    status: 409,
-    json: {
-      error:
-        'Continue without resolution is refused while the card written by someone outside the repository has neither Allow nor Drop: it is never run unanswered.',
-    },
-  })
+  app.runs = [withEnding(outsideCardRun())]
   await app.open()
   await openPopup(page)
 
-  await dialog(page).getByRole('button', { name: 'continue without resolution', exact: true }).click()
-
+  await expect(dialog(page).getByRole('button', { name: 'continue anyway', exact: true })).toBeDisabled()
   await expect(dialog(page)).toContainText(
-    'Continue without resolution is refused while the card written by someone outside the repository',
+    'Continue anyway is refused until the card written by someone outside the repository has its Allow or Drop.',
   )
+  expect(app.sent('POST', '/api/runs/run-1/answer')).toHaveLength(0)
 })
 
 test('An outside-card pause says nothing about a change when the live card is the stored text', async ({
@@ -627,21 +718,28 @@ test('In the popup, Continue with feedback sends the typed words with the Contin
     .toEqual([{ words: 'Keep the next parameter and drop the rest.', answer: 'ContinueWithFeedback' }])
 })
 
-for (const { pill, answer } of [
-  { pill: 'continue without resolution', answer: 'ContinueWithoutResolution' },
-  { pill: 'pause run', answer: 'Pause' },
+for (const { pill, answer, confirms } of [
+  { pill: 'continue anyway', answer: 'ContinueWithoutResolution', confirms: true },
+  { pill: 'pause run', answer: 'Pause', confirms: false },
 ]) {
   test(`In the popup, ${pill} sends the ${answer} answer with no words, even from a box with words in it`, async ({
     page,
     app,
   }) => {
     // The box is for Continue with feedback alone: its words sent with another answer would reach the agent as feedback nobody meant to give.
-    app.runs = [decidingRun()]
+    app.runs = [withEnding(decidingRun())]
     await app.open()
     await openPopup(page)
 
     await dialog(page).getByRole('textbox', { name: 'Your answer' }).fill('Words for a different answer.')
     await dialog(page).getByRole('button', { name: pill, exact: true }).click()
+
+    if (confirms) {
+      await dialog(page)
+        .getByRole('group', { name: 'confirm continue anyway' })
+        .getByRole('button', { name: pill, exact: true })
+        .click()
+    }
 
     await expect
       .poll(() => app.sent('POST', '/api/runs/run-1/answer').map(({ body }) => body))

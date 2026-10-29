@@ -2040,6 +2040,44 @@ public sealed class AgentPromptsTests
         }
     }
 
+    [Theory]
+    [InlineData(JudgeMoment.AfterRound)]
+    [InlineData(JudgeMoment.BeforeLand)]
+    public void Judge_AskingMoments_NamesTheThreeChoicesAndSaysContinueAnywayEndsTheLoop(JudgeMoment moment)
+    {
+        var prompt = AgentPrompts.Judge(Brief, moment);
+
+        prompt.ShouldContain("Continue with feedback", Case.Sensitive);
+        prompt.ShouldContain("Continue without resolution", Case.Sensitive);
+        prompt.ShouldContain("continue anyway", Case.Sensitive);
+        prompt.ShouldContain("Pause run", Case.Sensitive);
+        prompt.ShouldContain("ends the loop whose added steps come next", Case.Sensitive);
+        prompt.ShouldContain("never skips a step the workflow placed", Case.Sensitive);
+        prompt.ShouldContain("you never say the run cannot skip a loop", Case.Sensitive);
+    }
+
+    [Theory]
+    [InlineData(JudgeMoment.AfterSuccess)]
+    [InlineData(JudgeMoment.AfterFailure)]
+    public void Judge_QuietMoments_DoNotTellTheChoices(JudgeMoment moment)
+    {
+        var prompt = AgentPrompts.Judge(Brief, moment);
+
+        prompt.ShouldNotContain("Continue with feedback", Case.Sensitive);
+        prompt.ShouldNotContain("continue anyway", Case.Sensitive);
+    }
+
+    [Fact]
+    public void Judge_AfterAnswer_SaysContinueWithFeedbackSkipsNothing()
+    {
+        var prompt = AgentPrompts.Judge(Brief, JudgeMoment.AfterAnswer);
+
+        prompt.ShouldContain("Continue with feedback skips nothing and ends no loop", Case.Sensitive);
+        prompt.ShouldContain("continue anyway", Case.Sensitive);
+        prompt.ShouldNotContain("ask_person", Case.Sensitive);
+        prompt.ShouldNotContain("report_situation", Case.Sensitive);
+    }
+
     [Fact]
     public void Judge_AfterAnswer_ReadsTheAnswerWithStillOpenAndDoneAndNoCriteria()
     {

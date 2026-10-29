@@ -79,6 +79,7 @@ const pause = (over: Partial<RunPauseConcern> = {}) => ({
   choices: [],
   waiting: true,
   answer: null,
+  ifContinuedWithoutResolution: null,
   concerns: [concern(over)],
 })
 

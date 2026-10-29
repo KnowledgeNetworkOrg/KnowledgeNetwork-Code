@@ -598,7 +598,7 @@ public sealed class AgentStepRunner(
     /// The buttons a job offers while the agent works. A step whose buttons could not be offered
     /// does not run, so a job with none is never told to press one.
     /// </summary>
-#pragma warning disable CS8524 // An unnamed role cannot reach here, but a new named one must be a warning.
+#pragma warning disable CS8524 // An unnamed role cannot reach here, but a new named one must not compile.
     internal static ButtonSet? ButtonsFor(StepAssignment assignment) => assignment.Role switch
     {
         StepRole.Plan => null,
