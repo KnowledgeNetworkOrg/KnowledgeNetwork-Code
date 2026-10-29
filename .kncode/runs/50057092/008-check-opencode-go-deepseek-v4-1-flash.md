@@ -1,0 +1,1 @@
+The remaining four invocations of the plan's check are running (invocation 2 has started its first two suites). I'll continue when they complete.

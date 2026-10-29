@@ -81,6 +81,10 @@ public sealed partial class TestRulesTests
             "A stand-in that stays stopped; the delay only keeps it alive while the caller looks."),
         (
             "KnowledgeNetwork.Orchestration.TestSupport/Files/TempFolder.cs",
+            "NewFolder",
+            "The create retry backoff for a transient folder error on Windows; it is not a test wait."),
+        (
+            "KnowledgeNetwork.Orchestration.TestSupport/Files/TempFolder.cs",
             "Dispose",
             "The delete retry backoff for a file a scanner briefly holds on Windows; it is not a test wait."),
         (

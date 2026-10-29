@@ -1,22 +1,24 @@
 namespace KnowledgeNetwork.Orchestration.TestSupport.Files;
 
 /// <summary>
-/// A throwaway folder made under <c>%TEMP%\kn-tests\</c>, deleted when it is disposed: a run's
-/// working copy, but also a record folder, a git repository or a merge folder.
+/// A throwaway folder made under <c>%TEMP%\kn-tests\</c>, or under the folder
+/// <c>KN_TEST_TEMP_ROOT</c> names, deleted when it is disposed: a run's working copy, but also a
+/// record folder, a git repository or a merge folder.
 /// </summary>
 internal sealed class TempFolder : IDisposable
 {
+    private const int CreateAttempts = 5;
+
     private const int DeleteAttempts = 5;
 
-    private static readonly string Parent =
-        System.IO.Path.Combine(System.IO.Path.GetTempPath(), "kn-tests");
+    /// <summary>The variable that gives a run a root of its own, which <c>five-at-once.ps1</c> sets.</summary>
+    private const string RootVariable = "KN_TEST_TEMP_ROOT";
+
+    private static readonly string Parent = Root();
 
     public TempFolder(string prefix = "kn-record-")
     {
-        System.IO.Directory.CreateDirectory(Parent);
-        Path = System.IO.Directory
-            .CreateDirectory(System.IO.Path.Combine(Parent, prefix + System.IO.Path.GetRandomFileName()))
-            .FullName;
+        Path = NewFolder(prefix);
     }
 
     public string Path { get; }
@@ -56,6 +58,43 @@ internal sealed class TempFolder : IDisposable
 
                 // Git and the virus scanner briefly hold files open on Windows.
                 Thread.Sleep(TimeSpan.FromMilliseconds(50 * attempt));
+            }
+        }
+    }
+
+    private static string Root()
+    {
+        var named = Environment.GetEnvironmentVariable(RootVariable);
+
+        return string.IsNullOrWhiteSpace(named)
+            ? System.IO.Path.Combine(System.IO.Path.GetTempPath(), "kn-tests")
+            : named;
+    }
+
+    private static string NewFolder(string prefix)
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                System.IO.Directory.CreateDirectory(Parent);
+                return System.IO.Directory
+                    .CreateDirectory(System.IO.Path.Combine(Parent, prefix + System.IO.Path.GetRandomFileName()))
+                    .FullName;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                if (attempt == CreateAttempts)
+                {
+                    var named = Environment.GetEnvironmentVariable(RootVariable);
+
+                    throw new InvalidOperationException(
+                        $"Test resource collision: no throwaway folder could be made under {Parent}"
+                        + (string.IsNullOrWhiteSpace(named) ? string.Empty : $" (from {RootVariable})")
+                        + $" after {CreateAttempts} attempts ({ex.Message}).", ex);
+                }
+
+                Thread.Sleep(TimeSpan.FromMilliseconds(20 * attempt));
             }
         }
     }

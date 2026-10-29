@@ -1,0 +1,1 @@
+The agent stopped: Upstream request failed: [ttft_admission_refused] the cell is at capacity; retry shortly (after 11 s) (exit code 1).
