@@ -21,7 +21,7 @@ import type {
   RunStepState,
   WorkflowStepApi,
 } from '../../src/api/runs'
-import type { ProjectView, SettingsView } from '../../src/api/settings'
+import type { ProjectProfile, ProjectView, SettingsView } from '../../src/api/settings'
 
 /** Where every test's clock starts. Times in the fixtures are counted back from it. */
 export const NOW = Date.parse('2026-10-05T12:00:00Z')
@@ -61,6 +61,8 @@ export function board(
   return {
     projectId: 'project-1',
     title: 'Shop board',
+    owner: 'acme',
+    number: 1,
     configured: true,
     settingsRefusal: null,
     url: null,
@@ -568,34 +570,85 @@ export const agents = (): AgentEntry[] => [
   },
 ]
 
-/** One project as the page reads it, with its board readable unless a test says otherwise. */
-export const readBoard = (over: Partial<ProjectView> = {}): ProjectView => ({
+/** One project's active profile and how a run there goes, as the page reads it. */
+export const projectProfile = (over: Partial<ProjectProfile> = {}): ProjectProfile => ({
   path: 'C:/kn/one',
-  sharedFile: 'C:/kn/one/.kncode/settings.json',
   key: 'acme #1',
   owner: 'acme',
   number: 1,
-  title: 'A project',
   repository: 'acme/one',
   repositoryProblem: null,
-  boardError: null,
-  availableStatuses: ['Ready', 'In progress', 'Done'],
-  missingStatuses: [],
-  statusMapping: {
-    runStarted: null,
-    pullRequestOpened: null,
-    pullRequestMerged: null,
-    runFailed: null,
-  },
-  clash: null,
-  branch: 'main',
-  defaultBranch: 'main',
-  commit: 'abcdef1234',
-  readFrom: 'GitHub',
-  readAt: before(0),
-  readProblem: null,
+  activeProfile: 'team',
+  activeProfileFrom: 'your choice',
+  fallback: null,
+  profiles: ['team', 'default'],
+  values: [
+    { key: 'Writer', value: 'claude / claude-sonnet-5-5 / xhigh', source: 'Profile', profileValue: null },
+    { key: 'Reviewer', value: 'opencode / opencode/big-pickle', source: 'Profile', profileValue: null },
+    { key: 'SecondReviewer', value: null, source: 'Automatic', profileValue: null },
+    { key: 'Judge', value: 'opencode / deepseek-v4.1-flash', source: 'Profile', profileValue: null },
+    { key: 'Level', value: 'Balanced', source: 'Profile', profileValue: null },
+    { key: 'ReviewRounds', value: '3', source: 'Profile', profileValue: null },
+    { key: 'CheckFixes', value: '2', source: 'Profile', profileValue: null },
+    { key: 'ConflictRounds', value: '1', source: 'Profile', profileValue: null },
+  ],
+  problem: null,
+  notice: null,
+  unread: [],
+  profileName: 'team',
+  profileRepository: 'acme/one',
+  profileCommit: 'abc1234',
+  personalFile: 'C:/kn/one/.kncode/settings.local.json',
+  canSwitch: true,
   ...over,
 })
+
+/** One project as the page reads it, with its board readable unless a test says otherwise. */
+export const readBoard = (over: Partial<ProjectView> = {}): ProjectView => {
+  const path = over.path ?? 'C:/kn/one'
+  const owner = over.owner !== undefined ? over.owner : 'acme'
+  const number = over.number !== undefined ? over.number : 1
+  const key =
+    over.key !== undefined ? over.key : owner !== null && number !== null ? `${owner} #${number}` : null
+
+  return {
+    path,
+    sharedFile: `${path}/.kncode/settings.json`,
+    key,
+    owner,
+    number,
+    title: 'A project',
+    repository: 'acme/one',
+    repositoryProblem: null,
+    boardError: null,
+    availableStatuses: ['Ready', 'In progress', 'Done'],
+    missingStatuses: [],
+    statusMapping: {
+      runStarted: null,
+      pullRequestOpened: null,
+      pullRequestMerged: null,
+      runFailed: null,
+    },
+    clash: null,
+    branch: 'main',
+    defaultBranch: 'main',
+    commit: 'abcdef1234',
+    readFrom: 'GitHub',
+    readAt: before(0),
+    readProblem: null,
+    profile:
+      key === null
+        ? null
+        : projectProfile({
+            path,
+            key,
+            owner,
+            number,
+            personalFile: `${path}/.kncode/settings.local.json`,
+          }),
+    ...over,
+  }
+}
 
 export const settings = (): SettingsView => ({
   settings: {
@@ -651,7 +704,7 @@ export const settings = (): SettingsView => ({
   ],
 })
 
-/** The Run choices' defaults: the team profile's writer and level, and nothing overridden. */
+/** The Run choices' defaults: the team profile's writer and reviewer, and the level the tool's default profile sets. */
 export const runDefaults = (over: Partial<RunDefaults> = {}): RunDefaults => ({
   refusal: null,
   profile: 'team',
@@ -661,9 +714,9 @@ export const runDefaults = (over: Partial<RunDefaults> = {}): RunDefaults => ({
   notice: null,
   warning: null,
   writer: { agent: 'claude', model: 'claude-sonnet-5-5', effort: 'xhigh', from: 'Profile' },
-  reviewer: { agent: 'opencode', model: 'opencode/big-pickle', effort: '', from: 'ShippedProfile' },
+  reviewer: { agent: 'opencode', model: 'opencode/big-pickle', effort: '', from: 'Profile' },
   secondReviewer: { agent: 'claude', model: 'claude-opus-5-5', effort: 'xhigh', from: 'Automatic' },
   level: 'Balanced',
-  levelFrom: 'Profile',
+  levelFrom: 'ShippedProfile',
   ...over,
 })

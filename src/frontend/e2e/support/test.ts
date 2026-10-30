@@ -15,6 +15,7 @@ import {
   idleQueue,
   ISSUE_TEXT,
   progress,
+  projectProfile,
   quietBoard,
   readBoard,
   run,
@@ -167,6 +168,31 @@ function usualReplies(app: App): Array<[method: string, path: RegExp, reply: (ca
       () => ({ json: { defaultBranch: 'main', branches: ['main', 'release'], more: false } }),
     ],
     ['GET', /^\/api\/settings$/, () => ({ json: settings() })],
+    [
+      'GET',
+      /^\/api\/projects\/[^/]+\/\d+$/,
+      (call) => {
+        const [, , owner, number] = call.path.split('/')
+        return {
+          json: projectProfile({ owner, number: Number(number), key: `${owner} #${number}` }),
+        }
+      },
+    ],
+    [
+      'PUT',
+      /^\/api\/projects\/[^/]+\/\d+\/active-profile$/,
+      (call) => {
+        const name = (call.body as { name?: string } | null)?.name ?? null
+        return { json: projectProfile({ activeProfile: name, activeProfileFrom: 'your choice' }) }
+      },
+    ],
+    [
+      'DELETE',
+      /^\/api\/projects\/[^/]+\/\d+\/active-profile$/,
+      () => ({
+        json: projectProfile({ activeProfile: 'default', activeProfileFrom: "the team's default" }),
+      }),
+    ],
     ['GET', /^\/api\/forge\/sign-in$/, () => ({ json: { login: 'tester' } })],
     [
       'PUT',

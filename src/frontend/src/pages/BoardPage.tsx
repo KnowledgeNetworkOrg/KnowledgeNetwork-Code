@@ -143,8 +143,8 @@ export function BoardPage({
   project: string | null
   /** Null forgets the picked project, when GitHub no longer has it. */
   onProject: (id: string | null) => void
-  /** Told the project id of each board drawn, so the header names the board even when none was picked. */
-  onShown?: (id: string) => void
+  /** Told each board drawn, so the header names it and finds its project's profile. */
+  onShown?: (board: ProjectBoard) => void
   runs: Run[]
   waiting: string[]
   /** The card whose start the undo notice holds: nothing is sent yet, and undo is the way out. */
@@ -238,7 +238,7 @@ export function BoardPage({
     setPending((moves) => settled(moves, next))
     setOpened((current) => (current !== null && cardOf(next, current) === undefined ? null : current))
     // Not remembered as a pick: with none, the first listed board is read, so Settings still steers it.
-    if (next.projectId) onShown?.(next.projectId)
+    if (next.projectId) onShown?.(next)
   }, [onShown])
 
   const { read, error, isRefreshing, offline, lastReached, load } = useBoardRead({

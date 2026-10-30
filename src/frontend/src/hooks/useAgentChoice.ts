@@ -6,6 +6,7 @@ import { levelKept, preselectedLevel, secondReviewerPart } from '../api/levels'
 import { fetchRunDefaults, type RunDefaults, type ValueSource } from '../api/runs'
 import { fetchSettings, type ReviewLevel } from '../api/settings'
 import type { AgentChoice, RunChoice, SentChoice } from './useHeldStart'
+import { useProfileChange } from './useProfileChange'
 
 /**
  * The agents, and the choice of who writes, who reviews and who signs off, preselected from the
@@ -32,6 +33,12 @@ export function useAgentChoice(card?: BoardCard | null, enabled = true) {
   // when the popup's sheet closes and opens again, and a writer change no longer replaces it.
   const [reviewerPicked, setReviewerPicked] = useState(false)
   const [secondReviewerPicked, setSecondReviewerPicked] = useState(false)
+  // Kept apart from the person's own pick: a profile's reviewer is held for the same reason, but a
+  // switch to one that leaves the role automatic must stop holding it, while their pick stays.
+  const [reviewerBySetting, setReviewerBySetting] = useState(false)
+  const [secondReviewerBySetting, setSecondReviewerBySetting] = useState(false)
+  // A switch changes the next run, so an open panel asks the defaults again.
+  const profileChange = useProfileChange()
 
   useEffect(() => {
     if (!enabled) return
@@ -57,20 +64,22 @@ export function useAgentChoice(card?: BoardCard | null, enabled = true) {
         setDefaults(served)
         // The served reviewer is this person's pick when a profile or their own setting set it, so a
         // writer change must leave it where it is. A pick they made themselves stays picked when the
-        // defaults are read again.
-        setReviewerPicked((was) => was || keptBySetting(served?.reviewer?.from))
-        setSecondReviewerPicked((was) => was || keptBySetting(served?.secondReviewer?.from))
+        // defaults are read again; whether a setting holds it follows what was just served.
+        if (served !== null) {
+          setReviewerBySetting(keptBySetting(served.reviewer?.from))
+          setSecondReviewerBySetting(keptBySetting(served.secondReviewer?.from))
+        }
         const levelList = settings?.levels ?? []
         setLevels(levelList)
         // A failed re-read clears the points rather than leaving the last read's label: the harness
         // reads its current setting at launch, so the stale one would claim a value it may not use.
         setHarnessPoints(settings ? settings.settings.harnesses?.compactAt ?? {} : null)
-        // A choice the person already made stands: asking again must not undo it. Only its level is
-        // judged again, against the list just served.
+        // A choice the person already made stands: asking again must not undo it. A value they left
+        // alone follows the profile just served, so the panel shows what a start will run.
         setChoice((current) =>
           current === null
             ? defaultChoice(entries, levelList, served)
-            : { ...current, level: levelKept(current.level, served?.level, levelList) },
+            : afterServedDefaults(current, levelList, served),
         )
       })
       .catch((caught: unknown) => {
@@ -79,7 +88,7 @@ export function useAgentChoice(card?: BoardCard | null, enabled = true) {
       })
 
     return () => controller.abort()
-  }, [enabled, card?.itemId, card?.repository, card?.boardOwner, card?.boardNumber])
+  }, [enabled, card?.itemId, card?.repository, card?.boardOwner, card?.boardNumber, profileChange])
 
   return {
     agents,
@@ -92,9 +101,9 @@ export function useAgentChoice(card?: BoardCard | null, enabled = true) {
     refusal: defaultsError ?? defaults?.refusal ?? null,
     fallback: defaults?.fallback ?? null,
     notice: defaults?.notice ?? null,
-    reviewerPicked,
+    reviewerPicked: reviewerPicked || reviewerBySetting,
     setReviewerPicked,
-    secondReviewerPicked,
+    secondReviewerPicked: secondReviewerPicked || secondReviewerBySetting,
     setSecondReviewerPicked,
   }
 }
@@ -229,6 +238,43 @@ export const defaultChoice = (agents: AgentEntry[], levels: ReviewLevel[], defau
       secondReviewingCompactAt: false,
       level: false,
     },
+  }
+}
+
+/**
+ * The choice after the defaults are served again: a role the person changed themselves stays, and
+ * one they left alone takes the agent just served, with the point they chose for it.
+ */
+export const afterServedDefaults = (
+  current: RunChoice,
+  levels: ReviewLevel[],
+  served: RunDefaults | null,
+): RunChoice => {
+  if (served === null) {
+    return { ...current, level: levelKept(current.level, undefined, levels) }
+  }
+
+  const following = (
+    role: { agent: string; model: string | null; effort: string | null } | null | undefined,
+    held: AgentChoice,
+  ) => {
+    const pick = fromPanel(role)
+
+    return pick === null ? held : { ...pick, compactAt: held.compactAt }
+  }
+
+  return {
+    ...current,
+    writing: current.changed?.writing ? current.writing : following(served.writer, current.writing),
+    reviewing: current.changed?.reviewing
+      ? current.reviewing
+      : following(served.reviewer, current.reviewing),
+    secondReviewing: current.changed?.secondReviewing
+      ? current.secondReviewing
+      : following(served.secondReviewer, current.secondReviewing),
+    level: current.changed?.level
+      ? levelKept(current.level, served.level, levels)
+      : preselectedLevel(served.level, levels),
   }
 }
 

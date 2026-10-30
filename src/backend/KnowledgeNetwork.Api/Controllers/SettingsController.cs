@@ -12,12 +12,13 @@ namespace KnowledgeNetwork.Api.Controllers;
 /// </summary>
 /// <remarks>
 /// The computer's name, its list of checkouts, the branch picked for each, and how many runs it
-/// takes at once; the person's silence lengths, time limits and the values held for profiles; and
-/// one read-only block per project showing the board its shared file names, with the file it came
-/// from.
+/// takes at once; the person's silence lengths and time limits; and one block per project showing
+/// the board its shared file names, its active profile and how a run there goes, with the files
+/// they came from.
 /// <para>
 /// A board and its mapping are never written here. They belong to the team and change by pull
-/// request, so this page only reads them and says where they live.
+/// request, so this page only reads them and says where they live. A profile switch writes that
+/// project's personal file, which holds the person's own run values.
 /// </para>
 /// </remarks>
 [ApiController]
@@ -27,6 +28,7 @@ public class SettingsController(
     IGitHubBoardClient boardClient,
     IRepositoryFiles files,
     IListedProjects projects,
+    ProjectProfileReader profileReader,
     FirstStartMove firstStart,
     PersonalFileExclusion exclusion,
     DataFolder dataFolder,
@@ -170,6 +172,142 @@ public class SettingsController(
         }
     }
 
+    /// <summary>One project's active profile and how a run there goes.</summary>
+    [HttpGet("/api/projects/{owner}/{number:int}")]
+    [ProducesResponseType(typeof(ProjectProfileView), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<ActionResult<ProjectProfileView>> GetProject(
+        string owner,
+        int number,
+        CancellationToken cancellationToken)
+    {
+        var project = FindProject(owner, number);
+
+        if (project is null)
+        {
+            return NotFound(new { error = $"There is no project {owner.Trim()} #{number} on this computer." });
+        }
+
+        var repository = await projects.RepositoryAsync(project, cancellationToken);
+
+        return Ok(await profileReader.ReadAsync(project, repository, cancellationToken));
+    }
+
+    /// <summary>Switches one project's active profile in its personal file.</summary>
+    [HttpPut("/api/projects/{owner}/{number:int}/active-profile")]
+    [ProducesResponseType(typeof(ProjectProfileView), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<ActionResult<ProjectProfileView>> SetActiveProfile(
+        string owner,
+        int number,
+        [FromBody] ActiveProfileRequest request,
+        CancellationToken cancellationToken)
+    {
+        var project = FindProject(owner, number);
+
+        if (project is null)
+        {
+            return NotFound(new { error = $"There is no project {owner.Trim()} #{number} on this computer." });
+        }
+
+        var repository = await projects.RepositoryAsync(project, cancellationToken);
+
+        if (repository.Repository is null)
+        {
+            return BadRequest(new { error = repository.Problem });
+        }
+
+        var name = request.Name?.Trim();
+
+        if (string.IsNullOrWhiteSpace(name))
+        {
+            return BadRequest(new
+            {
+                error = $"There is no profile '' in {repository.Repository} on GitHub.",
+            });
+        }
+
+        IReadOnlyList<string> names;
+
+        try
+        {
+            names = await profileReader.NamesAsync(project, repository, cancellationToken);
+        }
+        catch (GitHubCliException ex)
+        {
+            logger.LogWarning(ex, "Could not read the profiles of {Repository}.", repository.Repository);
+
+            return StatusCode(
+                StatusCodes.Status502BadGateway,
+                new { error = $"Could not read the profiles of {repository.Repository} on GitHub. {ex.Message}" });
+        }
+
+        if (!names.Contains(name, StringComparer.OrdinalIgnoreCase))
+        {
+            return BadRequest(new
+            {
+                error = $"There is no profile '{name}' in {repository.Repository} on GitHub.",
+            });
+        }
+
+        try
+        {
+            var written = await projects.SetActiveProfileAsync(project, name, cancellationToken);
+
+            return Ok(await profileReader.ReadAsync(written, repository, cancellationToken));
+        }
+        catch (ArgumentException ex)
+        {
+            return BadRequest(new { error = ex.Message });
+        }
+        catch (SettingsWriteException ex)
+        {
+            logger.LogError(ex, "Could not write the personal file {Path}.", ex.FilePath);
+
+            return StatusCode(
+                StatusCodes.Status500InternalServerError,
+                new { error = $"Could not write {ex.FilePath}. {ex.Message}" });
+        }
+    }
+
+    /// <summary>Removes the person's choice, so the team's default applies again.</summary>
+    [HttpDelete("/api/projects/{owner}/{number:int}/active-profile")]
+    [ProducesResponseType(typeof(ProjectProfileView), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<ActionResult<ProjectProfileView>> ClearActiveProfile(
+        string owner,
+        int number,
+        CancellationToken cancellationToken)
+    {
+        var project = FindProject(owner, number);
+
+        if (project is null)
+        {
+            return NotFound(new { error = $"There is no project {owner.Trim()} #{number} on this computer." });
+        }
+
+        try
+        {
+            var written = await projects.SetActiveProfileAsync(project, null, cancellationToken);
+            var repository = await projects.RepositoryAsync(written, cancellationToken);
+
+            return Ok(await profileReader.ReadAsync(written, repository, cancellationToken));
+        }
+        catch (ArgumentException ex)
+        {
+            return BadRequest(new { error = ex.Message });
+        }
+        catch (SettingsWriteException ex)
+        {
+            logger.LogError(ex, "Could not write the personal file {Path}.", ex.FilePath);
+
+            return StatusCode(
+                StatusCodes.Status500InternalServerError,
+                new { error = $"Could not write {ex.FilePath}. {ex.Message}" });
+        }
+    }
+
     /// <summary>
     /// The branches of a listed checkout's repository, with the default branch first when its name
     /// matches the text.
@@ -242,6 +380,24 @@ public class SettingsController(
     }
 
     /// <summary>
+    /// The project a key names, read from the computer's file rather than the reloaded
+    /// configuration, so a project saved a moment ago is found.
+    /// </summary>
+    private ListedProject? FindProject(string owner, int number)
+    {
+        // The reload that follows a save is a file watcher and lands a moment later, so the section
+        // the save just wrote is the one that can answer for the project it added.
+        var computer = store.ReadComputerFile() ?? store.Read().Computer;
+
+        return projects
+            .WithList(computer.HomeRepositories, computer.PickedBranches)
+            .FirstOrDefault(project =>
+                project.Key is { } key
+                && key.Number == number
+                && string.Equals(key.Owner.Trim(), owner.Trim(), StringComparison.OrdinalIgnoreCase));
+    }
+
+    /// <summary>
     /// Adds to the settings everything the page needs to be usable, including when a board
     /// cannot be read — which is exactly when somebody opens this page.
     /// </summary>
@@ -257,7 +413,11 @@ public class SettingsController(
         foreach (var project in listed ?? projects.All)
         {
             var repository = await projects.RepositoryAsync(project, cancellationToken);
-            readings.Add(await ReadProjectAsync(project, repository, cancellationToken));
+            var profile = project.Key is null
+                ? null
+                : await profileReader.ReadAsync(project, repository, cancellationToken);
+
+            readings.Add(await ReadProjectAsync(project, repository, profile, cancellationToken));
         }
 
         return new SettingsView
@@ -283,6 +443,7 @@ public class SettingsController(
     private async Task<ProjectView> ReadProjectAsync(
         ListedProject project,
         ProjectRepository repository,
+        ProjectProfileView? profile,
         CancellationToken cancellationToken)
     {
         if (project.Entry is null)
@@ -303,6 +464,7 @@ public class SettingsController(
                 ReadFrom = project.ReadFrom.ToString(),
                 ReadAt = project.ReadAt,
                 ReadProblem = project.ReadProblem,
+                Profile = profile,
             };
         }
 
@@ -330,6 +492,7 @@ public class SettingsController(
             ReadFrom = project.ReadFrom.ToString(),
             ReadAt = project.ReadAt,
             ReadProblem = project.ReadProblem,
+            Profile = profile,
         };
     }
 
@@ -481,7 +644,13 @@ public sealed record ProjectView
 
     /// <summary>Why the last read failed, or why the checkout is being read instead.</summary>
     public string? ReadProblem { get; init; }
+
+    /// <summary>This project's active profile and how a run there goes, or null when it has no key.</summary>
+    public ProjectProfileView? Profile { get; init; }
 }
+
+/// <summary>The profile a person chose, as the switch sends it.</summary>
+public sealed record ActiveProfileRequest(string? Name);
 
 /// <summary>The branches of one project's repository, the default branch first when it matches.</summary>
 public sealed record BranchesView

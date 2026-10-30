@@ -52,6 +52,10 @@ export interface BoardColumn {
 export interface ProjectBoard {
   projectId: string
   title: string
+  /** The login that owns this board, so the header can find its project's profile. */
+  owner: string | null
+  /** The board's number, beside `owner`. */
+  number: number | null
   /** True when this is a listed board, where a run can keep its card up to date. */
   configured: boolean
   /** The missing-branch sentence when this board's project has lost its picked branch, else null. */

@@ -4,6 +4,7 @@
  * These types mirror the C# in KnowledgeNetwork.Orchestration.Settings.
  */
 import { request, putJson } from './http'
+import type { ValueSource } from './runs'
 
 export { ApiError as SettingsError } from './http'
 
@@ -130,6 +131,52 @@ export interface ReviewLevel {
   offered: boolean
 }
 
+/** One value a run will take, and where it came from. */
+export interface ProfileValue {
+  /** Writer, Reviewer, SecondReviewer, Judge, Level, ReviewRounds, CheckFixes or ConflictRounds. */
+  key: string
+  /** The value runs here will take, or null for a role the tool chooses automatically. */
+  value: string | null
+  source: ValueSource
+  /** The profile's value when the person's own value hides it, else null. */
+  profileValue: string | null
+  /** Where that value would come from: the profile, or the tool's default. */
+  profileValueSource?: ValueSource | null
+}
+
+/** A key a profile or an override holds that this version does not read. */
+export interface UnreadProfileKey {
+  key: string
+  file: string
+}
+
+/** One project's active profile and how a run there goes. */
+export interface ProjectProfile {
+  path: string
+  key: string | null
+  owner: string | null
+  number: number | null
+  repository: string | null
+  repositoryProblem: string | null
+  activeProfile: string | null
+  /** "your choice", "the team's default" or "the tool's default". */
+  activeProfileFrom: string
+  fallback: string | null
+  profiles: string[]
+  values: ProfileValue[]
+  /** Why this project could not be read, in place of its rows. */
+  problem: string | null
+  /** The no-GitHub-repository sentence, when there is one. */
+  notice: string | null
+  unread: UnreadProfileKey[]
+  profileName: string | null
+  profileRepository: string | null
+  profileCommit: string | null
+  personalFile: string | null
+  /** Whether the page offers a switch, which needs a key and a GitHub repository. */
+  canSwitch: boolean
+}
+
 /** One project: its checkout, its shared file, and what reading them gave. */
 export interface ProjectView {
   path: string
@@ -169,6 +216,8 @@ export interface ProjectView {
   readAt: string | null
   /** Why the last read failed, or why the checkout is being read instead. */
   readProblem: string | null
+  /** This project's active profile and how a run there goes, or null when it has no key. */
+  profile: ProjectProfile | null
 }
 
 /** The branches of one project's repository, the default branch first when it matches. */
@@ -224,4 +273,27 @@ export const fetchBranches = (path: string, query: string, signal?: AbortSignal)
   const search = new URLSearchParams({ path, query })
   return request<BranchList>(`/api/settings/branches?${search.toString()}`, { signal })
 }
+
+const profilePath = (owner: string, number: number) =>
+  `/api/projects/${encodeURIComponent(owner)}/${number}`
+
+/** One project's active profile and how a run there goes, without reading the board again. */
+export const fetchProjectProfile = (owner: string, number: number, signal?: AbortSignal) =>
+  request<ProjectProfile>(profilePath(owner, number), { signal })
+
+/** Switches one project's active profile at once. */
+export const setActiveProfile = (
+  owner: string,
+  number: number,
+  name: string,
+  signal?: AbortSignal,
+) =>
+  putJson<ProjectProfile>(`${profilePath(owner, number)}/active-profile`, { name }, signal)
+
+/** Removes the person's choice, so the team's default applies again. */
+export const clearActiveProfile = (owner: string, number: number, signal?: AbortSignal) =>
+  request<ProjectProfile>(`${profilePath(owner, number)}/active-profile`, {
+    method: 'DELETE',
+    signal,
+  })
 

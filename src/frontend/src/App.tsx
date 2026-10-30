@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { BrowserRouter as Router, Navigate, useLocation, useNavigate } from 'react-router-dom'
 import { BoardPage } from './pages/BoardPage'
 import { SettingsPage } from './pages/SettingsPage'
@@ -9,6 +9,14 @@ import { useMergedCards } from './hooks/useMergedCards'
 import { NoticeSpot, useNoticeSpot } from './hooks/useNotice'
 import { useRuns } from './hooks/useRuns'
 import { useProjects } from './hooks/useProjects'
+import { notifyProfileChange, useProfileChange } from './hooks/useProfileChange'
+import { ApiError, messageOf } from './api/http'
+import {
+  clearActiveProfile,
+  fetchProjectProfile,
+  setActiveProfile,
+  type ProjectProfile,
+} from './api/settings'
 import { ProjectStore, type BoardProject, type NeedsYouItem } from './ds/components'
 
 /**
@@ -49,6 +57,61 @@ function Shell() {
   // changing that list still changes the board. `shown` is whichever board the last read drew.
   const [project, setProject] = useState<string | null>(() => ProjectStore.read())
   const [shown, setShown] = useState<string | null>(null)
+  // The shown board's key, which is the project whose profile the header shows.
+  const [shownKey, setShownKey] = useState<{ owner: string; number: number } | null>(null)
+  const [profile, setProfile] = useState<ProjectProfile | null>(null)
+  const [profileBusy, setProfileBusy] = useState(false)
+  const [profileError, setProfileError] = useState<string | null>(null)
+  const profileChange = useProfileChange()
+  const shownOwner = shownKey?.owner
+  const shownNumber = shownKey?.number
+
+  useEffect(() => {
+    if (shownOwner === undefined || shownNumber === undefined) {
+      setProfile(null)
+      setProfileError(null)
+      return
+    }
+
+    const controller = new AbortController()
+
+    fetchProjectProfile(shownOwner, shownNumber, controller.signal)
+      .then((next) => {
+        if (controller.signal.aborted) return
+        setProfile(next)
+        setProfileError(null)
+      })
+      .catch((caught: unknown) => {
+        if (controller.signal.aborted) return
+        setProfile(null)
+        // A board that is no project's key has no profile, and says nothing about it.
+        setProfileError(caught instanceof ApiError && caught.status === 404 ? null : messageOf(caught))
+      })
+
+    return () => controller.abort()
+  }, [shownOwner, shownNumber, profileChange])
+
+  const chooseProfile = async (name: string | null) => {
+    if (shownOwner === undefined || shownNumber === undefined) return
+
+    setProfileBusy(true)
+
+    try {
+      const next =
+        name === null
+          ? await clearActiveProfile(shownOwner, shownNumber)
+          : await setActiveProfile(shownOwner, shownNumber, name)
+
+      setProfile(next)
+      setProfileError(null)
+      notifyProfileChange()
+    } catch (caught) {
+      setProfileError(messageOf(caught))
+    } finally {
+      setProfileBusy(false)
+    }
+  }
+
   const chooseProject = (key: string | null) => {
     if (!onSettings && key === (project ?? shown)) return
     setProject(key)
@@ -84,6 +147,10 @@ function Shell() {
           projects={projects}
           project={project ?? shown ?? undefined}
           onProject={chooseProject}
+          profile={profile}
+          profileBusy={profileBusy}
+          profileError={profileError}
+          onProfile={(name) => void chooseProfile(name)}
           onSettings={onSettings}
         />
 
@@ -95,7 +162,14 @@ function Shell() {
           <BoardPage
             project={project}
             onProject={chooseProject}
-            onShown={setShown}
+            onShown={(next) => {
+              setShown(next.projectId)
+              setShownKey(
+                next.owner !== null && next.number !== null
+                  ? { owner: next.owner, number: next.number }
+                  : null,
+              )
+            }}
             runs={runs.runs}
             waiting={starts.waiting}
             holding={starts.held?.card.itemId ?? null}

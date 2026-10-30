@@ -27,6 +27,56 @@ internal sealed class FixedListedProjects(params ListedProject[] projects) : ILi
             && project.Entry is not null
             && project.Entry.Board.IsSameBoard(owner, projectNumber));
 
+    public Task<ListedProject> SetActiveProfileAsync(
+        ListedProject project,
+        string? name,
+        CancellationToken cancellationToken = default)
+    {
+        var at = Array.FindIndex(
+            projects,
+            one => one.Key is not null
+                && project.Key is not null
+                && one.Key == project.Key);
+
+        if (at < 0)
+        {
+            throw new ArgumentException(
+                $"There is no project {project.Key?.Owner} #{project.Key?.Number} on this computer.");
+        }
+
+        projects[at] = projects[at] with
+        {
+            ActiveProfile = string.IsNullOrWhiteSpace(name) ? null : name.Trim(),
+        };
+
+        return Task.FromResult(projects[at]);
+    }
+
+    public Task<ListedProject> SetActiveProfileAsync(
+        string owner,
+        int projectNumber,
+        string? name,
+        CancellationToken cancellationToken = default)
+    {
+        var at = Array.FindIndex(
+            projects,
+            project => project.Key is not null
+                && project.Entry is not null
+                && project.Entry.Board.IsSameBoard(owner, projectNumber));
+
+        if (at < 0)
+        {
+            throw new ArgumentException($"There is no project {owner.Trim()} #{projectNumber} on this computer.");
+        }
+
+        projects[at] = projects[at] with
+        {
+            ActiveProfile = string.IsNullOrWhiteSpace(name) ? null : name.Trim(),
+        };
+
+        return Task.FromResult(projects[at]);
+    }
+
     public Task<ProjectRepository> RepositoryAsync(
         ListedProject project,
         CancellationToken cancellationToken = default) =>

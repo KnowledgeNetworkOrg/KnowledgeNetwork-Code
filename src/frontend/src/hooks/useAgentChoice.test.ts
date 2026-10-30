@@ -3,6 +3,7 @@ import type { AgentEntry } from '../api/agents'
 import type { RunDefaults } from '../api/runs'
 import type { ReviewLevel } from '../api/settings'
 import {
+  afterServedDefaults,
   canStartWith,
   defaultChoice,
   defaultFor,
@@ -288,6 +289,81 @@ describe('defaultChoice', () => {
     expect(choice.writing.agent).toBe('claude')
     expect(choice.reviewing.agent).toBe('opencode')
     expect(choice.level).toBe('')
+  })
+})
+
+const team = defaults({
+  writer: { agent: 'claude', model: 'sonnet', effort: 'xhigh', from: 'Profile' },
+})
+
+describe('afterServedDefaults', () => {
+  it('afterServedDefaults_AValueThePersonLeftAlone_FollowsTheServedProfile', () => {
+    const first = defaultChoice([claude, opencode], levels, team)
+
+    const next = afterServedDefaults(first, levels, defaults())
+
+    expect(first.writing.agent).toBe('claude')
+    expect(next.writing.agent).toBe('opencode')
+    expect(next.changed?.writing).toBe(false)
+  })
+
+  it('afterServedDefaults_AValueThePersonChanged_StaysAsTheyPickedIt', () => {
+    const first = defaultChoice([claude, opencode], levels, team)
+    const picked: RunChoice = {
+      ...first,
+      writing: pick('claude', 'sonnet'),
+      changed: { ...first.changed!, writing: true },
+    }
+
+    const next = afterServedDefaults(picked, levels, defaults())
+
+    expect(next.writing).toEqual(pick('claude', 'sonnet'))
+  })
+
+  it('afterServedDefaults_AValueTheProfileServes_KeepsThePointThePersonChose', () => {
+    const first = defaultChoice([claude, opencode], levels, team)
+    const held: RunChoice = { ...first, writing: { ...first.writing, compactAt: 200_000 } }
+
+    const next = afterServedDefaults(held, levels, defaults())
+
+    expect(next.writing.agent).toBe('opencode')
+    expect(next.writing.compactAt).toBe(200_000)
+  })
+
+  it('afterServedDefaults_TheLevelThePersonLeftAlone_FollowsTheServedProfile', () => {
+    const first = defaultChoice([claude, opencode], levels, { ...team, level: 'Minimal' })
+
+    const next = afterServedDefaults(first, levels, { ...defaults(), level: 'Strict' })
+
+    expect(first.level).toBe('Minimal')
+    expect(next.level).toBe('Strict')
+    expect(next.changed?.level).toBe(false)
+  })
+
+  it('afterServedDefaults_TheLevelThePersonChanged_StaysAsTheyPickedIt', () => {
+    const first = defaultChoice([claude, opencode], levels, team)
+    const picked: RunChoice = {
+      ...first,
+      level: 'Minimal',
+      changed: { ...first.changed!, level: true },
+    }
+
+    const next = afterServedDefaults(picked, levels, { ...defaults(), level: 'Strict' })
+
+    expect(next.level).toBe('Minimal')
+  })
+
+  it('afterServedDefaults_TheLevelThePersonChangedIsNoLongerOffered_TakesTheServedOne', () => {
+    const first = defaultChoice([claude, opencode], levels, team)
+    const picked: RunChoice = {
+      ...first,
+      level: 'Exhaustive',
+      changed: { ...first.changed!, level: true },
+    }
+
+    const next = afterServedDefaults(picked, levels, { ...defaults(), level: 'Strict' })
+
+    expect(next.level).toBe('Strict')
   })
 })
 

@@ -802,6 +802,75 @@ public sealed class ListedProjectsTests
         project.OverridesProblem.ShouldBeNull();
     }
 
+    [Fact]
+    public async Task SetActiveProfileAsync_APersonalFileWithOtherKeys_KeepsThemAll()
+    {
+        using var folder = new TempFolder();
+        var a = Checkout(folder, "a", Board("a", 2));
+        Personal(
+            a,
+            """{ "Overrides": { "Level": "Strict", "Unknown": 1 }, "SomethingElse": true }""");
+        var projects = New(folder, computer: Computer(a));
+
+        await projects.SetActiveProfileAsync("a", 2, "team");
+
+        using var document = JsonDocument.Parse(File.ReadAllText(PersonalPath(a)));
+        var root = document.RootElement;
+
+        root.GetProperty("ActiveProfile").GetString().ShouldBe("team");
+        root.GetProperty("Overrides").GetProperty("Level").GetString().ShouldBe("Strict");
+        root.GetProperty("Overrides").GetProperty("Unknown").GetInt32().ShouldBe(1);
+        root.GetProperty("SomethingElse").GetBoolean().ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task SetActiveProfileAsync_RemovingIt_LeavesEveryOtherKey()
+    {
+        using var folder = new TempFolder();
+        var a = Checkout(folder, "a", Board("a", 2));
+        Personal(a, """{ "ActiveProfile": "team", "Overrides": { "Level": "Strict" } }""");
+        var projects = New(folder, computer: Computer(a));
+
+        await projects.SetActiveProfileAsync("a", 2, null);
+
+        using var document = JsonDocument.Parse(File.ReadAllText(PersonalPath(a)));
+        var root = document.RootElement;
+
+        root.TryGetProperty("ActiveProfile", out _).ShouldBeFalse();
+        root.GetProperty("Overrides").GetProperty("Level").GetString().ShouldBe("Strict");
+    }
+
+    [Fact]
+    public async Task SetActiveProfileAsync_APersonalFileThatCannotBeRead_IsRefusedAndLeftAsItWas()
+    {
+        using var folder = new TempFolder();
+        var a = Checkout(folder, "a", Board("a", 2));
+        Personal(a, "{ not json");
+        var before = File.ReadAllBytes(PersonalPath(a));
+        var projects = New(folder, computer: Computer(a));
+
+        var refused = await Should.ThrowAsync<ArgumentException>(
+            () => projects.SetActiveProfileAsync("a", 2, "team"));
+
+        refused.Message.ShouldBe(
+            $"{PersonalPath(a)} could not be read, so your own settings for this project cannot be applied. "
+            + "Fix or remove it.");
+        File.ReadAllBytes(PersonalPath(a)).ShouldBe(before);
+    }
+
+    [Fact]
+    public async Task SetActiveProfileAsync_AnOverrideWithAnUnreadKey_KeepsItReported()
+    {
+        using var folder = new TempFolder();
+        var a = Checkout(folder, "a", Board("a", 2));
+        Personal(a, """{ "Overrides": { "Level": "Strict", "Unknown": 1 } }""");
+        var projects = New(folder, computer: Computer(a));
+
+        await projects.SetActiveProfileAsync("a", 2, "team");
+
+        projects.All.ShouldHaveSingleItem().OverrideUnreadKeys.ShouldBe(["Unknown"]);
+    }
+
     public static TheoryData<string, string> IgnoredProfileKeys => new()
     {
         { "shared", "ActiveProfile" },

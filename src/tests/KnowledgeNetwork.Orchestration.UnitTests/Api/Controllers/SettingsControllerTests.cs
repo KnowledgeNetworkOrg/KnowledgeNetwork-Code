@@ -3,6 +3,7 @@ using KnowledgeNetwork.Orchestration.Board;
 using KnowledgeNetwork.Orchestration.Git;
 using KnowledgeNetwork.Orchestration.GitHub;
 using KnowledgeNetwork.Orchestration.Processes;
+using KnowledgeNetwork.Orchestration.Profiles;
 using KnowledgeNetwork.Orchestration.Runs.RunModel;
 using KnowledgeNetwork.Orchestration.Settings;
 using KnowledgeNetwork.Orchestration.Startup;
@@ -54,6 +55,30 @@ public sealed class SettingsControllerTests : IDisposable
         view.Projects[1].Title.ShouldBeNull();
         view.Projects[1].BoardError.ShouldBe("There is no C:/two/.kncode/settings.json.");
         view.Projects[1].AvailableStatuses.ShouldBeEmpty();
+        view.Projects[1].Profile.ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task Get_AProjectWithNoGitHubRepository_ListsNoProfilesAndShowsTheShippedRows()
+    {
+        var project = ListedBoardsBuilder.Project(ListedBoardsBuilder.Entry("acme", 1), "C:/one");
+        var built = NewController(project);
+        built.Listed.RepositoryAsync(Arg.Any<ListedProject>(), Arg.Any<CancellationToken>())
+            .Returns(new ProjectRepository(
+                null,
+                "C:/one has no GitHub remote named origin, so its profiles cannot be read."));
+        built.How.ForProjectAsync(Arg.Any<ListedProject>(), Arg.Any<ProjectRepository>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .Returns(_ => Task.FromResult(Found(
+                "default",
+                notice: "C:/one has no GitHub remote named origin, so its profiles cannot be read.")));
+
+        var profile = (await Get(built.Controller)).Projects.ShouldHaveSingleItem().Profile!;
+
+        profile.Profiles.ShouldBeEmpty();
+        profile.CanSwitch.ShouldBeFalse();
+        profile.Notice.ShouldBe(
+            "C:/one has no GitHub remote named origin, so its profiles cannot be read.");
+        profile.Values.Count.ShouldBe(8);
     }
 
     [Fact]
@@ -85,6 +110,336 @@ public sealed class SettingsControllerTests : IDisposable
             "signs off",
             null,
         ]);
+    }
+
+    [Theory]
+    [InlineData("mine", null, "mine", "your choice")]
+    [InlineData(null, "team", "team", "the team's default")]
+    [InlineData(null, null, "default", "the tool's default")]
+    public async Task Get_ActiveProfile_ShowsTheNameAndWhyItIsActive(
+        string? active,
+        string? shared,
+        string found,
+        string why)
+    {
+        var project = ListedBoardsBuilder.Project(ListedBoardsBuilder.Entry("acme", 1), "C:/one") with
+        {
+            ActiveProfile = active,
+            DefaultProfile = shared,
+            Branch = "main",
+        };
+        var built = NewController(project);
+        built.Listed.RepositoryAsync(Arg.Any<ListedProject>(), Arg.Any<CancellationToken>())
+            .Returns(new ProjectRepository("acme/one", null));
+        built.How.ForProjectAsync(Arg.Any<ListedProject>(), Arg.Any<ProjectRepository>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .Returns(_ => Task.FromResult(Found(found)));
+
+        var profile = (await Get(built.Controller)).Projects.ShouldHaveSingleItem().Profile!;
+
+        profile.ActiveProfile.ShouldBe(found);
+        profile.ActiveProfileFrom.ShouldBe(why);
+        profile.Profiles.ShouldBe(["default"]);
+        profile.Values.Count.ShouldBe(8);
+    }
+
+    [Fact]
+    public async Task Get_ChosenNameNotFound_ShowsTheFallbackSentence()
+    {
+        var project = ListedBoardsBuilder.Project(ListedBoardsBuilder.Entry("acme", 1), "C:/one") with
+        {
+            ActiveProfile = "mine",
+            Branch = "main",
+        };
+        var built = NewController(project);
+        built.Listed.RepositoryAsync(Arg.Any<ListedProject>(), Arg.Any<CancellationToken>())
+            .Returns(new ProjectRepository("acme/one", null));
+        built.How.ForProjectAsync(Arg.Any<ListedProject>(), Arg.Any<ProjectRepository>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .Returns(_ => Task.FromResult(Found(
+                "default",
+                fallback: "'mine' was not found in acme/one at main on GitHub, so 'default' is used.")));
+
+        var profile = (await Get(built.Controller)).Projects.ShouldHaveSingleItem().Profile!;
+
+        profile.Fallback.ShouldBe(
+            "'mine' was not found in acme/one at main on GitHub, so 'default' is used.");
+    }
+
+    [Fact]
+    public async Task Get_OverrideHidesAProfileValue_ShowsBoth()
+    {
+        var project = ListedBoardsBuilder.Project(ListedBoardsBuilder.Entry("acme", 1), "C:/one") with
+        {
+            Branch = "main",
+        };
+        var built = NewController(project);
+        built.Listed.RepositoryAsync(Arg.Any<ListedProject>(), Arg.Any<CancellationToken>())
+            .Returns(new ProjectRepository("acme/one", null));
+        built.How.ForProjectAsync(Arg.Any<ListedProject>(), Arg.Any<ProjectRepository>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .Returns(_ => Task.FromResult(Found(
+                "team",
+                new HowARunGoes { Level = "Balanced" },
+                new HowARunGoes { Level = "Strict" })));
+
+        var row = (await Get(built.Controller)).Projects.ShouldHaveSingleItem().Profile!.Values
+            .Single(row => row.Key == "Level");
+
+        row.Value.ShouldBe("Strict");
+        row.Source.ShouldBe(ValueSource.Override);
+        row.ProfileValue.ShouldBe("Balanced");
+    }
+
+    [Fact]
+    public async Task Get_OneProjectsGitHubReadFails_LeavesTheOtherProjectsRows()
+    {
+        var first = ListedBoardsBuilder.Project(ListedBoardsBuilder.Entry("acme", 1), "C:/one") with
+        {
+            Branch = "main",
+        };
+        var second = ListedBoardsBuilder.Project(ListedBoardsBuilder.Entry("beta", 2), "C:/two") with
+        {
+            Branch = "main",
+        };
+        var built = NewController(first, second);
+        built.Listed.RepositoryAsync(Arg.Is<ListedProject>(project => project.Path == "C:/one"), Arg.Any<CancellationToken>())
+            .Returns(new ProjectRepository("acme/one", null));
+        built.Listed.RepositoryAsync(Arg.Is<ListedProject>(project => project.Path == "C:/two"), Arg.Any<CancellationToken>())
+            .Returns(new ProjectRepository("beta/two", null));
+        built.Files.HeadAsync("acme/one", "main", Arg.Any<CancellationToken>())
+            .ThrowsAsync(new GitHubCliException("acme/one is away."));
+
+        var view = await Get(built.Controller);
+
+        view.Projects[0].Profile!.Problem.ShouldBe(
+            "Could not read acme/one on GitHub to find its profile. acme/one is away.");
+        view.Projects[0].Profile!.Values.ShouldBeEmpty();
+        view.Projects[1].Profile!.Problem.ShouldBeNull();
+        view.Projects[1].Profile!.Values.Count.ShouldBe(8);
+    }
+
+    [Fact]
+    public async Task Get_AProfileThatCannotBeRead_KeepsTheNameAndTheSwitchInPlaceOfItsRows()
+    {
+        var project = ListedBoardsBuilder.Project(ListedBoardsBuilder.Entry("acme", 1), "C:/one") with
+        {
+            Branch = "main",
+            ActiveProfile = "mine",
+        };
+        var built = NewController(project);
+        built.Listed.RepositoryAsync(Arg.Any<ListedProject>(), Arg.Any<CancellationToken>())
+            .Returns(new ProjectRepository("acme/one", null));
+        built.Files.FolderAsync("acme/one", "abc1234", ".kncode/profiles", Arg.Any<CancellationToken>())
+            .Returns(Task.FromResult<IReadOnlyList<RepositoryFolderEntry>?>(
+                [new RepositoryFolderEntry("mine", true, null)]));
+        built.How.ForProjectAsync(
+                Arg.Any<ListedProject>(),
+                Arg.Any<ProjectRepository>(),
+                Arg.Any<string>(),
+                Arg.Any<CancellationToken>())
+            .ThrowsAsync(new ArgumentException(
+                ".kncode/profiles/mine in acme/one at abc1234 could not be read as a profile."));
+
+        var profile = (await Get(built.Controller)).Projects.ShouldHaveSingleItem().Profile!;
+
+        profile.ActiveProfile.ShouldBe("mine");
+        profile.ActiveProfileFrom.ShouldBe("your choice");
+        profile.CanSwitch.ShouldBeTrue();
+        profile.Profiles.ShouldBe(["mine", "default"]);
+        profile.Values.ShouldBeEmpty();
+        profile.Problem.ShouldBe(
+            ".kncode/profiles/mine in acme/one at abc1234 could not be read as a profile.");
+    }
+
+    [Fact]
+    public async Task Get_OverrideHidesAValueTheProfileLeavesUnset_NamesTheToolsDefault()
+    {
+        var project = ListedBoardsBuilder.Project(ListedBoardsBuilder.Entry("acme", 1), "C:/one") with
+        {
+            Branch = "main",
+        };
+        var built = NewController(project);
+        built.Listed.RepositoryAsync(Arg.Any<ListedProject>(), Arg.Any<CancellationToken>())
+            .Returns(new ProjectRepository("acme/one", null));
+        built.How.ForProjectAsync(Arg.Any<ListedProject>(), Arg.Any<ProjectRepository>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .Returns(_ => Task.FromResult(Found(
+                "team",
+                new HowARunGoes(),
+                new HowARunGoes { Level = "Strict" })));
+
+        var row = (await Get(built.Controller)).Projects.ShouldHaveSingleItem().Profile!.Values
+            .Single(row => row.Key == "Level");
+
+        row.Value.ShouldBe("Strict");
+        row.ProfileValue.ShouldBe("Balanced");
+        row.ProfileValueSource.ShouldBe(ValueSource.ShippedProfile);
+    }
+
+    [Fact]
+    public async Task GetProject_AKeyedProject_AnswersItsProfileWithoutReadingTheBoard()
+    {
+        var project = ListedBoardsBuilder.Project(ListedBoardsBuilder.Entry("acme", 1), "C:/one") with
+        {
+            Branch = "main",
+        };
+        var built = NewController(project);
+        built.Listed.RepositoryAsync(Arg.Any<ListedProject>(), Arg.Any<CancellationToken>())
+            .Returns(new ProjectRepository("acme/one", null));
+
+        var result = await built.Controller.GetProject("acme", 1, CancellationToken.None);
+
+        var profile = result.Result.ShouldBeOfType<OkObjectResult>().Value
+            .ShouldBeOfType<ProjectProfileView>();
+
+        profile.Key.ShouldBe("acme #1");
+        profile.Values.Count.ShouldBe(8);
+        await built.Client.DidNotReceive().GetBoardAsync(
+            Arg.Any<string>(), Arg.Any<int>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task GetProject_AKeyNoProjectHas_AnswersNotFound()
+    {
+        var built = NewController();
+
+        var result = await built.Controller.GetProject("acme", 1, CancellationToken.None);
+
+        result.Result.ShouldBeOfType<NotFoundObjectResult>();
+    }
+
+    [Fact]
+    public async Task GetProject_AProjectSavedAMomentAgo_ReadsItFromTheComputerFile()
+    {
+        var project = ListedBoardsBuilder.Project(ListedBoardsBuilder.Entry("acme", 1), "C:/one") with
+        {
+            Branch = "main",
+        };
+        var built = NewController();
+        built.Store.ReadComputerFile().Returns(new ComputerOptions { HomeRepositories = ["C:/one"] });
+        built.Listed.WithList(
+                Arg.Is<IReadOnlyList<string>>(paths => paths.Contains("C:/one")),
+                Arg.Any<IReadOnlyList<PickedBranch>>())
+            .Returns([project]);
+        built.Listed.RepositoryAsync(Arg.Any<ListedProject>(), Arg.Any<CancellationToken>())
+            .Returns(new ProjectRepository("acme/one", null));
+
+        var result = await built.Controller.GetProject("acme", 1, CancellationToken.None);
+
+        var profile = result.Result.ShouldBeOfType<OkObjectResult>().Value
+            .ShouldBeOfType<ProjectProfileView>();
+
+        profile.Key.ShouldBe("acme #1");
+    }
+
+    [Fact]
+    public async Task SetActiveProfile_AKnownName_IsWritten()
+    {
+        var project = ListedBoardsBuilder.Project(ListedBoardsBuilder.Entry("acme", 1), "C:/one") with
+        {
+            Branch = "main",
+        };
+        var built = NewController(project);
+        built.Listed.RepositoryAsync(Arg.Any<ListedProject>(), Arg.Any<CancellationToken>())
+            .Returns(new ProjectRepository("acme/one", null));
+        built.Files.FolderAsync("acme/one", "abc1234", ".kncode/profiles", Arg.Any<CancellationToken>())
+            .Returns(Task.FromResult<IReadOnlyList<RepositoryFolderEntry>?>(
+                [new RepositoryFolderEntry("team", true, null)]));
+        built.How.ForProjectAsync(Arg.Any<ListedProject>(), Arg.Any<ProjectRepository>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .Returns(_ => Task.FromResult(Found("team")));
+        built.Listed.SetActiveProfileAsync(Arg.Any<ListedProject>(), "team", Arg.Any<CancellationToken>())
+            .Returns(project with { ActiveProfile = "team" });
+
+        var result = await built.Controller.SetActiveProfile(
+            "acme", 1, new ActiveProfileRequest("team"), CancellationToken.None);
+
+        result.Result.ShouldBeOfType<OkObjectResult>();
+        await built.Listed.Received(1).SetActiveProfileAsync(
+            Arg.Is<ListedProject>(one => one.Path == project.Path),
+            "team",
+            Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task SetActiveProfile_ANameNotAmongTheProfiles_IsRefusedWithTheSentence()
+    {
+        var project = ListedBoardsBuilder.Project(ListedBoardsBuilder.Entry("acme", 1), "C:/one") with
+        {
+            Branch = "main",
+        };
+        var built = NewController(project);
+        built.Listed.RepositoryAsync(Arg.Any<ListedProject>(), Arg.Any<CancellationToken>())
+            .Returns(new ProjectRepository("acme/one", null));
+
+        var result = await built.Controller.SetActiveProfile(
+            "acme", 1, new ActiveProfileRequest("gone"), CancellationToken.None);
+
+        var refused = result.Result.ShouldBeOfType<BadRequestObjectResult>();
+
+        refused.Value!.GetType().GetProperty("error")!.GetValue(refused.Value).ShouldBe(
+            "There is no profile 'gone' in acme/one on GitHub.");
+        await built.Listed.DidNotReceive().SetActiveProfileAsync(
+            Arg.Any<ListedProject>(), Arg.Any<string?>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task SetActiveProfile_AKeyNoProjectHas_AnswersNotFound()
+    {
+        var built = NewController();
+
+        var result = await built.Controller.SetActiveProfile(
+            "acme", 1, new ActiveProfileRequest("team"), CancellationToken.None);
+
+        result.Result.ShouldBeOfType<NotFoundObjectResult>();
+    }
+
+    [Fact]
+    public async Task ClearActiveProfile_Always_RemovesTheChoice()
+    {
+        var project = ListedBoardsBuilder.Project(ListedBoardsBuilder.Entry("acme", 1), "C:/one") with
+        {
+            Branch = "main",
+            ActiveProfile = "mine",
+        };
+        var built = NewController(project);
+        built.Listed.RepositoryAsync(Arg.Any<ListedProject>(), Arg.Any<CancellationToken>())
+            .Returns(new ProjectRepository("acme/one", null));
+        built.Listed.SetActiveProfileAsync(Arg.Any<ListedProject>(), null, Arg.Any<CancellationToken>())
+            .Returns(project with { ActiveProfile = null });
+
+        var result = await built.Controller.ClearActiveProfile("acme", 1, CancellationToken.None);
+
+        result.Result.ShouldBeOfType<OkObjectResult>();
+        await built.Listed.Received(1).SetActiveProfileAsync(
+            Arg.Is<ListedProject>(one => one.Path == project.Path),
+            null,
+            Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task ClearActiveProfile_AKeyNoProjectHas_AnswersNotFound()
+    {
+        var built = NewController();
+
+        var result = await built.Controller.ClearActiveProfile("acme", 1, CancellationToken.None);
+
+        result.Result.ShouldBeOfType<NotFoundObjectResult>();
+    }
+
+    [Fact]
+    public async Task SetActiveProfile_AProjectWithNoGitHubRepository_RefusesWithTheNoRemoteSentence()
+    {
+        var project = ListedBoardsBuilder.Project(ListedBoardsBuilder.Entry("acme", 1), "C:/one");
+        var built = NewController(project);
+        built.Listed.RepositoryAsync(Arg.Any<ListedProject>(), Arg.Any<CancellationToken>())
+            .Returns(new ProjectRepository(
+                null,
+                "C:/one has no GitHub remote named origin, so its profiles cannot be read."));
+
+        var result = await built.Controller.SetActiveProfile(
+            "acme", 1, new ActiveProfileRequest("team"), CancellationToken.None);
+
+        var refused = result.Result.ShouldBeOfType<BadRequestObjectResult>();
+
+        refused.Value!.GetType().GetProperty("error")!.GetValue(refused.Value).ShouldBe(
+            "C:/one has no GitHub remote named origin, so its profiles cannot be read.");
     }
 
     [Fact]
@@ -427,6 +782,27 @@ public sealed class SettingsControllerTests : IDisposable
     }
 
     [Fact]
+    public async Task Put_AProjectJustStored_ReadsItsProfileFromTheStoredProject()
+    {
+        var project = ListedBoardsBuilder.Project(ListedBoardsBuilder.Entry("acme", 1), "C:/one");
+        var built = NewController();
+        SaveAsGiven(built, project);
+        built.Listed.RepositoryAsync(Arg.Any<ListedProject>(), Arg.Any<CancellationToken>())
+            .Returns(new ProjectRepository("acme/one", null));
+
+        var result = await built.Controller.Put(WithPicks(["C:/one"]), CancellationToken.None);
+
+        result.Result.ShouldBeOfType<OkObjectResult>();
+        await built.How.Received(1).ForProjectAsync(
+            Arg.Is<ListedProject>(one => one.Path == "C:/one"),
+            Arg.Any<ProjectRepository>(),
+            "acme/one",
+            Arg.Any<CancellationToken>());
+        await built.How.DidNotReceive().FindAsync(
+            Arg.Any<string>(), Arg.Any<string?>(), Arg.Any<int?>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
     public async Task Get_AProjectReadFromGitHub_TheViewSaysWhereAndWhen()
     {
         var readAt = new DateTimeOffset(2026, 10, 24, 12, 0, 0, TimeSpan.Zero);
@@ -520,6 +896,7 @@ public sealed class SettingsControllerTests : IDisposable
             Substitute.For<IGitHubBoardClient>(),
             files,
             listed,
+            new ProjectProfileReader(Substitute.For<IHowARunGoesSource>(), new ProfileLookup(files)),
             new FirstStartMove(data, listed),
             new PersonalFileExclusion(git, NullLogger<PersonalFileExclusion>.Instance),
             data,
@@ -567,10 +944,26 @@ public sealed class SettingsControllerTests : IDisposable
         store.Read().Returns(Complete());
 
         var client = Substitute.For<IGitHubBoardClient>();
+        client.GetBoardAsync(Arg.Any<string>(), Arg.Any<int>(), Arg.Any<CancellationToken>())
+            .Returns(Board("A project", "Ready"));
         var files = Substitute.For<IRepositoryFiles>();
+        files.HeadAsync(Arg.Any<string>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
+            .Returns(new RepositoryHead("main", "abc1234"));
+        files.FolderAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .Returns(Task.FromResult<IReadOnlyList<RepositoryFolderEntry>?>([]));
+
+        var howARunGoes = Substitute.For<IHowARunGoesSource>();
+        howARunGoes.ForProjectAsync(
+                Arg.Any<ListedProject>(),
+                Arg.Any<ProjectRepository>(),
+                Arg.Any<string>(),
+                Arg.Any<CancellationToken>())
+            .Returns(_ => Task.FromResult(Found("default")));
 
         var listed = Substitute.For<IListedProjects>();
         listed.All.Returns(projects);
+        listed.WithList(Arg.Any<IReadOnlyList<string>>(), Arg.Any<IReadOnlyList<PickedBranch>>())
+            .Returns(projects);
         listed.Ignored.Returns([]);
         listed.IgnoredIn(Arg.Any<IReadOnlyList<string>>(), Arg.Any<IReadOnlyList<PickedBranch>>())
             .Returns([]);
@@ -596,13 +989,30 @@ public sealed class SettingsControllerTests : IDisposable
             client,
             files,
             listed,
+            new ProjectProfileReader(howARunGoes, new ProfileLookup(files)),
             move,
             exclusion,
             data,
             NullLogger<SettingsController>.Instance);
 
-        return new Built(controller, client, store, listed, data, files);
+        return new Built(controller, client, store, listed, data, files, howARunGoes);
     }
+
+    private static HowARunGoesFound Found(
+        string name,
+        HowARunGoes? values = null,
+        HowARunGoes? overrides = null,
+        string? fallback = null,
+        string? notice = null,
+        IReadOnlyList<string>? unread = null) => new(
+        new FoundProfile(
+            new ProfileUsed { Name = name, Repository = "acme/one", Commit = "abc1234" },
+            values ?? new HowARunGoes(),
+            unread ?? []),
+        overrides ?? new HowARunGoes(),
+        fallback,
+        notice,
+        "C:/one/.kncode/settings.local.json");
 
     private static ToolSettings WithPicks(string[] paths, params (string Path, string Branch)[] picks)
     {
@@ -662,5 +1072,6 @@ public sealed class SettingsControllerTests : IDisposable
         ISettingsStore Store,
         IListedProjects Listed,
         DataFolder Data,
-        IRepositoryFiles Files);
+        IRepositoryFiles Files,
+        IHowARunGoesSource How);
 }

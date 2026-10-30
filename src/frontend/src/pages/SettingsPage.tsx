@@ -9,20 +9,26 @@ import {
   COMPACTION_POINTS,
   MOMENTS,
   MOMENT_TEXT,
+  clearActiveProfile,
   compactionName,
   fetchBranches,
+  fetchProjectProfile,
   fetchSettings,
   harnessKeyFor,
   projectName,
   saveSettings,
+  setActiveProfile,
   settled,
   type BranchList,
   type HarnessSettings,
   type JudgeSettings,
+  type ProjectProfile,
   type ProjectView,
   type SettingsView,
   type ToolSettings,
 } from '../api/settings'
+import { ProfileMenu } from '../components/ProfileMenu'
+import { notifyProfileChange, useProfileChange } from '../hooks/useProfileChange'
 
 const SECONDARY_BUTTON =
   'flex items-center gap-2 rounded-lg border border-rule bg-raised px-3 py-1.5 text-sm text-ink-1 transition-colors hover:bg-sunken'
@@ -45,6 +51,35 @@ const HARNESS_HINTS: Record<string, string> = {
   claude: "Claude caps this at the model's real window. Auto is Claude's own choice.",
   opencode:
     "opencode compacts when its context reaches this point. It does not cap the point at the service's real window, so pick one the service allows. Auto is its own choice.",
+}
+
+const PROFILE_VALUE_LABELS: Record<string, string> = {
+  Writer: 'Writer',
+  Reviewer: 'Journey reviewer',
+  SecondReviewer: 'Second reviewer',
+  Judge: 'Conflict judge',
+  Level: 'Review level',
+  ReviewRounds: 'Review rounds',
+  CheckFixes: 'Check fixes',
+  ConflictRounds: 'Tries at a merge conflict',
+}
+
+/** Where a value came from, in the words the page shows. */
+const profileSource = (profile: ProjectProfile, source: string) => {
+  switch (source) {
+    case 'Profile':
+      return profile.profileName === null
+        ? 'the team profile'
+        : `the profile '${profile.profileName}'${profile.profileCommit === null ? '' : ` at ${profile.profileCommit}`}`
+    case 'ShippedProfile':
+      return "the tool's default"
+    case 'Override':
+      return 'your own value'
+    case 'Automatic':
+      return "the tool's automatic choice"
+    default:
+      return source
+  }
 }
 
 /** A checkout path matches ignoring case and a trailing separator, as picks do on the server. */
@@ -82,7 +117,8 @@ const sameSettings = (one: ToolSettings, other: ToolSettings) => {
  *
  * The board and its column mapping belong to the team and live in each project's shared
  * `.kncode/settings.json` on GitHub, read at the branch this computer picks; this page shows them
- * and where they came from. What it writes is this computer's file and this person's file.
+ * and where they came from. What it writes is this computer's file, this person's file, and a
+ * project's personal file when its active profile changes.
  */
 export function SettingsPage({ onClose }: { onClose: () => void }) {
   const [view, setView] = useState<SettingsView | null>(null)
@@ -92,6 +128,7 @@ export function SettingsPage({ onClose }: { onClose: () => void }) {
   const [error, setError] = useState<string | null>(null)
   const [isSaving, setIsSaving] = useState(false)
   const [savedAt, setSavedAt] = useState<Date | null>(null)
+  const [switching, setSwitching] = useState<string | null>(null)
 
   const load = useCallback(async (signal?: AbortSignal) => {
     try {
@@ -112,6 +149,48 @@ export function SettingsPage({ onClose }: { onClose: () => void }) {
     void load(controller.signal)
     return () => controller.abort()
   }, [load])
+
+  // A switch made elsewhere, the header's included, changes these blocks too. Only the profiles are
+  // read again: the draft may hold edits nobody has saved yet.
+  const handledChange = useRef(0)
+  const profileChange = useProfileChange()
+
+  useEffect(() => {
+    if (profileChange === handledChange.current) return
+    handledChange.current = profileChange
+
+    const controller = new AbortController()
+    const keyed = (view?.projects ?? []).flatMap((one) =>
+      one.key === null || one.owner === null || one.number === null
+        ? []
+        : [{ path: one.path, owner: one.owner, number: one.number }],
+    )
+
+    Promise.all(
+      keyed.map((one) =>
+        fetchProjectProfile(one.owner, one.number, controller.signal)
+          .then((next) => ({ path: one.path, next }))
+          .catch(() => null),
+      ),
+    ).then((answers) => {
+      if (controller.signal.aborted) return
+
+      setView((current) =>
+        current === null
+          ? current
+          : {
+              ...current,
+              projects: current.projects.map((one) => {
+                const found = answers.find((answer) => answer?.path === one.path)
+
+                return found ? { ...one, profile: found.next } : one
+              }),
+            },
+      )
+    })
+
+    return () => controller.abort()
+  }, [profileChange, view])
 
   useEffect(() => {
     const controller = new AbortController()
@@ -143,6 +222,37 @@ export function SettingsPage({ onClose }: { onClose: () => void }) {
       setError(messageOf(caught))
     } finally {
       setIsSaving(false)
+    }
+  }
+
+  const switchProfile = async (project: ProjectView, name: string | null) => {
+    const profile = project.profile
+    if (profile?.owner == null || profile.number == null) return
+
+    setSwitching(project.path)
+    setError(null)
+
+    try {
+      const next =
+        name === null
+          ? await clearActiveProfile(profile.owner, profile.number)
+          : await setActiveProfile(profile.owner, profile.number, name)
+
+      setView((current) =>
+        current === null
+          ? current
+          : {
+              ...current,
+              projects: current.projects.map((one) =>
+                one.path === project.path ? { ...one, profile: next } : one,
+              ),
+            },
+      )
+      notifyProfileChange()
+    } catch (caught) {
+      setError(messageOf(caught))
+    } finally {
+      setSwitching(null)
     }
   }
 
@@ -353,7 +463,7 @@ export function SettingsPage({ onClose }: { onClose: () => void }) {
 
           <Section
             title="Projects"
-            blurb="Each checkout this computer serves, with the board its committed file names. These are read-only: a team changes them by pull request."
+            blurb="Each checkout this computer serves, with the board its committed file names. The board and its mapping change by pull request; the active profile is yours to switch."
           >
             {view.projects.length === 0 && (
               <p className="text-sm text-ink-3">No projects are listed on this computer.</p>
@@ -366,6 +476,8 @@ export function SettingsPage({ onClose }: { onClose: () => void }) {
                   project={project}
                   draftBranch={pickOf(project.path)}
                   onPick={(branch) => setPick(project.path, branch)}
+                  switching={switching === project.path}
+                  onSwitch={(name) => void switchProfile(project, name)}
                 />
               ))}
             </div>
@@ -435,8 +547,10 @@ export function SettingsPage({ onClose }: { onClose: () => void }) {
 
           <p className="mt-6 border-t border-hair pt-4 text-xs leading-relaxed text-ink-3">
             This computer is stored in{' '}
-            <span className="font-mono break-all text-ink-3">{view.computerFilePath}</span>, and you
-            in <span className="font-mono break-all text-ink-3">{view.userFilePath}</span>.
+            <span className="font-mono break-all text-ink-3">{view.computerFilePath}</span>, you in{' '}
+            <span className="font-mono break-all text-ink-3">{view.userFilePath}</span>, and a
+            project's active profile in that project's{' '}
+            <span className="font-mono break-all text-ink-3">.kncode/settings.local.json</span>.
           </p>
         </>
       )}
@@ -449,13 +563,17 @@ function ProjectBlock({
   project,
   draftBranch,
   onPick,
+  switching,
+  onSwitch,
 }: {
   project: ProjectView
   draftBranch: string | null
   onPick: (branch: string | null) => void
+  switching: boolean
+  onSwitch: (name: string | null) => void
 }) {
   const named =
-    project.owner !== null && project.number !== null
+    project.key !== null && project.owner !== null && project.number !== null
       ? projectName(project.owner, project.number, project.title)
       : project.path
 
@@ -507,6 +625,10 @@ function ProjectBlock({
         From <span className="font-mono break-all">{project.sharedFile}</span>
       </p>
 
+      {project.profile !== null && (
+        <ProfilePart profile={project.profile} switching={switching} onSwitch={onSwitch} />
+      )}
+
       {project.boardError !== null ? (
         <Notice tone="danger" size="sm" title="No board" style={{ marginTop: 8 }}>
           {project.boardError}
@@ -544,6 +666,96 @@ function ProjectBlock({
               renamed or deleted column.
             </Notice>
           )}
+        </div>
+      )}
+    </div>
+  )
+}
+
+/** One project's active profile, the profiles GitHub offers, and how a run there goes. */
+function ProfilePart({
+  profile,
+  switching,
+  onSwitch,
+}: {
+  profile: ProjectProfile
+  switching: boolean
+  onSwitch: (name: string | null) => void
+}) {
+  return (
+    <div className="mt-4 rounded-lg border border-rule bg-sunken p-3">
+      <h5 className="text-sm font-medium text-ink-1">Profile</h5>
+
+      <p className="mt-1 text-sm text-ink-1">
+        Active profile: <span className="font-medium">{profile.activeProfile ?? 'default'}</span>{' '}
+        <span className="text-ink-3">— {profile.activeProfileFrom}</span>
+      </p>
+
+      {profile.fallback !== null && (
+        <p className="mt-1 text-xs text-ink-2">{profile.fallback}</p>
+      )}
+
+      {profile.canSwitch && (
+        <div className="mt-2">
+          <ProfileMenu
+            profile={profile}
+            label={`Active profile for ${profile.key ?? profile.path}`}
+            disabled={switching}
+            onChoose={onSwitch}
+          />
+        </div>
+      )}
+
+      {profile.problem !== null && (
+        <Notice tone="danger" size="sm" style={{ marginTop: 12 }}>
+          {profile.problem}
+        </Notice>
+      )}
+
+      {profile.values.length > 0 && (
+        <div className="mt-3">
+          <h6 className="text-xs font-medium text-ink-2">How a run goes</h6>
+          <dl className="mt-1 grid gap-2">
+            {profile.values.map((row) => (
+              <div key={row.key} className="grid gap-1 sm:grid-cols-[10rem_1fr] sm:items-start">
+                <dt className="text-xs text-ink-3">
+                  {PROFILE_VALUE_LABELS[row.key] ?? row.key}
+                </dt>
+                <dd className="text-sm text-ink-1">
+                  {row.value ?? 'Automatic'}{' '}
+                  <span className="text-xs text-ink-3">
+                    from {profileSource(profile, row.source)}
+                  </span>
+                  {row.profileValue !== null && (
+                    <span className="mt-0.5 block text-xs text-ink-2">
+                      {row.profileValueSource === 'ShippedProfile'
+                        ? `The tool's default is ${row.profileValue}.`
+                        : `The profile's value is ${row.profileValue}.`}
+                    </span>
+                  )}
+                </dd>
+              </div>
+            ))}
+          </dl>
+
+          <p className="mt-3 text-xs leading-relaxed text-ink-3">
+            A run in a card&apos;s repository that holds its own copy of this profile uses that copy
+            first.
+          </p>
+        </div>
+      )}
+
+      {profile.unread.length > 0 && (
+        <div className="mt-3">
+          <h6 className="text-xs font-medium text-ink-2">Keys this version does not read</h6>
+          <ul className="mt-1 flex flex-col gap-1">
+            {profile.unread.map((unread) => (
+              <li key={`${unread.file}-${unread.key}`} className="text-xs">
+                <span className="font-mono text-ink-1">{unread.key}</span> in{' '}
+                <span className="font-mono break-all text-ink-2">{unread.file}</span>
+              </li>
+            ))}
+          </ul>
         </div>
       )}
     </div>

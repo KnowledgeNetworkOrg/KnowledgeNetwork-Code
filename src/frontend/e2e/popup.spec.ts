@@ -18,6 +18,7 @@ import {
   OUTSIDE_CARD_TEXT,
   pausedRun,
   reviewedRun,
+  runDefaults,
 } from './support/data'
 import { expect, test } from './support/test'
 import type { JudgeSession, PullRequestRun, Run } from '../src/api/runs'
@@ -237,6 +238,12 @@ test('A card that has never run shows the steps start would run, none of them ca
   page,
   app,
 }) => {
+  // A reviewer the profile sets stays put when the writer changes; this test is about the one that follows.
+  app.answer('GET', '/api/runs/defaults', {
+    json: runDefaults({
+      reviewer: { agent: 'opencode', model: 'opencode/big-pickle', effort: '', from: 'Automatic' },
+    }),
+  })
   await app.open()
   await openPopup(page)
 

@@ -85,6 +85,7 @@ public static class OrchestrationServiceCollectionExtensions
         // for the Run choices.
         services.AddSingleton<ProfileLookup>();
         services.AddSingleton<IHowARunGoesSource, HowARunGoesSource>();
+        services.AddSingleton<ProjectProfileReader>();
 
         // What was last read from GitHub for each project's shared file, kept for a start with no
         // network. One instance, so the reads and the page see the same copies.

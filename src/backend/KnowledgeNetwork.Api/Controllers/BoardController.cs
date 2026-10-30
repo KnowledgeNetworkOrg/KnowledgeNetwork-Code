@@ -52,6 +52,8 @@ public class BoardController(
 
             return Ok(drawn with
             {
+                Owner = location.Owner,
+                Number = location.Number,
                 Configured = refusal is null && boards.Find(location.Owner, location.Number) is not null,
                 SettingsRefusal = refusal,
             });

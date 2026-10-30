@@ -29,6 +29,12 @@ public interface ISettingsStore
     /// </summary>
     ToolSettings Read();
 
+    /// <summary>
+    /// The computer's section as its file holds it now, which is ahead of the configuration reload
+    /// that follows a save; null when the file holds none.
+    /// </summary>
+    ComputerOptions? ReadComputerFile();
+
     /// <summary>Writes the settings and hands back exactly what was stored, tidied.</summary>
     Task<ToolSettings> SaveAsync(ToolSettings settings, CancellationToken cancellationToken = default);
 }
@@ -105,6 +111,49 @@ public sealed class SettingsStore(
             CompactAt = ReadPoints(harnesses.CurrentValue.CompactAt),
         },
     };
+
+    public ComputerOptions? ReadComputerFile()
+    {
+        if (Find(ReadObject(folder.ComputerFile), ComputerOptions.SectionName) is not JsonObject section)
+        {
+            return null;
+        }
+
+        var computer = new ComputerOptions();
+
+        if (Text(section, nameof(ComputerOptions.Name)) is { } name)
+        {
+            computer.Name = name;
+        }
+
+        if (Find(section, nameof(ComputerOptions.HomeRepositories)) is JsonArray repositories)
+        {
+            computer.HomeRepositories = [.. repositories.Select(TextOf).OfType<string>()];
+        }
+
+        if (Find(section, nameof(ComputerOptions.PickedBranches)) is JsonArray picks)
+        {
+            computer.PickedBranches =
+            [
+                .. picks.OfType<JsonObject>().Select(pick => new PickedBranch
+                {
+                    Path = Text(pick, nameof(PickedBranch.Path)) ?? "",
+                    Branch = Text(pick, nameof(PickedBranch.Branch)) ?? "",
+                }),
+            ];
+        }
+
+        return computer;
+    }
+
+    private static string? Text(JsonObject section, string name) => Find(section, name) switch
+    {
+        JsonValue value when value.TryGetValue<string>(out var text) => text,
+        _ => null,
+    };
+
+    private static string? TextOf(JsonNode? node) =>
+        node is JsonValue value && value.TryGetValue<string>(out var text) ? text : null;
 
     public async Task<ToolSettings> SaveAsync(ToolSettings settings, CancellationToken cancellationToken = default)
     {

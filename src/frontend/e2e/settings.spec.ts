@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test'
-import { agents, readBoard, settings } from './support/data'
+import { agents, projectProfile, readBoard, settings } from './support/data'
 import { expect, test } from './support/test'
 
 const save = (page: Page) => page.getByRole('button', { name: 'Save', exact: true })
@@ -46,6 +46,66 @@ test('A board that cannot be read is headed by its owner and number', async ({ p
 
   await expect(projectHeading(page, 'beta #7')).toBeVisible()
   await expect(page.getByText('beta cannot be reached')).toBeVisible()
+})
+
+test('Switching a project’s profile shows the new name and its rows', async ({ page, app }) => {
+  const view = settings()
+  view.projects[0] = {
+    ...view.projects[0],
+    profile: projectProfile({ profiles: ['team', 'mine', 'default'] }),
+  }
+  app.answer('GET', '/api/settings', { json: view })
+
+  const chosen = projectProfile({
+    activeProfile: 'mine',
+    profiles: ['team', 'mine', 'default'],
+    values: [
+      { key: 'Level', value: 'Strict', source: 'Profile', profileValue: null },
+      { key: 'Writer', value: 'claude', source: 'Profile', profileValue: null },
+    ],
+  })
+  app.answer('PUT', '/api/projects/acme/1/active-profile', { json: chosen })
+  app.answer('GET', '/api/projects/acme/1', { json: chosen })
+
+  await app.open('/settings')
+
+  const menu = page.getByLabel('Active profile for acme #1')
+  await expect(menu).toHaveValue('team')
+  await menu.selectOption('mine')
+
+  await expect(menu).toHaveValue('mine')
+  await expect(page.getByText(/Active profile:/)).toContainText('mine')
+  await expect(page.getByText(/Strict from the profile/)).toBeVisible()
+
+  expect(app.sent('PUT', '/api/projects/acme/1/active-profile')[0].body).toEqual({ name: 'mine' })
+})
+
+test('Use the team’s default removes the person’s choice', async ({ page, app }) => {
+  const view = settings()
+  view.projects[0] = {
+    ...view.projects[0],
+    profile: projectProfile({
+      activeProfile: 'mine',
+      activeProfileFrom: 'your choice',
+      profiles: ['team', 'mine', 'default'],
+    }),
+  }
+  app.answer('GET', '/api/settings', { json: view })
+  const cleared = projectProfile({
+    activeProfile: 'team',
+    activeProfileFrom: "the team's default",
+    profiles: ['team', 'default'],
+  })
+  app.answer('DELETE', '/api/projects/acme/1/active-profile', { json: cleared })
+  app.answer('GET', '/api/projects/acme/1', { json: cleared })
+
+  await app.open('/settings')
+
+  await page.getByLabel('Active profile for acme #1').selectOption('')
+
+  await expect(page.getByText(/Active profile:/)).toContainText('team')
+  await expect(page.getByText("— the team's default")).toBeVisible()
+  expect(app.sent('DELETE', '/api/projects/acme/1/active-profile')).toHaveLength(1)
 })
 
 test('Adding a project path and saving shows a second block', async ({ page, app }) => {

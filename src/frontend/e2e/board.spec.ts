@@ -12,6 +12,7 @@ import {
   mergeableRun,
   pausedRun,
   progress,
+  projectProfile,
   run,
   runDefaults,
   settings,
@@ -27,6 +28,29 @@ async function startFromBoard(page: Page, title = CARD_TITLE) {
 }
 
 const startNotice = (page: Page) => page.getByRole('status').filter({ hasText: 'Started #101' })
+
+test('The header shows the shown board’s active profile and switches it', async ({ page, app }) => {
+  let active = 'team'
+  const profiles = ['team', 'mine', 'default']
+
+  app.answer('GET', '/api/projects/acme/1', () => ({
+    json: projectProfile({ activeProfile: active, profiles }),
+  }))
+  app.answer('PUT', '/api/projects/acme/1/active-profile', (call) => {
+    active = (call.body as { name: string }).name
+    return { json: projectProfile({ activeProfile: active, profiles }) }
+  })
+
+  await app.open()
+
+  const menu = page.getByLabel('Active profile')
+  await expect(menu).toHaveValue('team')
+
+  await menu.selectOption('mine')
+
+  await expect(menu).toHaveValue('mine')
+  expect(app.sent('PUT', '/api/projects/acme/1/active-profile')[0].body).toEqual({ name: 'mine' })
+})
 
 test('Pressing ▶ run shows the undo notice, and undo inside the five seconds sends no start', async ({
   page,
@@ -226,10 +250,10 @@ test('The Run panel says where each role and the level came from, and why it fel
   await grown(page).getByRole('button', { name: /run/ }).click()
 
   await expect(page.getByRole('group', { name: /^Agent/ })).toContainText('from team profile')
-  await expect(page.getByRole('group', { name: /^Reviewer/ })).toContainText(
+  await expect(page.getByRole('group', { name: /^Reviewer/ })).toContainText('from team profile')
+  await expect(page.getByRole('group', { name: /^Review level/ })).toContainText(
     "from the tool's default profile",
   )
-  await expect(page.getByRole('group', { name: /^Review level/ })).toContainText('from team profile')
   await expect(page.getByText(/was not found in acme\/shop/)).toBeVisible()
 })
 

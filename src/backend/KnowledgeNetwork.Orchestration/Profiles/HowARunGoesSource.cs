@@ -27,6 +27,16 @@ public interface IHowARunGoesSource
         string? boardOwner,
         int? boardNumber,
         CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Reads the profile and the override for a project already in hand, so a caller that has just
+    /// changed the list is answered from that project rather than from the list before the change.
+    /// </summary>
+    Task<HowARunGoesFound> ForProjectAsync(
+        ListedProject project,
+        ProjectRepository repository,
+        string cardRepository,
+        CancellationToken cancellationToken = default);
 }
 
 /// <summary>Finds a project by the board a card was started from, then its profile and override.</summary>
@@ -54,6 +64,26 @@ public sealed class HowARunGoesSource(
         }
 
         var project = FindProject(all, keyed, boardOwner, boardNumber);
+        var repository = project is null
+            ? new ProjectRepository(null, null)
+            : await projects.RepositoryAsync(project, cancellationToken);
+
+        return await ResolveAsync(project, repository, cardRepository, cancellationToken);
+    }
+
+    public Task<HowARunGoesFound> ForProjectAsync(
+        ListedProject project,
+        ProjectRepository repository,
+        string cardRepository,
+        CancellationToken cancellationToken = default) =>
+        ResolveAsync(project, repository, cardRepository, cancellationToken);
+
+    private async Task<HowARunGoesFound> ResolveAsync(
+        ListedProject? project,
+        ProjectRepository repository,
+        string cardRepository,
+        CancellationToken cancellationToken)
+    {
         var overrides = project?.Overrides ?? new HowARunGoes();
 
         if (project?.OverridesProblem is { } problem)
@@ -65,22 +95,12 @@ public sealed class HowARunGoesSource(
         var sources = new List<ProfileSource>();
 
         string? notice = null;
-        string? home = null;
-        string? homeBranch = null;
+        var home = repository.Repository;
+        var homeBranch = project?.Branch;
 
-        if (project is not null)
+        if (home is null && repository.Problem is { } why)
         {
-            var repository = await projects.RepositoryAsync(project, cancellationToken);
-
-            if (repository.Repository is { } homeRepository)
-            {
-                home = homeRepository;
-                homeBranch = project.Branch;
-            }
-            else if (repository.Problem is { } why)
-            {
-                notice = why;
-            }
+            notice = why;
         }
 
         var card = string.IsNullOrWhiteSpace(cardRepository) ? null : cardRepository.Trim();

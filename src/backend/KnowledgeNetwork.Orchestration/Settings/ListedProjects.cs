@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using KnowledgeNetwork.Orchestration.Board;
 using KnowledgeNetwork.Orchestration.Git;
 using KnowledgeNetwork.Orchestration.Profiles;
@@ -75,6 +76,9 @@ public sealed record ListedProject
     /// <summary>The person's own values for this project, or null when the personal file sets none.</summary>
     public HowARunGoes? Overrides { get; init; }
 
+    /// <summary>The keys under <c>Overrides</c> this version does not read.</summary>
+    public IReadOnlyList<string> OverrideUnreadKeys { get; init; } = [];
+
     /// <summary>Why the personal file could not be read, or null when it was.</summary>
     public string? OverridesProblem { get; init; }
 }
@@ -127,6 +131,25 @@ public interface IListedProjects
     /// <summary>The project whose key is the same board, or null when none is.</summary>
     ListedProject? Find(string owner, int projectNumber);
 
+    /// <summary>
+    /// Writes or removes the personal file's <c>ActiveProfile</c> for one project, keeping every
+    /// other key. A file that cannot be read is refused and left as it is.
+    /// </summary>
+    Task<ListedProject> SetActiveProfileAsync(
+        ListedProject project,
+        string? name,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Writes or removes the personal file's <c>ActiveProfile</c> for one project, keeping every
+    /// other key. A file that cannot be read is refused and left as it is.
+    /// </summary>
+    Task<ListedProject> SetActiveProfileAsync(
+        string owner,
+        int projectNumber,
+        string? name,
+        CancellationToken cancellationToken = default);
+
     /// <summary>The <see cref="ProjectRepository"/> read from the checkout's <c>origin</c> remote.</summary>
     Task<ProjectRepository> RepositoryAsync(
         ListedProject project,
@@ -171,6 +194,11 @@ public sealed class ListedProjects(
         CommentHandling = JsonCommentHandling.Skip,
     };
 
+    private static readonly JsonSerializerOptions Format = new()
+    {
+        WriteIndented = true,
+    };
+
     private readonly ConcurrentDictionary<string, ProjectRepository> repositories =
         new(StringComparer.OrdinalIgnoreCase);
 
@@ -197,6 +225,39 @@ public sealed class ListedProjects(
     public ListedProject? Find(string owner, int projectNumber) =>
         All.FirstOrDefault(project =>
             project.Key is not null && IsSameBoard(project.Entry!.Board, owner, projectNumber));
+
+    public async Task<ListedProject> SetActiveProfileAsync(
+        string owner,
+        int projectNumber,
+        string? name,
+        CancellationToken cancellationToken = default)
+    {
+        var project = Find(owner, projectNumber)
+            ?? throw new ArgumentException(
+                $"There is no project {owner.Trim()} #{projectNumber} on this computer.");
+
+        return await SetActiveProfileAsync(project, name, cancellationToken);
+    }
+
+    public async Task<ListedProject> SetActiveProfileAsync(
+        ListedProject project,
+        string? name,
+        CancellationToken cancellationToken = default)
+    {
+        var root = ReadPersonalObject(project.PersonalFile);
+        var active = Blank(name);
+
+        RemoveKey(root, "ActiveProfile");
+
+        if (active is not null)
+        {
+            root["ActiveProfile"] = JsonValue.Create(active);
+        }
+
+        await WritePersonalAsync(project.PersonalFile, root, cancellationToken);
+
+        return project with { ActiveProfile = active };
+    }
 
     public async Task<ProjectRepository> RepositoryAsync(
         ListedProject project,
@@ -394,6 +455,7 @@ public sealed class ListedProjects(
                         : $"{path} is missing.",
                     ActiveProfile = mine.ActiveProfile,
                     Overrides = mine.Overrides,
+                    OverrideUnreadKeys = mine.Unread,
                     OverridesProblem = mine.Problem,
                 });
 
@@ -464,6 +526,7 @@ public sealed class ListedProjects(
             DefaultProfile = ProfileName(shared.Text, "DefaultProfile"),
             ActiveProfile = mine.ActiveProfile,
             Overrides = mine.Overrides,
+            OverrideUnreadKeys = mine.Unread,
             OverridesProblem = mine.Problem,
         };
     }
@@ -472,31 +535,31 @@ public sealed class ListedProjects(
     {
         if (!File.Exists(file))
         {
-            return new PersonalReading(null, null, null);
+            return new PersonalReading(null, [], null, null);
         }
 
         using var document = Read(file);
 
         if (document is null || document.RootElement.ValueKind != JsonValueKind.Object)
         {
-            return new PersonalReading(
-                null,
-                null,
-                $"{file} could not be read, so your own settings for this project cannot be applied. "
-                + "Fix or remove it.");
+            return new PersonalReading(null, [], null, PersonalProblem(file));
         }
 
         var active = Text(document.RootElement, "ActiveProfile");
 
         if (Property(document.RootElement, "Overrides") is not { } overrides)
         {
-            return new PersonalReading(null, Blank(active), null);
+            return new PersonalReading(null, [], Blank(active), null);
         }
 
-        var (values, _) = HowARunGoes.Parse(overrides);
+        var (values, unread) = HowARunGoes.Parse(overrides);
 
-        return new PersonalReading(values, Blank(active), null);
+        return new PersonalReading(values, unread, Blank(active), null);
     }
+
+    private static string PersonalProblem(string file) =>
+        $"{file} could not be read, so your own settings for this project cannot be applied. "
+        + "Fix or remove it.";
 
     private static string? ProfileName(string? text, string key)
     {
@@ -1007,6 +1070,60 @@ public sealed class ListedProjects(
         }
     }
 
+    private static JsonObject ReadPersonalObject(string file)
+    {
+        if (!File.Exists(file))
+        {
+            return new JsonObject();
+        }
+
+        try
+        {
+            return JsonNode.Parse(File.ReadAllText(file), documentOptions: ParseOptions) as JsonObject
+                ?? throw new ArgumentException(PersonalProblem(file));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        {
+            throw new ArgumentException(PersonalProblem(file), ex);
+        }
+    }
+
+    private static async Task WritePersonalAsync(
+        string file,
+        JsonObject root,
+        CancellationToken cancellationToken)
+    {
+        var folder = System.IO.Path.GetDirectoryName(file);
+
+        try
+        {
+            if (!string.IsNullOrEmpty(folder))
+            {
+                Directory.CreateDirectory(folder);
+            }
+
+            var temporary = file + ".writing";
+
+            await File.WriteAllTextAsync(temporary, root.ToJsonString(Format), cancellationToken);
+            File.Move(temporary, file, overwrite: true);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            throw new SettingsWriteException(file, ex);
+        }
+    }
+
+    private static void RemoveKey(JsonObject root, string name)
+    {
+        foreach (var key in root.Select(property => property.Key).ToList())
+        {
+            if (key.Equals(name, StringComparison.OrdinalIgnoreCase))
+            {
+                root.Remove(key);
+            }
+        }
+    }
+
     private static JsonElement? Section(JsonElement root, string name)
     {
         if (root.ValueKind != JsonValueKind.Object)
@@ -1066,7 +1183,11 @@ public sealed class ListedProjects(
 
     private sealed record Reading(IReadOnlyList<ListedProject> Projects, IReadOnlyList<IgnoredValue> Ignored);
 
-    private sealed record PersonalReading(HowARunGoes? Overrides, string? ActiveProfile, string? Problem);
+    private sealed record PersonalReading(
+        HowARunGoes? Overrides,
+        IReadOnlyList<string> Unread,
+        string? ActiveProfile,
+        string? Problem);
 
     private sealed record SharedReading(
         BoardEntry? Entry,

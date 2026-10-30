@@ -152,6 +152,12 @@ public sealed record ProjectBoard
 
     public required string Title { get; init; }
 
+    /// <summary>The login that owns this board, so the header can find its project's profile.</summary>
+    public string? Owner { get; init; }
+
+    /// <summary>The board's number, beside <see cref="Owner"/>.</summary>
+    public int? Number { get; init; }
+
     /// <summary>
     /// True when a project's committed shared file names this board. Only such a board has a
     /// column mapping, so only here does a card offer a run.

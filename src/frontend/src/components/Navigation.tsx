@@ -3,6 +3,8 @@ import { LayoutGrid, Settings } from 'lucide-react'
 import clsx from 'clsx'
 import { NEEDS_YOU_METRICS, NeedsYou, NeedsYouItems, ProjectMenu, type BoardProject, type NeedsYouItem } from '../ds/components'
 import type { Run } from '../api/runs'
+import type { ProjectProfile } from '../api/settings'
+import { ProfileMenu } from './ProfileMenu'
 
 /**
  * The header: the project menu, the bell, and Settings.
@@ -19,6 +21,10 @@ export function Navigation({
   projects,
   project,
   onProject,
+  profile,
+  profileBusy = false,
+  profileError = null,
+  onProfile,
   onSettings,
 }: {
   runs: Run[]
@@ -26,12 +32,30 @@ export function Navigation({
   projects: BoardProject[]
   project?: string
   onProject: (key: string) => void
+  /** The shown board's project profile, or null when that board is no project's key. */
+  profile?: ProjectProfile | null
+  profileBusy?: boolean
+  profileError?: string | null
+  onProfile: (name: string | null) => void
   /** Settings is open: the gear is pressed, and pressing it goes back to the board. */
   onSettings: boolean
 }) {
   return (
     <nav data-app-header="" className="relative z-[41] flex flex-none items-center gap-6 border-b border-rule bg-paper px-6 py-3">
       <ProjectMenu projects={projects} project={project} onProject={onProject} mark={<LayoutGrid size={18} className="text-primary" />} />
+
+      {profile && (
+        <div className="flex items-center gap-2">
+          <span className="text-xs text-ink-3">Profile</span>
+          <ProfileMenu profile={profile} disabled={profileBusy} onChoose={onProfile} />
+        </div>
+      )}
+
+      {profileError !== null && (
+        <span className="text-xs text-ink-3" title={profileError}>
+          Profile unavailable
+        </span>
+      )}
 
       <div className="ml-auto flex items-center gap-[2px]">
         <NeedsYou items={NeedsYouItems(runs)} onPick={onPick} />

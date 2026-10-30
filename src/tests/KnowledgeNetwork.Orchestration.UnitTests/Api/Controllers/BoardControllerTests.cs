@@ -27,7 +27,10 @@ public sealed class BoardControllerTests
 
         var result = await controller.Get(null, CancellationToken.None);
 
-        result.Result.ShouldBeOfType<OkObjectResult>().Value.ShouldBeOfType<ProjectBoard>().Configured.ShouldBeTrue();
+        var drawn = result.Result.ShouldBeOfType<OkObjectResult>().Value.ShouldBeOfType<ProjectBoard>();
+        drawn.Configured.ShouldBeTrue();
+        drawn.Owner.ShouldBe("acme");
+        drawn.Number.ShouldBe(1);
         await client.Received(1).GetBoardAsync("acme", 1, Arg.Any<CancellationToken>());
         await client.DidNotReceive().ResolveProjectAsync(Arg.Any<string>(), Arg.Any<CancellationToken>());
     }
