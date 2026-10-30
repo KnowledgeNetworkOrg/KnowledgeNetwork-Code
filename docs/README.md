@@ -76,6 +76,7 @@ Where the current rule is read today, when an older ADR's text has been replaced
 | `IMPLEMENTATION_ORDER.md` | What each milestone is for, and why in this order. Locked. |
 | `STEP_MOVES_SPEC.md` | A step's states and events, the moves allowed, and every way a step ends. A spec. |
 | `RUN_STORE_DESIGN.md` | How runs are stored. A spec. |
+| `TEST_ISOLATION.md` | What the tests share with each other and with the machine, and how each thing is kept apart. |
 | `PROJECT_HISTORY.md` | The pivot, the deletions, superseded rules. History. |
 | `LESSONS_FROM_OTHERS.md`, `REVIEW_EXPANSION_RESEARCH.md` | Dated reference material. |
 | `UI_SHELL_HANDOFF.md` | A session handoff from 2026-09-09. Reference only. |

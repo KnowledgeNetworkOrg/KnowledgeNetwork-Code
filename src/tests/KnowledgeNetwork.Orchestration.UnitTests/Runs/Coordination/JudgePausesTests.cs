@@ -1,6 +1,7 @@
 using KnowledgeNetwork.Orchestration.Runs.Coordination;
 using KnowledgeNetwork.Orchestration.Runs.RunModel;
 using KnowledgeNetwork.Orchestration.Runs.Storage;
+using Microsoft.Extensions.Time.Testing;
 using NSubstitute;
 using Shouldly;
 
@@ -8,11 +9,14 @@ namespace KnowledgeNetwork.Orchestration.UnitTests.Runs.Coordination;
 
 /// <summary>
 /// What a judge's pause writes: the questions gathered from every session, where the decision goes,
-/// which part it holds back, and what an answer asks again.
+/// which part it holds back, the moment it began waiting, and what an answer asks again.
 /// </summary>
 public sealed class JudgePausesTests
 {
     private const string RunId = "a3f21b9c";
+
+    /// <summary>The moment the fake clock stands at, so a pause's start time is checked exactly.</summary>
+    private static readonly DateTimeOffset Now = new(2026, 1, 2, 3, 4, 5, TimeSpan.Zero);
 
     [Fact]
     public void Gather_CurrentAndDoneSessionQuestions_AddsEachOnceInOrder()
@@ -77,6 +81,17 @@ public sealed class JudgePausesTests
         decision.Origin.ShouldBe(RunStepOrigin.ConflictJudge);
         decision.Stage.ShouldBe(RunStage.Review);
         decision.Concerns!.ShouldHaveSingleItem().ShouldBe(ConcernOf(decision.Id, 1, Question()));
+    }
+
+    [Fact]
+    public void AfterRound_InsertsADecision_CarriesTheMomentItBeganWaiting()
+    {
+        var run = RunWithFixAndReview();
+        var pauses = PausesOf(run);
+
+        var pause = pauses.Judge.AfterRound(RunId, run, 3, RoundAdded(run, 3, 2), [Question()]);
+
+        pauses.Changed!.Steps[pause!.Position].StartedAt.ShouldBe(Now);
     }
 
     [Fact]
@@ -292,6 +307,17 @@ public sealed class JudgePausesTests
     }
 
     [Fact]
+    public void AfterAnswer_AddsADecision_CarriesTheMomentItBeganWaiting()
+    {
+        var run = DecisionAt(4, JudgeConcern(5, 1, 0));
+        var pauses = PausesOf(run);
+
+        var pause = pauses.Judge.AfterAnswer(RunId, 4, [new OpenQuestion("5.1", "Say why.")], false);
+
+        pauses.Changed!.Steps[pause!.Position].StartedAt.ShouldBe(Now);
+    }
+
+    [Fact]
     public void AfterAnswer_TheAnswerAddedAHeldPause_AddsTheQuestionsToIt()
     {
         var held = new PauseConcern
@@ -321,6 +347,7 @@ public sealed class JudgePausesTests
         detail.ShouldContain("left some questions open");
         answer.Concerns!.Select(concern => concern.Kind).ShouldBe(
             [PauseConcernKind.JudgeQuestion, PauseConcernKind.LockedFiles]);
+        answer.StartedAt.ShouldBe(Now);
     }
 
     [Fact]
@@ -477,7 +504,7 @@ public sealed class JudgePausesTests
             return captured.Changed;
         });
 
-        captured.Judge = new JudgePauses(store, judgeSessions);
+        captured.Judge = new JudgePauses(store, judgeSessions, new FakeTimeProvider(Now));
 
         return captured;
     }

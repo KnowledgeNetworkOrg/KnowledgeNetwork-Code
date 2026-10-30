@@ -155,7 +155,9 @@ Checked in review.
 
 The C# tests use the stack ADR-015 decides: xUnit v3, Shouldly (with its approved-file
 snapshots), NSubstitute and `FakeTimeProvider`. Decided 2026-10-14; epic #466 moved the whole
-suite to it, so every test, old or new, is written this way.
+suite to it, so every test, old or new, is written this way. What the tests share with each other
+and with the machine — ports, temp folders, SQLite pools, git's own settings — is in
+`docs/TEST_ISOLATION.md`.
 
 - **Folders mirror the code.** A test file sits in the folder that mirrors the namespace of the
   class it tests (`Runs/`, `Agents/`…), and its own namespace is its project's followed by its
@@ -175,8 +177,9 @@ suite to it, so every test, old or new, is written this way.
     the SQLite files' release before a folder is deleted;
   - `Conditions/` sets what a test needs from the machine it runs on: whether it may run there
     (the `Needs…Fact` attributes), the local addresses it may use, which tests run alone because
-    they empty every SQLite connection pool, and turning git's background tidy-up off for the
-    test process; and, in `TestSupport`, how long a test waits before it gives up (`TestWaits`);
+    they empty every SQLite connection pool, and the git configuration every git program gets, so
+    the machine's own settings cannot decide a test; and, in `TestSupport`, how long a test waits
+    before it gives up (`TestWaits`);
   - `Rules/`, in `TestSupport` only, holds the test rules each project runs against itself, and
     `StepCommitsContract`, the facts each project runs against its own step-commit store.
 

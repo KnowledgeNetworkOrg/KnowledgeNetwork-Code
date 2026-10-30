@@ -7,29 +7,43 @@
     and fails if any run fails or is aborted. It does not set a thread count and does not turn off
     the suite's parallel collections: it is the tool's normal load, several times over.
 
-    Chosen option: 2, capping the check, with option 1's isolation kept. Each run is still given a
-    port block of its own and a temp root of its own, so no two runs share either. The suite holds
-    up its end: LocalAddresses claims its block with an exclusive file under
-    %TEMP%\kn-tests-port-blocks, and TempFolder makes its folders under KN_TEST_TEMP_ROOT. A
-    collision is named, not retried.
+    Several suites are started at once, capped, with each run given a port block of its own and a
+    temp root of its own, so no two runs share either. The suite holds up its end: LocalAddresses
+    claims its block with an exclusive file under %TEMP%\kn-tests-port-blocks, and TempFolder makes
+    its folders under KN_TEST_TEMP_ROOT. A collision is named, not retried.
 
-    Why the cap. Five suites at once was measured on 2026-10-28 over the 25-run sample and failed
-    in every batch: RetryAsync_ALaterFailedStep_LeavesAnEarlierHeldFileAndLandStillHoldsIt hit the
-    suite's two-minute wait for a run in all 25 runs, and
+    Why the cap. Five suites at once was measured on 2026-10-27 and 2026-10-28. The 2026-10-27
+    five-at-once run passed all five, but slowly: 1,672 s, against 125 s for the same code on a
+    quiet machine (below). The 25-run sample taken on 2026-10-28 failed in every batch:
+    RetryAsync_ALaterFailedStep_LeavesAnEarlierHeldFileAndLandStillHoldsIt hit the suite's
+    two-minute wait in all 25 runs, and
     RetryAsync_RetryCommitFails_PutsTheFilesBackAndRetriesCleanlyNextTime in 3 of 25. Two at once
-    was measured the same day and was still not reliable: three of five runs passed, and
-    RetryAsync_ALaterFailedStep_LeavesAnEarlierHeldFileAndLandStillHoldsIt failed in the other two,
-    again at the two-minute wait while the run sat at Decide (Waiting) on a locked-file pause. A
-    pause inserted already waiting can have no start time for the test to see; that is its own bug
-    (#738). Until it and the suite's git work (#704) are fixed, the check runs one suite at a time
-    (-AtOnce, default 1). -Runs still gives five full suites per invocation, one after another. Ten is the most -Runs takes, because each
-    run is handed its own block and there are ten.
+    was measured the same day and was still not reliable: three of five runs passed, and the same
+    test failed in the other two at the two-minute wait while the run sat at Decide (Waiting) on a
+    locked-file pause. A pause the run was already waiting at carried no start time for the test to
+    see; that is its own bug, fixed in #738.
+
+    Those timings came from a machine that was doing other work, and cannot be compared with one
+    that is quiet. The same code was run again on 2026-10-29 with nothing else running: five suites
+    at once passed in 125 s where the 2026-10-27 result said 1,672 s, and one suite alone passed in
+    42 s where the record said 395 s per run. The three runs of that code kept from the same
+    evening differ by 4.6 times in total test time. So the old numbers measure the load, not the
+    suite: a test that starts git programs and touches files waited minutes for each, while the
+    ordinary tests were no slower than today.
 
     This is card #656's check: one invocation of five runs. The 25-run sample is five invocations
-    back to back, each with a fresh -Results folder. At the cap of one, an invocation was started
-    on 2026-10-28 and all five runs passed: 966 tests and 956 passed in each, 0 failed, 1,975 s on
-    32 logical processors. The other four invocations of the sample have not been run. The results
-    sit under src/tests/TestResults, which git does not carry.
+    back to back, each with a fresh -Results folder. It was taken on 2026-10-29 at commit e2f6e39a,
+    on a machine that was idle when it started (5.5% average over five readings): 25 runs, every
+    one passed - 965 tests and 955 passed in each, 0 failed. The invocations took 166.9, 165.8,
+    175.3, 178.0 and 180.7 s; the 38% CPU average measured while they ran is the five suites' own
+    load. The numbers above come from the script's console output; the results themselves were not
+    kept. The check therefore runs five at once (-AtOnce, default 5); ten is the most -Runs takes,
+    because each run is handed its own block and there are ten.
+
+    Run this on an otherwise idle machine. On a busy one, a failure may be the machine rather than
+    the change: re-run on an idle one before treating it as the change. The 1,672 s run above
+    passed but was slow, and the sample that failed was taken on a busy machine too. The code
+    behind that slow run passed here in 125 s.
 
     Run it by hand once, from the repository root:
         powershell -NoProfile -ExecutionPolicy Bypass -File src/tests/five-at-once.ps1
@@ -55,8 +69,11 @@
 param(
     [ValidateRange(1, 10)]
     [int]$Runs = 5,
+
+    # Five is the measured cap (the 25-run sample of 2026-10-29). More runs at once are allowed as
+    # an experiment and are not the check.
     [ValidateRange(1, 10)]
-    [int]$AtOnce = 1,
+    [int]$AtOnce = 5,
     [string]$Results = '',
     [string]$Filter = '',
     [switch]$SkipBuild
@@ -81,7 +98,7 @@ if (-not (Test-Path $project)) {
 }
 
 if ([string]::IsNullOrWhiteSpace($Results)) {
-    $Results = Join-Path $tests ('TestResults/five-at-once-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
+    $Results = Join-Path $tests ('TestResults/five-at-once-' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
 }
 
 # A short id, not a full GUID: these paths sit close to Windows' 260-character limit already.

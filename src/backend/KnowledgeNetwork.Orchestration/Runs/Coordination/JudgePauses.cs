@@ -13,7 +13,12 @@ public sealed record HeldFileFact(string File, bool EarlierAllowNoLongerApplies)
 /// Gathers every question a judge session asked, and every locked file still unanswered, into the
 /// one pause a run stops at, joining a loop's own decision where there is one (ADR-014 §5).
 /// </summary>
-public sealed class JudgePauses(IRunStore runs, IJudgeSessions sessions)
+/// <remarks>
+/// A pause this writes is where the run stands, not a step it has yet to walk to, so it carries
+/// the moment it began waiting (<see cref="RunEdits.Waiting"/>): a person can answer it, and a wait
+/// for its decision sees it, whether the walk reached it or it was created under the walk (#738).
+/// </remarks>
+public sealed class JudgePauses(IRunStore runs, IJudgeSessions sessions, TimeProvider time)
 {
     /// <summary>The sentence a new judge's decision carries; its questions are its concerns.</summary>
     private const string DecisionSentence = "The conflict judge has something to ask the person.";
@@ -190,12 +195,14 @@ public sealed class JudgePauses(IRunStore runs, IJudgeSessions sessions)
             written = true;
 
             return heldPauseAdded && current.Steps[answered + 1].Origin == RunStepOrigin.LockedFiles
-                ? current.WithStep(answered + 1, held => held with
-                {
-                    Detail = $"This run still needs your Allow or Drop for {FileListText.FilesNamed(HeldOf(held))}, "
-                        + "and the conflict judge read your answer and found it left some questions open.",
-                    Concerns = [.. asked, .. held.Concerns ?? []],
-                })
+                ? current
+                    .Waiting(answered + 1, time.GetUtcNow())
+                    .WithStep(answered + 1, held => held with
+                    {
+                        Detail = $"This run still needs your Allow or Drop for {FileListText.FilesNamed(HeldOf(held))}, "
+                            + "and the conflict judge read your answer and found it left some questions open.",
+                        Concerns = [.. asked, .. held.Concerns ?? []],
+                    })
                 : current.Applying(new LoopChange
                 {
                     InsertAfterPosition = answered,
@@ -216,7 +223,7 @@ public sealed class JudgePauses(IRunStore runs, IJudgeSessions sessions)
                         },
                     ],
                     AddsADecision = true,
-                });
+                }).Waiting(answered + 1, time.GetUtcNow());
         });
 
         return written ? new JudgePause(answered + 1) : null;
@@ -265,10 +272,12 @@ public sealed class JudgePauses(IRunStore runs, IJudgeSessions sessions)
             var applied = current.Applying(change);
             var id = applied.Steps[position].Id;
 
-            return applied.WithStep(position, step => step with
-            {
-                Concerns = concern is null ? Built(id, questions, held) : [concern(id)],
-            });
+            return applied
+                .Waiting(position, time.GetUtcNow())
+                .WithStep(position, step => step with
+                {
+                    Concerns = concern is null ? Built(id, questions, held) : [concern(id)],
+                });
         });
 
         return new JudgePause(position);

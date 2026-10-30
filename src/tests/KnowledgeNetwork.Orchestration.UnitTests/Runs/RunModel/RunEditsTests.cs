@@ -196,8 +196,9 @@ public sealed class RunEditsTests
     [Fact]
     public void Applying_AChangeThatAddsADecision_InsertsItUnreached()
     {
-        // The walk marks the decision reached only once the pull request shows why the run stopped,
-        // so applying the change leaves it unreached (#194).
+        // Applying leaves the decision unreached. The caller that knows the run stands at it marks
+        // it reached when it writes the change (a judge's pause does, #738); a decision a loop adds
+        // during the walk still waits for the pull request to catch up (#194).
         var run = NewRun();
 
         var applied = run.Applying(new LoopChange
@@ -521,4 +522,19 @@ public sealed class RunEditsTests
         StepBuilder.Of(kind).Named(name).InsertedBy(origin, round).Build();
 
     private static Run NewRun() => RunBuilder.Usual().Build();
+
+    [Fact]
+    public void Waiting_AlreadyWaiting_KeepsTheFirstMoment()
+    {
+        // A judge's pause is marked reached as it is written, and the walk marks it again after the
+        // pull request catches up. The second reach must not move the moment it began waiting.
+        var run = NewRun().WithStep(1, step => step with { State = RunStepState.Waiting });
+        var first = new DateTimeOffset(2026, 1, 2, 3, 4, 5, TimeSpan.Zero);
+        var later = first.AddMinutes(5);
+
+        var reached = run.Waiting(1, first);
+
+        reached.Steps[1].StartedAt.ShouldBe(first);
+        reached.Waiting(1, later).Steps[1].StartedAt.ShouldBe(first);
+    }
 }

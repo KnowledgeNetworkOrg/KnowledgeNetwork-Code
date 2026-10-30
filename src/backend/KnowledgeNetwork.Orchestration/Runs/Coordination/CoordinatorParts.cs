@@ -78,7 +78,7 @@ public sealed class CoordinatorParts
 
         CommitPoints = new(commits, loggerFactory.CreateLogger<StepCommitPoints>());
 
-        JudgePauses = new(runs, judgeSessions);
+        JudgePauses = new(runs, judgeSessions, time);
 
         RoundEnding = new(
             runs, judgeAsking, JudgePauses, DraftPullRequests, lockedFiles, Live, time,

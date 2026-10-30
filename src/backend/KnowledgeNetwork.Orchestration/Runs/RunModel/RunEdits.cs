@@ -29,11 +29,12 @@ public static class RunEdits
     /// The state stays <see cref="RunStepState.Waiting"/> rather than becoming
     /// <see cref="RunStepState.Running"/>, because a run nobody is working on is not working: this
     /// is what leaves the run <see cref="RunState.Idle"/> while it waits. The moment it began
-    /// waiting is recorded — so a person can see how long the run sat there, and so an answer can
-    /// tell a step the run has reached from one it has only not got to yet.
+    /// waiting is recorded - so a person can see how long the run sat there, and so an answer can
+    /// tell a step the run has reached from one it has only not got to yet. A step already waiting
+    /// keeps the moment it first began, so the walk's later reach cannot move it.
     /// </remarks>
     public static Run Waiting(this Run run, int position, DateTimeOffset now) =>
-        run.WithStep(position, step => step with { StartedAt = now });
+        run.WithStep(position, step => step with { StartedAt = step.StartedAt ?? now });
 
     /// <summary>
     /// The sentence a cancelled step carries, on the board and as the body of its commit.
@@ -126,9 +127,10 @@ public static class RunEdits
     /// the store's <c>Update</c> does for its own rules, and a throw inside <c>Update</c> rolls the
     /// write back.
     /// <para>
-    /// A new decision is inserted unreached: the walk marks it reached only once the pull request
-    /// shows why the run stopped, so a person cannot answer it while that update is still running
-    /// (#194).
+    /// A new decision is inserted unreached. A caller that knows the run stands at it marks it
+    /// reached when it writes the change: the judge's pause writer does, so a person can answer a
+    /// judge's pause while the pull request is still catching up. A decision a loop adds keeps the
+    /// walk's own reach, which is after that update (#194).
     /// </para>
     /// </remarks>
     /// <exception cref="InvalidOperationException">The run is not the list the change was decided on.</exception>
