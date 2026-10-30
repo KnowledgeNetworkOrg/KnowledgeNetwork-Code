@@ -1,0 +1,53 @@
+# commit: e39bd424
+# based on: 1c0279686cd90a25d33dc3430727e5c4c7794bf6
+# date: 2026-10-30
+# cpu average: 2.8
+# quiet: quiet
+# git version: git version 2.43.0.windows.1
+# filter: FullyQualifiedName~Runs.BranchRecord.StepCommitsTests
+# attributed git launches: 297
+# launches in these rows: 297
+# unattributed git launches: 2
+# verbs: the git program each launch started, read from git's own trace; a program git starts for itself appears under its own verb, and (unknown) means the trace named no verb this script could read.
+class,test,launches,verbs
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.BranchRecord.StepCommitsTests,FileAsync_LaterCommitChangedTheFile_StillReturnsTheOlderText,17,add:4 show:4 commit:3 config:3 rev-parse:2 init:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.BranchRecord.StepCommitsTests,RestoreFilesAsync_MissingAndChangedFiles_PutsBackOnlyThoseNamed,14,checkout:3 config:3 rev-parse:3 add:2 commit:2 init:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.BranchRecord.StepCommitsTests,WriteAsync_AlsoStagedPathDeleted_NextCommitDoesNotHoldIt,14,add:3 commit:3 config:3 rev-parse:2 show:2 init:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.BranchRecord.StepCommitsTests,RestoreAsync_MergeInProgress_LeavesNoMergeOpen,13,add:2 checkout:2 commit:2 merge:2 rev-parse:2 clean:1 read-tree:1 stash:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.BranchRecord.StepCommitsTests,WriteAsync_AlsoStageWithEverythingOff_CommitsOnlyThatPath,12,config:3 show:3 add:2 commit:2 init:1 rev-parse:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.BranchRecord.StepCommitsTests,WriteAsync_StageEverythingOn_CommitsWorkingCopy,12,config:3 add:2 commit:2 show:2 init:1 rev-parse:1 status:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.BranchRecord.StepCommitsTests,WriteAsync_AlsoStagePathMissing_CommitsAndDoesNotHoldIt,11,config:3 add:2 commit:2 rev-parse:2 init:1 show:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.BranchRecord.StepCommitsTests,WriteAsync_StageEverythingOff_LeavesWorkingCopyAlone,11,config:3 commit:2 show:2 add:1 init:1 rev-parse:1 status:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.BranchRecord.StepCommitsTests,ChangedPathsAsync_CommittedFileChanged_NamesIt,10,config:3 add:2 commit:2 init:1 rev-parse:1 status:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.BranchRecord.StepCommitsTests,FileAsync_CommittedFile_ReturnsItsText,10,config:3 add:2 commit:2 init:1 rev-parse:1 show:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.BranchRecord.StepCommitsTests,RestoreAsync_ChangedAndAddedFiles_MatchesTheCommitAndLeavesHeadAlone,10,rev-parse:3 add:2 commit:2 clean:1 merge:1 read-tree:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.BranchRecord.StepCommitsTests,WriteAsync_NothingChanged_StillCommits,10,config:3 rev-parse:3 commit:2 add:1 init:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.BranchRecord.StepCommitsTests,AnythingChangedAsync_CleanThenUntrackedFile_FalseThenTrue,8,config:3 status:2 add:1 commit:1 init:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.BranchRecord.StepCommitsTests,AnythingChangedAsync_SettingsFileChanged_ReturnsTrue,8,config:3 add:1 commit:1 init:1 rev-parse:1 status:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.BranchRecord.StepCommitsTests,ChangedPathsAsync_CommittedFileDeleted_NamesIt,8,config:3 status:2 add:1 commit:1 init:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.BranchRecord.StepCommitsTests,ChangedPathsAsync_UnusualNamesNewFolderAndDeletion_NamesEachAsOnDiskAndStagesThem,8,add:4 status:2 commit:1 rev-parse:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.BranchRecord.StepCommitsTests,FileAsync_PathNotInCommit_ReturnsEmpty,8,config:3 add:1 commit:1 init:1 rev-parse:1 show:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.BranchRecord.StepCommitsTests,PushAsync_NoRemote_ReportsFailure,8,config:3 add:1 commit:1 init:1 push:1 receive-pack:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.BranchRecord.StepCommitsTests,PushOrThrowAsync_NoRemote_Throws,8,config:3 add:1 commit:1 init:1 push:1 receive-pack:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.BranchRecord.StepCommitsTests,AnythingChangedAsync_CommittedFileChanged_ReturnsTrue,7,config:3 add:1 commit:1 init:1 status:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.BranchRecord.StepCommitsTests,AnythingChangedAsync_OnlyBookkeepingChanged_ReturnsFalse,7,config:3 add:1 commit:1 init:1 status:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.BranchRecord.StepCommitsTests,ChangedPathsAsync_RunRecordAndLockedList_LeavesOutOnlyTheRecord,7,config:3 add:1 commit:1 init:1 status:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.BranchRecord.StepCommitsTests,FileAsync_CommitNotInRepository_ReturnsEmpty,7,config:3 add:1 commit:1 init:1 show:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.BranchRecord.StepCommitsTests,FileAsync_NotARepository_ReturnsEmpty,7,config:3 add:1 commit:1 init:1 show:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.BranchRecord.StepCommitsTests,HeadAsync_NotARepository_Throws,7,config:3 add:1 commit:1 init:1 rev-parse:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.BranchRecord.StepCommitsTests,WriteAsync_AlsoStageDeletedFolder_CommitsEveryFileInItsDeletion,7,add:2 commit:2 rev-parse:2 status:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.BranchRecord.StepCommitsTests,WriteAsync_NotARepository_Throws,7,config:3 commit:2 add:1 init:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.BranchRecord.StepCommitsTests,DiffAsync_CommittedChange_NamesTheFileAndWhatChanged,4,add:1 commit:1 diff:1 rev-parse:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.BranchRecord.StepCommitsTests,DiffAsync_OnlyBookkeepingCommitted_ReturnsEmpty,4,add:1 commit:1 diff:1 rev-parse:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.BranchRecord.StepCommitsTests,MeasureAsync_AddedFile_CountsFilesAndLines,4,add:1 commit:1 diff:1 rev-parse:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.BranchRecord.StepCommitsTests,MeasureAsync_OnlyBookkeepingCommitted_MeasuresNothing,4,add:1 commit:1 diff:1 rev-parse:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.BranchRecord.StepCommitsTests,WriteAsync_AlsoStageNameWithBrackets_CommitsOnlyThatFile,4,add:1 commit:1 rev-parse:1 show:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.BranchRecord.StepCommitsTests,WriteAsync_AlsoStagePathMissing_CommitsAndLogsWarning,4,add:1 commit:1 rev-list:1 rev-parse:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.BranchRecord.StepCommitsTests,WriteAsync_Always_WritesTrailersGitCanRead,4,commit:1 interpret-trailers:1 log:1 rev-parse:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.BranchRecord.StepCommitsTests,WriteAsync_MarkdownBody_KeepsItIntact,4,commit:1 interpret-trailers:1 log:1 rev-parse:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.BranchRecord.StepCommitsTests,WriteAsync_MergeInProgress_WritesAMergeCommit,4,add:1 commit:1 rev-list:1 rev-parse:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.BranchRecord.StepCommitsTests,ChangedPathsAsync_StagedRename_NamesBothSides,2,mv:1 status:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.BranchRecord.StepCommitsTests,AnythingChangedAsync_LockedFilesChanged_ReturnsTrue,1,status:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.BranchRecord.StepCommitsTests,AnythingChangedAsync_ProfileChanged_ReturnsTrue,1,status:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.BranchRecord.StepCommitsTests,DiffAsync_NothingChanged_ReturnsEmpty,1,diff:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.BranchRecord.StepCommitsTests,PushAsync_NetworkTimeoutSet_PushesWithIt,0,

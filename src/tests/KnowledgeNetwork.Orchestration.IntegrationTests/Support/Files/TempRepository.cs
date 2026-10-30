@@ -40,9 +40,12 @@ internal sealed class TempRepository : ITestRepository, IDisposable
     public IStepCommits Commits =>
         new StepCommits(Git, Options.Create(new WorkspaceOptions()), NullLogger<StepCommits>.Instance);
 
-    public static async Task<TempRepository> NewAsync()
+    public static async Task<TempRepository> NewAsync() =>
+        await PrepareAsync(new TempFolder("kn-repo-"));
+
+    /// <summary>Builds the start every real test needs in a folder the caller already made.</summary>
+    internal static async Task<TempRepository> PrepareAsync(TempFolder folder)
     {
-        var folder = new TempFolder("kn-repo-");
         var directory = folder.Path;
         var git = RealGitRunnerBuilder.Build();
 
@@ -58,6 +61,10 @@ internal sealed class TempRepository : ITestRepository, IDisposable
 
         return new TempRepository(directory, git, folder);
     }
+
+    /// <summary>Wraps a folder the fixture already made into a repository.</summary>
+    internal static TempRepository Wrap(TempFolder folder) =>
+        new(folder.Path, RealGitRunnerBuilder.Build(), folder);
 
     public async Task WriteAsync(string relativePath, string contents)
     {

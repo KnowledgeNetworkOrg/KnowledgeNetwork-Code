@@ -37,7 +37,7 @@ public sealed class StepCommitsTests : StepCommitsContract
     [NeedsGitFact]
     public async Task WriteAsync_Always_WritesTrailersGitCanRead()
     {
-        using var repository = await TempRepository.NewAsync();
+        using var repository = await TemplateRepository.NewAsync();
 
         await repository.Commits.WriteAsync(new StepCommitRequest
         {
@@ -69,7 +69,7 @@ public sealed class StepCommitsTests : StepCommitsContract
         // Git's default message cleanup deletes every line beginning with "#". An agent writing
         // its summary in markdown produces those constantly, and losing them silently would mean
         // the record of a step quietly missing its headings.
-        using var repository = await TempRepository.NewAsync();
+        using var repository = await TemplateRepository.NewAsync();
 
         await repository.Commits.WriteAsync(new StepCommitRequest
         {
@@ -88,9 +88,7 @@ public sealed class StepCommitsTests : StepCommitsContract
     [NeedsGitFact]
     public async Task MeasureAsync_AddedFile_CountsFilesAndLines()
     {
-        using var repository = await TempRepository.NewAsync();
-
-        var before = await repository.Commits.HeadAsync(repository.Path);
+        using var repository = await TemplateRepository.NewAsync();
 
         await repository.WriteAsync("src/added.cs", "one\ntwo\nthree\n");
 
@@ -101,7 +99,7 @@ public sealed class StepCommitsTests : StepCommitsContract
             StageEverything = true,
         });
 
-        var size = await repository.Commits.MeasureAsync(repository.Path, before, after);
+        var size = await repository.Commits.MeasureAsync(repository.Path, repository.HeadCommit, after);
 
         size.Files.ShouldBe(1);
         size.Added.ShouldBe(3);
@@ -141,7 +139,7 @@ public sealed class StepCommitsTests : StepCommitsContract
     {
         // A run's card may add settings, which are the run's work even though they sit beside its
         // records.
-        using var repository = await TempRepository.NewAsync();
+        using var repository = await TemplateRepository.NewAsync();
 
         await repository.WriteAsync(".kncode/settings.json", "{}\n");
 
@@ -152,7 +150,7 @@ public sealed class StepCommitsTests : StepCommitsContract
     public async Task AnythingChangedAsync_ProfileChanged_ReturnsTrue()
     {
         // ADR-012 §5 reviews a profile like code, so a change under profiles is not bookkeeping.
-        using var repository = await TempRepository.NewAsync();
+        using var repository = await TemplateRepository.NewAsync();
 
         await repository.WriteAsync(".kncode/profiles/reviewer.md", "a profile\n");
 
@@ -163,7 +161,7 @@ public sealed class StepCommitsTests : StepCommitsContract
     public async Task AnythingChangedAsync_LockedFilesChanged_ReturnsTrue()
     {
         // The locked-files list sits beside the runs folder, but a change to it is work the run made.
-        using var repository = await TempRepository.NewAsync();
+        using var repository = await TemplateRepository.NewAsync();
 
         await repository.WriteAsync(".kncode/locked-files", "CLAUDE.md\n");
 
@@ -175,9 +173,7 @@ public sealed class StepCommitsTests : StepCommitsContract
     {
         // The same rule asked the other way round, because the landing step decides whether to
         // open a pull request from this answer rather than from the one above.
-        using var repository = await TempRepository.NewAsync();
-
-        var before = await repository.Commits.HeadAsync(repository.Path);
+        using var repository = await TemplateRepository.NewAsync();
 
         await repository.WriteAsync(".kncode/runs/a3f21b9c.md", "# Run a3f21b9c\n");
 
@@ -188,7 +184,7 @@ public sealed class StepCommitsTests : StepCommitsContract
             StageEverything = true,
         });
 
-        var size = await repository.Commits.MeasureAsync(repository.Path, before, after);
+        var size = await repository.Commits.MeasureAsync(repository.Path, repository.HeadCommit, after);
 
         size.IsNothing.ShouldBeTrue();
         size.Describe().ShouldBe("no files");
@@ -197,9 +193,7 @@ public sealed class StepCommitsTests : StepCommitsContract
     [NeedsGitFact]
     public async Task DiffAsync_CommittedChange_NamesTheFileAndWhatChanged()
     {
-        using var repository = await TempRepository.NewAsync();
-
-        var before = await repository.Commits.HeadAsync(repository.Path);
+        using var repository = await TemplateRepository.NewAsync();
 
         await repository.WriteAsync("src/Reader.cs", "one\ntwo\n");
 
@@ -210,7 +204,7 @@ public sealed class StepCommitsTests : StepCommitsContract
             StageEverything = true,
         });
 
-        var diff = await repository.Commits.DiffAsync(repository.Path, before);
+        var diff = await repository.Commits.DiffAsync(repository.Path, repository.HeadCommit);
 
         diff.ShouldContain("src/Reader.cs", Case.Sensitive);
         diff.ShouldContain("+two", Case.Sensitive);
@@ -219,11 +213,9 @@ public sealed class StepCommitsTests : StepCommitsContract
     [NeedsGitFact]
     public async Task DiffAsync_NothingChanged_ReturnsEmpty()
     {
-        using var repository = await TempRepository.NewAsync();
+        using var repository = await TemplateRepository.NewAsync();
 
-        var head = await repository.Commits.HeadAsync(repository.Path);
-
-        (await repository.Commits.DiffAsync(repository.Path, head)).ShouldBe("");
+        (await repository.Commits.DiffAsync(repository.Path, repository.HeadCommit)).ShouldBe("");
     }
 
     [NeedsGitFact]
@@ -232,9 +224,7 @@ public sealed class StepCommitsTests : StepCommitsContract
         // The same rule the size and the changed-at-all question use: the run's own record is the
         // tool's bookkeeping, never work the run did, so a reviewer is not handed its churn as
         // though the agent had written it.
-        using var repository = await TempRepository.NewAsync();
-
-        var before = await repository.Commits.HeadAsync(repository.Path);
+        using var repository = await TemplateRepository.NewAsync();
 
         await repository.WriteAsync(".kncode/runs/a3f21b9c.md", "# Run a3f21b9c\n");
 
@@ -245,7 +235,7 @@ public sealed class StepCommitsTests : StepCommitsContract
             StageEverything = true,
         });
 
-        (await repository.Commits.DiffAsync(repository.Path, before)).ShouldBe("");
+        (await repository.Commits.DiffAsync(repository.Path, repository.HeadCommit)).ShouldBe("");
     }
 
     [NeedsGitFact]
@@ -254,7 +244,7 @@ public sealed class StepCommitsTests : StepCommitsContract
         // A path named here is something carried alongside the step rather than the step's own
         // work. Whatever was going to write it may have failed quietly, and git refuses a pathspec
         // matching nothing — which without this would take the record of the step down with it.
-        using var repository = await TempRepository.NewAsync();
+        using var repository = await TemplateRepository.NewAsync();
         var log = new RecordingLogger<StepCommits>();
         var commits = new StepCommits(repository.Git, Options.Create(new WorkspaceOptions()), log);
 
@@ -275,7 +265,7 @@ public sealed class StepCommitsTests : StepCommitsContract
     {
         // A path here is a name on disk. Read as a pattern, "a[1].md" also matches "a1.md", and a
         // file the step never named would ride in its commit.
-        using var repository = await TempRepository.NewAsync();
+        using var repository = await TemplateRepository.NewAsync();
 
         await repository.WriteAsync("a[1].md", "named\n");
         await repository.WriteAsync("a1.md", "not named\n");
@@ -298,12 +288,7 @@ public sealed class StepCommitsTests : StepCommitsContract
     {
         // Landing clears the steps' words by naming their folder, so a folder must still stage
         // everything under it when paths are read literally.
-        using var repository = await TempRepository.NewAsync();
-
-        await repository.WriteAsync(".kncode/runs/a3f21b9c/001-plan-claude.md", "a plan\n");
-        await repository.WriteAsync(".kncode/runs/a3f21b9c/002-edit-claude.md", "an edit\n");
-        await repository.Git.RunAsync(repository.Path, ["add", "--all"]);
-        await repository.Git.RunAsync(repository.Path, ["commit", "--message", "The steps' words"]);
+        using var repository = await TemplateRepository.NewAsync(TemplateRepository.Shape.StepsWords);
 
         Directory.Delete(Path.Combine(repository.Path, ".kncode", "runs", "a3f21b9c"), recursive: true);
 
@@ -323,38 +308,12 @@ public sealed class StepCommitsTests : StepCommitsContract
     public async Task RestoreAsync_ChangedAndAddedFiles_MatchesTheCommitAndLeavesHeadAlone()
     {
         // A retry moves files only: HEAD stays, so the branch keeps every attempt, and ignored folders survive.
-        using var repository = await TempRepository.NewAsync();
-
-        await repository.WriteAsync(".gitignore", "ignored/\n");
-        await repository.WriteAsync("keep.txt", "keep\n");
-        await repository.WriteAsync("change.txt", "before\n");
-
-        await repository.Commits.WriteAsync(new StepCommitRequest
-        {
-            Directory = repository.Path,
-            Subject = "The starting point",
-            StageEverything = true,
-        });
-
-        var target = await repository.Commits.HeadAsync(repository.Path);
-
-        await repository.WriteAsync("ignored/keep.bin", "ignore me\n");
-        await repository.WriteAsync("added.txt", "added\n");
-        await repository.WriteAsync("change.txt", "after\n");
-
-        await repository.Commits.WriteAsync(new StepCommitRequest
-        {
-            Directory = repository.Path,
-            Subject = "Add and change",
-            StageEverything = true,
-        });
-
-        var head = await repository.Commits.HeadAsync(repository.Path);
+        using var repository = await TemplateRepository.NewAsync(TemplateRepository.Shape.RestorePoint);
 
         // Never committed, so only the clean removes it.
         await repository.WriteAsync("untracked.txt", "left behind\n");
 
-        await repository.Commits.RestoreAsync(repository.Path, target);
+        await repository.Commits.RestoreAsync(repository.Path, repository.BaseCommit);
 
         File.Exists(Path.Combine(repository.Path, "added.txt")).ShouldBeFalse();
         File.Exists(Path.Combine(repository.Path, "untracked.txt")).ShouldBeFalse();
@@ -363,7 +322,7 @@ public sealed class StepCommitsTests : StepCommitsContract
         var restored = await File.ReadAllTextAsync(Path.Combine(repository.Path, "change.txt"));
 
         restored.Replace("\r\n", "\n").ShouldBe("before\n");
-        (await repository.Commits.HeadAsync(repository.Path)).ShouldBe(head);
+        (await repository.Commits.HeadAsync(repository.Path)).ShouldBe(repository.HeadCommit);
         Directory.Exists(Path.Combine(repository.Path, "ignored")).ShouldBeTrue();
     }
 
@@ -372,13 +331,9 @@ public sealed class StepCommitsTests : StepCommitsContract
     {
         // A merge left open survives read-tree, and the next commit of any step would then become a
         // merge. A retry forgets it so a Resolve merges the base again from scratch.
-        using var repository = await TempRepository.NewAsync();
+        using var repository = await TemplateRepository.NewAsync(TemplateRepository.Shape.MergeInProgress);
 
-        await LeaveAMergeOpenAsync(repository);
-
-        var head = await repository.Commits.HeadAsync(repository.Path);
-
-        await repository.Commits.RestoreAsync(repository.Path, head);
+        await repository.Commits.RestoreAsync(repository.Path, repository.HeadCommit);
 
         var merge = await repository.Git.TryRunAsync(
             repository.Path, ["rev-parse", "-q", "--verify", "MERGE_HEAD"]);
@@ -391,9 +346,7 @@ public sealed class StepCommitsTests : StepCommitsContract
     {
         // A Resolve commits while the merge is open, and git concludes it as a merge with two
         // parents. The commit is the step's record and the merge's conclusion at once.
-        using var repository = await TempRepository.NewAsync();
-
-        await LeaveAMergeOpenAsync(repository);
+        using var repository = await TemplateRepository.NewAsync(TemplateRepository.Shape.MergeInProgress);
 
         await repository.Commits.WriteAsync(new StepCommitRequest
         {
@@ -414,7 +367,7 @@ public sealed class StepCommitsTests : StepCommitsContract
         // The paths go straight back to git add when a Review's or a Check's leftovers are
         // committed apart. A name git would quote and escape ("caf\303\251.md") names no file
         // there, so the commit came out empty and the file fell into the next step's commit.
-        using var repository = await TempRepository.NewAsync();
+        using var repository = await TemplateRepository.NewAsync();
 
         await repository.WriteAsync("café.md", "accented\n");
         await repository.WriteAsync("two words.md", "spaced\n");
@@ -440,28 +393,10 @@ public sealed class StepCommitsTests : StepCommitsContract
     {
         // Committing only the new side would leave the old path's deletion behind for the next
         // step's commit to sweep up.
-        using var repository = await TempRepository.NewAsync();
-
-        await repository.Git.RunAsync(repository.Path, ["mv", "README.md", "GUIDE.md"]);
+        using var repository = await TemplateRepository.NewAsync(TemplateRepository.Shape.StagedRename);
 
         var paths = await repository.Commits.ChangedPathsAsync(repository.Path);
 
         paths.Order(StringComparer.Ordinal).ShouldBe(["GUIDE.md", "README.md"]);
-    }
-
-    /// <summary>Leaves git mid-merge with the side branch, so MERGE_HEAD is present.</summary>
-    private static async Task LeaveAMergeOpenAsync(TempRepository repository)
-    {
-        await repository.Git.RunAsync(repository.Path, ["checkout", "-b", "side"]);
-        await repository.WriteAsync("side.txt", "side\n");
-        await repository.Git.RunAsync(repository.Path, ["add", "--all"]);
-        await repository.Git.RunAsync(repository.Path, ["commit", "--message", "Side"]);
-
-        await repository.Git.RunAsync(repository.Path, ["checkout", "main"]);
-        await repository.WriteAsync("main.txt", "main\n");
-        await repository.Git.RunAsync(repository.Path, ["add", "--all"]);
-        await repository.Git.RunAsync(repository.Path, ["commit", "--message", "Main"]);
-
-        await repository.Git.RunAsync(repository.Path, ["merge", "--no-commit", "--no-ff", "side"]);
     }
 }

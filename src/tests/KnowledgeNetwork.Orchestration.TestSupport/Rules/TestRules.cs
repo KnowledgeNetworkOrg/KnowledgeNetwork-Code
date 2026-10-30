@@ -512,8 +512,10 @@ public abstract partial class TestRules
         [
             "TempRepository.NewAsync",
             "TempOriginRepository.NewAsync",
+            "TemplateRepository.NewAsync",
             "new TempRepository",
             "new TempOriginRepository",
+            "new TemplateRepository",
         ];
 
         // The indentation is captured rather than fixed, so a file with a block-scoped namespace is

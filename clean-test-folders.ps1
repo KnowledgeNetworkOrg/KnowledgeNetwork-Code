@@ -43,6 +43,7 @@ $TestPrefixes = @(
     'kn-clone-',
     'kn-coordinator-',
     'kn-copied-',
+    'kn-copy-',
     'kn-gate-',
     'kn-in-memory-',
     'kn-judge-',
@@ -60,6 +61,7 @@ $TestPrefixes = @(
     'kn-runs-',
     'kn-second-copy-',
     'kn-sweep-',
+    'kn-template-',
     'kn-wipe-'
 )
 
