@@ -29,6 +29,13 @@ internal abstract class DelegatingRunStore(IRunStore inner) : IRunStore
         Func<Run, Run>? otherChanges = null) =>
         Inner.Move(id, at, @event, detail, startCommit, otherChanges);
 
+    public virtual MoveResult MoveAll(
+        string id,
+        IReadOnlyList<StepMoveWrite> moves,
+        Func<Run, Run>? otherChanges = null,
+        IReadOnlyList<StepCost>? costs = null) =>
+        Inner.MoveAll(id, moves, otherChanges, costs);
+
     public virtual IReadOnlyList<StepMove> Moves(string id) => Inner.Moves(id);
 
     public virtual bool Remove(string id) => Inner.Remove(id);

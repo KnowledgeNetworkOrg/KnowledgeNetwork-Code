@@ -32,6 +32,58 @@ public interface IAgentStepRunner
         CancellationToken stoppingToken = default);
 
     /// <summary>
+    /// Runs one of a round's two reviewers without writing, committing or recording anything, so
+    /// the walk can seal both together once both have ended (ADR-013 §5).
+    /// </summary>
+    async Task<ReviewRead> RunReviewAsync(
+        Run run,
+        int position,
+        TaskBrief brief,
+        CancellationToken cancellationToken = default,
+        CancellationToken stoppingToken = default) =>
+        new(null, await RunAsync(run, position, brief, cancellationToken, stoppingToken));
+
+    /// <summary>
+    /// Seals a paired reviewer's draft: its words file, its record and its commit, pushed. No cost
+    /// row and no move are written; the walk writes both endings in one store write.
+    /// </summary>
+    Task<AgentStepResult> SealReviewAsync(
+        ReviewDraft draft,
+        Run recordRun,
+        TaskBrief brief,
+        CancellationToken stoppingToken = default) =>
+        Task.FromResult(new AgentStepResult
+        {
+            Succeeded = false,
+            Detail = "This step runner cannot seal a paired review.",
+            Outcome = AgentOutcome.CouldNotRun,
+        });
+
+    /// <summary>
+    /// Records a cancel at a step, or at both reviewers of a round, whose leftovers are one commit.
+    /// </summary>
+    Task<string?> RecordCancelAsync(
+        Run run,
+        IReadOnlyList<int> positions,
+        CancellationToken cancellationToken = default) =>
+        RecordCancelAsync(run, positions[^1], cancellationToken);
+
+    /// <summary>
+    /// Commits anything a round's two reviewers left besides their words, in one commit of its own
+    /// after both have ended (ADR-013 §5).
+    /// </summary>
+    Task<RoundLeftovers?> CommitRoundApartAsync(
+        Run run,
+        int position,
+        RunStep step,
+        string stepBase,
+        string directory,
+        TaskBrief brief,
+        string description,
+        CancellationToken cancellationToken = default) =>
+        Task.FromResult<RoundLeftovers?>(null);
+
+    /// <summary>
     /// Records a cancel at a step: commits whatever the agent left in the working copy, with the
     /// step marked cancelled, and pushes it.
     /// </summary>
@@ -490,6 +542,393 @@ public sealed class AgentStepRunner(
         }
     }
 
+    public async Task<ReviewRead> RunReviewAsync(
+        Run run,
+        int position,
+        TaskBrief brief,
+        CancellationToken cancellationToken = default,
+        CancellationToken stoppingToken = default)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(position);
+        ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(position, run.Steps.Count);
+
+        if (run.Directory is not { } directory)
+        {
+            return Ended(new AgentStepResult
+            {
+                Succeeded = false,
+                Detail = "There is no working copy to run in.",
+                Outcome = AgentOutcome.CouldNotRun,
+            });
+        }
+
+        var step = run.Steps[position];
+        var assignment = StepAssignment.Of(run, position);
+        var agent = agents.Get(step.Agent ?? run.Agent);
+        var stepBase = await commits.HeadAsync(directory, cancellationToken);
+
+        StepButtons? opened = null;
+        string? buttonsAddress = null;
+        ReviewVerdict? pressed = null;
+        StepFindings? findingsPressed = null;
+
+        ReviewerIsolation? isolation;
+
+        try
+        {
+            isolation = await ReviewerIsolation.BeginAsync(
+                run, position, directory, record, logger, cancellationToken, commits);
+        }
+        catch (Exception ex) when (DiskErrors.Includes(ex))
+        {
+            logger.LogWarning(ex, "Run {RunId} could not set its {Step} step apart from its partner's words", run.Id, step.Name);
+
+            return Ended(new AgentStepResult
+            {
+                Succeeded = false,
+                Detail = "The other reviewer's words could not be moved out of the working copy, so the review did not run.",
+                Outcome = AgentOutcome.CouldNotRun,
+            });
+        }
+
+        WatchedAgent watched;
+
+        try
+        {
+            await using (isolation)
+            {
+                var (prompt, nothingToAnswer) = await instructions.PromptAsync(
+                    run, position, brief, directory, assignment, cancellationToken);
+
+                if (nothingToAnswer)
+                {
+                    return Ended(new AgentStepResult
+                    {
+                        Succeeded = false,
+                        Detail = "The review this step answers left no words, so there was nothing to review."
+                            + " This step did not run.",
+                        Outcome = AgentOutcome.CouldNotRun,
+                    });
+                }
+
+                var buttonSet = ButtonsFor(assignment);
+
+                if (buttonSet is { } set)
+                {
+                    if (buttons.EngineAddress is null)
+                    {
+                        return Ended(new AgentStepResult
+                        {
+                            Succeeded = false,
+                            Detail = "The review's verdict button could not be offered, so the review did not run.",
+                            Outcome = AgentOutcome.CouldNotRun,
+                        });
+                    }
+
+                    var handed = FindingsLedger.ForStep(run, position);
+
+                    opened = buttons.Open(run.Id, step.Id, set, handed);
+                    buttonsAddress = opened.Address;
+                }
+
+                try
+                {
+                    watched = await WatchAndAskAgainAsync(
+                        agent, run, position, step, directory, prompt, opened, buttonsAddress, cancellationToken);
+                }
+                finally
+                {
+                    if (opened is not null)
+                    {
+                        pressed = opened.Verdict;
+                        findingsPressed = opened.Set == ButtonSet.Verdict
+                            ? null
+                            : new StepFindings { Reports = opened.Reports, Answers = opened.Answers };
+                        opened.Dispose();
+                    }
+                }
+            }
+        }
+        catch (Exception ex) when (DiskErrors.Includes(ex))
+        {
+            logger.LogWarning(ex, "Run {RunId} could not run its {Step} step", run.Id, step.Name);
+
+            return Ended(new AgentStepResult
+            {
+                Succeeded = false,
+                Detail = $"The {step.Name.ToLowerInvariant()} step could not be run: {ex.Message}",
+                Outcome = AgentOutcome.CouldNotRun,
+            });
+        }
+
+        var limit = runOptions.CurrentValue.AfterStepLimit;
+
+        using var timed = new CancellationTokenSource(TimeSpan.FromMinutes(limit), time);
+        using var after = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken, timed.Token);
+
+        try
+        {
+            return await ReadAsync();
+        }
+        catch (OperationCanceledException) when (timed.IsCancellationRequested && !stoppingToken.IsCancellationRequested)
+        {
+            logger.LogWarning("Run {RunId} ran out of time after its {Step} step", run.Id, step.Name);
+
+            return Ended(new AgentStepResult
+            {
+                Succeeded = false,
+                Detail = "The work after the agent finished ran out of time after "
+                    + $"{RunOptions.AsMinutes(limit)}. Retry it to try again.",
+                Outcome = AgentOutcome.Failed,
+                SessionId = watched.SessionId,
+            });
+        }
+
+        async Task<ReviewRead> ReadAsync()
+        {
+            var afterToken = after.Token;
+            var description = await agent.DescribeAsync(afterToken);
+
+            var ranWith = new StepRanWith
+            {
+                Program = description,
+                Model = watched.Model ?? step.Model,
+                Effort = step.Effort ?? agent.Effort,
+            };
+
+            var touchedFiles = await commits.AnythingChangedAsync(directory, afterToken);
+            var judged = ReplyJudge.Judge(
+                assignment.Role, watched, touchedFiles, pressed, failures: findingsPressed?.Reports);
+
+            return new ReviewRead(
+                new ReviewDraft
+                {
+                    Run = run,
+                    Position = position,
+                    Step = step,
+                    Assignment = assignment,
+                    Directory = directory,
+                    StepBase = stepBase,
+                    Description = description,
+                    RanWith = ranWith,
+                    Watched = watched,
+                    Judged = judged,
+                    Pressed = pressed,
+                    FindingsPressed = findingsPressed,
+                    PressesCount = PressesCount(assignment.Role, watched, null, judged),
+                    TouchedFiles = touchedFiles,
+                    WordsFile = StepFiles.PathOf(run, step.Id, step with { RanWith = ranWith }),
+                    Cost = diagnostics.Value.RecordRunActivity && watched.Outcome != AgentOutcome.CouldNotRun
+                        ? costRecording.CostOf(run, position, step, ranWith, watched)
+                        : null,
+                },
+                null);
+        }
+
+        static ReviewRead Ended(AgentStepResult result) => new(null, result);
+    }
+
+    public async Task<AgentStepResult> SealReviewAsync(
+        ReviewDraft draft,
+        Run recordRun,
+        TaskBrief brief,
+        CancellationToken stoppingToken = default)
+    {
+        var limit = runOptions.CurrentValue.AfterStepLimit;
+
+        using var timed = new CancellationTokenSource(TimeSpan.FromMinutes(limit), time);
+        using var after = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken, timed.Token);
+
+        try
+        {
+            return await FinishAsync();
+        }
+        catch (OperationCanceledException) when (timed.IsCancellationRequested && !stoppingToken.IsCancellationRequested)
+        {
+            logger.LogWarning("Run {RunId} ran out of time sealing its {Step} step", recordRun.Id, draft.Step.Name);
+
+            return new AgentStepResult
+            {
+                Succeeded = false,
+                Detail = "Sealing the review ran out of time after "
+                    + $"{RunOptions.AsMinutes(limit)}. Retry it to try again.",
+                Outcome = AgentOutcome.Failed,
+                SessionId = draft.Watched.SessionId,
+                RanWith = draft.RanWith,
+            };
+        }
+
+        async Task<AgentStepResult> FinishAsync()
+        {
+            var afterToken = after.Token;
+            var step = recordRun.Steps[draft.Position];
+            var watched = draft.Watched;
+
+            var findingsCount = draft.FindingsPressed is not null && draft.PressesCount;
+
+            var numbered = findingsCount
+                ? RunEdits.NumberedFindings(recordRun, draft.Position, step, draft.FindingsPressed!)
+                : null;
+
+            var wroteWords = await StepFiles.WriteWordsAsync(
+                draft.Directory, draft.WordsFile, watched.Message, numbered, logger, recordRun.Id, afterToken);
+
+            var wordsLost = !wroteWords && step.Kind is RunStepKind.Review or RunStepKind.Check;
+            var verdict = wordsLost ? draft.Judged with { Succeeded = false } : draft.Judged;
+
+            var outcome = verdict.Succeeded ? RunStepState.Succeeded
+                : watched.Outcome == AgentOutcome.OutOfAllowance ? RunStepState.Interrupted
+                : RunStepState.Failed;
+
+            var recordDetail = outcome is not (RunStepState.Succeeded or RunStepState.FixRequested)
+                ? StepSentence.Explain(
+                    step, watched, draft.Judged, null, DiffSize.Nothing, commit: null,
+                    draft.Assignment.Role, draft.TouchedFiles, draft.Pressed)
+                    + (wordsLost
+                        ? " Its words could not be written to its file, so no later step could read them."
+                        : "")
+                : null;
+
+            await record.WriteAsync(
+                Marked(recordRun, draft.Position, outcome, draft.RanWith, recordDetail, time.GetUtcNow()),
+                draft.Directory,
+                afterToken);
+
+            IReadOnlyList<string> held = verdict.StageEverything
+                ? await HeldAsync(recordRun, brief, draft.Directory, afterToken)
+                : [];
+
+            var commit = await RecordAsync(
+                draft.Description,
+                recordRun,
+                draft.Position,
+                step,
+                draft.StepBase,
+                watched,
+                verdict,
+                null,
+                draft.WordsFile,
+                draft.Directory,
+                held,
+                afterToken);
+
+            var unsealed = commit is null && step.Kind is RunStepKind.Review or RunStepKind.Check;
+            var succeeded = verdict.Succeeded && !unsealed;
+
+            if (commit is not null)
+            {
+                await seal.PushAsync(recordRun, draft.Directory, afterToken);
+            }
+
+            var size = commit is null
+                ? DiffSize.Nothing
+                : await commits.MeasureAsync(draft.Directory, draft.StepBase, commit, afterToken);
+
+            var detail = StepSentence.Explain(
+                step, watched, draft.Judged, null, size, commit, draft.Assignment.Role, draft.TouchedFiles, draft.Pressed);
+
+            if (wordsLost)
+            {
+                detail += " Its words could not be written to its file, so no later step could read them.";
+            }
+            else if (unsealed)
+            {
+                detail += " Its words could not be sealed by a commit, so no later step could read them.";
+            }
+            else if (!wroteWords)
+            {
+                detail += " Its words could not be written to its file.";
+            }
+
+            if (commit is null)
+            {
+                held = [];
+            }
+
+            return new AgentStepResult
+            {
+                Succeeded = succeeded,
+                Held = held,
+                Detail = detail,
+                Commit = commit,
+                SessionId = watched.SessionId,
+                RanWith = draft.RanWith,
+                Outcome = watched.Outcome,
+                Verdict = succeeded ? draft.Pressed : null,
+                Findings = draft.PressesCount && !wordsLost && commit is not null ? numbered : null,
+                Flag = succeeded ? ReplyJudge.FlagOf(watched.Message) : null,
+            };
+        }
+    }
+
+    /// <summary>
+    /// Commits anything the round's two reviewers left besides their words, in one commit of its
+    /// own after both have ended, and hands back that commit (ADR-013 §5).
+    /// </summary>
+    public async Task<RoundLeftovers?> CommitRoundApartAsync(
+        Run run,
+        int position,
+        RunStep step,
+        string stepBase,
+        string directory,
+        TaskBrief brief,
+        string description,
+        CancellationToken cancellationToken)
+    {
+        IReadOnlyList<string> stray;
+
+        try
+        {
+            stray = await commits.ChangedPathsAsync(directory, cancellationToken);
+        }
+        catch (GitCommandException ex)
+        {
+            logger.LogWarning(ex, "Run {RunId} could not list what its reviewers left behind", run.Id);
+
+            return null;
+        }
+
+        if (stray.Count == 0)
+        {
+            return null;
+        }
+
+        var left = await HeldAsync(run, brief, directory, cancellationToken);
+
+        var apart = await seal.CommitAsync(
+            new StepSealRequest
+            {
+                Run = run,
+                Step = step,
+                Position = position,
+                StepBase = stepBase,
+                Directory = directory,
+                Verb = "Files left by the reviewers",
+                Outcome = step.State switch
+                {
+                    RunStepState.Succeeded => StepOutcome.Succeeded,
+                    RunStepState.Interrupted => StepOutcome.Interrupted,
+                    _ => StepOutcome.Failed,
+                },
+                StageEverything = false,
+                WithRecord = false,
+                AlsoStage = stray,
+                Agent = description,
+                Attempt = step.Attempt,
+                Held = left,
+            },
+            cancellationToken);
+
+        if (apart is null)
+        {
+            return null;
+        }
+
+        await seal.PushAsync(run, directory, cancellationToken);
+
+        return new RoundLeftovers(apart, left, stray);
+    }
+
     /// <summary>
     /// Runs the agent, and asks it once more in the same session when a Check or a Review finished
     /// without pressing its answer (ADR-010, addendum of 2026-10-23).
@@ -767,21 +1206,36 @@ public sealed class AgentStepRunner(
             : (commit, held, Array.Empty<string>());
     }
 
-    public async Task<string?> RecordCancelAsync(
+    public Task<string?> RecordCancelAsync(
         Run run,
         int position,
+        CancellationToken cancellationToken = default) =>
+        RecordCancelAsync(run, [position], cancellationToken);
+
+    public async Task<string?> RecordCancelAsync(
+        Run run,
+        IReadOnlyList<int> positions,
         CancellationToken cancellationToken = default)
     {
-        ArgumentOutOfRangeException.ThrowIfNegative(position);
-        ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(position, run.Steps.Count);
+        if (positions.Count == 0)
+        {
+            return null;
+        }
+
+        foreach (var position in positions)
+        {
+            ArgumentOutOfRangeException.ThrowIfNegative(position);
+            ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(position, run.Steps.Count);
+        }
 
         if (run.Directory is not { } directory)
         {
             return null;
         }
 
-        var step = run.Steps[position];
-        var name = step.Name.ToLowerInvariant();
+        var later = positions.Max();
+        var step = run.Steps[later];
+        var name = positions.Count > 1 ? "reviewers" : step.Name.ToLowerInvariant();
         string? commit;
 
         try
@@ -793,17 +1247,24 @@ public sealed class AgentStepRunner(
             var stepBase = await commits.HeadAsync(directory, cancellationToken);
             var description = await agents.Get(step.Agent ?? run.Agent).DescribeAsync(cancellationToken);
 
-            // The step normally puts its partner's words back itself; this is for a stop that did
+            // A step normally puts its partner's words back itself; this is for a stop that did
             // not let it, since the commit below stages everything and would record them as removed.
-            await ReviewerIsolation.RestoreAsync(run, position, directory, commits, cancellationToken);
+            foreach (var position in positions)
+            {
+                await ReviewerIsolation.RestoreAsync(run, position, directory, commits, cancellationToken);
+            }
 
-            // The record shows the run as the row is about to: this step cancelled and everything
-            // after it waiting, drawn as skipped, so the branch and the board agree once the row
+            // The record shows the run as the row is about to: these steps cancelled and everything
+            // after them waiting, drawn as skipped, so the branch and the board agree once the row
             // catches up.
-            await record.WriteAsync(
-                run.Cancelled(position, RunEdits.CancelledByAPerson, time.GetUtcNow()),
-                directory,
-                cancellationToken);
+            var cancelled = run;
+
+            foreach (var position in positions)
+            {
+                cancelled = cancelled.Cancelled(position, RunEdits.CancelledByAPerson, time.GetUtcNow());
+            }
+
+            await record.WriteAsync(cancelled, directory, cancellationToken);
 
             // Everything staged, whatever the kind: the agent was ended part-way, so what it left
             // is the attempt's only evidence. No words file and no session trailer, because an
@@ -813,7 +1274,7 @@ public sealed class AgentStepRunner(
                 {
                     Run = run,
                     Step = step,
-                    Position = position,
+                    Position = later,
                     StepBase = stepBase,
                     Directory = directory,
                     Verb = $"Cancelled {name}",

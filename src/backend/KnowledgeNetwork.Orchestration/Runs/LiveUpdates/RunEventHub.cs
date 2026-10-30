@@ -55,6 +55,12 @@ public interface IRunEventHub
     long Published(string runId);
 
     /// <summary>
+    /// How many times <see cref="Publish"/> was called for one step of a run, 0 for one that has
+    /// published none. Two steps of a round run side by side, so each has its own silence clock.
+    /// </summary>
+    long Published(string runId, int position);
+
+    /// <summary>
     /// Watches one run: first everything already published — the backlog, for a tab that opens
     /// mid-run — then every event published from here on. Ends on its own, without an exception,
     /// once <see cref="Close"/> is called for this run.
@@ -124,6 +130,9 @@ public sealed class RunEventHub(TimeProvider? time = null) : IRunEventHub
     public long Published(string runId) =>
         _streams.TryGetValue(runId, out var stream) ? stream.Published : 0;
 
+    public long Published(string runId, int position) =>
+        _streams.TryGetValue(runId, out var stream) ? stream.PublishedAt(position) : 0;
+
     public IAsyncEnumerable<RunPublishedEvent> WatchAsync(
         string runId, CancellationToken cancellationToken = default) =>
         Stream(runId).WatchAsync(cancellationToken);
@@ -160,6 +169,7 @@ public sealed class RunEventHub(TimeProvider? time = null) : IRunEventHub
         private readonly object _gate = new();
         private readonly List<RunPublishedEvent> _backlog = [];
         private readonly List<ChannelWriter<RunPublishedEvent>> _watchers = [];
+        private readonly Dictionary<int, long> _publishedByPosition = [];
         private long _backlogBytes;
         private long _nextSequence = 1;
         private long _published;
@@ -183,6 +193,15 @@ public sealed class RunEventHub(TimeProvider? time = null) : IRunEventHub
             }
         }
 
+        /// <summary>How many events one step of the run has published.</summary>
+        public long PublishedAt(int position)
+        {
+            lock (_gate)
+            {
+                return _publishedByPosition.GetValueOrDefault(position);
+            }
+        }
+
         public void Publish(int position, string step, AgentEvent @event)
         {
             RunPublishedEvent published;
@@ -191,6 +210,7 @@ public sealed class RunEventHub(TimeProvider? time = null) : IRunEventHub
             lock (_gate)
             {
                 _published++;
+                _publishedByPosition[position] = _publishedByPosition.GetValueOrDefault(position) + 1;
 
                 if (_closed)
                 {

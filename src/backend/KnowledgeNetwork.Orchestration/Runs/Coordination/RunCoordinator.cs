@@ -1101,13 +1101,25 @@ public sealed class RunCoordinator(
             return notResting;
         }
 
-        // The ended step is the run's one step that failed, was interrupted or was cancelled.
+        // The ended step is the run's one step that failed, was interrupted or was cancelled, or
+        // every reviewer of its round that did not succeed (ADR-013 §5).
         if (run.CurrentPosition is not { } position)
         {
             return PersonActionResult.Refused("This run has no step to retry.");
         }
 
-        var step = run.Steps[position];
+        var pair = ReviewPair.Containing(run, position);
+        var positions = pair is { } round
+            ? ReviewPair.NotSucceeded(run, round)
+            : [position];
+
+        if (positions.Count == 0)
+        {
+            return PersonActionResult.Refused("This run has no step to retry.");
+        }
+
+        var lead = positions[0];
+        var step = run.Steps[lead];
 
         // Prepare has no working copy to go back to, and neither has a run that never made one.
         if (step.Kind == RunStepKind.Prepare || run.Directory is not { Length: > 0 } directory)
@@ -1130,12 +1142,22 @@ public sealed class RunCoordinator(
         // A tool's or an agent's step that started but recorded no starting point cannot be
         // taken back to the point it began at (#190). A step that ended before it began changed
         // nothing, and a person's step never started.
-        var wentBack = step.Performer != RunPerformer.Person && step.StartedAt is not null;
+        var wentBack = positions.Any(at =>
+            run.Steps[at].Performer != RunPerformer.Person && run.Steps[at].StartedAt is not null);
 
-        if (wentBack && step.StartCommit is not { Length: > 0 })
+        if (wentBack && positions.Any(at =>
+                run.Steps[at].Performer != RunPerformer.Person
+                && run.Steps[at].StartedAt is not null
+                && run.Steps[at].StartCommit is not { Length: > 0 }))
         {
             return PersonActionResult.Refused("This step started but recorded no starting point, so it cannot be retried.");
         }
+
+        // A pair goes back to the round's last commit, which holds the code both reviewed; with
+        // neither having recorded a commit, that is the commit both started from (ADR-013 §5).
+        var goBack = pair is { } reviewed
+            ? RoundLastCommit(run, reviewed)
+            : step.StartCommit;
 
         var name = Name(step);
         var attempt = step.Attempt;
@@ -1143,19 +1165,23 @@ public sealed class RunCoordinator(
 
         try
         {
-            // A reviewer stopped with its partner's words still moved aside leaves the working copy
-            // without them, and the commit below stages everything.
-            await _parts.RetryCommits.RestorePartnerAsync(run, position, directory, _stopping.Token);
+            foreach (var at in positions)
+            {
+                // A reviewer stopped with its partner's words still moved aside leaves the working
+                // copy without them, and the commit below stages everything.
+                await _parts.RetryCommits.RestorePartnerAsync(run, at, directory, _stopping.Token);
+            }
 
             // What the ended attempt left is committed, never discarded.
             if (await commits.AnythingChangedAsync(directory, _stopping.Token))
             {
-                await _parts.RetryCommits.CommitLeftBehindAsync(run, position, step, directory, attempt, _stopping.Token);
+                await _parts.RetryCommits.CommitLeftBehindAsync(run, lead, step, directory, attempt, _stopping.Token);
             }
 
-            if (wentBack)
+            if (wentBack && goBack is { Length: > 0 })
             {
-                await _parts.RetryCommits.GoBackAsync(run, position, step, directory, name, attempt, _stopping.Token);
+                await _parts.RetryCommits.GoBackAsync(
+                    run, lead, step, directory, name, attempt, goBack, _stopping.Token);
             }
 
             head = step.Performer == RunPerformer.Person
@@ -1171,8 +1197,16 @@ public sealed class RunCoordinator(
                 + "so far are kept, and it can be retried again.");
         }
 
-        // The attempt goes up and the step's fields are cleared; a person's step goes back to Waiting.
-        if (_parts.StepMoves.Moving(id, position, StepEvent.Retry, startCommit: head) is not { } moved)
+        // The attempt goes up and each step's fields are cleared; a person's step goes back to Waiting.
+        var moved = positions.Count == 1
+            ? _parts.StepMoves.Moving(id, lead, StepEvent.Retry, startCommit: head)
+            : _parts.StepMoves.MovingAll(
+                id,
+                positions
+                    .Select(at => new StepMoveWrite { Position = at, Event = StepEvent.Retry, StartCommit = head })
+                    .ToList());
+
+        if (moved is null)
         {
             return PersonActionResult.Refused(
                 "The run could not be moved back to the step, so it was not retried. What it "
@@ -1483,6 +1517,17 @@ public sealed class RunCoordinator(
     }
 
     internal static string Name(RunStep step) => step.Name.ToLowerInvariant();
+
+    /// <summary>
+    /// The commit the round ended on: the later reviewer's when it recorded one, otherwise the
+    /// earlier reviewer's, and the commit both started from when neither did.
+    /// </summary>
+    private static string? RoundLastCommit(Run run, (int First, int Second) pair) =>
+        new[] { pair.Second, pair.First }
+            .Select(position => run.Steps[position].Commit)
+            .FirstOrDefault(commit => commit is { Length: > 0 })
+        ?? run.Steps[pair.Second].StartCommit
+        ?? run.Steps[pair.First].StartCommit;
 
     public void Dispose()
     {

@@ -72,6 +72,41 @@ public sealed class RunTests
     }
 
     [Fact]
+    public void State_EarlierReviewerFailedAndLaterInterrupted_IsFailed()
+    {
+        // A round's two reviewers may hold an ending each, and the first in list order decides.
+        var run = RunBuilder.WithSteps(
+            StepBuilder.Edit(),
+            StepBuilder.Review().InTheBlock(RunStepBlockPart.Reviews).InsertedBy(RunStepOrigin.ReviewLoop, 1),
+            StepBuilder.Review().InTheBlock(RunStepBlockPart.Reviews)
+                .InsertedBy(RunStepOrigin.ReviewLoop, 1).AsReviewer(ReviewerRole.Second),
+            StepBuilder.Land())
+            .Build()
+            .Succeeded(0, "Edited.")
+            .Failed(1, "The reviewer failed.")
+            .Interrupted(2, "The tool stopped.");
+
+        run.State.ShouldBe(RunState.Failed);
+    }
+
+    [Fact]
+    public void State_EarlierReviewerInterruptedAndLaterFailed_IsInterrupted()
+    {
+        var run = RunBuilder.WithSteps(
+            StepBuilder.Edit(),
+            StepBuilder.Review().InTheBlock(RunStepBlockPart.Reviews).InsertedBy(RunStepOrigin.ReviewLoop, 1),
+            StepBuilder.Review().InTheBlock(RunStepBlockPart.Reviews)
+                .InsertedBy(RunStepOrigin.ReviewLoop, 1).AsReviewer(ReviewerRole.Second),
+            StepBuilder.Land())
+            .Build()
+            .Succeeded(0, "Edited.")
+            .Interrupted(1, "The tool stopped.")
+            .Failed(2, "The reviewer failed.");
+
+        run.State.ShouldBe(RunState.Interrupted);
+    }
+
+    [Fact]
     public void State_PrepareWaiting_IsQueued()
     {
         // A run stored and not started has made no move, so every step waits. Idle is a run between

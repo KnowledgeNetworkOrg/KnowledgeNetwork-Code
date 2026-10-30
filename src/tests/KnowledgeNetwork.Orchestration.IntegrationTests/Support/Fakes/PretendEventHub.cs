@@ -22,10 +22,24 @@ internal sealed class PretendEventHub : IRunEventHub
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, long> _published =
         new(StringComparer.OrdinalIgnoreCase);
 
-    public void Publish(string runId, int position, string step, AgentEvent @event) =>
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, System.Collections.Concurrent.ConcurrentDictionary<int, long>> _publishedByPosition =
+        new(StringComparer.OrdinalIgnoreCase);
+
+    public void Publish(string runId, int position, string step, AgentEvent @event)
+    {
         _published.AddOrUpdate(runId, 1, (_, count) => count + 1);
 
+        _publishedByPosition
+            .GetOrAdd(runId, _ => new System.Collections.Concurrent.ConcurrentDictionary<int, long>())
+            .AddOrUpdate(position, 1, (_, count) => count + 1);
+    }
+
     public long Published(string runId) => _published.GetValueOrDefault(runId);
+
+    public long Published(string runId, int position) =>
+        _publishedByPosition.TryGetValue(runId, out var byPosition)
+            ? byPosition.GetValueOrDefault(position)
+            : 0;
 
     public async IAsyncEnumerable<RunPublishedEvent> WatchAsync(
         string runId, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken = default)

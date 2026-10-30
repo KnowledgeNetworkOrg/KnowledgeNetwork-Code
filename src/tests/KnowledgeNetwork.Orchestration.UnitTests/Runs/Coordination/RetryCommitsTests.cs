@@ -29,7 +29,7 @@ public sealed class RetryCommitsTests
         var run = Run();
         var step = run.Steps[2] with { StartCommit = Start };
 
-        await Commits(commits).GoBackAsync(run, 2, step, Directory, "edit", 1, CancellationToken.None);
+        await Commits(commits).GoBackAsync(run, 2, step, Directory, "edit", 1, Start, CancellationToken.None);
 
         await commits.Received(1).RestoreAsync(Directory, Start, Arg.Any<CancellationToken>());
         await commits.Received(1).WriteAsync(
@@ -58,7 +58,7 @@ public sealed class RetryCommitsTests
         await stopping.CancelAsync();
 
         await Should.ThrowAsync<GitCommandException>(() =>
-            Commits(commits).GoBackAsync(run, 2, step, Directory, "edit", 1, stopping.Token));
+            Commits(commits).GoBackAsync(run, 2, step, Directory, "edit", 1, Start, stopping.Token));
 
         await commits.Received(1).RestoreAsync(Directory, Tip, CancellationToken.None);
     }

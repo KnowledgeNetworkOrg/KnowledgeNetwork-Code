@@ -1304,12 +1304,27 @@ public sealed record Run
     {
         get
         {
-            // First, so a person's decision is never read as a fault by the rule below it.
-            if (Steps.Any(step => step.State == RunStepState.Cancelled)) return RunState.Cancelled;
-            if (Steps.Any(step => step.State == RunStepState.Interrupted)) return RunState.Interrupted;
-            if (Steps.Any(step => step.State == RunStepState.Failed)) return RunState.Failed;
-            if (Steps.Any(step => step.State == RunStepState.Paused)) return RunState.Paused;
+            // While a step runs the run is working, which a round's two reviewers both are.
             if (Steps.Any(step => step.State == RunStepState.Running)) return RunState.Working;
+
+            // The first step in list order that the run cannot move past decides, so a round's two
+            // reviewers may hold different endings and the earlier one's stands (ADR-013 §5).
+            for (var position = 0; position < Steps.Count; position++)
+            {
+                switch (Steps[position].State)
+                {
+                    // A person's decision is an ending of its own, never a fault.
+                    case RunStepState.Cancelled:
+                        return RunState.Cancelled;
+                    case RunStepState.Interrupted:
+                        return RunState.Interrupted;
+                    case RunStepState.Failed:
+                        return RunState.Failed;
+                    case RunStepState.Paused:
+                        return RunState.Paused;
+                }
+            }
+
             if (Steps.All(step => step.State.IsDone())) return RunState.Finished;
             if (Steps[0].State == RunStepState.Waiting) return RunState.Queued;
 

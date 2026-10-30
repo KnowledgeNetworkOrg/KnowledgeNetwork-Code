@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using KnowledgeNetwork.Orchestration.Git;
 using KnowledgeNetwork.Orchestration.Runs.BranchRecord;
 using KnowledgeNetwork.Orchestration.Runs.RunModel;
@@ -17,6 +18,13 @@ namespace KnowledgeNetwork.Orchestration.Runs.StepRunning;
 /// </remarks>
 public sealed class ReviewerIsolation : IAsyncDisposable
 {
+    /// <summary>
+    /// One gate per run, held while the record page is deleted, rebuilt or put back, because both
+    /// reviewers of a round may set themselves apart at the same time.
+    /// </summary>
+    private static readonly ConcurrentDictionary<string, SemaphoreSlim> Gates =
+        new(StringComparer.OrdinalIgnoreCase);
+
     private readonly Run _run;
     private readonly string _directory;
     private readonly string _wordsPath;
@@ -25,6 +33,7 @@ public sealed class ReviewerIsolation : IAsyncDisposable
     private readonly IRunRecordFile _record;
     private readonly IStepCommits? _commits;
     private readonly ILogger _logger;
+    private readonly SemaphoreSlim _gate;
 
     private ReviewerIsolation(
         Run run,
@@ -34,7 +43,8 @@ public sealed class ReviewerIsolation : IAsyncDisposable
         string? aside,
         IRunRecordFile record,
         IStepCommits? commits,
-        ILogger logger)
+        ILogger logger,
+        SemaphoreSlim gate)
     {
         _run = run;
         _directory = directory;
@@ -44,13 +54,20 @@ public sealed class ReviewerIsolation : IAsyncDisposable
         _record = record;
         _commits = commits;
         _logger = logger;
+        _gate = gate;
     }
 
     /// <summary>
     /// A Review's partner once it has ended, or null for any other step and for a Review whose
     /// partner has not run yet, which has no words to keep from it.
     /// </summary>
-    public static (int Position, RunStep Step)? EndedPartnerOf(Run run, int position)
+    public static (int Position, RunStep Step)? EndedPartnerOf(Run run, int position) =>
+        PartnerOf(run, position) is { } partner
+        && partner.Step.State is not (RunStepState.Waiting or RunStepState.Running)
+            ? partner
+            : null;
+
+    private static (int Position, RunStep Step)? PartnerOf(Run run, int position)
     {
         if (run.Steps[position].Kind != RunStepKind.Review
             || LoopRules.PartnerOf(run, position) is not { } at)
@@ -58,14 +75,7 @@ public sealed class ReviewerIsolation : IAsyncDisposable
             return null;
         }
 
-        var partner = run.Steps[at];
-
-        if (partner.State is RunStepState.Waiting or RunStepState.Running)
-        {
-            return null;
-        }
-
-        return (at, partner);
+        return (at, run.Steps[at]);
     }
 
     /// <summary>
@@ -81,56 +91,76 @@ public sealed class ReviewerIsolation : IAsyncDisposable
         CancellationToken cancellationToken,
         IStepCommits? commits = null)
     {
-        if (EndedPartnerOf(run, position) is not { } partner)
+        if (PartnerOf(run, position) is not { } partner)
         {
             return null;
         }
 
-        var wordsPath = StepFiles.PathOf(run, partner.Step.Id, partner.Step);
-        var words = GitPaths.OnDisk(directory, wordsPath);
-        string? aside = null;
+        var gate = Gates.GetOrAdd(run.Id, _ => new SemaphoreSlim(1, 1));
 
-        // Deleted before the rebuild, and before anything is moved, because the rebuild swallows disk
-        // errors: a write that fails then leaves no page rather than the old one with the partner's
-        // ending, and a delete that fails stops the review with nothing moved.
-        var page = GitPaths.OnDisk(directory, RunRecordFile.RelativePathOf(run));
-
-        if (File.Exists(page))
-        {
-            File.Delete(page);
-        }
-
-        if (File.Exists(words))
-        {
-            // Outside the working copy, so the file is neither in the reviewer's reach nor a change
-            // in what git sees.
-            aside = Path.Combine(Path.GetTempPath(), $"kn-aside-{Guid.NewGuid():N}.md");
-
-            File.Move(words, aside);
-        }
+        await gate.WaitAsync(cancellationToken);
 
         try
         {
-            await record.WriteAsync(run.Unended(partner.Position), directory, cancellationToken);
-        }
-        catch when (aside is not null)
-        {
-            // A cancel landing between the move and the rebuild leaves no isolation to put it back.
-            // Best effort, so the first failure is the one reported; a later Retry or cancel commit
-            // restores the file from the branch's last commit if this move fails too.
+            var wordsPath = StepFiles.PathOf(run, partner.Step.Id, partner.Step);
+            var words = GitPaths.OnDisk(directory, wordsPath);
+
+            // A partner still waiting has not run. One still running has words to keep only when a
+            // retry left them in the working copy, which is when both reviewers run again.
+            if (partner.Step.State == RunStepState.Waiting
+                || (partner.Step.State == RunStepState.Running && !File.Exists(words)))
+            {
+                return null;
+            }
+
+            string? aside = null;
+
+            // Deleted before the rebuild, and before anything is moved, because the rebuild swallows disk
+            // errors: a write that fails then leaves no page rather than the old one with the partner's
+            // ending, and a delete that fails stops the review with nothing moved.
+            var page = GitPaths.OnDisk(directory, RunRecordFile.RelativePathOf(run));
+
+            if (File.Exists(page))
+            {
+                File.Delete(page);
+            }
+
+            if (File.Exists(words))
+            {
+                // Outside the working copy, so the file is neither in the reviewer's reach nor a change
+                // in what git sees.
+                aside = Path.Combine(Path.GetTempPath(), $"kn-aside-{Guid.NewGuid():N}.md");
+
+                File.Move(words, aside);
+            }
+
             try
             {
-                File.Move(aside, words, overwrite: true);
+                await record.WriteAsync(run.Unended(partner.Position), directory, cancellationToken);
             }
-            catch (Exception ex) when (DiskErrors.Includes(ex))
+            catch when (aside is not null)
             {
-                logger.LogWarning(ex, "Run {RunId} could not put its partner's words back at {File}", run.Id, words);
+                // A cancel landing between the move and the rebuild leaves no isolation to put it back.
+                // Best effort, so the first failure is the one reported; a later Retry or cancel commit
+                // restores the file from the branch's last commit if this move fails too.
+                try
+                {
+                    File.Move(aside, words, overwrite: true);
+                }
+                catch (Exception ex) when (DiskErrors.Includes(ex))
+                {
+                    logger.LogWarning(ex, "Run {RunId} could not put its partner's words back at {File}", run.Id, words);
+                }
+
+                throw;
             }
 
-            throw;
+            return new ReviewerIsolation(run, directory, wordsPath, words, aside, record, commits, logger, gate);
         }
-
-        return new ReviewerIsolation(run, directory, wordsPath, words, aside, record, commits, logger);
+        finally
+        {
+            gate.Release();
+        }
     }
 
     /// <summary>
@@ -141,24 +171,33 @@ public sealed class ReviewerIsolation : IAsyncDisposable
     /// </remarks>
     public async ValueTask DisposeAsync()
     {
-        if (_aside is not null)
+        await _gate.WaitAsync(CancellationToken.None);
+
+        try
         {
-            try
+            if (_aside is not null)
             {
-                Directory.CreateDirectory(Path.GetDirectoryName(_words)!);
+                try
+                {
+                    Directory.CreateDirectory(Path.GetDirectoryName(_words)!);
 
-                File.Move(_aside, _words, overwrite: true);
-            }
-            catch (Exception ex) when (DiskErrors.Includes(ex))
-            {
-                _logger.LogWarning(
-                    ex, "Run {RunId} could not put its partner's words back at {File}", _run.Id, _words);
+                    File.Move(_aside, _words, overwrite: true);
+                }
+                catch (Exception ex) when (DiskErrors.Includes(ex))
+                {
+                    _logger.LogWarning(
+                        ex, "Run {RunId} could not put its partner's words back at {File}", _run.Id, _words);
 
-                await RestoreWordsFromHeadAsync();
+                    await RestoreWordsFromHeadAsync();
+                }
             }
+
+            await _record.WriteAsync(_run, _directory, CancellationToken.None);
         }
-
-        await _record.WriteAsync(_run, _directory, CancellationToken.None);
+        finally
+        {
+            _gate.Release();
+        }
     }
 
     /// <summary>

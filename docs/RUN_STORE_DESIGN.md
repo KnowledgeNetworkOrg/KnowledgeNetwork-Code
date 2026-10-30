@@ -1129,3 +1129,22 @@ The review loop no longer pauses on a repeated finding, so a step no longer reco
   attempt's cutoff.
 - **The layout does not change.** The steps are stored as JSON, so neither field needs a new
   column. The store stays at version 11, and no run is wiped.
+
+## 28. Addendum, 2026-10-29 - several steps moved in one write (#417)
+
+A review round's two reviewers run side by side, so the store now writes both of their moves
+together (§5, §11; ADR-013 §5).
+
+- **`IRunStore.MoveAll`** moves several steps in list order in one transaction. Each move is
+  checked by `StepMoveTable` and by the order rule before it is applied, so the second Review of a
+  pair may start while the first is `Running`; every other step still waits for every step before
+  it. The other changes, a loop's added steps, are applied once after all the moves, and may add or
+  drop only directly after the last step that has left waiting, so they follow the round's later
+  reviewer even when a Retry runs only the earlier one.
+- **Every row is written after the whole run is known,** so each finish row carries its own
+  attempt's `BranchCommit` even when a later move carries the loop's change.
+- **Cost rows travel in the same transaction** when the caller gives them, so a round's two
+  endings and what they spent are recorded together. `Move` and `IStepCosts.Record` are otherwise
+  unchanged.
+- **The layout does not change.** `StepMoves` and `StepCosts` keep their columns. The store stays
+  at version 11, and no run is wiped.

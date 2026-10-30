@@ -1342,6 +1342,69 @@ public sealed class SqliteRunStoreTests : IDisposable
     }
 
     [Fact]
+    public void Move_SecondReviewerOfARound_StartsWhileItsPartnerRuns()
+    {
+        // The one exception to the order: a round's second reviewer starts with its first (ADR-013 §5).
+        var store = NewStore();
+        var run = store.Add(NewPairRun(), start: false);
+
+        MovedRun(store.Move(run.Id, 0, StepEvent.Start, startCommit: "c0ffee1"));
+
+        var moved = MovedRun(store.Move(run.Id, 1, StepEvent.Start, startCommit: "c0ffee1"));
+
+        moved.Steps[0].State.ShouldBe(RunStepState.Running);
+        moved.Steps[1].State.ShouldBe(RunStepState.Running);
+        store.Moves(run.Id).Count.ShouldBe(2);
+    }
+
+    [Fact]
+    public void MoveAll_TwoReviewersOfARound_StartsBothInOneWrite()
+    {
+        var store = NewStore();
+        var run = store.Add(NewPairRun(), start: false);
+
+        var moved = MovedRun(store.MoveAll(
+            run.Id,
+            [
+                new StepMoveWrite { Position = 0, Event = StepEvent.Start, StartCommit = "c0ffee1" },
+                new StepMoveWrite { Position = 1, Event = StepEvent.Start, StartCommit = "c0ffee1" },
+            ]));
+
+        moved.Steps[0].State.ShouldBe(RunStepState.Running);
+        moved.Steps[1].State.ShouldBe(RunStepState.Running);
+        store.Moves(run.Id).Select(move => move.PositionWhenWritten).ShouldBe([0, 1]);
+    }
+
+    [Fact]
+    public void MoveAll_FinishBothReviewers_RecordsEachMovesOwnCommit()
+    {
+        var store = NewStore();
+        var run = store.Add(NewPairRun(), start: false);
+
+        MovedRun(store.MoveAll(
+            run.Id,
+            [
+                new StepMoveWrite { Position = 0, Event = StepEvent.Start, StartCommit = "c0ffee1" },
+                new StepMoveWrite { Position = 1, Event = StepEvent.Start, StartCommit = "c0ffee1" },
+            ]));
+
+        MovedRun(store.MoveAll(
+            run.Id,
+            [
+                new StepMoveWrite { Position = 0, Event = StepEvent.Finish, Detail = "Reviewed the change." },
+                new StepMoveWrite { Position = 1, Event = StepEvent.Finish, Detail = "Reviewed the change." },
+            ],
+            otherChanges: current => current
+                .Recording(0, "aaaa111", "session-1")
+                .Recording(1, "bbbb222", "session-2")));
+
+        store.Moves(run.Id)
+            .TakeLast(2)
+            .Select(move => (move.ToState, move.BranchCommit))
+            .ShouldBe([(RunStepState.Succeeded, "aaaa111"), (RunStepState.Succeeded, "bbbb222")]);
+    }
+
+    [Fact]
     public void Move_NoStepAtThePosition_Refuses()
     {
         var store = NewStore();
@@ -2968,6 +3031,14 @@ public sealed class SqliteRunStoreTests : IDisposable
         (nameof(Run.Steps), "The step test covers step fields."),
         (nameof(Run.DroppedSteps), "A new run has none; Update_DropsAStepThatHasRecordedHistory_KeepsItAndItsRows covers dropped steps."),
     ];
+
+    private static Run NewPairRun() =>
+        RunBuilder.WithSteps(
+            StepBuilder.Review().InTheBlock(RunStepBlockPart.Reviews).InsertedBy(RunStepOrigin.ReviewLoop, 1),
+            StepBuilder.Review().InTheBlock(RunStepBlockPart.Reviews)
+                .InsertedBy(RunStepOrigin.ReviewLoop, 1).AsReviewer(ReviewerRole.Second),
+            StepBuilder.Land())
+            .Build();
 
     private static Run NewRun(string id = "a3f21b9c") =>
         RunBuilder.Usual()

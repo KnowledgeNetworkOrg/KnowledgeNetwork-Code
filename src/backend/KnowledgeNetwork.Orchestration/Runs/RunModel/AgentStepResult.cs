@@ -24,6 +24,12 @@ public sealed record AgentStepResult
     public AgentOutcome Outcome { get; init; }
 
     /// <summary>
+    /// The ending to record when it is not the one the outcome alone gives, such as a step the
+    /// silence watch stopped, which is <see cref="RunStepState.Interrupted"/>.
+    /// </summary>
+    public RunStepState? EndingState { get; init; }
+
+    /// <summary>
     /// What a Review step's reviewer pressed as its verdict. Null for every other kind, and for a
     /// review that gave none.
     /// </summary>

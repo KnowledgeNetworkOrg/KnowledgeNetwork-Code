@@ -227,6 +227,13 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts, IJudgeSessions
         using var connection = OpenConnection();
         using var transaction = connection.BeginTransaction(deferred: false);
 
+        InsertCost(connection, transaction, cost);
+
+        transaction.Commit();
+    }
+
+    /// <summary>Writes one cost row inside the caller's transaction (§14).</summary>
+    private static void InsertCost(SqliteConnection connection, SqliteTransaction transaction, StepCost cost) =>
         connection.Execute(
             """
             INSERT INTO StepCosts
@@ -268,9 +275,6 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts, IJudgeSessions
                 ReasoningTokens = cost.Usage?.ReasoningTokens,
             },
             transaction);
-
-        transaction.Commit();
-    }
 
     public int Begin(JudgeSessionStart start)
     {
@@ -591,19 +595,133 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts, IJudgeSessions
                 current, step.State, $"The {step.Name} step is {step.State}, and {@event} is not a move it can make from there.");
         }
 
-        // The table sees one step; the order is the run's (STEP_MOVES_SPEC.md §2).
-        if (Begins(@event) && current.Steps.Take(position).FirstOrDefault(Undone) is { } before)
+        // The table sees one step; the order is the run's (STEP_MOVES_SPEC.md §2). The second
+        // Review of a pair is the one exception, because it starts with its partner.
+        if (Begins(@event)
+            && FirstUndoneBefore(current.Steps, position) is { } before
+            && !ReviewPair.SecondMayStartWhileBeforeRuns(current, position))
         {
             transaction.Rollback();
 
             return new MoveResult.Refused(
-                current, step.State, $"The {step.Name} step cannot begin while the {before.Name} step before it is {before.State}.");
+                current,
+                step.State,
+                $"The {step.Name} step cannot begin while the {current.Steps[before].Name} step before it is {current.Steps[before].State}.");
         }
 
         // An exception from otherChanges leaves the transaction uncommitted, and disposing it rolls
         // it back, so nothing is written.
         var moved = MoveWithin(
             connection, transaction, current, position, @event, detail, startCommit, otherChanges, _time.GetUtcNow());
+
+        transaction.Commit();
+
+        return new MoveResult.Moved(moved);
+    }
+
+    public MoveResult MoveAll(
+        string id,
+        IReadOnlyList<StepMoveWrite> moves,
+        Func<Run, Run>? otherChanges = null,
+        IReadOnlyList<StepCost>? costs = null)
+    {
+        using var connection = OpenConnection();
+        using var transaction = connection.BeginTransaction(deferred: false);
+
+        var row = connection.QuerySingleOrDefault<RunRow>(
+            "SELECT * FROM Runs WHERE Id = @Id",
+            new { Id = id },
+            transaction);
+
+        if (row is null || !TryToRun(row, out var current))
+        {
+            transaction.Rollback();
+
+            return new MoveResult.NoSuchRun();
+        }
+
+        var moved = current;
+        var written = new List<(int Position, int StepId, RunStepState From, StepEvent Event, RunStepState To)>();
+
+        for (var index = 0; index < moves.Count; index++)
+        {
+            var write = moves[index];
+
+            if (write.Position < 0 || write.Position >= moved.Steps.Count)
+            {
+                transaction.Rollback();
+
+                return new MoveResult.Refused(
+                    current, null, $"The run has {current.Steps.Count} steps, and none at position {write.Position}.");
+            }
+
+            var step = moved.Steps[write.Position];
+
+            if (StepMoveTable.To(step, write.Event) is null)
+            {
+                transaction.Rollback();
+
+                return new MoveResult.Refused(
+                    current,
+                    step.State,
+                    $"The {step.Name} step is {step.State}, and {write.Event} is not a move it can make from there.");
+            }
+
+            if (Begins(write.Event)
+                && FirstUndoneBefore(moved.Steps, write.Position) is { } before
+                && !ReviewPair.SecondMayStartWhileBeforeRuns(moved, write.Position))
+            {
+                transaction.Rollback();
+
+                return new MoveResult.Refused(
+                    current,
+                    step.State,
+                    $"The {step.Name} step cannot begin while the {moved.Steps[before].Name} step before it is {moved.Steps[before].State}.");
+            }
+
+            var to = StepMoveTable.To(step, write.Event)!.Value;
+
+            written.Add((write.Position, step.Id, step.State, write.Event, to));
+
+            moved = MoveWithin(
+                connection,
+                transaction,
+                moved,
+                write.Position,
+                write.Event,
+                write.Detail,
+                write.StartCommit,
+                index == moves.Count - 1 ? otherChanges : null,
+                _time.GetUtcNow(),
+                writeMove: false);
+        }
+
+        // Every row is written after the whole run is known, so a pair's earlier ending records the
+        // commit that ending made even though its loop's change rides the later move.
+        foreach (var (position, stepId, from, @event, to) in written)
+        {
+            var step = moved.Steps[position];
+
+            InsertMoveRow(
+                connection,
+                transaction,
+                moved.Id,
+                position,
+                stepId,
+                from,
+                @event,
+                to,
+                to == RunStepState.Running ? step.StartCommit : step.Commit,
+                _time.GetUtcNow());
+        }
+
+        if (costs is not null)
+        {
+            foreach (var cost in costs)
+            {
+                InsertCost(connection, transaction, cost);
+            }
+        }
 
         transaction.Commit();
 
@@ -768,6 +886,20 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts, IJudgeSessions
     private static bool Undone(RunStep step) =>
         step.State is not (RunStepState.Succeeded or RunStepState.FixRequested);
 
+    /// <summary>The first position before <paramref name="position"/> whose step is not done.</summary>
+    private static int? FirstUndoneBefore(IReadOnlyList<RunStep> steps, int position)
+    {
+        for (var at = 0; at < position; at++)
+        {
+            if (Undone(steps[at]))
+            {
+                return at;
+            }
+        }
+
+        return null;
+    }
+
     /// <summary>
     /// Makes one move the table has already allowed: writes the run's row and appends the move, inside
     /// the caller's transaction.
@@ -783,7 +915,8 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts, IJudgeSessions
         string? detail,
         string? startCommit,
         Func<Run, Run>? otherChanges,
-        DateTimeOffset now)
+        DateTimeOffset now,
+        bool writeMove = true)
     {
         var from = current.Steps[position];
         var to = StepMoveTable.To(from, @event)
@@ -825,11 +958,38 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts, IJudgeSessions
             throw new InvalidOperationException(identity);
         }
 
-        var step = next.Steps[position];
-
         WriteRow(connection, transaction, next);
 
-        // Written by name, never as the enum's number (RUN_STORE_DESIGN.md §5).
+        if (writeMove)
+        {
+            InsertMoveRow(
+                connection,
+                transaction,
+                next.Id,
+                position,
+                from.Id,
+                from.State,
+                @event,
+                to,
+                to == RunStepState.Running ? next.Steps[position].StartCommit : next.Steps[position].Commit,
+                now);
+        }
+
+        return next;
+    }
+
+    /// <summary>Appends one move row, inside the caller's transaction (RUN_STORE_DESIGN.md §5).</summary>
+    private static void InsertMoveRow(
+        SqliteConnection connection,
+        SqliteTransaction transaction,
+        string runId,
+        int position,
+        int stepId,
+        RunStepState from,
+        StepEvent @event,
+        RunStepState to,
+        string? branchCommit,
+        DateTimeOffset now) =>
         connection.Execute(
             """
             INSERT INTO StepMoves
@@ -841,22 +1001,19 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts, IJudgeSessions
             """,
             new
             {
-                RunId = current.Id,
+                RunId = runId,
                 PositionWhenWritten = position,
-                StepId = from.Id,
-                FromState = from.State.ToString(),
+                StepId = stepId,
+                FromState = from.ToString(),
                 Event = @event.ToString(),
                 ToState = to.ToString(),
                 MovedAt = now.ToString("O", CultureInfo.InvariantCulture),
 
                 // Where the branch stood: the starting point on a start, and otherwise the commit this
                 // attempt ended on, which a retry clears so an earlier attempt's is never carried.
-                BranchCommit = to == RunStepState.Running ? step.StartCommit : step.Commit,
+                BranchCommit = branchCommit,
             },
             transaction);
-
-        return next;
-    }
 
     /// <summary>Writes a run's row, inside the caller's transaction. Its moves are not touched.</summary>
     private static void WriteRow(SqliteConnection connection, SqliteTransaction transaction, Run run) =>

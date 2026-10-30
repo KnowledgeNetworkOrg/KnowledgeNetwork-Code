@@ -240,20 +240,23 @@ public sealed class RunCancelling(
 
         try
         {
-            var step = run.Steps[position];
+            var positions = Cancelling(run, position);
+            var later = positions[^1];
+            var step = run.Steps[later];
             string? commit = null;
 
             // A cancel between steps lands on one that never started, so there is nothing to commit.
-            var started = step.StartedAt is not null;
+            var started = positions.Any(at => run.Steps[at].StartedAt is not null);
 
             // Only an agent's step leaves work to keep. Prepare has made no working copy yet, a
             // person's step has nothing but the words it never got, and landing never started.
-            if (started && step.Performer == RunPerformer.Agent && run.Directory is { Length: > 0 })
+            if (started && positions.All(at => run.Steps[at].Performer == RunPerformer.Agent)
+                && run.Directory is { Length: > 0 })
             {
                 try
                 {
                     // The application's token, not the run's: the run's is the one just cancelled.
-                    commit = await steps.RecordCancelAsync(run, position, recording.Token);
+                    commit = await steps.RecordCancelAsync(run, positions, recording.Token);
                 }
                 catch (Exception ex)
                 {
@@ -281,12 +284,14 @@ public sealed class RunCancelling(
                 detail = $"{cancelled} The draft pull request could not be closed in time; close it on GitHub.";
             }
 
-            if (stepMoves.Moving(
+            var cancels = positions
+                .Select(at => new StepMoveWrite { Position = at, Event = StepEvent.Cancel, Detail = detail })
+                .ToList();
+
+            if (stepMoves.MovingAll(
                     id,
-                    position,
-                    StepEvent.Cancel,
-                    detail,
-                    otherChanges: current => current.Recording(position, commit, sessionId: null)) is null)
+                    cancels,
+                    otherChanges: current => current.Recording(later, commit, sessionId: null)) is null)
             {
                 return runs.Find(id) is null
                     ? null
@@ -301,5 +306,23 @@ public sealed class RunCancelling(
         {
             events.Close(id);
         }
+    }
+
+    /// <summary>
+    /// The steps a cancel ends: both reviewers of a round running together, or the one step the
+    /// run rests at (ADR-013 §5).
+    /// </summary>
+    private static IReadOnlyList<int> Cancelling(Run run, int position)
+    {
+        if (ReviewPair.Containing(run, position) is not { } pair)
+        {
+            return [position];
+        }
+
+        var running = new[] { pair.First, pair.Second }
+            .Where(at => run.Steps[at].State == RunStepState.Running)
+            .ToList();
+
+        return running.Count > 1 ? running : [position];
     }
 }

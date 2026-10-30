@@ -64,6 +64,18 @@ public sealed partial class TestRulesTests
             "StartAsync_SilenceWatchOff_NeverStops",
             "Lets a wrong stop land on the watch's own thread before the check; it proves an absence."),
         (
+            "KnowledgeNetwork.Orchestration.IntegrationTests/Runs/Coordination/RunCoordinatorStartAsyncReviewPairTests.cs",
+            "StartAsync_AReviewerGoesSilent_TheOtherRunsToItsEndAndBothAreRecorded",
+            "A stand-in reviewer that holds until the test's silence watch cancels it; the wait is unbounded on purpose."),
+        (
+            "KnowledgeNetwork.Orchestration.IntegrationTests/Runs/Coordination/RunCoordinatorStartAsyncReviewPairTests.cs",
+            "CancelAsync_WhileBothReviewersRun_CancelsBoth",
+            "A stand-in reviewer that holds until the test cancels it; the wait is unbounded on purpose."),
+        (
+            "KnowledgeNetwork.Orchestration.IntegrationTests/Runs/Coordination/RunCoordinatorStartAsyncReviewPairTests.cs",
+            "Dispose_OneReviewerHasEndedWhileTheOtherRuns_InterruptsBothWithoutSealingItsWords",
+            "A stand-in reviewer that holds until the test disposes the coordinator; the wait is unbounded on purpose."),
+        (
             "KnowledgeNetwork.Orchestration.IntegrationTests/Support/Builders/AgentStepRunnerTestsBase.StandIns.cs",
             "WriteAsync",
             "A stand-in commit that holds until the test cancels it; the wait is unbounded on purpose."),

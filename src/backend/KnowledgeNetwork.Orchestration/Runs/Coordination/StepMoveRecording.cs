@@ -60,4 +60,43 @@ public sealed class StepMoveRecording(
                 throw new UnreachableException();
         }
     }
+
+    /// <summary>
+    /// Moves several steps in one write, saying so when one of them is refused rather than throwing.
+    /// </summary>
+    /// <returns>The run as stored after every move, or null when one was refused or the run is gone.</returns>
+    internal Run? MovingAll(
+        string runId,
+        IReadOnlyList<StepMoveWrite> moves,
+        Func<Run, Run>? otherChanges = null,
+        IReadOnlyList<StepCost>? costs = null)
+    {
+        switch (runs.MoveAll(runId, moves, otherChanges, costs))
+        {
+            case MoveResult.Moved moved:
+                return moved.Run;
+
+            case MoveResult.Refused refused when refused.Run.State.IsEnded():
+                logger.LogInformation(
+                    "Run {RunId} had already ended, so {Count} steps were not moved: {Detail}",
+                    runId, moves.Count, refused.Detail);
+
+                return null;
+
+            case MoveResult.Refused refused:
+                logger.LogError(
+                    "Run {RunId} could not move {Count} steps, because it is {State}: {Detail}",
+                    runId, moves.Count, refused.State, refused.Detail);
+
+                events.Close(runId);
+
+                return null;
+
+            case MoveResult.NoSuchRun:
+                return null;
+
+            default:
+                throw new UnreachableException();
+        }
+    }
 }

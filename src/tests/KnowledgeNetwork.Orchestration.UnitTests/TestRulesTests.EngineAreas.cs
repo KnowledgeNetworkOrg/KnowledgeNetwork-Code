@@ -218,7 +218,7 @@ public sealed partial class TestRulesTests
         // Every write and push call in the run engine, by file and receiver, with how many times
         // that file makes it. A call a file does not name, or one more than it names, fails. The
         // receiver is counted rather than skipped, so a renamed store cannot slip past: four
-        // IStepCommits writes, two direct pushes, six pushes through the seal, eight other writes.
+        // IStepCommits writes, two direct pushes, eight pushes through the seal, eight other writes.
         // The raw count below is the second net: it sees a call whatever its receiver, so a
         // `commits!.WriteAsync(` or a call through a cast cannot be missed by the receiver scan.
         (string File, string Call, int Count)[] named =
@@ -229,8 +229,8 @@ public sealed partial class TestRulesTests
             ("Coordination/ConflictJudge.cs", "commits.WriteAsync(", 1),
             ("Coordination/RetryCommits.cs", "commits.WriteAsync(", 1),
             ("Coordination/RetryCommits.cs", "seal.PushAsync(", 2),
-            ("StepRunning/AgentStepRunner.cs", "record.WriteAsync(", 2),
-            ("StepRunning/AgentStepRunner.cs", "seal.PushAsync(", 2),
+            ("StepRunning/AgentStepRunner.cs", "record.WriteAsync(", 3),
+            ("StepRunning/AgentStepRunner.cs", "seal.PushAsync(", 4),
             ("StepRunning/LandingStep.cs", "commits.WriteAsync(", 1),
             ("StepRunning/LandingStep.cs", "commits.PushAsync(", 1),
             ("StepRunning/PersonStepRunner.cs", "record.WriteAsync(", 2),

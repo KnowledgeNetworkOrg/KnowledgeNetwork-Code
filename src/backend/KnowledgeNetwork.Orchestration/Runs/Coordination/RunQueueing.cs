@@ -39,16 +39,23 @@ public sealed class RunQueueing(
     private sealed record Hold(string RunId, int StepId);
 
     /// <summary>
-    /// The last move of an interrupted run, read once for the step and attempt that ended it.
+    /// The moves that ended the resting run's blocking step and, when that step is a Review, its
+    /// round's partner, read once for the positions and attempts that ended them.
     /// </summary>
     /// <remarks>
-    /// An interrupted run makes no move until it is retried, which starts a new attempt, so the
-    /// move read for one ending stays true for as long as that ending stands. Without this, every
-    /// look at the queue would read the whole history of every interrupted run again.
+    /// A resting run makes no move until it is retried, which starts a new attempt, so the moves
+    /// read for one ending stay true for as long as that ending stands. Without this, every look at
+    /// the queue would read the whole history of every resting run again.
     /// </remarks>
-    private sealed record Ending(int Position, int Attempt, StepMove? Last);
+    private sealed record Ending(
+        int Position,
+        int Attempt,
+        int? PartnerPosition,
+        int? PartnerAttempt,
+        StepMove? Last,
+        StepMove? PartnerLast);
 
-    /// <summary>The interrupted runs' endings already read, by run id.</summary>
+    /// <summary>The resting runs' endings already read, by run id.</summary>
     private readonly ConcurrentDictionary<string, Ending> _endings =
         new(StringComparer.OrdinalIgnoreCase);
 
@@ -66,40 +73,41 @@ public sealed class RunQueueing(
         [.. stored.Where(IsQueued).OrderBy(run => run.StartedAt).ThenBy(run => run.Id, StringComparer.Ordinal)];
 
     /// <summary>
-    /// The steps holding the queue: a run is interrupted, its last move says the allowance ran out,
-    /// and no person has released the queue since that move.
+    /// The steps holding the queue: a run rests at a step, the move that ended that step or its
+    /// round's partner says the allowance ran out, and no person has released the queue since that
+    /// move.
     /// </summary>
     /// <remarks>
-    /// Read from the run's last move rather than from its step, because the move is the record that
-    /// the allowance, and not the tool stopping, ended it. A run retried or discarded stops being
-    /// interrupted or stops existing, which is what ends its hold.
+    /// Read from the moves rather than from the state, because the move is the record that the
+    /// allowance, and not the tool stopping, ended it. A round's partner writes its move after the
+    /// blocking reviewer's, so the run's last move is not always the one that ended it, and the
+    /// partner's allowance move may be the only one. A run retried or discarded stops resting or
+    /// stops existing, which is what ends its hold.
     /// </remarks>
     private List<Hold> HoldingRuns(IReadOnlyList<Run> stored)
     {
         var holds = new List<Hold>();
-        var interrupted = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var resting = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         foreach (var run in stored)
         {
-            if (run.State != RunState.Interrupted || run.CurrentPosition is not { } position)
+            if (run.State is not (RunState.Failed or RunState.Interrupted or RunState.Paused)
+                || run.CurrentPosition is not { } position)
             {
                 continue;
             }
 
-            interrupted.Add(run.Id);
+            resting.Add(run.Id);
 
-            var attempt = run.Steps[position].Attempt;
+            var ending = EndingFor(run, position);
 
-            if (!_endings.TryGetValue(run.Id, out var ending)
-                || ending.Position != position
-                || ending.Attempt != attempt)
-            {
-                var moves = runs.Moves(run.Id);
+            var last = ending.Last is { Event: StepEvent.RunOutOfAllowance } endedHere
+                ? endedHere
+                : ending.PartnerLast is { Event: StepEvent.RunOutOfAllowance } endedThere
+                    ? endedThere
+                    : null;
 
-                ending = _endings[run.Id] = new Ending(position, attempt, moves.Count == 0 ? null : moves[^1]);
-            }
-
-            if (ending.Last is not { Event: StepEvent.RunOutOfAllowance } last)
+            if (last is null)
             {
                 continue;
             }
@@ -116,16 +124,45 @@ public sealed class RunQueueing(
             }
         }
 
-        // A run retried or discarded since is no longer interrupted, and its ending is forgotten.
+        // A run retried or discarded since is no longer resting, and its ending is forgotten.
         foreach (var id in _endings.Keys)
         {
-            if (!interrupted.Contains(id))
+            if (!resting.Contains(id))
             {
                 _endings.TryRemove(id, out _);
             }
         }
 
         return holds;
+    }
+
+    /// <summary>The ending already read for the run's blocking step and its partner, or a fresh read.</summary>
+    private Ending EndingFor(Run run, int position)
+    {
+        var partner = LoopRules.PartnerOf(run, position);
+        var attempt = run.Steps[position].Attempt;
+        var partnerAttempt = partner is { } partnerAt ? run.Steps[partnerAt].Attempt : (int?)null;
+
+        if (_endings.TryGetValue(run.Id, out var ending)
+            && ending.Position == position
+            && ending.Attempt == attempt
+            && ending.PartnerPosition == partner
+            && ending.PartnerAttempt == partnerAttempt)
+        {
+            return ending;
+        }
+
+        var moves = runs.Moves(run.Id);
+        var stepId = run.Steps[position].Id;
+        var partnerStepId = partner is { } at ? run.Steps[at].Id : (int?)null;
+
+        return _endings[run.Id] = new Ending(
+            position,
+            attempt,
+            partner,
+            partnerAttempt,
+            moves.LastOrDefault(move => move.StepId == stepId),
+            partnerStepId is { } id ? moves.LastOrDefault(move => move.StepId == id) : null);
     }
 
     /// <summary>Listens for the limit changing, once. Called with <see cref="_queue"/> held.</summary>

@@ -31,7 +31,8 @@ public sealed class SilenceWatchLoop(
         int noteMinutes,
         SilenceWatch watch,
         CancellationTokenSource silenced,
-        CancellationToken until)
+        CancellationToken until,
+        bool note = true)
     {
         try
         {
@@ -39,9 +40,9 @@ public sealed class SilenceWatchLoop(
             {
                 await Task.Delay(SilencePoll, time, until);
 
-                switch (watch.Look(events.Published(runId), power.Read()))
+                switch (watch.Look(events.Published(runId, position), power.Read()))
                 {
-                    case SilenceVerdict.Note:
+                    case SilenceVerdict.Note when note:
                         runs.Update(
                             runId,
                             run => run.WithStep(
@@ -50,7 +51,7 @@ public sealed class SilenceWatchLoop(
 
                         break;
 
-                    case SilenceVerdict.Unnoted:
+                    case SilenceVerdict.Unnoted when note:
                         runs.Update(runId, run => run.WithStep(position, step => step with { Detail = null }));
 
                         break;

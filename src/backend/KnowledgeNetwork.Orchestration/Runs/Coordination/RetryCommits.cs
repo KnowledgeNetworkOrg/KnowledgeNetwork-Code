@@ -14,11 +14,19 @@ public sealed class RetryCommits(
     /// Restores the starting point's files and marks the go-back with a commit whose tree equals it.
     /// Nothing is reset and nothing is force-pushed.
     /// </summary>
-    internal async Task GoBackAsync(Run run, int position, RunStep step, string directory, string name, int attempt, CancellationToken token)
+    internal async Task GoBackAsync(
+        Run run,
+        int position,
+        RunStep step,
+        string directory,
+        string name,
+        int attempt,
+        string startCommit,
+        CancellationToken token)
     {
         var tip = await commits.HeadAsync(directory, token);
 
-        await commits.RestoreAsync(directory, step.StartCommit!, token);
+        await commits.RestoreAsync(directory, startCommit, token);
 
         try
         {
@@ -28,7 +36,7 @@ public sealed class RetryCommits(
                     Directory = directory,
                     Subject = $"Retry {name} {StepSeal.CardWords(run)} — attempt {attempt + 1}",
                     StageEverything = true,
-                    Trailers = StepTrailers.ForRetry(run, name, step.Id, position, step.StartCommit!, attempt + 1),
+                    Trailers = StepTrailers.ForRetry(run, name, step.Id, position, startCommit, attempt + 1),
                 },
                 token);
         }

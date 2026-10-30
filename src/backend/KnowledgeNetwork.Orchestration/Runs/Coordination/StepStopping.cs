@@ -202,6 +202,77 @@ public sealed class StepStopping(
         }
     }
 
+    /// <summary>
+    /// The aftermath of a round's failure, once both reviewers are recorded: the draft closed when
+    /// the ending is a failure, the board told, the judge asked, and the transcript closed. It
+    /// writes no move, because the pair's one write already recorded both endings (ADR-013 §5).
+    /// </summary>
+    internal async Task SettlePairAsync(
+        string runId,
+        int position,
+        StepEvent @event,
+        string detail,
+        CancellationToken stopping,
+        bool judgeFailure = true)
+    {
+        Run? judged = null;
+
+        try
+        {
+            if (runs.Find(runId) is not { } stopped)
+            {
+                return;
+            }
+
+            await draftPullRequests.CloseDraftIfAnyAsync(runId, position, detail, @event, stopping);
+
+            if (stopped.PullRequestNumber is { } number
+                && position < stopped.Steps.Count - 1
+                && !stopping.IsCancellationRequested)
+            {
+                await draftPullRequests.RefreshDescriptionAsync(stopped, number, stopping);
+            }
+
+            if (@event == StepEvent.RunOutOfAllowance)
+            {
+                logger.LogInformation(
+                    "Run {RunId} ran out of allowance at {Step}, so the board was not told.",
+                    runId,
+                    stopped.Steps[position].Name);
+
+                return;
+            }
+
+            if (stopping.IsCancellationRequested)
+            {
+                logger.LogInformation("Run {RunId} stopped with the tool, so the board was not told.", runId);
+
+                return;
+            }
+
+            if (@event != StepEvent.Fail)
+            {
+                logger.LogInformation(
+                    "Run {RunId} was interrupted at step {Position}, so the board was not told.", runId, position);
+
+                return;
+            }
+
+            await reporter.ReportAsync(stopped, RunMoment.Failed, stopping);
+
+            judged = stopped;
+        }
+        finally
+        {
+            events.Close(runId);
+
+            if (judgeFailure && judged is not null && judged.Judge is not null && position != 0)
+            {
+                await JudgeFailureAsync(runId, position);
+            }
+        }
+    }
+
     private async Task JudgeFailureAsync(string runId, int position)
     {
         if (live.TryGet(runId, out var attempt))

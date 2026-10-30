@@ -1,3 +1,4 @@
+using KnowledgeNetwork.Orchestration.Agents;
 using KnowledgeNetwork.Orchestration.Runs.RunModel;
 using KnowledgeNetwork.Orchestration.Runs.StepMoves;
 using KnowledgeNetwork.Orchestration.Runs.Storage;
@@ -93,6 +94,48 @@ public sealed class IRunStoreTests
 
         store.Move("a3f21b9c", 2, StepEvent.Finish, "Made the change.", "9f3b0cb", otherChanges).ShouldBeSameAs(moved);
         inner.Received(1).Move("a3f21b9c", 2, StepEvent.Finish, "Made the change.", "9f3b0cb", otherChanges);
+    }
+
+    [Fact]
+    public void MoveAll_NotOverridden_PassesToInner()
+    {
+        Func<Run, Run> otherChanges = run => run;
+        IReadOnlyList<StepMoveWrite> moves =
+        [
+            new StepMoveWrite { Position = 0, Event = StepEvent.Start, StartCommit = "9f3b0cb" },
+        ];
+        IReadOnlyList<StepCost> costs =
+        [
+            new StepCost
+            {
+                RunId = "a3f21b9c",
+                PositionWhenWritten = 0,
+                StepId = 1,
+                Attempt = 1,
+                Kind = RunStepKind.Review,
+                Name = "Review",
+                Origin = RunStepOrigin.ReviewLoop,
+                Round = 1,
+                Agent = "claude",
+                Program = "claude-code 2.1.269",
+                Model = null,
+                Effort = null,
+                Outcome = AgentOutcome.Succeeded,
+                FinishedAt = DateTimeOffset.UtcNow,
+                Duration = TimeSpan.FromSeconds(1),
+                Turns = 1,
+                SizeInDollars = null,
+                Usage = null,
+            },
+        ];
+        var moved = new MoveResult.Moved(AnyRun);
+        var inner = Substitute.For<IRunStore>();
+        inner.MoveAll("a3f21b9c", moves, otherChanges, costs).Returns(moved);
+
+        var store = new PassThrough(inner);
+
+        store.MoveAll("a3f21b9c", moves, otherChanges, costs).ShouldBeSameAs(moved);
+        inner.Received(1).MoveAll("a3f21b9c", moves, otherChanges, costs);
     }
 
     [Fact]

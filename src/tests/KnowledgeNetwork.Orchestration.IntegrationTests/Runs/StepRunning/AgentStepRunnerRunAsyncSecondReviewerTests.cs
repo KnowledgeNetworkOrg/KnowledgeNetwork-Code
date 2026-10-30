@@ -181,6 +181,55 @@ public sealed class AgentStepRunnerRunAsyncSecondReviewerTests : AgentStepRunner
         page.ShouldContain(partner.Detail!, Case.Sensitive);
     }
 
+    // A paired reviewer reads without writing anything, and only sealing writes its words and commit.
+    [NeedsGitFact]
+    public async Task RunReviewAsync_BothReviewersRunning_WritesNothingUntilItsDraftIsSealed()
+    {
+        using var repository = await TempRepository.NewAsync();
+
+        var run = await ThroughACleanReviewAsync(repository);
+
+        // Both reviewers run together, so neither has ended for the other to be set apart from.
+        var together = run
+            .WithStep(3, step => step with { State = RunStepState.Running })
+            .WithStep(4, step => step with { State = RunStepState.Running });
+
+        var head = await repository.Commits.HeadAsync(repository.Path);
+        var reviewer = new ScriptedAgent(Passed);
+        var runner = new AgentStepRunnerBuilder(new TestAgentRegistry(reviewer), repository.Commits).Build();
+
+        var read = await runner.RunReviewAsync(together, 4, Brief);
+
+        read.Draft.ShouldNotBeNull();
+        read.EndedBeforeRunning.ShouldBeNull();
+
+        // Nothing of the reviewer's reached the branch, the working copy or the run's record.
+        (await repository.Commits.HeadAsync(repository.Path)).ShouldBe(head);
+        (await repository.Commits.AnythingChangedAsync(repository.Path)).ShouldBeFalse();
+
+        // The first reviewer has sealed in list order, so the second's page carries its ending.
+        var afterFirst = together.WithStep(3, step => step with
+        {
+            State = RunStepState.Succeeded,
+            Detail = "The first reviewer went fine.",
+        });
+
+        var sealedResult = await runner.SealReviewAsync(read.Draft!, afterFirst, Brief);
+
+        sealedResult.Succeeded.ShouldBeTrue(sealedResult.Detail);
+        sealedResult.Commit.ShouldNotBeNull();
+        (await repository.Commits.HeadAsync(repository.Path)).ShouldNotBe(head);
+
+        var words = read.Draft!.WordsFile;
+
+        (await repository.Commits.FileAsync(repository.Path, sealedResult.Commit!, words)).ShouldNotBeNull();
+
+        var page = await repository.Commits.FileAsync(
+            repository.Path, sealedResult.Commit!, RunRecordFile.RelativePathOf(together));
+
+        page.ShouldContain("The first reviewer went fine.", Case.Sensitive);
+    }
+
     [NeedsGitFact]
     public async Task RecordCancelAsync_SecondReviewerStoppedWithItsPartnersWordsMoved_CommitsNoRemovalOfThem()
     {

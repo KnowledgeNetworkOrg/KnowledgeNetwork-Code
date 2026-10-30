@@ -215,6 +215,8 @@ public sealed class RunEventHubTests
         hub.Publish(runId, 1, "Plan", new AgentSaid("three"));
 
         hub.Published(runId).ShouldBe(3);
+        hub.Published(runId, 1).ShouldBe(3);
+        hub.Published(runId, 2).ShouldBe(0);
     }
 
     [Fact]

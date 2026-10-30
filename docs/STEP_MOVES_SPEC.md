@@ -71,18 +71,30 @@ Every event is a verb, and most lead to the state of the same meaning. The excep
 `Working`, `Idle`, `Finished`, `Failed`, `Interrupted`, `Cancelled`, `Paused` and `Queued`
 *(`Queued` added 2026-10-02, #200; `Paused` added 2026-10-06, #305)*. `Queued` is a run stored
 with no move made, its prepare step not begun. A run is **ended** when it is `Finished`, `Failed`,
-`Interrupted` or `Cancelled`; `Queued` and `Paused` are not ended. At most one step of a run is
-ever `Failed`, `Interrupted`, `Cancelled` or `Paused`, because the steps after it stay `Waiting`,
-and the run's state is that step's. *(ADR-013 §5, decided 2026-10-13 and not built yet: a review
-round's two reviewers run side by side and may hold such a state together. This rule changes with
-the card that builds it, #417.)*
+`Interrupted` or `Cancelled`; `Queued` and `Paused` are not ended.
+
+The run's state is read in this order *(2026-10-29, #417, ADR-013 §5)*:
+
+- **`Working` while any step is `Running`.** A round's two reviewers are both `Running` together,
+  and the run stays working until both have ended.
+- **Otherwise the first step in list order that the run cannot move past decides**: `Cancelled`,
+  `Interrupted`, `Failed` or `Paused` becomes the run's state. A round's two reviewers may hold an
+  ending each — one `Failed` and the other `Interrupted`, say — and the earlier one's state stands.
+- **`Finished`** when every step is done, **`Queued`** when the first step still waits, and
+  **`Idle`** otherwise.
+
+Until 2026-10-29 a single step of a run could hold such an ending, because the steps after it stayed
+`Waiting`; a round of two reviewers is the one exception, and this rule replaces that assumption.
 
 ## 2. The table
 
 A step starts only when every step before it is done (`Succeeded` or `FixRequested`). The table
 sees one step, so the store checks this itself: `Start`, `Retry` and the answers are refused
-while any step before is not done (added 2026-09-27, #190). *(ADR-013 §5, not built yet: the second
-Review step of a round starts with the first, #417.)*
+while any step before is not done (added 2026-09-27, #190).
+
+**The second Review step of a round is the one exception** *(2026-10-29, #417, ADR-013 §5)*: it
+starts while the first Review directly before it is `Running`, because the two run side by side.
+Every other step still waits for every step before it, and no other pair of steps starts together.
 
 | From | Event | To | When |
 | --- | --- | --- | --- |
@@ -134,6 +146,10 @@ Everything else is refused. *(The `Waiting | Allow, Drop | Succeeded` row was re
   than finishing it (#186). It can still be interrupted: a machine can switch off mid-publish.
   "The Land step" means that one step, not the Delivery stage; a Resolve or Check a loop inserts
   there is an ordinary step.
+- **When one of a round's two reviewers does not succeed, the other runs to its end**
+  *(2026-10-29, #417, ADR-013 §5)*. Both are recorded together, in one write, and the run's state
+  is the first of their endings in list order. A Check, an Edit, a Fix and a Resolve never run
+  beside another step; only the two Review steps of one round do.
 - **The tool stopping never moves a person's step.** Nothing was lost. A person's step the run had
   reached stays `Waiting` and can be answered after the restart. One the run was about to reach
   while it built the brief a pass begins with is marked reached (§4, C3), which records a time and moves no state —
@@ -156,11 +172,15 @@ Everything else is refused. *(The `Waiting | Allow, Drop | Succeeded` row was re
   moves say where the branch stood at every start and every ending. Land makes no commit of its
   own: its `Finish` records the commit the working copy stood at once it had published, usually the
   last step's.
-- **The starting point is where a retry goes back to.** *(ADR-013 §5, not built yet: a reviewer of a
-  two-reviewer round goes back to the round's last commit, which holds its partner's words.)* #74's first text found it by taking the
+- **The starting point is where a retry goes back to.** #74's first text found it by taking the
   commit of the step before, and refused a retry when that step had recorded none — a commit that
   could not be written, for instance. The recorded point is exact, including after a person's
   answer and after a step a loop inserted.
+- **A reviewer of a two-reviewer round goes back to the round's last commit instead**
+  *(2026-10-29, #417, ADR-013 §5)*. Neither reviewer edits code, so that commit holds the code both
+  reviewed: the later reviewer's recorded commit, or the earlier reviewer's when the later recorded
+  none, or the commit both started from when neither recorded one. The partner's words are put back
+  before the go-back, and the retry runs only the reviewers that ended without succeeding.
 - **Going back moves the files, never the record or the branch.** The moves are only appended to.
   The branch only grows: what the ended attempt left is committed first, then a commit whose files
   equal the starting point (ADR-003 rule 3, #74). Nothing is reset and nothing is force-pushed.
@@ -170,7 +190,7 @@ Everything else is refused. *(The `Waiting | Allow, Drop | Succeeded` row was re
 Each row was first traced to `main` at `0c4f40a`; a row added or changed since says so with its date
 and card. "Today" is what the code wrote before #190; the moves
 are what it writes after. **2026-09-27:** #190 built the moves, so they are what the code writes
-now, and "Today" is kept as the history of what they replaced. There are 25 endings with a move *(23 until #251 added B8; 24 until #608 added B9)*
+now, and "Today" is kept as the history of what they replaced. There are 27 endings with a move *(23 until #251 added B8; 24 until #608 added B9; 25 until #417 added C6 and D9)*
 (A4, B7 and D4 no longer reached), one
 stop found and ended at the next start (C4, closed by #194), and two cancels that are refused.
 
@@ -179,7 +199,12 @@ stop found and ended at the next start (C4, closed by #194), and two cancels tha
 - The run's draft pull request is closed, except at Land.
 - The project board is told the run failed, **if** the owner has mapped that moment to a column.
   It is unmapped by default.
-- The steps after it stay `Waiting`.
+- The steps after it stay `Waiting`, except a round's other reviewer: when one of a round's two
+  reviewers fails, its partner is not left `Waiting` but runs to its end, both are recorded together
+  in the round's one write, and the run is `Failed` at the first of them that did not succeed, in
+  list order. A flag the partner raised waits in its words file, and a Retry runs again only the
+  reviewers that did not succeed, from the round's last commit, with the partner's words put back
+  *(2026-10-29, #417, ADR-013 §5)*.
 - A1–A4 commit what the agent left with `Outcome: failed`, and push it. A5 has no agent and makes
   no step commit.
 
@@ -231,6 +256,7 @@ working copy, for #74 to commit before it goes back.
 | C3 | The tool stopped while building the brief a pass begins with: after Prepare, or after an answer. **Added 2026-09-27 (#190):** or at any time after the step before ended, once the run reaches the next step — while its starting point is read, or while the pull request was updated or a loop decided | a tool's or an agent's step goes Waiting `Interrupt` Interrupted, "The tool stopped before this step began."; a person's step is marked reached, and no state moves | recorded as B2: `Failed`, "The card could not be read: " followed by the shutdown's own message, and logged as an error |
 | C4 | The tool stopped in the gap after one step's ending was written and before the next step began, and the process ended before the run reached the next step: a crash, the machine going off, or a shutdown that exited first | **found at the next start** *(2026-10-08, #194)*: a tool's or an agent's next step goes Waiting `Interrupt` Interrupted, "The tool stopped before this step began."; a person's next step is marked reached, and no state moves | before #194: the run was stuck — it read as waiting, but nothing was running, no person's step could be answered, and only Cancel was offered, then Discard once it was cancelled. Since #194 the run reads `Interrupted` and a person Retries it |
 | C5 | The agent sent no event for the stop length, in time the machine was awake *(2026-10-02, #94)* | Running `Interrupt` Interrupted | "No word from the agent for 60 minutes, so this step was stopped." |
+| C6 | The tool stopped while a round's two reviewers ran *(2026-10-29, #417)* | Both steps `Running` `Interrupt` Interrupted, in the round's one write. A reviewer that had ended but was not yet recorded is interrupted too; what it said is lost, because nothing was committed for either while both ran | "The application stopped before the step finished." on both. The partner runs to its end only for a failure, a silence or an allowance stop, not for the tool stopping |
 
 - C1 and C2 keep their sentences.
 - C3 is safe to end at once. The run reaches a step only after every loop has added its steps —
@@ -260,6 +286,7 @@ The card is not moved (#186). The draft pull request is closed.
 | D6 | Cancel arriving just after the run ended by itself | refused; no move | "This run ended by itself before it could be cancelled." |
 | D7 | Cancel while the run waits to start *(2026-10-02, #200)* | Waiting `Cancel` Cancelled, on Prepare | "Cancelled by a person before this step started." |
 | D8 | Cancel a paused run *(2026-10-06, #305)* | Paused `Cancel` Cancelled | "Cancelled by a person before this step finished." — reaching the decision recorded a time, so the sentence is D3's. The draft pull request is closed |
+| D9 | Cancel while a round's two reviewers run *(2026-10-29, #417)* | Both `Running` `Cancel` Cancelled, in the round's one write, with one cancel commit for what they left | "Cancelled by a person before this step finished." on both. After a Retry that runs only one reviewer, a Cancel cancels only that one |
 
 - Prepare cannot be cancelled mid-copy: it works on the tool's own stop signal, so a cancel waits
   for the copy and lands on the next step, as D2.
@@ -299,7 +326,7 @@ Every ending waits for a person today. What a person can do, and what each leave
 
 | Mechanism | Built | What it does | Its record, and where | What it costs |
 | --- | --- | --- | --- | --- |
-| **Retry** | **#74, built 2026-10-02; renamed from Resume 2026-10-06, #305** | The same run carries on: the ended step goes back to its starting point (§3) and runs again as its next attempt | **Database:** one `Retry` move, and the step's attempt one higher. **GitHub:** if the ended attempt left anything uncommitted, a "left behind" commit of it, carrying that attempt's own `Attempt` and `Cause`; then a commit restoring the starting point's files, with the new `Attempt` and `Cause: person`; a push after each. The run's draft pull request is reopened (one already open is left as it is), a run that never had one gets one as a fresh run does, and the board is told the run started | Storage is small: one row and at most two commits; the "left behind" commit may add files. **The real cost is the re-run:** the retried step and the steps after it, which never ran, spend their time and the account's allowance |
+| **Retry** | **#74, built 2026-10-02; renamed from Resume 2026-10-06, #305; a round's reviewers since 2026-10-29, #417** | The same run carries on: the ended step goes back to its starting point (§3) and runs again as its next attempt. In a round of two reviewers, every reviewer that did not succeed runs again, from the round's last commit, and the one that succeeded is left alone | **Database:** one `Retry` move for one step, or one write carrying the moves of every reviewer retried, and each attempt one higher. **GitHub:** if the ended attempt left anything uncommitted, a "left behind" commit of it, carrying that attempt's own `Attempt` and `Cause`; then a commit restoring the starting point's files, with the new `Attempt` and `Cause: person`; a push after each. The run's draft pull request is reopened (one already open is left as it is), a run that never had one gets one as a fresh run does, and the board is told the run started | Storage is small: one row and at most two commits; the "left behind" commit may add files. **The real cost is the re-run:** the retried step and the steps after it, which never ran, spend their time and the account's allowance |
 | **Pause run** | **#305, built 2026-10-06** | At a decision, the loop stops and the run rests: nothing is sealed and nothing is cancelled. The decision moves `Waiting` → `Paused`, its draft pull request stays open, and its working copy is kept | **Database:** one `Pause` move, and the decision's state `Paused`. No working copy is released and nothing is cancelled. **GitHub:** nothing | A paused run keeps its place under the run limit *(2026-10-17, #505)*, but it is still live: it blocks a new run on its item and Discard refuses it until it is cancelled. The run waits for a person's Resume |
 | **Resume** | **#305, built 2026-10-06** | A paused run's decision goes back to waiting, with its three choices again | **Database:** one `Resume` move, and the decision's state back to `Waiting`. No pass starts: the run kept its place while paused and keeps it *(2026-10-17, #505)*. **GitHub:** nothing | Nothing is spent: the run waits for a person's answer again |
 | **Run again** | yes | A new run of the card, from `main` | **Database:** a new run row with its own moves. **Disk:** a new working copy, checked out from the shared clone of the repository. **GitHub:** a new branch. The old run stays until discarded | The new working copy's checked-out files, a branch on GitHub, and every step run again from the start |
@@ -328,7 +355,9 @@ Every ending waits for a person today. What a person can do, and what each leave
 - take `Attempt` from #190 rather than adding it;
 - restore a working copy without leaving a merge open *(2026-10-04, #167)*: `StepCommits.RestoreAsync`
   runs `git merge --quit` after it resets the files, so a retried Resolve merges the base again from
-  its starting point rather than carrying the ended attempt's half-merge into the next commit.
+  its starting point rather than carrying the ended attempt's half-merge into the next commit;
+- in a round of two reviewers, retry only the reviewers that did not succeed, from the round's last
+  commit, with the partner's words put back first *(2026-10-29, #417, ADR-013 §5)*.
 
 ### Every ending, and whether it can recover
 
@@ -356,6 +385,8 @@ remedy is outside anything the tool can do.
 | C3 on a person's step | Not an ending: the step is marked reached, and the person answers it | — | — |
 | C4 | Retry, once the startup visit has ended the run as C3 | **built 2026-10-08, #194** (§4) | the same as C3 |
 | C5 *(2026-10-02, #94)* | Retry | can recover | no: a step that went silent once may again |
+| C6 *(2026-10-29, #417)* | Retry: both reviewers run again from the round's last commit, because neither had committed | can recover | the same as C3 |
+| One reviewer fails, is interrupted or runs out of allowance *(2026-10-29, #417)* | Retry runs the reviewers that did not succeed, and leaves the one that did; the round is judged once both have succeeded | can recover | perhaps: a retry, capped at the ceiling |
 | A refused move on a run still going | As C2 or C4, whichever it left (§4) | a bug to fix, not an ending to recover | as C2 or C4 |
 | D1–D4, D8 | Retry, or leave it | can recover | **never:** a person decided |
 | D7 *(2026-10-02, #200)* | Run again: a run that never started has no working copy to retry | can recover | **never:** a person decided |

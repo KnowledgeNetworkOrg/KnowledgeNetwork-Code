@@ -106,6 +106,24 @@ public interface IRunStore
         string? startCommit = null,
         Func<Run, Run>? otherChanges = null);
 
+    /// <summary>
+    /// Moves several steps in one write, in list order, and records each move (ADR-013 §5).
+    /// </summary>
+    /// <remarks>
+    /// The moves are checked and applied one after another, so the second Review of a pair may start
+    /// while the first still runs. The other changes are applied once, after every move, and may add
+    /// or drop steps only directly after the last step that has left waiting, so a round's added
+    /// steps follow its later reviewer even when only the earlier one was retried. Cost rows are
+    /// written in the same transaction, so a round's two endings and what they spent cannot be
+    /// recorded apart.
+    /// </remarks>
+    /// <returns>The run as written, or the run and reason the first refused move gave.</returns>
+    MoveResult MoveAll(
+        string id,
+        IReadOnlyList<StepMoveWrite> moves,
+        Func<Run, Run>? otherChanges = null,
+        IReadOnlyList<StepCost>? costs = null);
+
     /// <summary>A run's moves, in the order they happened. Empty for a run with none, or none at all.</summary>
     IReadOnlyList<StepMove> Moves(string id);
 

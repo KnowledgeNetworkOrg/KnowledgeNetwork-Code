@@ -84,6 +84,8 @@ public sealed class CoordinatorParts
             runs, judgeAsking, JudgePauses, DraftPullRequests, lockedFiles, Live, time,
             loggerFactory.CreateLogger<RoundEnding>());
 
+        ReviewRounds = new(steps);
+
         Workspaces = new(
             runs, workspaces, StepMoves, Stopping, runOptions, time, loggerFactory.CreateLogger<RunWorkspaces>());
 
@@ -124,7 +126,8 @@ public sealed class CoordinatorParts
             judgeAsking,
             loggerFactory.CreateLogger<RunWalking>(),
             JudgePauses,
-            RoundEnding);
+            RoundEnding,
+            ReviewRounds);
 
         Cancelling = new(
             runs,
@@ -167,6 +170,8 @@ public sealed class CoordinatorParts
     internal JudgePauses JudgePauses { get; }
 
     internal RoundEnding RoundEnding { get; }
+
+    internal ReviewRoundEnding ReviewRounds { get; }
 
     internal RunWorkspaces Workspaces { get; }
 

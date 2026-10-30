@@ -36,6 +36,33 @@ public sealed class RestartVisit(
 
             if (run.CurrentPosition is { } position)
             {
+                var pair = ReviewPair.Containing(run, position);
+
+                if (pair is { } round)
+                {
+                    var running = new[] { round.First, round.Second }
+                        .Where(at => run.Steps[at].State == RunStepState.Running)
+                        .ToList();
+
+                    if (running.Count > 0)
+                    {
+                        stepMoves.MovingAll(
+                            run.Id,
+                            running
+                                .Select(at => new StepMoveWrite
+                                {
+                                    Position = at,
+                                    Event = StepEvent.Interrupt,
+                                    Detail = "The tool was stopped before this step finished.",
+                                })
+                                .ToList());
+
+                        events.Close(run.Id);
+
+                        continue;
+                    }
+                }
+
                 var step = run.Steps[position];
 
                 if (step.State == RunStepState.Running

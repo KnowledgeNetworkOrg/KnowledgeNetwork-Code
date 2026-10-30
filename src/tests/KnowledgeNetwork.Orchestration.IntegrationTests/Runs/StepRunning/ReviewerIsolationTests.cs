@@ -49,6 +49,30 @@ public sealed class ReviewerIsolationTests
     private static string RecordOf(Run run) => RunRecordFile.RelativePathOf(run);
 
     [NeedsGitFact]
+    public async Task BeginAsync_BothReviewersRunAgainWithOldWords_KeepsThePartnerAway()
+    {
+        // A retry can leave both reviewers running with the previous attempt's words still in the
+        // working copy, so the partner's file is moved aside then too.
+        using var repository = await TempRepository.NewAsync();
+
+        var run = AfterThePartner(repository.Path).Starting(3).Starting(4);
+
+        await repository.WriteAsync(WordsOf(run), "the partner's words\n");
+
+        await using var isolation = await ReviewerIsolation.BeginAsync(
+            run,
+            4,
+            repository.Path,
+            new RunRecordFile(NullLogger<RunRecordFile>.Instance),
+            NullLogger.Instance,
+            CancellationToken.None,
+            repository.Commits);
+
+        isolation.ShouldNotBeNull();
+        File.Exists(GitPaths.OnDisk(repository.Path, WordsOf(run))).ShouldBeFalse();
+    }
+
+    [NeedsGitFact]
     public async Task RestoreAsync_ThePartnersFileAndThePageWereLeftChanged_PutsBothBackFromTheLastCommit()
     {
         using var repository = await TempRepository.NewAsync();

@@ -372,6 +372,84 @@ public sealed class RunCoordinatorRetryAsyncTests : RunCoordinatorTestsBase
         });
     }
 
+    [NeedsGitFact]
+    public async Task RetryAsync_EarlierReviewerSucceededAndLaterFailed_GoesBackToTheRoundsLastCommit()
+    {
+        // The round's last commit is the later reviewer's own, even when it failed: going back to
+        // the earlier one would drop what the later one had already recorded (ADR-013 §5).
+        using var repository = await TempRepository.NewAsync();
+
+        var start = await RevAsync(repository, "HEAD");
+
+        await repository.WriteAsync("src/First.cs", "the first reviewer's file\n");
+        var first = await repository.Commits.WriteAsync(new StepCommitRequest
+        {
+            Directory = repository.Path,
+            Subject = "The first reviewer's own change",
+            StageEverything = true,
+        });
+
+        await repository.WriteAsync("src/Second.cs", "the second reviewer's file\n");
+        var second = await repository.Commits.WriteAsync(new StepCommitRequest
+        {
+            Directory = repository.Path,
+            Subject = "The second reviewer's own change",
+            StageEverything = true,
+        });
+
+        var steps = RunBuilder.WithSteps(
+                StepBuilder.Prepare(),
+                StepBuilder.Plan(),
+                StepBuilder.Edit(),
+                StepBuilder.Review().InStage(RunStage.Review).InTheBlock(RunStepBlockPart.Reviews)
+                    .InsertedBy(RunStepOrigin.ReviewLoop, 1),
+                StepBuilder.Review().InStage(RunStage.Review).InTheBlock(RunStepBlockPart.Reviews)
+                    .InsertedBy(RunStepOrigin.ReviewLoop, 1).AsReviewer(ReviewerRole.Second),
+                StepBuilder.Land())
+            .Build()
+            .Steps;
+
+        var run = (TempRun(repository) with { Steps = steps, BaseCommit = start })
+            .Succeeded(0, "Copied the repository and cut a branch.")
+            .Succeeded(1, "Wrote a plan.")
+            .Succeeded(2, "Made the change.")
+            .Succeeded(3, "Reviewed the change: PASS.")
+            .Failed(4, "The second reviewer failed.")
+            .WithStep(3, step => step with
+            {
+                Commit = first,
+                StartedAt = DateTimeOffset.UtcNow,
+                StartCommit = start,
+            })
+            .WithStep(4, step => step with
+            {
+                Commit = second,
+                StartedAt = DateTimeOffset.UtcNow,
+                StartCommit = first,
+            });
+
+        await WithFreshStore(async store =>
+        {
+            StoredRuns.AddWithMoves(store, run);
+
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(new PretendSteps(PretendSteps.Fine))
+                .WithCommits(repository.Commits)
+                .Build();
+
+            (await coordinator.RetryAsync(run.Id))!.Succeeded.ShouldBeTrue();
+
+            await WaitForEnd(store, run.Id);
+
+            File.Exists(Path.Combine(repository.Path, "src", "First.cs"))
+                .ShouldBeTrue("the earlier reviewer's recorded file was dropped");
+            File.Exists(Path.Combine(repository.Path, "src", "Second.cs"))
+                .ShouldBeTrue("the round's last commit was not the one retried from");
+
+            await Cleared(coordinator, run.Id);
+        });
+    }
+
     [Fact]
     public async Task RetryAsync_FailedCheck_RetriesAtTheCheckAndLeavesTheEditAlone()
     {

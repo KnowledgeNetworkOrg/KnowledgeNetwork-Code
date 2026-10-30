@@ -363,6 +363,50 @@ public sealed class AgentStepRunnerRunAsyncReviewTests : AgentStepRunnerTestsBas
         reviewed.Detail.ShouldContain("Its words could not be written to its file, so no later step could read them.", Case.Sensitive);
     }
 
+    [NeedsGitFact]
+    public async Task CommitRoundApartAsync_FilesLeftByTheRound_CommitsAndPushesThemApartOnce()
+    {
+        // The round's stray files are one commit of its own, made after both word files and pushed
+        // like any other step's commit (ADR-013 §5).
+        using var repository = await TempOriginRepository.NewAsync(RunBranch);
+
+        var run = RunBuilder.WithSteps(
+                StepBuilder.Prepare(),
+                StepBuilder.Plan(),
+                StepBuilder.Edit(),
+                StepBuilder.Review().InTheBlock(RunStepBlockPart.Reviews),
+                StepBuilder.Review().InTheBlock(RunStepBlockPart.Reviews)
+                    .InsertedBy(RunStepOrigin.ReviewLoop, 1).AsReviewer(ReviewerRole.Second),
+                StepBuilder.Land())
+            .InDirectory(repository.Directory)
+            .OnBranch(repository.Branch)
+            .CutFrom("main", repository.BaseCommit)
+            .Build()
+            .Succeeded(3, "Reviewed the change: PASS.")
+            .Failed(4, "The second reviewer failed.");
+
+        await repository.WriteAsync("notes.md", "the reviewer should not have written this\n");
+
+        var stepBase = await repository.Commits.HeadAsync(repository.Directory);
+        var runner = new AgentStepRunnerBuilder(
+                new TestAgentRegistry(ScriptedAgent.Saying("")), repository.Commits)
+            .Build();
+
+        var leftovers = await runner.CommitRoundApartAsync(
+            run, 4, run.Steps[4], stepBase, repository.Directory, Brief, "claude", CancellationToken.None);
+
+        leftovers.ShouldNotBeNull();
+        leftovers.Files.ShouldBe(["notes.md"]);
+        (await repository.MessageOfHeadAsync()).Split('\n')[0]
+            .ShouldStartWith("Files left by the reviewers", Case.Sensitive);
+        var outcome = await repository.Git.RunAsync(
+            repository.Directory, ["log", "-1", "--format=%(trailers:key=Outcome,valueonly)"]);
+
+        outcome.StandardOutput.Trim().ShouldBe("failed");
+        (await repository.OriginHasBranchAsync(repository.Branch))
+            .ShouldBeTrue("the round's commit apart never reached the remote");
+    }
+
     [Fact]
     public async Task RunAsync_ReviewLeftNoWords_FailsWithoutAskingTheAgent()
     {

@@ -465,6 +465,15 @@ public abstract partial class RunCoordinatorTestsBase
             at == position && @event == refused && Inner.Find(id) is { } run
                 ? new MoveResult.Refused(run, run.Steps[at].State, "Refused by the test.")
                 : Inner.Move(id, at, @event, detail, startCommit, otherChanges);
+
+        public override MoveResult MoveAll(
+            string id,
+            IReadOnlyList<StepMoveWrite> moves,
+            Func<Run, Run>? otherChanges = null,
+            IReadOnlyList<StepCost>? costs = null) =>
+            moves.Any(move => move.Position == position && move.Event == refused) && Inner.Find(id) is { } run
+                ? new MoveResult.Refused(run, run.Steps[position].State, "Refused by the test.")
+                : Inner.MoveAll(id, moves, otherChanges, costs);
     }
 
     /// <summary>
@@ -488,9 +497,21 @@ public abstract partial class RunCoordinatorTestsBase
 
             return Inner.Move(id, position, @event, detail, startCommit, otherChanges);
         }
-    }
 
-    /// <summary>The store, refusing every update that adds or drops steps, as a list changed under it would.</summary>
+        public override MoveResult MoveAll(
+            string id,
+            IReadOnlyList<StepMoveWrite> moves,
+            Func<Run, Run>? otherChanges = null,
+            IReadOnlyList<StepCost>? costs = null)
+        {
+            if (moves.Any(move => move.Event == at) && otherChanges is not null)
+            {
+                throw new InvalidOperationException("The loop's change did not fit the list.");
+            }
+
+            return Inner.MoveAll(id, moves, otherChanges, costs);
+        }
+    }
     private protected sealed class ListRefusingStore(IRunStore inner) : DelegatingRunStore(inner)
     {
         public override Run? Update(string id, Func<Run, Run> change) => Inner.Update(id, current =>
@@ -539,6 +560,23 @@ public abstract partial class RunCoordinatorTestsBase
             if (result is MoveResult.Moved moved && before is not null && !SameList(before, moved.Run))
             {
                 MovesThatChangedTheList.Enqueue(@event);
+            }
+
+            return result;
+        }
+
+        public override MoveResult MoveAll(
+            string id,
+            IReadOnlyList<StepMoveWrite> moves,
+            Func<Run, Run>? otherChanges = null,
+            IReadOnlyList<StepCost>? costs = null)
+        {
+            var before = Inner.Find(id);
+            var result = Inner.MoveAll(id, moves, otherChanges, costs);
+
+            if (result is MoveResult.Moved moved && before is not null && !SameList(before, moved.Run))
+            {
+                MovesThatChangedTheList.Enqueue(moves[^1].Event);
             }
 
             return result;
