@@ -8,6 +8,13 @@ import { IconButton } from './IconButton'
 import { Caret, CARET_INK } from './TreeRow'
 import { useReducedMotion } from './Spinner'
 
+export interface PipelinePart {
+  /** this part's own identity in the stop */
+  key: string
+  /** what it is, in words: "reviewer", "second reviewer" */
+  label: string
+  state: StepState
+}
 export interface PipelineStep {
   /** handed back by `onSelect`. Default: `name` */
   key?: string
@@ -16,8 +23,10 @@ export interface PipelineStep {
   state: StepState
   /** the second line: who and how long, in words ("claude, 14m so far"). Wraps under the name */
   detail?: string
-  /** a step that runs again gets its own stop: pass `round` 2, 3… on the repeats, each with a unique `key`, so the name says "×2". Never fold rounds into one stop: each has its own events, time and cost */
+  /** a step that runs again gets its own stop: pass `round` 2, 3… on the repeats, each with a unique `key`, so the name says "×2". Never fold rounds into one stop: each has its own events, time and cost. The two reviewers of one round are the exception: they are one stop with a part each */
   round?: number
+  /** two parts drawn as two marks inside one stop, each with its own state. A step without them is one mark */
+  parts?: PipelinePart[]
 }
 export interface PipelineProps {
   steps: PipelineStep[]
@@ -40,8 +49,10 @@ export interface PipelineProps {
  *  popup's width (1140px) and the grown card's (250px). `stopMin` is the narrowest a stop gets
  *  before the rail scrolls instead ("plan-review" at 12.5px and a two-line detail fit);
  *  `stopMax` the widest, so a short pipeline sits centred instead of one stop stretching across
- *  the band; `scrollStep` makes an arrow click move 70% of the visible width, so one stop stays in view. */
-export const PIPELINE_METRICS = { mark: 22, rail: 2, miniDot: 12, pulse: 4, stopMin: 112, stopMax: 200, scrollStep: 0.7 }
+ *  the band; `scrollStep` makes an arrow click move 70% of the visible width, so one stop stays in view.
+ *  A stop with two parts draws two `partMark`s with `partGap` between them, and two `miniDot`s with
+ *  `miniPartGap`: the pair stays inside one stop's width, 14px marks at 1140px and 12px dots at 250px. */
+export const PIPELINE_METRICS = { mark: 22, rail: 2, miniDot: 12, pulse: 4, stopMin: 112, stopMax: 200, scrollStep: 0.7, partMark: 14, partGap: 3, miniPartGap: 2 }
 
 /** The selected stop's held wash and the hovered stop's lighter one, translucent so the rail shows through. No rule under the selected stop. */
 export const PIPELINE_WASH = { selected: 'var(--surface-press)', hover: 'var(--surface-hover)' }
@@ -56,7 +67,18 @@ interface StopData {
   state: StopState
   detail?: string
   round?: number
+  parts?: PipelinePart[]
 }
+
+/** A stop's parts in words, or undefined for a stop without any. */
+const partWords = (parts: PipelinePart[] | undefined) =>
+  parts && parts.length
+    ? parts.map((p) => p.label + ' ' + (STEP_PAINT[p.state] || STEP_PAINT.next).label).join(', ')
+    : undefined
+
+/** A step's state in words, for a screen reader: a stop with parts says each one's. */
+const said = (s: PipelineStep) =>
+  s.name + ' ' + (partWords(s.parts) ?? (STEP_PAINT[s.state] || STEP_PAINT.next).label)
 
 function glyph(state: StopState, size: number) {
   const p: SVGProps<SVGPathElement> = { fill: 'none', stroke: 'var(--text-inverse)', strokeWidth: 1.8, strokeLinecap: 'round', strokeLinejoin: 'round' }
@@ -93,7 +115,8 @@ function Mark({ state, size, reduce, active = true }: { state: StopState; size: 
 }
 
 /**
- * A run as a pipeline: one stop per step, joined left to right, the popup's spine. The card itself
+ * A run as a pipeline: one stop per step, the two reviewers of one round sharing one stop with a
+ * mark each, joined left to right, the popup's spine. The card itself
  * is the first stop, so a long issue is read at full width instead of in a side column. Clicking a
  * stop hands its key to `onSelect` and the host shows that stop's detail. The selected stop holds
  * a soft wash and a bold name; hovering another washes it a step lighter and nothing moves.
@@ -113,11 +136,15 @@ export function Pipeline({ steps = [], selected, onSelect, variant = 'full', car
   const started = (s: StopState) => !!s && s !== 'next'
   if (variant === 'mini') {
     return (
-      <div role="img" aria-label={steps.map((s) => s.name + ' ' + (STEP_PAINT[s.state] || STEP_PAINT.next).label).join(', ')} style={{ display: 'flex', alignItems: 'center', ...(style as CSSProperties) }}>
+      <div role="img" aria-label={steps.map(said).join(', ')} style={{ display: 'flex', alignItems: 'center', ...(style as CSSProperties) }}>
         {steps.map((s, i) => (
           <Fragment key={s.key || i}>
             {i ? <span style={{ flex: 1, height: 2, background: started(s.state) ? 'var(--accent-primary)' : 'var(--border-hair)' }} /> : null}
-            <Mark state={s.state} size={M.miniDot} reduce={reduce} active={active} />
+            {s.parts && s.parts.length ? (
+              <span style={{ display: 'flex', alignItems: 'center', gap: M.miniPartGap }}>
+                {s.parts.map((p) => <Mark key={p.key} state={p.state} size={M.miniDot} reduce={reduce} active={active} />)}
+              </span>
+            ) : <Mark state={s.state} size={M.miniDot} reduce={reduce} active={active} />}
           </Fragment>
         ))}
       </div>
@@ -194,7 +221,10 @@ function Stop({ s, first, last, railIn, railOut, on, locked, onSelect, reduce, a
     }}>
       {first ? null : rail('left', railIn)}
       {last ? null : rail('right', railOut)}
-      <span style={{ position: 'relative' }}><Mark state={s.state} size={M.mark} reduce={reduce} active={active} /></span>
+      <span style={{ position: 'relative', display: 'flex', alignItems: 'center', height: M.mark, gap: M.partGap }}>
+        {s.parts && s.parts.length ? s.parts.map((p) => <Mark key={p.key} state={p.state} size={M.partMark} reduce={reduce} active={active} />) : <Mark state={s.state} size={M.mark} reduce={reduce} active={active} />}
+      </span>
+      {partWords(s.parts) ? <span style={{ position: 'absolute', width: 1, height: 1, overflow: 'hidden', clip: 'rect(0 0 0 0)', whiteSpace: 'nowrap' }}>{partWords(s.parts)}</span> : null}
       <span style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 1, maxWidth: '100%' }}>
         <span style={{ fontSize: 12.5, fontWeight: on ? 600 : 500, lineHeight: 1.3, overflowWrap: 'anywhere', color: later && !on ? 'var(--text-3)' : 'var(--text-1)' }}>{s.name}{s.round && s.round > 1 ? ' ×' + s.round : ''}</span>
         {s.detail ? <span style={{ fontSize: 11, lineHeight: 1.35, color: 'var(--text-3)', overflowWrap: 'anywhere', textWrap: 'balance' }}>{s.detail}</span> : null}

@@ -22,17 +22,29 @@ import {
 } from '../api/runs'
 import { compactionName } from '../api/settings'
 import type { RunChoice } from '../hooks/useHeldStart'
-import { repeatOf, timesOf } from './stepRepeats'
+import { timesOf } from './stepRepeats'
+import {
+  composedState,
+  foldedReviewSteps,
+  reviewStopPosition,
+  stopCountOf,
+} from './reviewStops'
 
 export { ago } from './howLongAgo'
-export { repeatOf }
 
 // A loop inserts its Fix and Review into the list while the reader looks on, so a position would
 // slide under the stop they picked; the second "check" stays the second.
 const keyOf = (name: string, nth: number) => `step-${name.toLowerCase()}-${nth}`
 
-/** A stop's key in the pipeline: the step's name and which time it has come up in the run. */
-export const stopKey = (run: Run, position: number) => keyOf(run.steps[position].name, timesOf(run, position))
+/**
+ * A stop's key in the pipeline: the step's name and which time it has come up in the run. Either
+ * reviewer of a pair answers with the composed stop's key, its journey reviewer's.
+ */
+export const stopKey = (run: Run, position: number) => {
+  const at = reviewStopPosition(run, position)
+
+  return keyOf(run.steps[at].name, timesOf(run, at))
+}
 
 /** The position a stop stands for in the run, or null for the card. */
 export const positionOf = (run: Run | undefined, key: string) => {
@@ -46,16 +58,41 @@ export const positionOf = (run: Run | undefined, key: string) => {
 export const stopState = (run: Run, position: number): StepState =>
   gateOf(run) === position ? 'asks' : CardStepState(run.state, run.steps[position])
 
-/** One stop per step, in order: a step that runs again, a Fix or a second Review, has its own. */
-export const stopsOf = (run: Run | undefined): PipelineStep[] =>
-  run === undefined
-    ? []
-    : run.steps.map((step, position) => ({
+/**
+ * One stop per step, in order; the two reviewers of one review round are one stop, with a part
+ * each. A step that runs again, a Fix, or a round with one reviewer keeps its own.
+ */
+export const stopsOf = (run: Run | undefined): PipelineStep[] => {
+  if (run === undefined) return []
+
+  return foldedReviewSteps(run).map(({ position, pair }): PipelineStep => {
+    const step = run.steps[position]
+
+    if (pair === undefined) {
+      return {
         key: stopKey(run, position),
         name: step.name.toLowerCase(),
         state: stopState(run, position),
-        round: repeatOf(run, position),
-      }))
+        round: stopCountOf(run, position),
+      }
+    }
+
+    const states = pair.parts.map((part) => stopState(run, part.position))
+
+    return {
+      key: stopKey(run, position),
+      name: step.name.toLowerCase(),
+      state: composedState(states),
+      round: stopCountOf(run, position),
+      detail: 'two reviewers',
+      parts: pair.parts.map((part, at) => ({
+        key: keyOf(run.steps[part.position].name, timesOf(run, part.position)),
+        label: part.label,
+        state: states[at],
+      })),
+    }
+  })
+}
 
 const AGENT_KINDS: ReadonlySet<RunStepKind> = new Set(['Plan', 'Edit', 'Check', 'Review'])
 

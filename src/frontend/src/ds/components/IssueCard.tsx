@@ -2,7 +2,7 @@
 import { createContext, isValidElement, useContext, useState } from 'react'
 import type { CSSProperties, FocusEvent, MouseEvent, ReactNode } from 'react'
 import { StepStrip } from './StepStrip'
-import type { StepState } from './StepStrip'
+import type { StepState, StepStripStep } from './StepStrip'
 import { PillButton } from './PillButton'
 import { useClipped } from './IconButton'
 import { MatchTitle, matchParts } from './TextInput'
@@ -17,7 +17,7 @@ export interface IssueCardRun {
   /** the chip's word when it should not be the state's ("PR #239") */
   label?: string
   /** every step, in order, for the strip */
-  steps?: Array<StepState | { name?: string; state: StepState }>
+  steps?: Array<StepState | StepStripStep>
   /** one line, in words: "claude: implementing", "failed at plan: git could not ask for a password". No middle dots.
    *  On a board card, cut to `RUN_LINE_MAX` lines with …; the whole line is its tooltip when a string */
   line?: ReactNode

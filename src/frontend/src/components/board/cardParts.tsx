@@ -10,6 +10,7 @@ import {
 import { STAGE_LABEL, type Run, type RunStep, type RunStepKind } from '../../api/runs'
 import type { BoardCard } from '../../api/board'
 import type { SentChoice } from '../../hooks/useHeldStart'
+import { composedState, foldedReviewSteps } from '../reviewStops'
 
 /** What a click on a card can do, so the page owns every change and the cards only ask. */
 export interface CardActions {
@@ -62,11 +63,30 @@ export const cardRun = (run: Run): (IssueCardRun & { steps: PipelineStep[] }) | 
   return {
     state,
     ...(run.state === 'Finished' && run.pullRequestNumber !== null && { label: `PR #${run.pullRequestNumber}` }),
-    steps: run.steps.map((step) => ({ name: step.name, state: CardStepState(run.state, step) })),
+    steps: cardSteps(run),
     line: runLine(run),
     ...(run.state !== 'Queued' && { startedAt: new Date(run.startedAt).getTime() }),
   }
 }
+
+// The two reviewers of one round are one stop here too, as they are on the rail.
+const cardSteps = (run: Run): PipelineStep[] =>
+  foldedReviewSteps(run).map(({ position, pair }): PipelineStep => {
+    const step = run.steps[position]
+    if (pair === undefined) return { name: step.name, state: CardStepState(run.state, step) }
+
+    const states = pair.parts.map((part) => CardStepState(run.state, run.steps[part.position]))
+
+    return {
+      name: step.name,
+      state: composedState(states),
+      parts: pair.parts.map((part, at) => ({
+        key: String(run.steps[part.position].id),
+        label: part.label,
+        state: states[at],
+      })),
+    }
+  })
 
 const runLine = (run: Run) => {
   if (run.state === 'Queued') return 'waiting to start'

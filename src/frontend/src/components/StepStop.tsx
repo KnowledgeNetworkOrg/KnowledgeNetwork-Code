@@ -10,10 +10,10 @@ import {
   eventsOf,
   factsOf,
   heldAnswers,
-  repeatOf,
   stopState,
   troubleOf,
 } from './openedCardParts'
+import { reviewPairAt, stopCountOf, type ReviewRole } from './reviewStops'
 
 const LABEL = 'text-[10.5px] font-semibold tracking-wide text-ink-3 uppercase'
 
@@ -79,6 +79,7 @@ export function StepStop({
   heldChoices,
   onHeldChoice,
   onAnswered,
+  onReviewer,
   liveTitle,
   liveBody,
 }: {
@@ -98,6 +99,8 @@ export function StepStop({
   heldChoices: Record<string, 'Allow' | 'Drop'>
   onHeldChoice: (concern: string, answer: 'Allow' | 'Drop') => void
   onAnswered: () => void
+  /** The reader picked the other reviewer of this round. */
+  onReviewer: (role: ReviewRole) => void
   /** The live card's title, as the board holds it. */
   liveTitle: string
   /** The live card's issue body, or null until it has loaded. */
@@ -180,6 +183,21 @@ export function StepStop({
   const label = WORDS_LABEL[step.kind]
   const sentence = state === 'running' || state === 'asks' || state === 'failed' ? null : step.detail
 
+  const pair = reviewPairAt(run, position)
+  const chosen = pair?.parts.find((part) => part.position === position)
+  const switcher =
+    pair !== undefined && chosen !== undefined
+      ? {
+          label: 'which reviewer',
+          options: pair.parts.map((part) => part.label),
+          chosen: chosen.label,
+          onChoose: (option: string) => {
+            const picked = pair.parts.find((part) => part.label === option)
+            if (picked !== undefined) onReviewer(picked.role)
+          },
+        }
+      : undefined
+
   return (
     <div ref={box} style={{ display: 'contents' }}>
       <StepDetail
@@ -187,8 +205,9 @@ export function StepStop({
         name={step.name.toLowerCase()}
         state={chip.state}
         label={chip.label}
-        round={repeatOf(run, position)}
+        round={stopCountOf(run, position)}
         facts={factsOf(run, step)}
+        switcher={switcher}
         now={
           state === 'running' && step.detail ? { sentence: step.detail } : undefined
         }

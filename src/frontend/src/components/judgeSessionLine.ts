@@ -1,6 +1,6 @@
 import type { JudgeSession, Run } from '../api/runs'
 import { ago } from './howLongAgo'
-import { repeatOf } from './stepRepeats'
+import { stopCountOf } from './reviewStops'
 
 /** One judge session's line, in parts the card joins with " · ". */
 export interface JudgeSessionLine {
@@ -50,7 +50,7 @@ const stepWords = (session: JudgeSession, run: Run) => {
   const position = run.steps.findIndex((step) => step.id === session.stepId)
   if (position === -1) return 'a step no longer on the run'
 
-  const times = repeatOf(run, position)
+  const times = stopCountOf(run, position)
   const name = run.steps[position].name.toLowerCase()
 
   return times === undefined ? name : `${name} ×${times}`

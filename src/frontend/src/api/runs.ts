@@ -160,6 +160,8 @@ export interface RunStep {
   reviewVerdict: 'Pass' | 'Minor' | 'Revise' | null
   /** Which reviewer this Review step is. Null means the journey reviewer (ADR-013 §4). */
   reviewerRole: 'Journey' | 'Second' | null
+  /** Which part of its block this step belongs to (ADR-013 §4). A reviewer exists only beside a block. */
+  blockPart: 'Tests' | 'Reviews' | null
   /**
    * What the agent actually ran with, once it has performed this step. Null for a tool step, a
    * step not yet run, and every step stored before this was recorded.

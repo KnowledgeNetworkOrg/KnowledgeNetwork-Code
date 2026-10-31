@@ -60,6 +60,16 @@ export interface StepFailure {
   /** the likely cause and what to do, when the host knows it. Omit rather than guess */
   cause?: ReactNode
 }
+/** A row of small pills choosing which of a stop's parts the detail shows. The host owns the choice. */
+export interface StepSwitcher {
+  /** the group's name, read by a screen reader */
+  label: string
+  /** the choices, in order, each its own label */
+  options: string[]
+  /** the chosen option's label */
+  chosen: string
+  onChoose: (option: string) => void
+}
 export interface StepDetailProps {
   name: string
   state?: IssueCardRun['state']
@@ -68,6 +78,8 @@ export interface StepDetailProps {
   round?: number
   /** labelled pairs: { label: 'agent', value: 'claude' } */
   facts?: Array<{ label: string; value: ReactNode }>
+  /** a choice between the parts of one stop, drawn under the facts */
+  switcher?: StepSwitcher
   /** shown only while running or paused */
   now?: { sentence: ReactNode; sub?: ReactNode }
   /** read only when `state` is "asks": the agent's question and the answer box */
@@ -199,7 +211,8 @@ function LiveDot({ fill = 'var(--accent-primary)' }: { fill?: string }) {
 
 /**
  * The selected step's detail, the popup's body for one stop. Top to bottom: the heading with its
- * state chip; facts as labelled pairs; while running or paused, ONE plain sentence on a raised
+ * state chip; facts as labelled pairs; a stop with parts, the switch between them; while running
+ * or paused, ONE plain sentence on a raised
  * card with a live dot, which is the first thing read (the latest event stands in without `now`);
  * for a step that needs an answer, that card holds the agent's question and the answer box; for a
  * failed step, "what went wrong" in its place; `children`, what a finished step produced; and the
@@ -209,7 +222,7 @@ function LiveDot({ fill = 'var(--accent-primary)' }: { fill?: string }) {
  * Events sit on the paper, never in a grey sunken box, which read as "ignore this". One event
  * opens at a time so the list stays a list.
  */
-export function StepDetail({ name, state, label, round, facts = [], now, ask, failure, events = [], children }: StepDetailProps) {
+export function StepDetail({ name, state, label, round, facts = [], switcher, now, ask, failure, events = [], children }: StepDetailProps) {
   const [all, setAll] = useState(false)
   const [open, setOpen] = useState(-1)
   const live = state === 'running' || state === 'asks'
@@ -228,6 +241,13 @@ export function StepDetail({ name, state, label, round, facts = [], now, ask, fa
           {state ? <span style={{ display: 'flex' }}><RunChip state={state} label={label} /></span> : null}
         </div>
         {facts.length ? <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px 22px', fontSize: 12, color: 'var(--text-3)' }}>{facts.map((f) => <span key={f.label}>{f.label}<b style={{ color: 'var(--text-1)', fontWeight: 500, marginLeft: 5 }}>{f.value}</b></span>)}</div> : null}
+        {switcher ? (
+          <div role="group" aria-label={switcher.label} style={{ display: 'flex', gap: 6 }}>
+            {switcher.options.map((option) => (
+              <PillButton key={option} size="sm" selected={option === switcher.chosen} onClick={() => switcher.onChoose(option)}>{option}</PillButton>
+            ))}
+          </div>
+        ) : null}
       </div>
       {live && n ? (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 6, padding: '14px 16px', border: '1px solid var(--border-rule)', borderRadius: 12, background: 'var(--surface-raised)' }}>

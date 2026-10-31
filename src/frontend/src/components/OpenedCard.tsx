@@ -71,6 +71,7 @@ import {
   runWords,
   stopsOf,
 } from './openedCardParts'
+import { defaultReviewPart, reviewPairAt, reviewPartOf, type ReviewRole } from './reviewStops'
 
 const FOCUSABLE =
   'button:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])'
@@ -319,6 +320,19 @@ export function OpenedCard({
   const selected = picked.run === viewedKey ? picked.key : current
   const position = positionOf(viewed, selected)
 
+  // The reader's pick of reviewer is kept the same way, on the run and stop it was made on.
+  const [pickedReviewer, setPickedReviewer] = useState<{ run: string | null; key: string; role: ReviewRole } | null>(null)
+  const reviewPair = viewed !== undefined && position !== null ? reviewPairAt(viewed, position) : undefined
+  const pickedRole =
+    pickedReviewer !== null && pickedReviewer.run === viewedKey && pickedReviewer.key === selected
+      ? pickedReviewer.role
+      : null
+  const shownPosition =
+    viewed === undefined || reviewPair === undefined
+      ? position
+      : (pickedRole === null ? undefined : reviewPartOf(reviewPair, pickedRole)?.position) ??
+        defaultReviewPart(viewed, reviewPair)
+
   // Each held file's Allow or Drop chosen beside it, sent with whichever choice is pressed.
   const [heldChoices, setHeldChoices] = useState<Record<string, 'Allow' | 'Drop'>>({})
 
@@ -532,7 +546,10 @@ export function OpenedCard({
     else onHold(choice && sentChoiceOf(choice, levels))
   }
 
-  const pick = (key: string) => setPicked({ run: viewedKey, key })
+  const pick = (key: string) => {
+    setPicked({ run: viewedKey, key })
+    setPickedReviewer(null)
+  }
 
   const numberedRuns = numbered(runs)
   // The pull request's run landed last, so it comes after every run this computer knows.
@@ -542,6 +559,7 @@ export function OpenedCard({
   const pickRun = (n: number) => {
     const run = numberedRuns.find((one) => one.n === n)?.run
     setViewedId(run === undefined || (prRun === null && !asking && run.id === latest?.id) ? null : run.id)
+    setPickedReviewer(null)
     // An older run is read-only: the sheet that starts a new one closes rather than waits behind it.
     if (run !== undefined && run.id !== latest?.id) setSheet(null)
   }
@@ -988,11 +1006,11 @@ export function OpenedCard({
           </Notice>
         )}
 
-        {viewed !== undefined && position !== null && viewed.steps[position] !== undefined ? (
+        {viewed !== undefined && shownPosition !== null && viewed.steps[shownPosition] !== undefined ? (
           <StepStop
-            key={`${viewed.id}-${position}`}
+            key={`${viewed.id}-${shownPosition}`}
             run={viewed}
-            position={position}
+            position={shownPosition}
             events={events}
             words={words}
             wordsError={wordsError}
@@ -1000,6 +1018,7 @@ export function OpenedCard({
             offline={offline}
             heldChoices={heldChoices}
             onHeldChoice={chooseHeld}
+            onReviewer={(role) => setPickedReviewer({ run: viewedKey, key: selected, role })}
             liveTitle={card.title}
             liveBody={issue.card?.body ?? null}
             onAnswered={() => {

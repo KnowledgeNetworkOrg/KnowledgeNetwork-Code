@@ -19,6 +19,7 @@ const step = (id: number, name: string): RunStep => ({
   checkVerdict: null,
   reviewVerdict: null,
   reviewerRole: null,
+  blockPart: null,
   ranWith: null,
   state: 'Succeeded',
   attempt: 1,

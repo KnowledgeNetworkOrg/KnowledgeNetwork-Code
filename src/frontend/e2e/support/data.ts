@@ -111,6 +111,7 @@ export function step(
     checkVerdict: null,
     reviewVerdict: null,
     reviewerRole: null,
+    blockPart: null,
     ranWith: null,
     state: 'Waiting',
     attempt: 1,
@@ -545,6 +546,66 @@ export function reviewedRun(fixed: boolean): Run {
   ]
 
   return run('Working', [...steps.slice(0, 4), ...later])
+}
+
+/**
+ * A run in its review block with both reviewers: the workflow's Review, a Fix, then the round of
+ * two, its journey reviewer done. `second` is where that reviewer stands: still running, moved on
+ * so the run has walked on to the Land, or failed so the pair opens on it.
+ */
+export function twoReviewerRun(second: 'running' | 'succeeded' | 'failed' = 'running'): Run {
+  const steps = progress(workflow(), 4, 'Running')
+  const [first, land] = [steps[4], steps[5]]
+  const finishedAt = before(40)
+  const durationSeconds = (Date.parse(finishedAt) - Date.parse(first.startedAt as string)) / 1000
+
+  return run('Working', [
+    ...steps.slice(0, 4),
+    {
+      ...first,
+      blockPart: 'Reviews',
+      state: 'Succeeded',
+      finishedAt,
+      durationSeconds,
+    },
+    step('Fix', 'Edit', 'Review', 'Agent', {
+      origin: 'ReviewLoop',
+      round: 1,
+      state: 'Succeeded',
+      startedAt: before(35),
+      startCommit: 'c0ffee2',
+      finishedAt: before(25),
+      durationSeconds: 10,
+    }),
+    step('Review', 'Review', 'Review', 'Agent', {
+      maxFixes: 3,
+      origin: 'ReviewLoop',
+      round: 1,
+      reviewerRole: 'Journey',
+      blockPart: 'Reviews',
+      agent: 'claude',
+      model: 'claude-opus-5-5',
+      state: 'Succeeded',
+      startedAt: before(24),
+      finishedAt: before(14),
+      durationSeconds: 10,
+    }),
+    step('Review', 'Review', 'Review', 'Agent', {
+      maxFixes: 3,
+      origin: 'ReviewLoop',
+      round: 1,
+      reviewerRole: 'Second',
+      blockPart: 'Reviews',
+      agent: 'opencode',
+      model: 'opencode/big-pickle',
+      state: second === 'running' ? 'Running' : second === 'failed' ? 'Failed' : 'Succeeded',
+      startedAt: before(13),
+      ...(second === 'running'
+        ? {}
+        : { finishedAt: before(3), durationSeconds: second === 'failed' ? 20 : 10 }),
+    }),
+    land,
+  ])
 }
 
 export const idleQueue = (): RunQueue => ({ runsAtOnce: 2, working: 0, held: false, waiting: [] })

@@ -19,6 +19,7 @@ import {
   pausedRun,
   reviewedRun,
   runDefaults,
+  twoReviewerRun,
 } from './support/data'
 import { expect, test } from './support/test'
 import type { JudgeSession, PullRequestRun, Run } from '../src/api/runs'
@@ -232,6 +233,57 @@ test('A step that has not started cannot be picked, and a stop the reader picked
   await expect(dialog(page).getByRole('tab', { name: 'fix', exact: true })).toBeVisible()
   await expect(review).toHaveAttribute('aria-selected', 'true')
   await expect(dialog(page).locator('[data-part="step-head"]')).toContainText('review')
+})
+
+test('A round of two reviewers is one tab with two marks, and the switch keeps each reviewer’s own detail', async ({
+  page,
+  app,
+}) => {
+  app.runs = [twoReviewerRun()]
+  await app.open()
+  await openPopup(page)
+
+  const review = dialog(page).getByRole('tab', { name: /review ×2/ })
+  await expect(review).toHaveCount(1)
+  await expect(review).toHaveAccessibleName(/reviewer done, second reviewer running/)
+  // The first review keeps its own stop: only the round of two is composed.
+  await expect(dialog(page).getByRole('tab', { name: 'review', exact: true })).toHaveCount(1)
+
+  await review.click()
+
+  const second = dialog(page).getByRole('button', { name: 'second reviewer', exact: true })
+  const journey = dialog(page).getByRole('button', { name: 'reviewer', exact: true })
+  await expect(second).toHaveAttribute('aria-pressed', 'true')
+  await expect(dialog(page).locator('[data-part="step-head"]')).toContainText('review ×2')
+  await expect(dialog(page).locator('b').filter({ hasText: 'second reviewer' })).toHaveCount(1)
+
+  await journey.click()
+
+  await expect(journey).toHaveAttribute('aria-pressed', 'true')
+  await expect(dialog(page).locator('b').filter({ hasText: 'second reviewer' })).toHaveCount(0)
+  await expect(dialog(page).locator('b').filter({ hasText: '0:10' })).toHaveCount(1)
+  await expect(dialog(page).getByRole('button', { name: /back to the current step/ })).toHaveCount(0)
+
+  // Picking another stop drops the reviewer pick, so the stop opens on its default again.
+  await second.click()
+  await expect(second).toHaveAttribute('aria-pressed', 'true')
+  await dialog(page).getByRole('tab', { name: 'fix', exact: true }).click()
+  await review.click()
+  await expect(second).toHaveAttribute('aria-pressed', 'true')
+
+  // The pick outlives a poll that moves the run on, even where the default changes under it.
+  await journey.click()
+  await expect(journey).toHaveAttribute('aria-pressed', 'true')
+
+  app.runs = [twoReviewerRun('failed')]
+  await page.clock.runFor(POLL_MS)
+
+  await expect(review).toHaveAttribute('aria-selected', 'true')
+  await expect(review).toHaveAccessibleName(/reviewer done, second reviewer failed/)
+  await expect(journey).toHaveAttribute('aria-pressed', 'true')
+  await expect(second).toHaveAttribute('aria-pressed', 'false')
+  await expect(dialog(page).locator('b').filter({ hasText: '0:10' })).toHaveCount(1)
+  await expect(dialog(page).locator('b').filter({ hasText: '0:20' })).toHaveCount(0)
 })
 
 test('A card that has never run shows the steps start would run, none of them can be picked, and change… redraws who does them', async ({

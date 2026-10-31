@@ -16,6 +16,7 @@ import {
   run,
   runDefaults,
   settings,
+  twoReviewerRun,
   workflow,
 } from './support/data'
 import { expect, test, type App } from './support/test'
@@ -459,6 +460,25 @@ test('A grown card with a run and three assignees keeps the avatars side by side
 
   expect(bob.y).toBe(ann.y)
   expect(chip.y).toBeGreaterThanOrEqual(number.y + number.height)
+})
+
+test('A run whose round had two reviewers names that round once on the card face and once on the grown rail', async ({
+  page,
+  app,
+}) => {
+  app.board = board({ Ready: [], 'In progress': [card()], Done: [] })
+  app.runs = [twoReviewerRun()]
+  await app.open()
+
+  await expect(
+    face(page).getByRole('img', { name: /Review reviewer done, second reviewer running/ }),
+  ).toHaveCount(1)
+
+  await face(page).click()
+
+  await expect(
+    grown(page).getByRole('img', { name: /Review reviewer done, second reviewer running/ }),
+  ).toHaveCount(1)
 })
 
 test('A grown card with ten assignees shows three and "+7", keeping minimize inside it, and the popup shows all ten', async ({
