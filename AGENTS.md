@@ -96,11 +96,11 @@ with its verdict.
 ## Card review before sign-off
 
 Before the owner signs off a card as ready to run (the `ready to run` label), one reviewer agent
-reviews and refines its requirements and design: a fresh session on Sonnet, not a copy of the
-conversation that wrote the card. It checks the card against the code and the decisions as they
-stand, and hands back the card with its wording fixed and a short list of what it changed and
-why. The agent that wrote the card reads that list, keeps or undoes each change, and gives the
-owner the result to sign off.
+reviews and refines its requirements and design: a fresh session on Sonnet in Claude Code, or on
+DeepSeek V4.1 Flash in opencode, not a copy of the conversation that wrote the card. It checks
+the card against the code and the decisions as they stand, and hands back the card with its
+wording fixed and a short list of what it changed and why. The agent that wrote the card reads
+that list, keeps or undoes each change, and gives the owner the result to sign off.
 
 One reviewer is enough for this check. It needs neither a second model nor rounds until
 reviewers agree. If the reviewer finds a question only the owner can answer, the card goes to
