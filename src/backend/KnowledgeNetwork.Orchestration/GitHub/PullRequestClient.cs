@@ -88,7 +88,7 @@ public interface IPullRequestClient
         CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Posts one plain comment in a run's pull request conversation, and returns its address.
+    /// Posts one plain comment in a pull request's or an issue's conversation, and returns its address.
     /// </summary>
     /// <remarks>
     /// A comment rather than a review: the tool has no identity of its own and never approves a

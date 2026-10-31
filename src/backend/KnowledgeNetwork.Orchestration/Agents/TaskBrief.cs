@@ -91,7 +91,11 @@ public sealed class TaskBriefBuilder(IGitHubIssueReader issues) : ITaskBriefBuil
                 CardWriter = issue.Writer,
                 WrittenByTrustedWriter = issue.WrittenByTrustedWriter,
                 OutsideCommentsNotShown = issue.Comments.Count(comment => !comment.IsTrusted),
-                Comments = [.. issue.Comments.Where(comment => comment.IsTrusted)],
+                Comments =
+                [
+                    .. issue.Comments.Where(comment =>
+                        comment.IsTrusted && !DiscardedRunNote.IsDiscardedRunNote(comment.Body)),
+                ],
             };
     }
 }

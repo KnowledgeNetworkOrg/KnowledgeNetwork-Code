@@ -98,6 +98,26 @@ public sealed class TaskBriefBuilderTests
         brief.CardWriter.ShouldBeNull();
     }
 
+    [Theory]
+    [InlineData("A line from the tool.\n\n<!-- kn-code-discarded-run:a3f21b9c -->", false)]
+    [InlineData("Why was this discarded? I see <!-- kn-code-discarded-run:a3f21b9c --> in it.", true)]
+    public async Task BuildAsync_ATrustedCommentWithTheDiscardMarker_LeavesOutOnlyADiscardsOwnLine(
+        string body,
+        bool kept)
+    {
+        var brief = await Build(new IssueDetail(
+            31,
+            "The agent steps",
+            "Make it real.",
+            "https://github.com/someone/some-repo/issues/31",
+            true,
+            [new IssueComment("owner", Written, body, true)]));
+
+        var expected = kept ? new[] { body } : Array.Empty<string>();
+
+        brief.Comments.Select(comment => comment.Body).ShouldBe(expected);
+    }
+
     private static async Task<TaskBrief> Build(IssueDetail issue)
     {
         var issues = Substitute.For<IGitHubIssueReader>();

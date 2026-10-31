@@ -24,6 +24,8 @@ public sealed class PublishedWorkUndo(
     /// </remarks>
     internal async Task<UndoResult> UndoPublishedAsync(Run run, CancellationToken token)
     {
+        UndoPullRequest? pullRequest = run.PullRequestNumber is null ? UndoPullRequest.None : null;
+
         if (run.PullRequestNumber is { } number)
         {
             PullRequestState? state = null;
@@ -52,8 +54,10 @@ public sealed class PublishedWorkUndo(
                     "Run {RunId}'s pull request #{Number} was merged, so nothing it published is touched.",
                     run.Id, number);
 
-                return new UndoResult { DealtWith = true };
+                return new UndoResult { DealtWith = true, PullRequest = UndoPullRequest.Merged };
             }
+
+            pullRequest = state is null ? UndoPullRequest.Gone : UndoPullRequest.Closed;
 
             if (state is PullRequestState.Open)
             {
@@ -92,7 +96,7 @@ public sealed class PublishedWorkUndo(
                 logger.LogInformation(
                     "Run {RunId}'s card is left where it is: another run of it is under way.", run.Id);
 
-                return new UndoResult { DealtWith = true };
+                return new UndoResult { DealtWith = true, PullRequest = pullRequest };
             }
 
             try
@@ -116,7 +120,7 @@ public sealed class PublishedWorkUndo(
             }
         }
 
-        return new UndoResult { DealtWith = true };
+        return new UndoResult { DealtWith = true, PullRequest = pullRequest };
     }
 
     /// <summary>Whether a refusal is GitHub saying the pull request, or its repository, is not there.</summary>

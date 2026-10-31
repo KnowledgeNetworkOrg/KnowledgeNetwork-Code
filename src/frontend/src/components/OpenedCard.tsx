@@ -481,6 +481,8 @@ export function OpenedCard({
     act('Could not discard the run', async () => {
       try {
         await discardRun(run.id, { localOnly: isClosed })
+        // The server writes the line a discard leaves before it answers, so the thread reads it now.
+        issue.reload()
       } finally {
         // Also after a refusal: a run another tab discarded is gone, and should leave the board.
         onChanged(true)
@@ -1044,6 +1046,7 @@ export function OpenedCard({
           branch={localDiscard ? null : warning.run.branch}
           backTo={!localDiscard && warning.run.itemId ? warning.run.startedFromStatus : null}
           heldByOtherRun={cardHeldByOtherRun(warning.run, runs)}
+          writesNote={!localDiscard && warning.run.cardNumber !== null}
           onConfirm={confirmWarning}
           onCancel={keepWarning}
         />

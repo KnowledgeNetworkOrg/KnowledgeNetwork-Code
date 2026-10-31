@@ -11,6 +11,7 @@ using KnowledgeNetwork.Orchestration.Workspaces;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using Microsoft.Extensions.Time.Testing;
 using Shouldly;
 
 namespace KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination;
@@ -426,6 +427,7 @@ public sealed class RunCoordinatorDiscardAsyncTests : RunCoordinatorTestsBase
             refused.Detail.ShouldContain("stopping", Case.Sensitive);
             store.Find(run.Id).ShouldNotBeNull();
             workspaces.Released.ShouldBeEmpty();
+            pullRequests.Posted.ShouldBeEmpty();
         });
     }
 
@@ -455,10 +457,42 @@ public sealed class RunCoordinatorDiscardAsyncTests : RunCoordinatorTestsBase
             var result = await coordinator.DiscardAsync(run.Id);
 
             result!.Succeeded.ShouldBeTrue();
-            pullRequests.Calls.ShouldBe(["state", "close"]);
+            pullRequests.Calls.ShouldBe(["state", "close", "comment"]);
             pullRequests.Closed.ShouldBe(("someone/some-repo", 50));
+            var note = pullRequests.Posted.ShouldHaveSingleItem();
+            note.Number.ShouldBe(31);
+            note.Body.ShouldContain("**Discarded:** run `aaaaaaaa`", Case.Sensitive);
+            note.Body.ShouldContain(
+                "Its pull request, #50, was closed; GitHub keeps its commits at `pull/50/head`",
+                Case.Sensitive);
             branches.Deleted.ShouldHaveSingleItem().ShouldBe(("someone/some-repo", run.Branch!));
             board.Moves.ShouldHaveSingleItem().ShouldBe(("PVTI_abc123", "In progress"));
+            store.Find(run.Id).ShouldBeNull();
+        });
+    }
+
+    /// <summary>
+    /// A card GitHub will not take the line on is logged and the run forgotten all the same: a run
+    /// nobody can clear is worse than a card without the line.
+    /// </summary>
+    [Fact]
+    public async Task DiscardAsync_CardRefusesTheLine_StillForgetsTheRun()
+    {
+        await WithFreshStore(async store =>
+        {
+            var pullRequests = new PretendPullRequests { RefuseComment = "GitHub said no." };
+
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithPullRequests(pullRequests)
+                .Build();
+
+            var run = FinishedRunWithCard();
+
+            StoredRuns.AddWithMoves(store, run);
+
+            (await coordinator.DiscardAsync(run.Id))!.Succeeded.ShouldBeTrue();
+
+            pullRequests.Posted.ShouldBeEmpty();
             store.Find(run.Id).ShouldBeNull();
         });
     }
@@ -493,6 +527,7 @@ public sealed class RunCoordinatorDiscardAsyncTests : RunCoordinatorTestsBase
             result!.Succeeded.ShouldBeTrue();
             workspaces.Released.ShouldHaveSingleItem().Directory.ShouldBe(run.Directory);
             pullRequests.Calls.ShouldBeEmpty();
+            pullRequests.Posted.ShouldBeEmpty();
             branches.Deleted.ShouldBeEmpty();
             board.Moves.ShouldBeEmpty();
             store.Find(run.Id).ShouldBeNull();
@@ -582,7 +617,9 @@ public sealed class RunCoordinatorDiscardAsyncTests : RunCoordinatorTestsBase
 
             (await coordinator.DiscardAsync(run.Id))!.Succeeded.ShouldBeTrue();
 
-            pullRequests.Calls.ShouldBe(["state"]);
+            pullRequests.Calls.ShouldBe(["state", "comment"]);
+            pullRequests.Posted.ShouldHaveSingleItem().Body.ShouldContain(
+                "Its pull request, #50, was closed", Case.Sensitive);
             branches.Deleted.ShouldHaveSingleItem();
             board.Moves.ShouldHaveSingleItem();
             store.Find(run.Id).ShouldBeNull();
@@ -621,8 +658,36 @@ public sealed class RunCoordinatorDiscardAsyncTests : RunCoordinatorTestsBase
 
             (await coordinator.DiscardAsync(run.Id))!.Succeeded.ShouldBeTrue();
 
-            pullRequests.Calls.ShouldBeEmpty();
+            pullRequests.Calls.ShouldBe(["comment"]);
+            pullRequests.Posted.ShouldHaveSingleItem().Body.ShouldContain(
+                "It never opened a pull request.", Case.Sensitive);
             branches.Deleted.ShouldHaveSingleItem().ShouldBe(("someone/some-repo", run.Branch));
+            store.Find(run.Id).ShouldBeNull();
+        });
+    }
+
+    /// <summary>
+    /// A run started without a card has no issue to carry the line, so none is written and the run
+    /// is forgotten as usual.
+    /// </summary>
+    [Fact]
+    public async Task DiscardAsync_CardWithNoIssue_WritesNoLine()
+    {
+        await WithFreshStore(async store =>
+        {
+            var pullRequests = new PretendPullRequests();
+
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithPullRequests(pullRequests)
+                .Build();
+
+            var run = FinishedRunWithCard() with { CardNumber = null };
+
+            StoredRuns.AddWithMoves(store, run);
+
+            (await coordinator.DiscardAsync(run.Id))!.Succeeded.ShouldBeTrue();
+
+            pullRequests.Posted.ShouldBeEmpty();
             store.Find(run.Id).ShouldBeNull();
         });
     }
@@ -655,6 +720,7 @@ public sealed class RunCoordinatorDiscardAsyncTests : RunCoordinatorTestsBase
             (await coordinator.DiscardAsync(run.Id))!.Succeeded.ShouldBeTrue();
 
             pullRequests.Calls.ShouldBe(["state"]);
+            pullRequests.Posted.ShouldBeEmpty();
             branches.Deleted.ShouldBeEmpty();
             board.Moves.ShouldBeEmpty();
             store.Find(run.Id).ShouldBeNull();
@@ -698,12 +764,15 @@ public sealed class RunCoordinatorDiscardAsyncTests : RunCoordinatorTestsBase
             board.Moves.ShouldBeEmpty();
             store.Find(run.Id).ShouldNotBeNull();
             workspaces.Released.ShouldBeEmpty();
+            pullRequests.Posted.ShouldBeEmpty();
 
             pullRequests.RefuseState = null;
 
             (await coordinator.DiscardAsync(run.Id))!.Succeeded.ShouldBeTrue();
 
             pullRequests.Closed.ShouldBe(("someone/some-repo", 50));
+            pullRequests.Posted.ShouldHaveSingleItem().Body.ShouldContain(
+                "**Discarded:** run `aaaaaaaa`", Case.Sensitive);
             store.Find(run.Id).ShouldBeNull();
             workspaces.Released.ShouldHaveSingleItem();
         });
@@ -747,6 +816,7 @@ public sealed class RunCoordinatorDiscardAsyncTests : RunCoordinatorTestsBase
             workspaces.Released.ShouldBeEmpty();
             branches.Deleted.ShouldBeEmpty();
             board.Moves.ShouldBeEmpty();
+            pullRequests.Posted.ShouldBeEmpty();
         });
     }
 
@@ -808,6 +878,7 @@ public sealed class RunCoordinatorDiscardAsyncTests : RunCoordinatorTestsBase
             (await coordinator.DiscardAsync(run.Id))!.Succeeded.ShouldBeTrue();
 
             pullRequests.Closed.ShouldBeNull();
+            pullRequests.Posted.ShouldBeEmpty();
             branches.Deleted.ShouldHaveSingleItem();
             board.Moves.ShouldHaveSingleItem();
             store.Find(run.Id).ShouldBeNull();
@@ -816,7 +887,8 @@ public sealed class RunCoordinatorDiscardAsyncTests : RunCoordinatorTestsBase
 
     /// <summary>
     /// Discarding one run of a card while another is under way leaves the card where it is: moving
-    /// it back would make a card that is being worked look ready to start.
+    /// it back would make a card that is being worked look ready to start. The line is still written,
+    /// because the pull request was closed all the same.
     /// </summary>
     [Fact]
     public async Task DiscardAsync_AnotherRunOfTheCardUnderWay_LeavesTheCard()
@@ -824,9 +896,11 @@ public sealed class RunCoordinatorDiscardAsyncTests : RunCoordinatorTestsBase
         await WithFreshStore(async store =>
         {
             var board = new PretendBoardWriter();
+            var pullRequests = new PretendPullRequests();
 
             using var coordinator = new RunCoordinatorBuilder(store)
                 .WithBoard(board)
+                .WithPullRequests(pullRequests)
                 .Build();
 
             var ended = FinishedRunWithCard("aaaaaa01");
@@ -842,6 +916,9 @@ public sealed class RunCoordinatorDiscardAsyncTests : RunCoordinatorTestsBase
             store.Find(underWay.Id)!.State.IsEnded().ShouldBeFalse();
             (await coordinator.DiscardAsync(ended.Id))!.Succeeded.ShouldBeTrue();
             board.Moves.ShouldBeEmpty();
+            pullRequests.Posted.ShouldHaveSingleItem().Body
+                .ShouldContain("**Discarded:** run `aaaaaa01`", Case.Sensitive);
+            pullRequests.Posted[0].Body.ShouldContain("was closed", Case.Sensitive);
         });
     }
 
@@ -856,9 +933,14 @@ public sealed class RunCoordinatorDiscardAsyncTests : RunCoordinatorTestsBase
         await WithFreshStore(async store =>
         {
             var board = new PretendBoardWriter();
+            var pullRequests = new PretendPullRequests();
+            // A date nothing else in the test carries, so the line can only have read this clock.
+            var clock = new FakeTimeProvider(new DateTimeOffset(2021, 3, 4, 23, 30, 0, TimeSpan.Zero));
 
             using var coordinator = new RunCoordinatorBuilder(store)
                 .WithBoard(board)
+                .WithPullRequests(pullRequests)
+                .WithTime(clock)
                 .Build();
 
             var first = FinishedRunWithCard("aaaaaa01");
@@ -869,6 +951,13 @@ public sealed class RunCoordinatorDiscardAsyncTests : RunCoordinatorTestsBase
 
             (await coordinator.DiscardAsync(first.Id))!.Succeeded.ShouldBeTrue();
             board.Moves.ShouldHaveSingleItem().ShouldBe(("PVTI_abc123", "In progress"));
+
+            (await coordinator.DiscardAsync(second.Id))!.Succeeded.ShouldBeTrue();
+
+            pullRequests.Posted.Count.ShouldBe(2);
+            pullRequests.Posted[0].Body.ShouldContain("**Discarded:** run `aaaaaa01`", Case.Sensitive);
+            pullRequests.Posted[1].Body.ShouldContain("**Discarded:** run `aaaaaa02`", Case.Sensitive);
+            pullRequests.Posted[1].Body.ShouldContain("discarded on 2021-03-04.", Case.Sensitive);
         });
     }
 

@@ -16,6 +16,8 @@ export interface RunWarningFacts {
   backTo?: string | null
   /** discard: another run of the same card is still under way, so the card stays put */
   heldByOtherRun?: boolean
+  /** discard: a line saying the run was discarded will be left on the card */
+  writesNote?: boolean
   /** cancel: where the run stands */
   state?: RunWarningState
 }
@@ -43,7 +45,8 @@ const KEEP = 'keep the run'
 /**
  * The words for one act: `{ title, body, confirm, tone, keep }`. `body` is an array of short
  * sentences, drawn as one paragraph. Facts: `pr` (number or null), `into` (the base branch),
- * `branch`, `backTo` (the column a discard returns the card to), `heldByOtherRun`, and for a cancel
+ * `branch`, `backTo` (the column a discard returns the card to), `heldByOtherRun`, `writesNote`
+ * (a discard leaves a line on the card), and for a cancel
  * `state`: 'queued' | 'working' | 'waiting' (at a person's step) | 'idle' (paused, or between steps).
  *
  * The words are worked out HERE from plain facts about the run, so the board, the grown card and
@@ -72,6 +75,7 @@ export function RunWarningWords(act: RunWarningAct, facts?: RunWarningFacts): Ru
     const acts = ['remove the run from the app'].concat(pr !== null ? ['close PR #' + pr, 'delete its branch'] : f.branch ? ['delete branch ' + f.branch] : ['delete its working copy'])
     const moves = !!f.backTo && !f.heldByOtherRun
     if (moves) acts.push('move the card back to ' + f.backTo)
+    if (f.writesNote) acts.push('leave a note on the card saying a run was discarded')
     const body = ['This will ' + (acts.length > 1 ? acts.slice(0, -1).join(', ') + ' and ' + acts[acts.length - 1] : acts[0]) + '.']
     if (f.backTo && !moves) body.push('The card stays where it is, because another run of it is still going.')
     if (pr !== null) body.push('If PR #' + pr + ' is already merged, nothing on GitHub changes: only the run is removed.')
@@ -104,9 +108,9 @@ export interface RunWarningProps extends RunWarningFacts {
  * act that cannot be undone there is no safe act to default to, so a hurried Enter changes nothing.
  * Modal over everything (z 80, above the popup's 40 and the header's 41).
  */
-export function RunWarning({ open = true, act = 'cancel', pr, into, branch, backTo, heldByOtherRun, state, onConfirm, onCancel, inline, style }: RunWarningProps) {
+export function RunWarning({ open = true, act = 'cancel', pr, into, branch, backTo, heldByOtherRun, writesNote, state, onConfirm, onCancel, inline, style }: RunWarningProps) {
   if (!open) return null
-  const w = RunWarningWords(act, { pr, into, branch, backTo, heldByOtherRun, state })
+  const w = RunWarningWords(act, { pr, into, branch, backTo, heldByOtherRun, writesNote, state })
   return (
     <WarningDialog inline={inline} style={style} cancelDefault
       title={w.title} body={w.body.join(' ')} cancelLabel={w.keep} onCancel={onCancel}

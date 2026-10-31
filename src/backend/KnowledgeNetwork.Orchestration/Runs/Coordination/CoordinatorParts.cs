@@ -70,6 +70,8 @@ public sealed class CoordinatorParts
         PublishedWork = new(
             runs, pullRequests, branches, board, loggerFactory.CreateLogger<PublishedWorkUndo>());
 
+        DiscardNote = new(pullRequests, time, loggerFactory.CreateLogger<DiscardNotePosting>());
+
         RetryCommits = new(commits, baseMerge, seal);
 
         LoopLog = new(loggerFactory.CreateLogger<LoopDecisionLog>());
@@ -163,6 +165,8 @@ public sealed class CoordinatorParts
     internal UnownedFolderSweep Sweep { get; }
 
     internal PublishedWorkUndo PublishedWork { get; }
+
+    internal DiscardNotePosting DiscardNote { get; }
 
     internal RetryCommits RetryCommits { get; }
 

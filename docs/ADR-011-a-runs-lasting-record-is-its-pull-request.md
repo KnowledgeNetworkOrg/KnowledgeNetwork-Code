@@ -233,6 +233,14 @@ as well as dollars) are this record's reading of "cost data", for the owner to c
   done card (#302) and its pull request. No card builds a history list from GitHub.
 - **A closed run leaves no done card behind.** Its card goes back to its start column, so nothing
   on the board draws it. Its history is in the pull ref alone.
+  *(Narrowed 2026-10-30 by #745, the owner's decision: Discard leaves one line on the card. When the
+  tool discards a run it writes one comment on the card's issue saying a run was discarded, how it
+  ended and what its last step said. If the run had a pull request, the line names it and says its
+  commits are kept at `pull/<n>/head`. If the run never opened one, the line says so and is all that
+  is kept of the run. A merge, and a discard that leaves what the run published alone, write no
+  line. The record itself is still the pull ref alone: the board draws none of it, which waits for
+  #314 and #592. This also narrows ADR-003's addendum of 2026-09-15, where Discard "keeps meaning
+  'forget this run entirely'".)*
 - **A failed run whose draft a person closed stays** until it is retried, discarded, replaced
   (#289) or its working copy expires (#91), because the tool cannot tell that close from its own.
 - **A failed run is not seen from another computer**, until something carries a run that never

@@ -91,31 +91,6 @@ public sealed class RunCoordinatorReviewCommentTests : RunCoordinatorTestsBase
     }
 
     [Fact]
-    public async Task StartAsync_ADiscardedRun_PostsNothing()
-    {
-        await WithFreshStore(async store =>
-        {
-            var pullRequests = new PretendPullRequests();
-            var steps = new WaitingSteps(store, "Edit");
-
-            using var coordinator = new RunCoordinatorBuilder(store)
-                .WithAgentSteps(steps)
-                .WithPullRequests(pullRequests)
-                .Build();
-
-            var started = await coordinator.StartAsync(Request());
-
-            await steps.Waiting.WaitAsync(TestWaits.StuckAfter);
-
-            await Discarded(coordinator, started.Id, cancel: true);
-
-            store.Find(started.Id).ShouldBeNull();
-            pullRequests.Calls.ShouldNotContain("comment");
-            pullRequests.Posted.ShouldBeEmpty();
-        });
-    }
-
-    [Fact]
     public async Task StartAsync_ARunLandToldThereWasNothingToPublish_PostsNothing()
     {
         var pullRequests = new PretendPullRequests();

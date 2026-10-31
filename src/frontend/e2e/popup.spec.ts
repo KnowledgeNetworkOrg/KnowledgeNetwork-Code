@@ -853,6 +853,7 @@ test('A done card’s leftover run offers discard, which asks in words that leav
   await expect(warning).toContainText('remove the run from the app and delete its working copy')
   await expect(warning).not.toContainText('PR #12')
   await expect(warning).not.toContainText('move the card back')
+  await expect(warning).not.toContainText('note on the card')
 
   await warning.getByRole('button', { name: 'discard' }).click()
 
@@ -1131,6 +1132,7 @@ test('Discard asks over the popup; Esc or a click on the dim margin closes only 
   const warning = page.getByRole('alertdialog')
   await discard.press('Enter')
   await expect(warning).toContainText('Discard this run?')
+  await expect(warning).toContainText('and leave a note on the card saying a run was discarded')
   await expect(warning.getByRole('button', { name: 'keep the run' })).toBeFocused()
 
   await page.keyboard.press('Escape')

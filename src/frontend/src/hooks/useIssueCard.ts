@@ -11,7 +11,8 @@ import { messageOf } from '../api/http'
 export function useIssueCard(repository: string | null, number: number | null) {
   const [read, setRead] = useState<{ key: string; card: IssueCardDetail } | null>(null)
   const [failure, setFailure] = useState<{ key: string; message: string } | null>(null)
-  // Bumped to read the card again after an answer, so the thread shows any comment posted since.
+  // Bumped to read the card again after an answer or a discard, so the thread shows any comment
+  // posted since.
   const [again, setAgain] = useState(0)
 
   const key = repository !== null && number !== null ? `${repository}#${number}` : null
