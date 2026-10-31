@@ -1148,3 +1148,19 @@ together (§5, §11; ADR-013 §5).
   unchanged.
 - **The layout does not change.** `StepMoves` and `StepCosts` keep their columns. The store stays
   at version 11, and no run is wiped.
+
+## 29. Addendum, 2026-10-30 - version 12: the review comment and the judge's paragraph (#421)
+
+A finished run posts one comment carrying its reviews, and the conflict judge writes one paragraph
+for it (ADR-013 §9 and its addendum of 2026-10-14).
+
+- **`Runs.ReviewComment`** holds the post's record as JSON: `State` is `AboutToPost`, `Posted` or
+  `Failed`, `Url` is the first posted part's address when it is `Posted`, and `Failure` is the
+  sentence when it is `Failed`. It is null before an attempt. JSON rather than three columns, so a
+  field added to the record later needs no new layout. A recorded attempt is never posted again,
+  whether it succeeded, failed or was interrupted while `AboutToPost`.
+- **`JudgeSessions.Summary`** holds the paragraph a session pressed with `summarize_reviews`, or null
+  when it wrote none. It is written with the session's completion, beside its situations; it is
+  never written to the session's report file.
+- **The layout version is 12.** A file at version 11 is older and refused, and the start offers the
+  wipe as §16 and §17 describe. A row written by hand without either column reads null for it.

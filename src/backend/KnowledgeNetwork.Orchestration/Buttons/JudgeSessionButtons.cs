@@ -15,6 +15,7 @@ public sealed class JudgeSessionButtons : IDisposable
 
     private bool _done;
     private int _presses;
+    private string? _summary;
 
     internal JudgeSessionButtons(
         ButtonServer server,
@@ -23,7 +24,8 @@ public sealed class JudgeSessionButtons : IDisposable
         int session,
         string address,
         JudgeMoment moment,
-        IReadOnlyList<string> questions)
+        IReadOnlyList<string> questions,
+        bool summarizes)
     {
         _server = server;
         Token = token;
@@ -32,11 +34,15 @@ public sealed class JudgeSessionButtons : IDisposable
         Address = address;
         Moment = moment;
         _questions = questions;
+        Summarizes = summarizes;
     }
 
     public string Address { get; }
 
     public JudgeMoment Moment { get; }
+
+    /// <summary>Whether this session is offered the press that writes the pull request's paragraph.</summary>
+    public bool Summarizes { get; }
 
     public IReadOnlyList<JudgeSituation> Situations
     {
@@ -56,6 +62,18 @@ public sealed class JudgeSessionButtons : IDisposable
             lock (_gate)
             {
                 return _done;
+            }
+        }
+    }
+
+    /// <summary>The last paragraph pressed, or null when the session pressed none.</summary>
+    public string? Summary
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _summary;
             }
         }
     }
@@ -221,6 +239,32 @@ public sealed class JudgeSessionButtons : IDisposable
             });
 
             message = $"Recorded: {concern} is still open.";
+
+            return true;
+        }
+    }
+
+    /// <summary>Records the paragraph for the pull request, or says why it was refused.</summary>
+    internal bool TrySummarize(string? paragraph, out string message)
+    {
+        lock (_gate)
+        {
+            if (_done)
+            {
+                message = "Not recorded: done was already pressed.";
+
+                return false;
+            }
+
+            if (string.IsNullOrWhiteSpace(paragraph))
+            {
+                message = "Not recorded: say in paragraph what the reviews came to.";
+
+                return false;
+            }
+
+            _summary = paragraph.Trim();
+            message = "Recorded: the paragraph for the pull request.";
 
             return true;
         }

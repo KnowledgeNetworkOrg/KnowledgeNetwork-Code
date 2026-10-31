@@ -153,6 +153,41 @@ public sealed class PullRequestClientTests
     }
 
     [Fact]
+    public async Task PostCommentAsync_Always_PostsToTheIssuesCommentsEndpointWithTheBodyInAFile()
+    {
+        var gh = new PretendGh("""{"html_url":"https://github.com/someone/some-repo/pull/50#issuecomment-1"}""");
+
+        var url = await new PullRequestClient(gh, NullLogger<PullRequestClient>.Instance)
+            .PostCommentAsync("someone/some-repo", 50, "The reviews found nothing.");
+
+        url.ShouldBe("https://github.com/someone/some-repo/pull/50#issuecomment-1");
+        gh.Args.Take(4).ShouldBe(["api", "--method", "POST", "repos/someone/some-repo/issues/50/comments"]);
+        gh.Args.ShouldContain("--input");
+        gh.Body.ShouldContain("The reviews found nothing.", Case.Sensitive);
+        gh.Args.ShouldNotContain(argument => argument.Contains("The reviews found nothing.", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task PostCommentAsync_GhRefuses_Throws()
+    {
+        var gh = new RefusingGh("HTTP 403: Resource not accessible by integration");
+
+        (await Should.ThrowAsync<GitHubCliException>(() => new PullRequestClient(gh, NullLogger<PullRequestClient>.Instance)
+                .PostCommentAsync("someone/some-repo", 50, "The reviews.")))
+            .ShouldBeOfType<GitHubCliException>();
+    }
+
+    [Fact]
+    public async Task PostCommentAsync_ReplyHasNoAddress_Throws()
+    {
+        var gh = new PretendGh("{}");
+
+        (await Should.ThrowAsync<GitHubCliException>(() => new PullRequestClient(gh, NullLogger<PullRequestClient>.Instance)
+                .PostCommentAsync("someone/some-repo", 50, "The reviews.")))
+            .ShouldBeOfType<GitHubCliException>();
+    }
+
+    [Fact]
     public async Task MarkReadyAsync_Always_NamesRepositoryAndNumber()
     {
         var gh = new PretendGh("");

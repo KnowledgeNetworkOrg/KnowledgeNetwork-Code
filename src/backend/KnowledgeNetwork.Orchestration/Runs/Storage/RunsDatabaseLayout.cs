@@ -22,8 +22,8 @@ public enum RunsDatabaseProblem
 /// </summary>
 public static class RunsDatabaseLayout
 {
-    /// <summary>The layout this code reads and writes: <c>RUN_STORE_DESIGN.md</c> §11 and §14.</summary>
-    public const long Version = 11;
+    /// <summary>The layout this code reads and writes: <c>RUN_STORE_DESIGN.md</c> §11, §14 and §29.</summary>
+    public const long Version = 12;
 
     /// <summary>
     /// The columns every layout of this tool's <c>Runs</c> table has carried since the first one.

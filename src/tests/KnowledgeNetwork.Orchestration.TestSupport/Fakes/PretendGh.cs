@@ -19,7 +19,7 @@ internal sealed class PretendGh(string output) : IGhCliRunner
     {
         Args = args;
 
-        var at = args.ToList().IndexOf("--body-file");
+        var at = args.ToList().FindIndex(argument => argument is "--body-file" or "--input");
 
         if (at >= 0 && at + 1 < args.Count)
         {

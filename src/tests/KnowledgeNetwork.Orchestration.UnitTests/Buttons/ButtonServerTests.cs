@@ -412,6 +412,92 @@ public sealed class ButtonServerTests
     }
 
     [Fact]
+    public void OpenJudge_SummarizingAtBeforeLand_OffersTheParagraphPress()
+    {
+        var server = Server();
+        var session = server.OpenJudge("run", 1, JudgeMoment.BeforeLand, summarizes: true);
+
+        ToolsOf(server.Answer(TokenOf(session), Message("tools/list")))
+            .ShouldBe([
+                JudgeButtons.ReportSituation,
+                JudgeButtons.Done,
+                JudgeButtons.AskPerson,
+                JudgeButtons.SummarizeReviews,
+            ]);
+    }
+
+    [Fact]
+    public void OpenJudge_SummarizingAReadingBeforeLand_OffersTheParagraphPress()
+    {
+        var server = Server();
+        var session = server.OpenJudge("run", 1, JudgeMoment.AfterAnswer, ["7.1"], summarizes: true);
+
+        ToolsOf(server.Answer(TokenOf(session), Message("tools/list")))
+            .ShouldBe([JudgeButtons.StillOpen, JudgeButtons.SummarizeReviews, JudgeButtons.Done]);
+    }
+
+    [Fact]
+    public void OpenJudge_NotSummarizing_DoesNotOfferTheParagraphPress()
+    {
+        var server = Server();
+        var session = server.OpenJudge("run", 1, JudgeMoment.BeforeLand);
+
+        ToolsOf(server.Answer(TokenOf(session), Message("tools/list")))
+            .ShouldBe([JudgeButtons.ReportSituation, JudgeButtons.Done, JudgeButtons.AskPerson]);
+    }
+
+    [Fact]
+    public void Answer_SummarizeWithAParagraph_KeepsTheLastOneAndMakesNoSituation()
+    {
+        var server = Server();
+        var session = server.OpenJudge("run", 1, JudgeMoment.BeforeLand, summarizes: true);
+
+        server.Answer(
+            TokenOf(session),
+            PressJudge(JudgeButtons.SummarizeReviews, new { paragraph = "The reviews came to one fix." })).Status
+            .ShouldBe(200);
+        server.Answer(
+            TokenOf(session),
+            PressJudge(JudgeButtons.SummarizeReviews, new { paragraph = "The reviews ended clean." })).Status
+            .ShouldBe(200);
+
+        session.Summary.ShouldBe("The reviews ended clean.");
+        session.Situations.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void Answer_SummarizeWithNothing_IsRefused()
+    {
+        var server = Server();
+        var session = server.OpenJudge("run", 1, JudgeMoment.BeforeLand, summarizes: true);
+
+        var reply = server.Answer(
+            TokenOf(session),
+            PressJudge(JudgeButtons.SummarizeReviews, new { paragraph = " " }));
+
+        Result(reply)["isError"]!.GetValue<bool>().ShouldBeTrue();
+        Text(reply).ShouldContain("say in paragraph", Case.Sensitive);
+        session.Summary.ShouldBeNull();
+    }
+
+    [Fact]
+    public void Answer_SummarizeAfterDone_IsRefused()
+    {
+        var server = Server();
+        var session = server.OpenJudge("run", 1, JudgeMoment.BeforeLand, summarizes: true);
+
+        server.Answer(TokenOf(session), PressJudge(JudgeButtons.Done, new { })).Status.ShouldBe(200);
+
+        var reply = server.Answer(
+            TokenOf(session),
+            PressJudge(JudgeButtons.SummarizeReviews, new { paragraph = "Too late." }));
+
+        Result(reply)["isError"]!.GetValue<bool>().ShouldBeTrue();
+        Text(reply).ShouldBe("Not recorded: done was already pressed.");
+        session.Summary.ShouldBeNull();
+    }
+
+    [Fact]
     public void Answer_StillOpenForAQuestionOfThePause_IsRecordedWithWhatIsMissing()
     {
         var server = Server();

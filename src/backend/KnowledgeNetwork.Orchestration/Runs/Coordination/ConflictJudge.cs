@@ -175,6 +175,17 @@ public sealed class ConflictJudge(
         }
     }
 
+    /// <summary>
+    /// Whether this session is offered the paragraph press: only a block run, and only just before
+    /// Land or reading the pause directly before it, where the table it sits above will post.
+    /// </summary>
+    internal static bool Summarizes(Run run, JudgeMoment moment, int followedPosition) =>
+        LoopRules.IsBlockRun(run)
+            && (moment == JudgeMoment.BeforeLand
+                || (moment == JudgeMoment.AfterAnswer
+                    && followedPosition == run.Steps.Count - 2
+                    && run.Steps[^1].Kind == RunStepKind.Land));
+
     private AnswerReading StoredReading(string runId, int stepId, int attempt) =>
         sessions.Of(runId)
             .LastOrDefault(session => session.Moment == JudgeMoment.AfterAnswer
@@ -293,7 +304,12 @@ public sealed class ConflictJudge(
                 questionIds.AddRange(LoopRules.QuestionsOf(followed).Select(question => question.Id));
             }
 
-            pressed = buttons.OpenJudge(run.Id, number, moment, questionIds);
+            pressed = buttons.OpenJudge(
+                run.Id,
+                number,
+                moment,
+                questionIds,
+                Summarizes(run, moment, followedPosition));
 
             var request = new AgentRunRequest
             {
@@ -459,6 +475,7 @@ public sealed class ConflictJudge(
                     Situations = situations,
                     FilesLeft = filesLeft,
                     FilesPutBack = filesPutBack,
+                    Summary = pressed?.Summary,
                     Turns = finished?.Turns,
                     DurationMs = finished is null ? null : (long)finished.Duration.TotalMilliseconds,
                     SizeInDollars = finished?.SizeInDollars,

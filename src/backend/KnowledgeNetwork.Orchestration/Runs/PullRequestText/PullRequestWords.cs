@@ -54,14 +54,14 @@ public sealed class PullRequestWords(
     /// The heading the pull request lists a review's still-open Must fix findings under when a
     /// person answered a decision with Continue without resolution (#165).
     /// </summary>
-    private const string ContinueWithoutResolutionFindingsHeading = "Continued with open findings";
+    internal const string ContinueWithoutResolutionFindingsHeading = "Continued with open findings";
 
     /// <summary>
     /// The heading the pull request quotes a failing Check under when a person answered a check
     /// decision with Continue without resolution: the change lands although its last Check did not
     /// pass (#195).
     /// </summary>
-    private const string ContinueWithoutResolutionCheckHeading = "Continued without a passing check";
+    internal const string ContinueWithoutResolutionCheckHeading = "Continued without a passing check";
 
     /// <summary>
     /// The heading the pull request says a run landed with, when a person at a Land-loop decision

@@ -18,6 +18,7 @@ public sealed class RunLanding(
     IRunStore runs,
     StepMoveRecording stepMoves,
     DraftPullRequestUpkeep draftPullRequests,
+    ReviewCommentPosting reviewComment,
     IRunStatusReporter reporter,
     IRunEventHub events,
     LiveAttempts live,
@@ -357,6 +358,10 @@ public sealed class RunLanding(
             // it left names the landing step as running. Rebuilt here from the finished run, so a
             // computer with no record draws the landing step done with its sentence.
             await draftPullRequests.RefreshDescriptionAsync(landed, number, stopping, card);
+
+            // The comment is the second half of publishing: after the description it points at,
+            // and before the board says the pull request is open.
+            await reviewComment.PostAsync(runId, landed, stopping);
 
             await reporter.ReportAsync(landed, RunMoment.PullRequestOpened, attempt.Token);
         }

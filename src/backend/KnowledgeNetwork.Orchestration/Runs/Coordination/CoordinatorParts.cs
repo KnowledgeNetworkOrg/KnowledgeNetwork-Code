@@ -55,6 +55,12 @@ public sealed class CoordinatorParts
         DraftPullRequests = new(
             runs, briefs, commits, pullRequests, pullRequestWords, loggerFactory.CreateLogger<DraftPullRequestUpkeep>());
 
+        ReviewComment = new(
+            runs,
+            pullRequests,
+            new ReviewCommentWords(commits, new JudgeSessionList(judgeSessions)),
+            loggerFactory.CreateLogger<ReviewCommentPosting>());
+
         StepMoves = new(runs, events, loggerFactory.CreateLogger<StepMoveRecording>());
 
         SilenceLoop = new(runs, events, power, time, loggerFactory.CreateLogger<SilenceWatchLoop>());
@@ -95,6 +101,7 @@ public sealed class CoordinatorParts
             runs,
             StepMoves,
             DraftPullRequests,
+            ReviewComment,
             reporter,
             events,
             Live,
@@ -146,6 +153,8 @@ public sealed class CoordinatorParts
     }
 
     internal DraftPullRequestUpkeep DraftPullRequests { get; }
+
+    internal ReviewCommentPosting ReviewComment { get; }
 
     internal StepMoveRecording StepMoves { get; }
 

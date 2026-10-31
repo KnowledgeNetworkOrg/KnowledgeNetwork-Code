@@ -8,6 +8,7 @@ using KnowledgeNetwork.Orchestration.Runs.RunModel;
 using KnowledgeNetwork.Orchestration.Runs.Storage;
 using KnowledgeNetwork.Orchestration.Settings;
 using KnowledgeNetwork.Orchestration.Startup;
+using KnowledgeNetwork.Orchestration.TestSupport.Builders;
 using Microsoft.Extensions.Logging.Abstractions;
 using Shouldly;
 
@@ -76,6 +77,38 @@ public sealed class ConflictJudgeTests : IDisposable
         row.DurationMs.ShouldBe(2_000);
         row.SizeInDollars.ShouldBe(0.1m);
         row.Usage.ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task RunAsync_ABeforeLandSessionThatWritesAParagraph_KeepsItWithTheSession()
+    {
+        var folder = NewFolder();
+        var (judge, store, _, _) = Make(
+            folder,
+            buttons => ScriptedAgent.Judging(
+                buttons,
+                [],
+                summary: "The reviews ended clean."));
+        var work = Path.Combine(folder.Path, "work");
+        Directory.CreateDirectory(Path.Combine(work, ".kncode", "runs"));
+
+        var run = RunBuilder.WithSteps(
+                StepBuilder.Prepare(),
+                StepBuilder.Plan(),
+                StepBuilder.Edit(),
+                StepBuilder.Check().InTheBlock(RunStepBlockPart.Tests),
+                StepBuilder.Review().InTheBlock(RunStepBlockPart.Reviews),
+                StepBuilder.Land())
+            .JudgedBy("claude", "haiku")
+            .InDirectory(work)
+            .CutFrom("main", "base1234")
+            .Build();
+
+        store.Add(run);
+
+        await judge.RunAsync(run.Id, JudgeMoment.BeforeLand, 4, null);
+
+        store.Of(run.Id).ShouldHaveSingleItem().Summary.ShouldBe("The reviews ended clean.");
     }
 
     [Fact]

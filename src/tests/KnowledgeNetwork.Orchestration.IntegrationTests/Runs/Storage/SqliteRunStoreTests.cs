@@ -864,13 +864,13 @@ public sealed class SqliteRunStoreTests : IDisposable
         using (var connection = new SqliteConnection($"Data Source={_path}"))
         {
             connection.Open();
-            connection.Execute($"{OldFileRunsTable} PRAGMA user_version = 12;");
+            connection.Execute($"{OldFileRunsTable} PRAGMA user_version = 13;");
         }
 
         var exception = Should.Throw<RunsDatabaseRefusedException>(NewStore).ShouldBeOfType<RunsDatabaseRefusedException>();
 
         exception.Problem.ShouldBe(RunsDatabaseProblem.Newer);
-        exception.Version.ShouldBe(12);
+        exception.Version.ShouldBe(13);
         exception.Message.ShouldContain("newer version of this tool", Case.Sensitive);
     }
 
@@ -1057,6 +1057,7 @@ public sealed class SqliteRunStoreTests : IDisposable
     [InlineData(8)]
     [InlineData(9)]
     [InlineData(10)]
+    [InlineData(11)]
     public void Constructor_PreviousVersionFile_IsRefusedAsOlder(int version)
     {
         // The old words are not the new ones, an old Resume row must never be read as un-pausing a
@@ -2657,6 +2658,37 @@ public sealed class SqliteRunStoreTests : IDisposable
 
         restarted.Steps[2].Concerns![0].Missing.ShouldBe("Say why.");
         restarted.Steps[2].Concerns![1].Missing.ShouldBeNull();
+    }
+
+    [Fact]
+    public void Complete_ASessionWithAParagraph_ReadsItBack()
+    {
+        var store = NewStore();
+        var run = store.Add(NewRun());
+        var number = store.Begin(Start(run, JudgeMoment.BeforeLand));
+
+        store.Complete(
+            run.Id,
+            number,
+            End(JudgeSessionOutcome.Done) with { Summary = "The reviews ended clean." });
+
+        store.Of(run.Id).ShouldHaveSingleItem().Summary.ShouldBe("The reviews ended clean.");
+    }
+
+    [Fact]
+    public void Find_ARunWithAPostedReviewComment_ReadsItsRecordBack()
+    {
+        var store = NewStore();
+        var run = store.Add(NewRun() with
+        {
+            ReviewComment = ReviewComment.Posted("https://github.com/someone/some-repo/pull/50#issuecomment-1"),
+        });
+
+        var found = NewStore().Find(run.Id).ShouldNotBeNull();
+
+        found.ReviewComment.ShouldNotBeNull();
+        found.ReviewComment!.State.ShouldBe(ReviewCommentState.Posted);
+        found.ReviewComment!.Url.ShouldBe("https://github.com/someone/some-repo/pull/50#issuecomment-1");
     }
 
     [Fact]

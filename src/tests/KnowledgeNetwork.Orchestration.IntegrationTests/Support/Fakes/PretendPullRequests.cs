@@ -17,6 +17,15 @@ internal sealed class PretendPullRequests : IPullRequestClient
     /// <summary>The bodies it was asked to put on a pull request, in order.</summary>
     public List<(string Repository, int Number, string Body)> Updated { get; } = [];
 
+    /// <summary>The comments it was asked to post, in order.</summary>
+    public List<(string Repository, int Number, string Body)> Posted { get; } = [];
+
+    /// <summary>Set to make posting a comment fail, for a run whose reviews could not be posted.</summary>
+    public string? RefuseComment { get; init; }
+
+    /// <summary>Run while a comment is being posted, so a test can hold one open.</summary>
+    public Func<Task>? WhenPosting { get; init; }
+
     /// <summary>The pull request it was asked to mark ready, or null when it was never asked.</summary>
     public (string Repository, int Number)? Ready { get; private set; }
 
@@ -180,6 +189,29 @@ internal sealed class PretendPullRequests : IPullRequestClient
         }
 
         Updated.Add((repository, number, body));
+    }
+
+    public async Task<string> PostCommentAsync(
+        string repository,
+        int number,
+        string body,
+        CancellationToken cancellationToken = default)
+    {
+        Calls.Add("comment");
+
+        if (WhenPosting is { } hold)
+        {
+            await hold();
+        }
+
+        if (RefuseComment is { } why)
+        {
+            throw new GitHubCliException(why);
+        }
+
+        Posted.Add((repository, number, body));
+
+        return $"https://github.com/{repository}/pull/{number}#issuecomment-{Posted.Count}";
     }
 
     public async Task MarkReadyAsync(

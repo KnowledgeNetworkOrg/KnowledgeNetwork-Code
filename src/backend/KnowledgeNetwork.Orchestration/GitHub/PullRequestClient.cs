@@ -88,6 +88,21 @@ public interface IPullRequestClient
         CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// Posts one plain comment in a run's pull request conversation, and returns its address.
+    /// </summary>
+    /// <remarks>
+    /// A comment rather than a review: the tool has no identity of its own and never approves a
+    /// pull request or asks for changes (ADR-012 §1, ADR-013 §9). It travels in a file for the
+    /// reason <see cref="UpdateBodyAsync"/> gives.
+    /// </remarks>
+    /// <exception cref="GitHubCliException">GitHub refused, or the CLI could not be run.</exception>
+    Task<string> PostCommentAsync(
+        string repository,
+        int number,
+        string body,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// Marks a run's draft pull request ready for review.
     /// </summary>
     /// <remarks>
@@ -255,6 +270,56 @@ public sealed class PullRequestClient(IGhCliRunner gh, ILogger<PullRequestClient
             cancellationToken);
 
         logger.LogInformation("Updated the body of pull request #{Number} on {Repository}", number, repository);
+    }
+
+    public async Task<string> PostCommentAsync(
+        string repository,
+        int number,
+        string body,
+        CancellationToken cancellationToken = default)
+    {
+        var payload = JsonSerializer.Serialize(new { body });
+
+        var output = await WithBodyFileAsync(
+            payload,
+            (bodyFile, token) => gh.RunAsync(
+                [
+                    "api", "--method", "POST",
+                    $"repos/{repository}/issues/{number.ToString(CultureInfo.InvariantCulture)}/comments",
+                    "--input", bodyFile,
+                ],
+                token),
+            cancellationToken);
+
+        string? url;
+
+        try
+        {
+            using var document = JsonDocument.Parse(output);
+
+            url = document.RootElement.TryGetProperty("html_url", out var found)
+                ? found.GetString()
+                : null;
+        }
+        catch (JsonException ex)
+        {
+            throw new GitHubCliException(
+                $"The GitHub CLI did not say where the comment on pull request #{number} is. "
+                + $"It printed: {output.Trim()}",
+                ex);
+        }
+
+        if (string.IsNullOrWhiteSpace(url))
+        {
+            throw new GitHubCliException(
+                $"The GitHub CLI did not say where the comment on pull request #{number} is. "
+                + $"It printed: {output.Trim()}");
+        }
+
+        logger.LogInformation(
+            "Posted a comment on pull request #{Number} on {Repository}", number, repository);
+
+        return url;
     }
 
     public async Task MarkReadyAsync(

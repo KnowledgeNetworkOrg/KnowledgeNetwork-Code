@@ -79,7 +79,7 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts, IJudgeSessions
         }
     }
 
-    /// <summary>The layout this code reads and writes: <c>RUN_STORE_DESIGN.md</c> §11 and §14.</summary>
+    /// <summary>The layout this code reads and writes: <c>RUN_STORE_DESIGN.md</c> §11, §14 and §29.</summary>
     private const long Version = RunsDatabaseLayout.Version;
 
     /// <summary>Prepare is always the first step, and a new run's first move is its start.</summary>
@@ -137,6 +137,7 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts, IJudgeSessions
             Situations          TEXT    NOT NULL,
             FilesLeft           TEXT    NOT NULL,
             FilesPutBack        TEXT    NOT NULL,
+            Summary             TEXT,
             Turns               INTEGER,
             DurationMs          INTEGER,
             ModelMs             INTEGER,
@@ -329,6 +330,7 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts, IJudgeSessions
                 Situations = @Situations,
                 FilesLeft = @FilesLeft,
                 FilesPutBack = @FilesPutBack,
+                Summary = @Summary,
                 Turns = @Turns,
                 DurationMs = @DurationMs,
                 ModelMs = @ModelMs,
@@ -349,6 +351,7 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts, IJudgeSessions
                 Situations = JsonSerializer.Serialize(end.Situations, JsonOptions),
                 FilesLeft = JsonSerializer.Serialize(end.FilesLeft, JsonOptions),
                 FilesPutBack = JsonSerializer.Serialize(end.FilesPutBack, JsonOptions),
+                end.Summary,
                 end.Turns,
                 end.DurationMs,
                 ModelMs = end.Usage?.ModelTime is { } modelTime ? (long)modelTime.TotalMilliseconds : (long?)null,
@@ -431,11 +434,11 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts, IJudgeSessions
             """
             INSERT INTO Runs
                 (Id, Repository, Agent, Level, Judge, Picks, CardNumber, CardTitle, CardUrl, ItemId, StartedFromStatus, StartedAt,
-                 Branch, Directory, BaseBranch, BaseCommit, PullRequestNumber, PullRequestUrl, Steps, NextStepId,
+                 Branch, Directory, BaseBranch, BaseCommit, PullRequestNumber, PullRequestUrl, ReviewComment, Steps, NextStepId,
                  DroppedSteps)
             VALUES
                 (@Id, @Repository, @Agent, @Level, @Judge, @Picks, @CardNumber, @CardTitle, @CardUrl, @ItemId, @StartedFromStatus, @StartedAt,
-                 @Branch, @Directory, @BaseBranch, @BaseCommit, @PullRequestNumber, @PullRequestUrl, @Steps, @NextStepId,
+                 @Branch, @Directory, @BaseBranch, @BaseCommit, @PullRequestNumber, @PullRequestUrl, @ReviewComment, @Steps, @NextStepId,
                  @DroppedSteps)
             """,
             RunRow.From(run),
@@ -773,7 +776,7 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts, IJudgeSessions
     }
 
     /// <summary>
-    /// Makes version 11's four tables, and the triggers that keep their history as written, in one
+    /// Makes version 12's four tables, and the triggers that keep their history as written, in one
     /// transaction, for a brand-new file (<c>RUN_STORE_DESIGN.md</c> §11, §14, §17, §19 and §21, ADR-009 §8).
     /// </summary>
     /// <remarks>
@@ -805,6 +808,7 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts, IJudgeSessions
                 BaseCommit        TEXT,
                 PullRequestNumber INTEGER,
                 PullRequestUrl    TEXT,
+                ReviewComment     TEXT,
                 Steps             TEXT    NOT NULL,
                 NextStepId        INTEGER NOT NULL,
                 DroppedSteps      TEXT    NOT NULL
@@ -1037,6 +1041,7 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts, IJudgeSessions
                 BaseCommit = @BaseCommit,
                 PullRequestNumber = @PullRequestNumber,
                 PullRequestUrl = @PullRequestUrl,
+                ReviewComment = @ReviewComment,
                 Steps = @Steps,
                 NextStepId = @NextStepId,
                 DroppedSteps = @DroppedSteps
@@ -1573,6 +1578,8 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts, IJudgeSessions
 
         public required string FilesPutBack { get; init; }
 
+        public string? Summary { get; init; }
+
         public int? Turns { get; init; }
 
         public long? DurationMs { get; init; }
@@ -1611,6 +1618,7 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts, IJudgeSessions
             Situations = JsonSerializer.Deserialize<List<JudgeSituation>>(Situations, JsonOptions) ?? [],
             FilesLeft = JsonSerializer.Deserialize<List<string>>(FilesLeft, JsonOptions) ?? [],
             FilesPutBack = JsonSerializer.Deserialize<List<string>>(FilesPutBack, JsonOptions) ?? [],
+            Summary = Summary,
             Turns = Turns,
             DurationMs = DurationMs,
             SizeInDollars = (decimal?)SizeInDollars,
@@ -1677,6 +1685,9 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts, IJudgeSessions
 
         public string? PullRequestUrl { get; init; }
 
+        /// <summary>The review comment's record as JSON, or null when posting was never tried.</summary>
+        public string? ReviewComment { get; init; }
+
         /// <summary>The step list, serialised with the same options the web endpoints use.</summary>
         public required string Steps { get; init; }
 
@@ -1705,6 +1716,9 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts, IJudgeSessions
             BaseCommit = run.BaseCommit,
             PullRequestNumber = run.PullRequestNumber,
             PullRequestUrl = run.PullRequestUrl,
+            ReviewComment = run.ReviewComment is null
+                ? null
+                : JsonSerializer.Serialize(run.ReviewComment, JsonOptions),
             Steps = JsonSerializer.Serialize(run.Steps, JsonOptions),
             NextStepId = run.NextStepId,
             DroppedSteps = JsonSerializer.Serialize(run.DroppedSteps, JsonOptions),
@@ -1737,6 +1751,9 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts, IJudgeSessions
             BaseCommit = BaseCommit,
             PullRequestNumber = PullRequestNumber,
             PullRequestUrl = PullRequestUrl,
+            ReviewComment = string.IsNullOrWhiteSpace(ReviewComment)
+                ? null
+                : JsonSerializer.Deserialize<ReviewComment>(ReviewComment, JsonOptions),
         };
     }
 }

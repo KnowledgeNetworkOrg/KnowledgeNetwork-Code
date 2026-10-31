@@ -193,6 +193,8 @@ public static class AgentPrompts
         {askRule}
         Name `{JudgeCriteria.NoCostFigure}` only when `stepsWithoutCost` is above zero. While that number is empty or 0, the tool drops the press.
 
+        When `{JudgeButtons.SummarizeReviews}` is offered, press it once with one short paragraph in `paragraph`, on how the reviews went: what the reviewers disagreed on and for how many rounds, what each side gave up, and what is still open and why. It is an agent's account for the person reading the pull request; the findings table stays the tool's record of every finding, so give no finding a status other than the table's and do not review the code.
+
         Press `{JudgeButtons.Done}` once at the end, whether or not you named anything. Nothing you write in your reply is read; only your presses count.
         """;
     }
@@ -219,6 +221,8 @@ public static class AgentPrompts
         Read the words against each question in `answer.json`. Press `{JudgeButtons.StillOpen}` once for each question the words leave unanswered, giving its id in `concern` and saying in `missing` what the answer did not answer. Leave a question alone when the words settle it, even if you would have answered it differently. A question the words do not mention at all is unanswered.
 
         Continue with feedback skips nothing and ends no loop, so a question that asks whether to skip or end something is not settled by words that say "skip"; press `{JudgeButtons.StillOpen}` for it and say in `missing` that "continue anyway" is the button that ends it.
+
+        When `{JudgeButtons.SummarizeReviews}` is offered, press it once with one short paragraph in `paragraph`, on how the reviews went: what the reviewers disagreed on and for how many rounds, what each side gave up, and what is still open and why. It is an agent's account for the person reading the pull request; the findings table stays the tool's record of every finding, so give no finding a status other than the table's and do not review the code.
 
         Press `{JudgeButtons.Done}` once at the end, whether or not you pressed anything. Nothing you write in your reply is read; only your presses count.
         """;

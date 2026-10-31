@@ -43,6 +43,9 @@ public sealed record JudgeSessionEnd
 
     public IReadOnlyList<string> FilesPutBack { get; init; } = [];
 
+    /// <summary>The paragraph the session pressed for the pull request, or null when it wrote none.</summary>
+    public string? Summary { get; init; }
+
     public int? Turns { get; init; }
 
     public long? DurationMs { get; init; }
@@ -87,6 +90,9 @@ public sealed record JudgeSession
 
     public IReadOnlyList<string> FilesPutBack { get; init; } = [];
 
+    /// <summary>The paragraph the session pressed for the pull request, or null when it wrote none.</summary>
+    public string? Summary { get; init; }
+
     public int? Turns { get; init; }
 
     public long? DurationMs { get; init; }
@@ -126,6 +132,9 @@ public sealed class JudgeSessionList(IJudgeSessions sessions) : IJudgeSessionLis
             Round = session.Round,
             Moment = session.Moment,
             Outcome = session.Outcome,
+            Model = session.Model,
+            Effort = session.Effort,
+            Summary = session.Summary,
             Situations = session.Situations,
             FilesLeft = session.FilesLeft,
             FilesPutBack = session.FilesPutBack,

@@ -1267,6 +1267,13 @@ public sealed record Run
     public string? PullRequestUrl { get; init; }
 
     /// <summary>
+    /// The one comment that carries the run's reviews to its pull request, or null before posting
+    /// was tried. A recorded attempt is never made again, whether it succeeded, failed, or was
+    /// interrupted.
+    /// </summary>
+    public ReviewComment? ReviewComment { get; init; }
+
+    /// <summary>
     /// The step this run is sitting at: the first the run has not moved past. Null once it has
     /// moved past every step. This is the run board's column.
     /// </summary>

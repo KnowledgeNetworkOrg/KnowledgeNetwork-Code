@@ -53,6 +53,7 @@ internal sealed class PretendJudgeSessions : IJudgeSessions
                 Situations = end.Situations,
                 FilesLeft = end.FilesLeft,
                 FilesPutBack = end.FilesPutBack,
+                Summary = end.Summary,
                 Turns = end.Turns,
                 DurationMs = end.DurationMs,
                 SizeInDollars = end.SizeInDollars,

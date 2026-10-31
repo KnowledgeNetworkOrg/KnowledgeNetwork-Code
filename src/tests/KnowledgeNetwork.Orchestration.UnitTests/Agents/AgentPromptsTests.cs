@@ -1,4 +1,5 @@
 using KnowledgeNetwork.Orchestration.Agents;
+using KnowledgeNetwork.Orchestration.Buttons;
 using KnowledgeNetwork.Orchestration.Runs.RunModel;
 using Shouldly;
 
@@ -2096,6 +2097,32 @@ public sealed class AgentPromptsTests
         {
             prompt.ShouldNotContain($"`{row.Id}`", Case.Sensitive);
         }
+    }
+
+    [Fact]
+    public void Judge_WithParagraphPress_NamesItAndItsField()
+    {
+        var prompt = AgentPrompts.Judge(Brief, JudgeMoment.BeforeLand);
+
+        prompt.ShouldContain(JudgeButtons.SummarizeReviews, Case.Sensitive);
+        prompt.ShouldContain("`paragraph`", Case.Sensitive);
+        prompt.ShouldContain("what the reviewers disagreed on and for how many rounds", Case.Sensitive);
+        prompt.ShouldContain("what each side gave up", Case.Sensitive);
+        prompt.ShouldContain("what is still open and why", Case.Sensitive);
+        prompt.ShouldContain("give no finding a status other than the table's", Case.Sensitive);
+        prompt.ShouldContain("do not review the code", Case.Sensitive);
+    }
+
+    [Fact]
+    public void Judge_AfterAnswer_NamesTheParagraphPressAndItsField()
+    {
+        var prompt = AgentPrompts.Judge(Brief, JudgeMoment.AfterAnswer);
+
+        prompt.ShouldContain(JudgeButtons.SummarizeReviews, Case.Sensitive);
+        prompt.ShouldContain("`paragraph`", Case.Sensitive);
+        prompt.ShouldContain("what the reviewers disagreed on and for how many rounds", Case.Sensitive);
+        prompt.ShouldContain("what each side gave up", Case.Sensitive);
+        prompt.ShouldContain("what is still open and why", Case.Sensitive);
     }
 
     [Fact]

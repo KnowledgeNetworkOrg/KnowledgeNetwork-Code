@@ -128,7 +128,8 @@ internal sealed class ScriptedAgent(Func<AgentRunRequest, Task<IReadOnlyList<Age
         IReadOnlyList<(string Criterion, string Seen, string Evidence, string? ProposedName)> reports,
         bool done = true,
         AgentOutcome outcome = AgentOutcome.Succeeded,
-        IReadOnlyList<(string Criterion, string Seen, string Evidence, string Question)>? asks = null) =>
+        IReadOnlyList<(string Criterion, string Seen, string Evidence, string Question)>? asks = null,
+        string? summary = null) =>
         new(request =>
         {
             foreach (var report in reports)
@@ -159,6 +160,15 @@ internal sealed class ScriptedAgent(Func<AgentRunRequest, Task<IReadOnlyList<Age
                         evidence = ask.Evidence,
                         question = ask.Question,
                     });
+            }
+
+            if (summary is not null)
+            {
+                Press(
+                    buttons,
+                    request,
+                    JudgeButtons.SummarizeReviews,
+                    new { paragraph = summary });
             }
 
             if (done)
