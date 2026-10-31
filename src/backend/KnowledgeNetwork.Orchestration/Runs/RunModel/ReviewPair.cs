@@ -4,9 +4,9 @@ namespace KnowledgeNetwork.Orchestration.Runs.RunModel;
 /// The two Review steps of one round, which run side by side (ADR-013 §5).
 /// </summary>
 /// <remarks>
-/// Only an adjacent journey Review and second Review of the same block part and round are a pair.
-/// A sign-off round's second Review has no partner to start with: the journey Review it follows
-/// already ended.
+/// Only an adjacent journey Review and second Review of one pair are a pair: the block's, of the
+/// same part and round, or the Land loop's, of the same round. A sign-off round's second Review has
+/// no partner to start with: the journey Review it follows already ended.
 /// </remarks>
 public static class ReviewPair
 {
@@ -58,6 +58,7 @@ public static class ReviewPair
             .ToList();
 
     private static bool IsReview(RunStep step, ReviewerRole role) =>
-        step is { Kind: RunStepKind.Review, BlockPart: not null }
+        (step is { Kind: RunStepKind.Review, BlockPart: not null }
+            || step is { Kind: RunStepKind.Review, Origin: RunStepOrigin.LandLoop, Stage: RunStage.Delivery })
         && (step.ReviewerRole ?? ReviewerRole.Journey) == role;
 }

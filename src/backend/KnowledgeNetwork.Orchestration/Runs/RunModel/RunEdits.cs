@@ -160,6 +160,7 @@ public static class RunEdits
                 Decision = answer,
                 EndedLoop = change.EndedLoop ?? step.EndedLoop,
                 ForACheck = change.ForACheck ?? step.ForACheck,
+                ForTheLandReview = change.ForTheLandReview ?? step.ForTheLandReview,
             });
         }
 

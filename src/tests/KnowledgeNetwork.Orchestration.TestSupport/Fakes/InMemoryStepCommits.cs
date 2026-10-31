@@ -128,6 +128,102 @@ internal sealed class InMemoryStepCommits : IStepCommits
         CancellationToken cancellationToken = default) =>
         Task.FromResult(DiffToReturn);
 
+    public Task<string> CommitChangeAsync(
+        string directory,
+        string commit,
+        CancellationToken cancellationToken = default)
+    {
+        lock (_gate)
+        {
+            if (!_repositories.TryGetValue(Key(directory), out var repository)
+                || !repository.Commits.TryGetValue(commit, out var found))
+            {
+                return Task.FromResult("");
+            }
+
+            var parent = found.Parent is { } id && repository.Commits.TryGetValue(id, out var before)
+                ? before.Snapshot
+                : new Dictionary<string, string>(StringComparer.Ordinal);
+
+            return Task.FromResult(SnapshotDiff(
+                parent,
+                found.Snapshot,
+                found.Snapshot.Keys.Union(parent.Keys),
+                exceptBookkeeping: true));
+        }
+    }
+
+    /// <summary>
+    /// A fake's commits hold one parent, so this models only the first side. The merge case, where
+    /// a commit has two, is real git's and is tested there.
+    /// </summary>
+    public Task<IReadOnlyList<string>> MergeSideChangesAsync(
+        string directory,
+        string commit,
+        IReadOnlyList<string> paths,
+        CancellationToken cancellationToken = default)
+    {
+        lock (_gate)
+        {
+            if (paths.Count == 0
+                || !_repositories.TryGetValue(Key(directory), out var repository)
+                || !repository.Commits.TryGetValue(commit, out var found))
+            {
+                return Task.FromResult<IReadOnlyList<string>>([]);
+            }
+
+            var sides = new List<string>();
+
+            if (found.Parent is { } parentId && repository.Commits.TryGetValue(parentId, out var before))
+            {
+                sides.Add(SnapshotDiff(
+                    before.Snapshot,
+                    found.Snapshot,
+                    paths.Select(Normalize),
+                    exceptBookkeeping: false));
+            }
+
+            return Task.FromResult<IReadOnlyList<string>>(sides);
+        }
+    }
+
+    private static string SnapshotDiff(
+        IReadOnlyDictionary<string, string> before,
+        IReadOnlyDictionary<string, string> after,
+        IEnumerable<string> paths,
+        bool exceptBookkeeping)
+    {
+        var lines = new List<string>();
+
+        foreach (var path in paths
+            .Where(path => !exceptBookkeeping || !IsBookkeeping(path))
+            .Distinct(StringComparer.Ordinal)
+            .Order(StringComparer.Ordinal))
+        {
+            before.TryGetValue(path, out var was);
+            after.TryGetValue(path, out var now);
+
+            if (was == now)
+            {
+                continue;
+            }
+
+            lines.Add($"diff --git a/{path} b/{path}");
+
+            if (was is not null)
+            {
+                lines.Add($"-{was.TrimEnd()}");
+            }
+
+            if (now is not null)
+            {
+                lines.Add($"+{now.TrimEnd()}");
+            }
+        }
+
+        return string.Join(Environment.NewLine, lines);
+    }
+
     public Task<string> FileAsync(
         string directory,
         string commit,

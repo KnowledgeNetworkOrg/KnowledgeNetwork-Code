@@ -60,7 +60,10 @@ public sealed class StepInstructions(IStepCommits commits, ILogger<StepInstructi
 
         // A Review of the review block is handed every Fix since the block's reviews last ran, not
         // only the last (ADR-013 §5); without one it is handed the last Fix or the Edit, as `handed`.
+        // The Land loop's review is handed the Land loop's own steps instead.
         var fixes = FixesSinceReviews(run, position);
+        var landSteps = LandReviewSteps(run, position);
+        var words = landSteps.Count > 0 ? landSteps : fixes;
         var handedAt = new HashSet<int>(fixes.Select(fix => fix.Position));
 
         if (handed is { } alsoHanded)
@@ -72,9 +75,9 @@ public sealed class StepInstructions(IStepCommits commits, ILogger<StepInstructi
 
         async Task<string> WordsBeforeAsync()
         {
-            if (fixes.Count > 0)
+            if (words.Count > 0)
             {
-                return await FixWordsAsync(run, fixes, directory, cancellationToken);
+                return await FixWordsAsync(run, words, directory, cancellationToken);
             }
 
             return handed is { } previousStep
@@ -160,7 +163,7 @@ public sealed class StepInstructions(IStepCommits commits, ILogger<StepInstructi
                         plan.Length > 0 ? plan : "(No plan was recorded for this run.)",
                         Thread: thread,
                         Answer: answer,
-                        Findings: assignment.OwnedByReviewLoop
+                        Findings: assignment.KeepsFindings
                             ? FindingsLedger.ForStep(run, position)
                             : null,
                         Level: ReviewLevels.Of(run),
@@ -192,11 +195,14 @@ public sealed class StepInstructions(IStepCommits commits, ILogger<StepInstructi
             case StepRole.Review:
             case StepRole.SecondReview:
             {
+                var landReview = step.Origin == RunStepOrigin.LandLoop;
                 var previous = await WordsBeforeAsync();
                 var plan = await PlanAsync(run, position, directory, cancellationToken);
-                var change = run.BaseCommit is { } started
-                    ? await commits.DiffAsync(directory, started, cancellationToken)
-                    : null;
+                var change = landReview
+                    ? await LandChangeAsync(run, position, directory, cancellationToken)
+                    : run.BaseCommit is { } started
+                        ? await commits.DiffAsync(directory, started, cancellationToken)
+                        : null;
 
                 // A reviewer is never handed its partner's words, whichever of the two ran first.
                 if (LoopRules.PartnerOf(run, position) is { } reviewPartner)
@@ -205,10 +211,10 @@ public sealed class StepInstructions(IStepCommits commits, ILogger<StepInstructi
                 }
 
                 // The second reviewer is handed a summary of the history, never the thread
-                // (ADR-013 §4).
+                // (ADR-013 §4). The Land loop's review has no block thread to be handed either.
                 IReadOnlyList<AgentPrompts.ThreadEntry> thread = [];
 
-                if (assignment.Role == StepRole.Review)
+                if (assignment.Role == StepRole.Review && !landReview)
                 {
                     thread = await ThreadAsync(
                         run,
@@ -219,7 +225,7 @@ public sealed class StepInstructions(IStepCommits commits, ILogger<StepInstructi
                         cancellationToken);
                 }
 
-                var reviewFindings = assignment.OwnedByReviewLoop
+                var reviewFindings = assignment.KeepsFindings
                     ? FindingsLedger.ForStep(run, position)
                     : null;
 
@@ -231,12 +237,15 @@ public sealed class StepInstructions(IStepCommits commits, ILogger<StepInstructi
                         {
                             null => "(The commit this run started from is unknown, so the change could not be"
                                 + " listed — read the working copy directly.)",
-                            "" => "(Nothing has changed since this run started.)",
+                            "" => landReview
+                                ? "(The Land loop changed nothing in its steps.)"
+                                : "(Nothing has changed since this run started.)",
                             _ => change,
                         },
                         Thread: thread,
                         Answer: answer,
-                        Findings: reviewFindings)),
+                        Findings: reviewFindings,
+                        LandChange: landReview)),
                     false);
             }
 
@@ -367,6 +376,7 @@ public sealed class StepInstructions(IStepCommits commits, ILogger<StepInstructi
         { Kind: RunStepKind.Review, ReviewerRole: ReviewerRole.Second } =>
             $"Review (second reviewer), round {step.Round ?? 0}",
         { Kind: RunStepKind.Review } => $"Review, round {step.Round ?? 0}",
+        { Kind: RunStepKind.Edit } when LoopRules.IsResolve(step) => $"Resolve, round {step.Round ?? 0}",
         { Kind: RunStepKind.Edit } => $"Fix, round {step.Round ?? 0}",
         _ => $"{step.Kind}, round {step.Round ?? 0}",
     };
@@ -477,6 +487,132 @@ public sealed class StepInstructions(IStepCommits commits, ILogger<StepInstructi
         return planned.Step.Commit is { Length: > 0 }
             ? await WordsOfAsync(run, planned.Step, directory, cancellationToken)
             : "";
+    }
+
+    /// <summary>
+    /// The Land loop's Resolves and Fixes before a Land-loop Review, oldest first, with their
+    /// positions. Empty for any other step.
+    /// </summary>
+    private static IReadOnlyList<(int Position, RunStep Step)> LandReviewSteps(Run run, int position)
+    {
+        if (run.Steps[position] is not { Kind: RunStepKind.Review, Origin: RunStepOrigin.LandLoop })
+        {
+            return [];
+        }
+
+        var steps = new List<(int Position, RunStep Step)>();
+
+        for (var at = position - 1; at >= 0; at--)
+        {
+            var earlier = run.Steps[at];
+
+            if (earlier is { Kind: RunStepKind.Edit, Origin: RunStepOrigin.LandLoop, State: RunStepState.Succeeded })
+            {
+                steps.Insert(0, (at, earlier));
+            }
+        }
+
+        return steps;
+    }
+
+    /// <summary>
+    /// One block per Land-loop step that changed something: the step, then its own change. A
+    /// Resolve's combined diff is empty when the resolution keeps one side whole, so each Resolve
+    /// also carries what it changed compared with each side of its conflicted files.
+    /// </summary>
+    private async Task<string> LandChangeAsync(
+        Run run,
+        int position,
+        string directory,
+        CancellationToken cancellationToken)
+    {
+        var blocks = new List<string>();
+
+        foreach (var (_, step) in LandReviewSteps(run, position))
+        {
+            var text = step.Commit is { Length: > 0 } commit
+                ? await commits.CommitChangeAsync(directory, commit, cancellationToken)
+                : "";
+
+            blocks.Add(LoopRules.IsResolve(step)
+                ? await ResolveBlockAsync(step, text, directory, cancellationToken)
+                : $"""
+                    <step name="{step.Name}" round="{step.Round ?? 0}">
+                    <diff>
+                    {(text.Length > 0 ? text : "(This step left no change to read.)")}
+                    </diff>
+                    </step>
+                    """);
+        }
+
+        return string.Join(Environment.NewLine, blocks);
+    }
+
+    /// <summary>What a Resolve's two sides are called in what the reviewers are handed.</summary>
+    private static readonly string[] MergeSides = ["this run's side", "the base branch's side"];
+
+    /// <summary>
+    /// A Resolve's block: what the resolution changed compared with each side of the files the trial
+    /// named, then git's combined diff. The sides come first because the whole change is cut at a
+    /// fixed length from its end, and a resolution that keeps one side whole has no combined diff.
+    /// </summary>
+    private async Task<string> ResolveBlockAsync(
+        RunStep step,
+        string combined,
+        string directory,
+        CancellationToken cancellationToken)
+    {
+        if (step.Commit is not { Length: > 0 } commit)
+        {
+            return $"""
+                <step name="{step.Name}" round="{step.Round ?? 0}">
+                <diff>
+                (This Resolve's commit was never written, so its change is not shown.)
+                </diff>
+                </step>
+                """;
+        }
+
+        IReadOnlyList<string> sides = step.ConflictedFiles is { Count: > 0 } files
+            ? await commits.MergeSideChangesAsync(directory, commit, files, cancellationToken)
+            : [];
+
+        var compared = new List<string>();
+
+        for (var at = 0; at < sides.Count; at++)
+        {
+            var label = at < MergeSides.Length ? MergeSides[at] : $"parent {at + 1}";
+            var diff = sides[at].Length > 0
+                ? sides[at]
+                : "(The resolution is exactly this side's version, on these files.)";
+
+            compared.Add($"""
+                <compared-with side="{label}">
+                {diff}
+                </compared-with>
+                """);
+        }
+
+        var explanation = combined.Length > 0
+            ? combined
+            : compared.Count > 0
+                ? "(The resolution matches a parent on every conflicted file, or the merge went in "
+                    + "cleanly, so git's combined diff is empty. What it changed compared with each "
+                    + "side is above.)"
+                : "(The resolution left git's combined diff empty, and its conflicted files were not "
+                    + "recorded, so what it changed compared with each side is not known.)";
+
+        var sideText = compared.Count == 0
+            ? ""
+            : string.Join(Environment.NewLine, compared) + Environment.NewLine;
+
+        return $"""
+            <step name="{step.Name}" round="{step.Round ?? 0}">
+            {sideText}<diff>
+            {explanation}
+            </diff>
+            </step>
+            """;
     }
 
     /// <summary>

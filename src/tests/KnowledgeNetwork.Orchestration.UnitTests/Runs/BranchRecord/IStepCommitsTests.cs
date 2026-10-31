@@ -73,6 +73,32 @@ public sealed class IStepCommitsTests
     }
 
     [Fact]
+    public async Task CommitChangeAsync_NotOverridden_PassesToInner()
+    {
+        var inner = Substitute.For<IStepCommits>();
+        inner.CommitChangeAsync("somewhere", "9f3b0cb", Token).Returns("+one");
+
+        var commits = new PassThrough(inner);
+
+        (await commits.CommitChangeAsync("somewhere", "9f3b0cb", Token)).ShouldBe("+one");
+        await inner.Received(1).CommitChangeAsync("somewhere", "9f3b0cb", Token);
+    }
+
+    [Fact]
+    public async Task MergeSideChangesAsync_NotOverridden_PassesToInner()
+    {
+        IReadOnlyList<string> paths = ["README.md"];
+        IReadOnlyList<string> sides = ["+one"];
+        var inner = Substitute.For<IStepCommits>();
+        inner.MergeSideChangesAsync("somewhere", "9f3b0cb", paths, Token).Returns(sides);
+
+        var commits = new PassThrough(inner);
+
+        (await commits.MergeSideChangesAsync("somewhere", "9f3b0cb", paths, Token)).ShouldBeSameAs(sides);
+        await inner.Received(1).MergeSideChangesAsync("somewhere", "9f3b0cb", paths, Token);
+    }
+
+    [Fact]
     public async Task FileAsync_NotOverridden_PassesToInner()
     {
         var inner = Substitute.For<IStepCommits>();

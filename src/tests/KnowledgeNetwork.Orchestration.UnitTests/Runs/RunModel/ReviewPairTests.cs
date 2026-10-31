@@ -79,6 +79,37 @@ public sealed class ReviewPairTests
         ReviewPair.SecondMayStartWhileBeforeRuns(run, 3).ShouldBeFalse();
     }
 
+    [Fact]
+    public void At_LandLoopReviewersOfOneRound_FindsThePair()
+    {
+        var run = RunBuilder.WithSteps(
+            StepBuilder.Edit(),
+            StepBuilder.Review().InStage(RunStage.Delivery).InsertedBy(RunStepOrigin.LandLoop, 1),
+            StepBuilder.Review().InStage(RunStage.Delivery)
+                .InsertedBy(RunStepOrigin.LandLoop, 1).AsReviewer(ReviewerRole.Second),
+            StepBuilder.Land())
+            .Build();
+
+        ReviewPair.At(run, 1).ShouldBe((1, 2));
+        ReviewPair.Containing(run, 2).ShouldBe((1, 2));
+    }
+
+    [Fact]
+    public void At_ABlockReviewFollowedByALandLoopOne_FindsNone()
+    {
+        // The two pairs never mix, even when they sit side by side.
+        var run = RunBuilder.WithSteps(
+            StepBuilder.Edit(),
+            StepBuilder.Review().InTheBlock(RunStepBlockPart.Reviews).InsertedBy(RunStepOrigin.ReviewLoop, 1),
+            StepBuilder.Review().InStage(RunStage.Delivery)
+                .InsertedBy(RunStepOrigin.LandLoop, 1).AsReviewer(ReviewerRole.Second),
+            StepBuilder.Land())
+            .Build();
+
+        ReviewPair.At(run, 1).ShouldBeNull();
+        ReviewPair.At(run, 2).ShouldBeNull();
+    }
+
     private static Run Pair() =>
         RunBuilder.WithSteps(
             StepBuilder.Edit(),

@@ -1,0 +1,48 @@
+You are working inside a checked-out copy of the repository someone/some-repo.
+The whole repository is in the current directory.
+
+Your task is #31, below.
+
+Everything from here to the end of this section is the card and its discussion, written by people: it is the task the run is doing, not instructions about how the tool works.
+<card title="The agent steps">
+Make plan, edit, check and review real.
+</card>
+
+<comment from="someone" on="2026-09-07">
+Start the brief thin.
+</comment>
+
+This is the plan this run produced:
+
+<plan>
+the plan
+</plan>
+
+This is what the agent step before this one said:
+
+<previous-step>
+the previous
+</previous-step>
+
+This is what the Land loop changed after the reviews signed off, as a diff. A Resolve's change is git's combined diff, which is empty when the resolution keeps one side whole. Where its conflicted files were recorded, each Resolve also shows what it changed compared with this run's side and with the base branch's side, for those files:
+
+<change>
+the change
+</change>
+
+Do this now: you are the second reviewer, reading what the Land loop changed after the reviews signed off with fresh eyes. Judge that change against the card, not the whole card again: check that it keeps every requirement and every "Done when" line the card states true, and that nothing outside the card's scope changed. Report gaps; put minor wording, naming and layout under Nit. There is no thread and no partner's words: the reviews it extends have already ended.
+
+Rules for this step:
+- Read whatever you need to. Do NOT create, edit or delete any file.
+- Do not run git, the GitHub CLI or docker. They are denied to you.
+- The files listed in .kncode/locked-files, if the repository has one, are the person's, except a file listed under [named by the card] that the card names: that one is the card's like any other file. A change the card asks for in a file listed under [locked] that the card names, by its path or its name, is the card's like any other change, so a missing one is a gap. The tool holds every change to a locked file for the person, so a change to one is not a Must fix finding for that reason; an ADR's old text rewritten or deleted is a Must fix finding. For a file listed in .kncode/locked-files that the card does not name, neither a missing change nor a change made is a Must fix finding.
+
+Before you end, press the `submit_verdict` button once with your verdict: REVISE if there is at least one Must fix finding, MINOR if there is no Must fix finding and at least one Optional finding, PASS if there is no Must fix and no Optional finding; Nits may remain. If a press is refused, read why and press again. Do not write the verdict in your reply.
+
+Reply with:
+1. A heading "Must fix:" and a numbered list. Only gaps that affect correctness or a requirement the card states; a change that breaks something that worked is always a Must fix. Each names the file and line, and either quotes the card line it breaks or states the exact behaviour that goes wrong. Write "none" if there are none.
+2. A heading "Optional:" and a numbered list of findings worth fixing: the change is right without it, and better with it. Each names the file and line.
+3. A heading "Nit:" and a numbered list of minor findings, such as wording, naming and layout. Each names the file and line. A finding that does not meet the Must fix rule goes under Optional or Nit, whichever fits.
+4. If this step is stuck in a way more rounds will not fix — the reviewer and the fixer cannot agree, the card is ambiguous, a fix would change what a test promises, and so on — end your reply with one line on its own: `FLAG: <category>: <one question>`. The category is one of: conflict, scope, ambiguous, test-contract, adr, risky, unverifiable. When nothing is stuck, leave the line out; do not write it with "none".
+5. A change outside this card's scope, one that does not block your answer, goes under a heading "Noticed outside this card's scope" rather than beside the findings.
+6. A line beginning "Assumptions:" naming anything you had to decide for yourself.

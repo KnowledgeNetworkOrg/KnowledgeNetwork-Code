@@ -2556,7 +2556,7 @@ public sealed class SqliteRunStoreTests : IDisposable
     public void Add_LandLoopStepsWithTheNewFields_ReadsThemBack()
     {
         // A step list is one JSON column, so the new fields need no database upgrade; an older row
-        // simply has neither and reads both as null.
+        // simply has none and reads each as null.
         var store = NewStore();
         var steps = Workflow.NewSteps(
             WorkflowStepsBuilder.OfKinds(RunStepKind.Prepare, RunStepKind.Plan, RunStepKind.Edit, RunStepKind.Land)).ToList();
@@ -2565,6 +2565,7 @@ public sealed class SqliteRunStoreTests : IDisposable
         {
             Origin = RunStepOrigin.LandLoop,
             ForACheck = true,
+            ForTheLandReview = true,
             ConflictedFiles = ["a.cs", "b.cs"],
         };
 
@@ -2572,8 +2573,10 @@ public sealed class SqliteRunStoreTests : IDisposable
         var restarted = NewStore().Find(run.Id)!;
 
         restarted.Steps[0].ForACheck.ShouldBeNull();
+        restarted.Steps[0].ForTheLandReview.ShouldBeNull();
         restarted.Steps[0].ConflictedFiles.ShouldBeNull();
         restarted.Steps[2].ForACheck.ShouldBe(true);
+        restarted.Steps[2].ForTheLandReview.ShouldBe(true);
         restarted.Steps[2].ConflictedFiles.ShouldBe(["a.cs", "b.cs"]);
     }
 

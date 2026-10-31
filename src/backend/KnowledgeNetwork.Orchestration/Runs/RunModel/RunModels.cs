@@ -35,8 +35,8 @@ public enum RunStepOrigin
     ReviewLoop,
 
     /// <summary>
-    /// Inserted by the Land loop: a Resolve, the Check after it, a Fix answering that Check, or the
-    /// Decide step.
+    /// Inserted by the Land loop: a Resolve, the Check after it, a Fix answering that Check, a Review
+    /// of the Land loop's change, a Fix answering that review, or the Decide step.
     /// </summary>
     LandLoop,
 
@@ -618,6 +618,16 @@ public sealed record RunStep
     /// not tell the two kinds apart.
     /// </remarks>
     public bool? ForACheck { get; init; }
+
+    /// <summary>
+    /// True on a Land-loop step that answers the Land loop's review: its decision, the Fix it adds,
+    /// and a judge's decision that ends it. Null on every other step.
+    /// </summary>
+    /// <remarks>
+    /// Kept apart from <see cref="ForACheck"/>, which reads as a conflict decision at a pause and
+    /// as a Check's Fix in the Land loop's stretch.
+    /// </remarks>
+    public bool? ForTheLandReview { get; init; }
 
     /// <summary>
     /// The files the trial merge named, on the Resolve the Land loop added and on a conflict

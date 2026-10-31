@@ -639,7 +639,7 @@ to read before merging. Today it names only the third kind. The headings:
 | The cost ceiling (§7) | none | #412, after #411, #413 and the default amount |
 | Reviews posted as line comments (§9) | in the description only (#100) | #421, after #213 and #201 |
 | Unreviewed changes named, and a reader's edits committed apart (§5, §10) | only the third kind; a reader's edit is swept into the next step's commit | #413 |
-| The Land loop's review under Exhaustive (§10) | — | #422, to be rewritten, after #418, #417, #419, #420 and #413 |
+| The Land loop's review under Exhaustive (§10) | — | #422, to be rewritten, after #418, #417, #419, #420 and #413. *(Changed 2026-10-31 by #422: both sign-off reviewers read the Land loop's change once, before Land, and one Fix and Check answer them.)* |
 | The conflict judge (ADR-014) | none | ADR-014's cards |
 
 *(Changed 2026-10-14 by the addendum of that date on posting reviews: the posting row is one
@@ -1140,3 +1140,15 @@ the lowest such count taken at round ends from the block's first Check, and it s
 `Continue with feedback` at a block decision that is not asked again. A held-files pause, or one asked
 again, starts nothing. A run without the block gets neither number: the low is anchored at the block's
 first Check. §3's Exhaustive is also offered in the pick now that it has this cutoff.
+
+## Addendum, 2026-10-31 — the Land loop's change is reviewed once before Land (#422)
+
+§10's review is built. Under Exhaustive, once the trial merge before Land is clean, the Land loop's Resolves and Fixes are read once by both sign-off reviewers, running side by side, and then Land follows.
+
+- **When:** once per run, at the clean trial merge, and only when the level reviews the Land change (Exhaustive), the run has the review block, a Land-loop Resolve or Fix succeeded, the Land loop's last Check succeeded, and no Land-loop Review has run. The review's own Fix, and a later Resolve if the base moves again, bring no second review; whatever follows is named in the pull request.
+- **Who and where:** the journey reviewer then the second reviewer, both of origin LandLoop in Delivery, directly before Land.
+- **Round:** the latest Resolve's, so the review spends none of the Land loop's tries at a conflict.
+- **What they are shown:** the Land loop's own steps and their words, not the review block's thread. A Fix's change is its diff. A Resolve's is git's combined diff of its merge commit, plus what the resolution changed compared with each side of the files the trial named, so a resolution that keeps one side whole is shown and is never read as a clean merge.
+- **Then:** both clean goes on to Land; otherwise one Fix answers both lists, then the Land loop's Check and the trial merge. A flag from either reviewer asks the person once. Continue anyway ends the review and the run still tries the trial merge; its open findings are named under Continued with open findings. Nothing after that review is reviewed again.
+- **Other levels:** unchanged. No Land review, and the pull request names the Land loop's changes.
+- **No review block, no Land review:** such a run has no reviews to extend and posts no comment (the addendum of 2026-10-14).

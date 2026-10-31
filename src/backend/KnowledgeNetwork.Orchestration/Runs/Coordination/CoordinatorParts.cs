@@ -112,7 +112,8 @@ public sealed class CoordinatorParts
             judgeAsking,
             loggerFactory.CreateLogger<RunLanding>(),
             JudgePauses,
-            RoundEnding);
+            RoundEnding,
+            LoopLog);
 
         Walking = new(
             runs,

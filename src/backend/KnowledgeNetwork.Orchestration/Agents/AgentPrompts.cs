@@ -111,12 +111,17 @@ public static class AgentPrompts
     /// Minimal, what a run stored before levels existed amounts to.
     /// </param>
     /// <param name="ReviewFollows">
-    /// Whether a review of the review block will read the fix a Check asked for, which only a test
-    /// Fix before the reviews have ended is told. Every other fix after a Check is not reviewed.
+    /// Whether a review will read the fix a Check asked for: the review block's, for a test Fix
+    /// before its reviews have ended, or the Land loop's, under Exhaustive before its one review.
+    /// Every other fix after a Check is not reviewed.
     /// </param>
     /// <param name="BothReviewers">
     /// The two reviews a Fix after a round with two reviewers answers, the reviewer's first, each
     /// labelled with its role. Null for a Fix that answers one review.
+    /// </param>
+    /// <param name="LandChange">
+    /// Whether the Review judges the Land loop's change after the reviews signed off, rather than
+    /// the whole change since the run started.
     /// </param>
     public sealed record PromptInput(
         string Previous,
@@ -128,7 +133,8 @@ public static class AgentPrompts
         FindingsHanded? Findings = null,
         ReviewLevelForm? Level = null,
         bool ReviewFollows = false,
-        IReadOnlyList<ThreadEntry>? BothReviewers = null);
+        IReadOnlyList<ThreadEntry>? BothReviewers = null,
+        bool LandChange = false);
 
     /// <summary>One earlier step of a review loop, as a later Review or Fix is handed it.</summary>
     /// <param name="Label">Which step it was, such as "Review, round 2".</param>
@@ -245,9 +251,10 @@ public static class AgentPrompts
         StepRole.Resolve => Resolve(brief, input.Conflicted ?? [], input.Answer),
         StepRole.Check => Check(brief, input.Plan, input.Previous, input.Answer),
         StepRole.Review => Review(
-            brief, input.Plan, input.Previous, input.Change, input.Thread, input.Answer, input.Findings),
+            brief, input.Plan, input.Previous, input.Change, input.Thread, input.Answer, input.Findings,
+            input.LandChange),
         StepRole.SecondReview => SecondReview(
-            brief, input.Plan, input.Previous, input.Change, input.Answer, input.Findings),
+            brief, input.Plan, input.Previous, input.Change, input.Answer, input.Findings, input.LandChange),
     };
 #pragma warning restore CS8524
 
@@ -484,8 +491,9 @@ public static class AgentPrompts
     /// Handed the Check's reply, which carries the commands it ran, and the ledger's open failures
     /// with their IDs. It is not handed the plan: the fix is kept to what failed and given nothing
     /// that invites more, whether or not a review follows it. A test Fix of the review block is read
-    /// by the reviews that come after the tests (ADR-013 §1), and says so; every other fix after a
-    /// Check is not reviewed (ADR-008 §3). The person's answer is handed on only as context: it says
+    /// by the reviews that come after the tests (ADR-013 §1), and the Land loop's Fix under Exhaustive
+    /// by the Land reviewers (ADR-013 §10), and each says so; every other fix after a Check is not
+    /// reviewed (ADR-008 §3). The person's answer is handed on only as context: it says
     /// what the change is for, never what else this step may change. A failure this change did not
     /// cause and the card may not touch is left alone, answered NOT_FIXED with why: the step may
     /// then change nothing, and the Check after it runs again (#477).
@@ -682,7 +690,8 @@ public static class AgentPrompts
         string change,
         IReadOnlyList<ThreadEntry>? thread = null,
         string answer = "",
-        FindingsHanded? findings = null) =>
+        FindingsHanded? findings = null,
+        bool landChange = false) =>
         $"""
         {Header(brief)}
 
@@ -698,13 +707,13 @@ public static class AgentPrompts
         {Trim(previous, MaxBodyLength)}
         </previous-step>
 
-        This is everything that changed since the run started, as a diff:
+        {(landChange ? LandChangeIntro : WholeChangeIntro)}
 
         <change>
         {Cut(change, MaxChangeLength, TruncatedChange)}
         </change>
 
-        Do this now: review this change as the implementation of the card. Check that every requirement and every "Done when" line in the card is implemented, the tests the card lists exist, and nothing outside the card's scope changed. Report gaps; put minor wording, naming and layout under {StepReply.NitHeading}. If a review thread is above, treat every finding raised in it as already raised: restate each one that is still open, and drop the ones a fixing step resolved or you judge were raised wrongly. Where a fixing step said a finding was wrong and why, either drop the finding or restate it with why that reason does not hold. If there is no review thread, these sentences do not apply.
+        {(landChange ? LandReviewJob : WholeCardReviewJob)}
 
         Rules for this step:
         - Read whatever you need to. Do NOT create, edit or delete any file.
@@ -734,7 +743,8 @@ public static class AgentPrompts
         string previous,
         string change,
         string answer = "",
-        FindingsHanded? findings = null) =>
+        FindingsHanded? findings = null,
+        bool landChange = false) =>
         $"""
         {Header(brief)}
 
@@ -750,13 +760,13 @@ public static class AgentPrompts
         {Trim(previous, MaxBodyLength)}
         </previous-step>
 
-        This is everything that changed since the run started, as a diff:
+        {(landChange ? LandChangeIntro : WholeChangeIntro)}
 
         <change>
         {Cut(change, MaxChangeLength, TruncatedChange)}
         </change>
 
-        Do this now: you are the second reviewer, reading this change with fresh eyes as the implementation of the card. {SecondReviewerJob} Check that every requirement and every "Done when" line in the card is implemented, the tests the card lists exist, and nothing outside the card's scope changed. Report gaps; put minor wording, naming and layout under {StepReply.NitHeading}.
+        {(landChange ? LandSecondReviewerJob : WholeCardSecondReviewJob)}
 
         Rules for this step:
         - Read whatever you need to. Do NOT create, edit or delete any file.
@@ -804,6 +814,32 @@ public static class AgentPrompts
     /// <summary>For the second reviewer: the findings it answers are its own, the others it raises again.</summary>
     private const string SecondReviewFindingsRule =
         "Answer each finding marked yours to answer with the `answer_finding` button: STILL_OPEN, FIXED, or DROPPED with the reason from the fix that you accept. A problem in any other finding a review raised is raised again with `report_finding` by that finding's id, and a duplicate's by the id it duplicates. A problem in a left finding or in a check's failure is reported without an id, because those cannot be raised again by id.";
+
+    private const string WholeChangeIntro = "This is everything that changed since the run started, as a diff:";
+
+    private const string LandChangeIntro =
+        "This is what the Land loop changed after the reviews signed off, as a diff. A Resolve's change "
+        + "is git's combined diff, which is empty when the resolution keeps one side whole. Where its "
+        + "conflicted files were recorded, each Resolve also shows what it changed compared with this "
+        + "run's side and with the base branch's side, for those files:";
+
+    private static readonly string WholeCardReviewJob =
+        "Do this now: review this change as the implementation of the card. Check that every requirement and every \"Done when\" line in the card is implemented, the tests the card lists exist, and nothing outside the card's scope changed. Report gaps; put minor wording, naming and layout under "
+        + $"{StepReply.NitHeading}. If a review thread is above, treat every finding raised in it as already raised: restate each one that is still open, and drop the ones a fixing step resolved or you judge were raised wrongly. Where a fixing step said a finding was wrong and why, either drop the finding or restate it with why that reason does not hold. If there is no review thread, these sentences do not apply.";
+
+    private static readonly string LandReviewJob =
+        "Do this now: judge what the Land loop changed after the reviews signed off against the card. This is not a second review of the whole card: check that the change keeps every requirement and every \"Done when\" line the card states true, and that nothing outside the card's scope changed. Report gaps in the Land loop's change; put minor wording, naming and layout under "
+        + $"{StepReply.NitHeading}. There is no review thread: the reviews it extends have already ended.";
+
+    private static readonly string LandSecondReviewerJob =
+        "Do this now: you are the second reviewer, reading what the Land loop changed after the reviews signed off with fresh eyes. Judge that change against the card, not the whole card again: check that it keeps every requirement and every \"Done when\" line the card states true, and that nothing outside the card's scope changed. Report gaps; put minor wording, naming and layout under "
+        + $"{StepReply.NitHeading}. There is no thread and no partner's words: the reviews it extends have already ended.";
+
+    private static readonly string WholeCardSecondReviewJob =
+        "Do this now: you are the second reviewer, reading this change with fresh eyes as the implementation of the card. "
+        + SecondReviewerJob
+        + " Check that every requirement and every \"Done when\" line in the card is implemented, the tests the card lists exist, and nothing outside the card's scope changed. Report gaps; put minor wording, naming and layout under "
+        + $"{StepReply.NitHeading}.";
 
     /// <summary>
     /// The review loop's earlier steps as a block for a Review or a Fix, blank-line separated from

@@ -27,7 +27,8 @@ public sealed class RunLanding(
     JudgeAsking judge,
     ILogger<RunLanding> logger,
     JudgePauses judgePauses,
-    RoundEnding roundEnding)
+    RoundEnding roundEnding,
+    LoopDecisionLog loopLog)
 {
     /// <summary>
     /// The trial merge before Land: lands when the branch is clean, inserts a Resolve when it
@@ -206,8 +207,15 @@ public sealed class RunLanding(
 
         if (decision.Outcome == LoopOutcome.Again)
         {
-            logger.LogInformation(
-                "Run {RunId} resolves its conflict with {Base} before landing.", runId, run.BaseBranch);
+            if (decision.Kind == LoopDecisionKind.LandReviewsAdded)
+            {
+                loopLog.LogAfterStep(runId, run.Steps[change.InsertAfterPosition], decision);
+            }
+            else
+            {
+                logger.LogInformation(
+                    "Run {RunId} resolves its conflict with {Base} before landing.", runId, run.BaseBranch);
+            }
 
             return true;
         }

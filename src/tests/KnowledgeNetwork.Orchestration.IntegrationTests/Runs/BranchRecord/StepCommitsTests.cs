@@ -362,6 +362,78 @@ public sealed class StepCommitsTests : StepCommitsContract
     }
 
     [NeedsGitFact]
+    public async Task CommitChangeAsync_AMergeResolvedDifferentlyFromBothParents_ShowsOnlyTheResolution()
+    {
+        // A Resolve's commit is a merge: the reviewers must see what the resolution wrote, not the
+        // base branch's own commits that the merge brought in.
+        using var repository = await TemplateRepository.NewAsync();
+
+        await repository.Git.RunAsync(repository.Path, ["checkout", "-b", "side"]);
+        await repository.WriteAsync("README.md", "side\n");
+        await repository.Git.RunAsync(repository.Path, ["commit", "--all", "--message", "Side"]);
+        await repository.Git.RunAsync(repository.Path, ["checkout", "main"]);
+        await repository.WriteAsync("README.md", "main\n");
+        await repository.Git.RunAsync(repository.Path, ["commit", "--all", "--message", "Main"]);
+
+        var merge = await repository.Git.TryRunAsync(
+            repository.Path, ["merge", "--no-commit", "--no-ff", "side"]);
+
+        merge.Succeeded.ShouldBeFalse("the two branches were expected to conflict");
+
+        await repository.WriteAsync("README.md", "both\n");
+
+        var commit = await repository.Commits.WriteAsync(new StepCommitRequest
+        {
+            Directory = repository.Path,
+            Subject = "Resolve #31",
+            StageEverything = true,
+        });
+
+        var change = await repository.Commits.CommitChangeAsync(repository.Path, commit);
+
+        change.ShouldContain("both", Case.Sensitive);
+        change.ShouldNotContain("+side", Case.Sensitive);
+        change.ShouldNotContain("+main", Case.Sensitive);
+    }
+
+    [NeedsGitFact]
+    public async Task MergeSideChangesAsync_AMergeResolvedByTakingTheRunSide_ShowsTheBaseSideItDropped()
+    {
+        // Git's combined diff is empty for a resolution that keeps one side whole, so a reviewer
+        // would see nothing and be told the merge was clean. This is the read that shows the drop.
+        using var repository = await TemplateRepository.NewAsync();
+
+        await repository.Git.RunAsync(repository.Path, ["checkout", "-b", "side"]);
+        await repository.WriteAsync("README.md", "base\n");
+        await repository.Git.RunAsync(repository.Path, ["commit", "--all", "--message", "Base"]);
+        await repository.Git.RunAsync(repository.Path, ["checkout", "main"]);
+        await repository.WriteAsync("README.md", "run\n");
+        await repository.Git.RunAsync(repository.Path, ["commit", "--all", "--message", "Run"]);
+
+        var merge = await repository.Git.TryRunAsync(
+            repository.Path, ["merge", "--no-commit", "--no-ff", "side"]);
+
+        merge.Succeeded.ShouldBeFalse("the two branches were expected to conflict");
+
+        await repository.WriteAsync("README.md", "run\n");
+
+        var commit = await repository.Commits.WriteAsync(new StepCommitRequest
+        {
+            Directory = repository.Path,
+            Subject = "Resolve #31",
+            StageEverything = true,
+        });
+
+        var sides = await repository.Commits.MergeSideChangesAsync(
+            repository.Path, commit, ["README.md"]);
+
+        sides.Count.ShouldBe(2);
+        sides[0].ShouldBeEmpty();
+        sides[1].ShouldContain("-base", Case.Sensitive);
+        sides[1].ShouldContain("+run", Case.Sensitive);
+    }
+
+    [NeedsGitFact]
     public async Task ChangedPathsAsync_UnusualNamesNewFolderAndDeletion_NamesEachAsOnDiskAndStagesThem()
     {
         // The paths go straight back to git add when a Review's or a Check's leftovers are

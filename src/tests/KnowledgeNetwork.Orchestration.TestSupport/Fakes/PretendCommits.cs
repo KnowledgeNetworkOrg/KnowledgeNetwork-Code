@@ -26,6 +26,17 @@ internal sealed class PretendCommits : IStepCommits
     public Task<string> DiffAsync(string directory, string from, CancellationToken cancellationToken = default) =>
         Task.FromResult("");
 
+    public Task<string> CommitChangeAsync(
+        string directory, string commit, CancellationToken cancellationToken = default) =>
+        Task.FromResult("");
+
+    public Task<IReadOnlyList<string>> MergeSideChangesAsync(
+        string directory,
+        string commit,
+        IReadOnlyList<string> paths,
+        CancellationToken cancellationToken = default) =>
+        Task.FromResult<IReadOnlyList<string>>([]);
+
     public Task<string> FileAsync(
         string directory, string commit, string path, CancellationToken cancellationToken = default) =>
         Task.FromResult("");

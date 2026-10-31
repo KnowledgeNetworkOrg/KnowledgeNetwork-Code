@@ -47,7 +47,7 @@ public sealed class StepAssignmentTests
                 StepBuilder.Review().InStage(RunStage.Review))
             .Build();
 
-        StepAssignment.Of(run, 3).OwnedByReviewLoop.ShouldBeTrue();
+        StepAssignment.Of(run, 3).KeepsFindings.ShouldBeTrue();
     }
 
     [Fact]
@@ -60,7 +60,38 @@ public sealed class StepAssignmentTests
                 StepBuilder.Review().InStage(RunStage.PlanReview))
             .Build();
 
-        StepAssignment.Of(run, 3).OwnedByReviewLoop.ShouldBeFalse();
+        StepAssignment.Of(run, 3).KeepsFindings.ShouldBeFalse();
+    }
+
+    [Fact]
+    public void Of_ReviewAndFixOfTheLandLoop_KeepFindings()
+    {
+        // The Land loop's review must press findings and its Fix must answer them, as the block's do.
+        var run = RunBuilder.WithSteps(
+                StepBuilder.Prepare(),
+                StepBuilder.Plan(),
+                StepBuilder.Edit(),
+                StepBuilder.Review().InStage(RunStage.Delivery).InsertedBy(RunStepOrigin.LandLoop, 1),
+                StepBuilder.Review()
+                    .InStage(RunStage.Delivery)
+                    .InsertedBy(RunStepOrigin.LandLoop, 1)
+                    .AsReviewer(ReviewerRole.Second),
+                StepBuilder.Edit()
+                    .Named("Fix")
+                    .InStage(RunStage.Delivery)
+                    .InsertedBy(RunStepOrigin.LandLoop, 1))
+            .Build();
+
+        run = run.WithStep(5, step => step with { ForTheLandReview = true });
+
+        StepAssignment.Of(run, 3).KeepsFindings.ShouldBeTrue();
+        StepAssignment.Of(run, 4).KeepsFindings.ShouldBeTrue();
+
+        var fix = StepAssignment.Of(run, 5);
+
+        fix.Role.ShouldBe(StepRole.FixReview);
+        fix.Answered!.Value.Position.ShouldBe(4);
+        fix.KeepsFindings.ShouldBeTrue();
     }
 
     [Theory]

@@ -72,7 +72,8 @@ public sealed partial class LoopRulesTests
         // A step no loop owns has no one to decide its ending: a FAIL or REVISE goes unanswered.
         LoopRules.Review.Owns.Select(Described).ShouldBe(
             ["Review/Review/any", "Check/Review/Workflow+ReviewLoop/in the block", "Edit/Review/Workflow+ReviewLoop"]);
-        LoopRules.Land.Owns.Select(Described).ShouldBe(["Edit/any/LandLoop", "Check/any/LandLoop"]);
+        LoopRules.Land.Owns.Select(Described).ShouldBe(
+            ["Edit/any/LandLoop", "Check/any/LandLoop", "Review/Delivery/LandLoop"]);
     }
 
     [Fact]

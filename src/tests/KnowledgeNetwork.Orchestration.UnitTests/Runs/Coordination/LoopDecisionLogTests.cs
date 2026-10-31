@@ -21,6 +21,8 @@ public sealed class LoopDecisionLogTests
             (LoopDecisionKind.BothReviewersAgain, "Run run-1 reviews again with both reviewers after Check, to read the fixes the tests asked for."),
             (LoopDecisionKind.FixAndBothReviewers, "Run run-1 adds a Fix and a review by both reviewers after Check."),
             (LoopDecisionKind.FixAndReviewAgain, "Run run-1 adds a Fix and another review after Check."),
+            (LoopDecisionKind.LandReviewsAdded, "Run run-1 adds the Land loop's two reviewers before Land after Check."),
+            (LoopDecisionKind.LandReviewFixAndCheck, "Run run-1 adds a Fix and a Check after the Land loop's review at Check."),
         };
 
         foreach (var (kind, line) in table)
@@ -46,6 +48,8 @@ public sealed class LoopDecisionLogTests
             (LoopDecisionKind.ResolveAgain, "Run run-1 resolves its conflict again from the decision."),
             (LoopDecisionKind.JudgeContinuedWithoutResolution, "Run run-1 continued without resolution from the conflict judge's decision."),
             (LoopDecisionKind.JudgeFeedback, "Run run-1 carries on from the conflict judge's decision with feedback."),
+            (LoopDecisionKind.LandReviewFixAndCheckFromTheDecision, "Run run-1 carries on from the Land loop's review decision with a Fix and a Check."),
+            (LoopDecisionKind.LandReviewEnded, "Run run-1 continued without resolution at the Land loop's review decision."),
         };
 
         foreach (var (kind, line) in table)

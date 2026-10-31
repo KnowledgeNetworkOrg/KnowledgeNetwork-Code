@@ -588,6 +588,34 @@ public sealed class FindingsLedgerTests
     }
 
     [Fact]
+    public void ForStep_LandLoopFixAfterTheReviewers_MustAnswerEveryOpenBucketTheLevelFixes()
+    {
+        var run = RunBuilder.WithSteps(
+                StepBuilder.Review().InStage(RunStage.Delivery).InsertedBy(RunStepOrigin.LandLoop, 1),
+                StepBuilder.Review().InStage(RunStage.Delivery)
+                    .InsertedBy(RunStepOrigin.LandLoop, 1).AsReviewer(ReviewerRole.Second),
+                StepBuilder.Edit().Named("Fix").InStage(RunStage.Delivery)
+                    .InsertedBy(RunStepOrigin.LandLoop, 1))
+            .AtLevel(ReviewLevels.ExhaustiveName)
+            .Build();
+        run = run
+            .WithStep(0, step => step with
+            {
+                State = RunStepState.Succeeded,
+                Findings = Reported(
+                    Report("R1-1", FindingBucket.MustFix),
+                    Report("R1-2", FindingBucket.Optional),
+                    Report("R1-3", FindingBucket.Nit)),
+            })
+            .WithStep(1, step => step with { State = RunStepState.Succeeded })
+            .WithStep(2, step => step with { ForTheLandReview = true });
+
+        var handed = FindingsLedger.ForStep(run, 2);
+
+        handed.MustAnswer.Select(finding => finding.Id).ShouldBe(["R1-1", "R1-2", "R1-3"]);
+    }
+
+    [Fact]
     public void ForStep_LandFixAfterACheck_IsHandedTheChecksFailures()
     {
         // A Land-loop Fix answers a Check, so it must not be read as a Resolve and miss the failures.

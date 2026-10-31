@@ -65,7 +65,7 @@ public sealed record ReviewLevelForm
                 ? "signs off"
                 : null;
 
-    /// <summary>Whether the Land loop's change is reviewed, which no review sees in this card. #422 reads it.</summary>
+    /// <summary>Whether the Land loop's change is reviewed once, before Land (ADR-013 §10).</summary>
     public bool ReviewsLandChange { get; init; }
 
     /// <summary>Whether a person can pick it now, served to the pick and to Settings.</summary>
@@ -260,6 +260,18 @@ public enum LoopDecisionKind
 
     /// <summary>The conflict judge's answer continued with feedback.</summary>
     JudgeFeedback,
+
+    /// <summary>The Land loop's two reviewers are added before Land.</summary>
+    LandReviewsAdded,
+
+    /// <summary>A Land-loop review's findings get a Fix and the Land loop's Check.</summary>
+    LandReviewFixAndCheck,
+
+    /// <summary>The person continued from the Land loop's review decision with a Fix and a Check.</summary>
+    LandReviewFixAndCheckFromTheDecision,
+
+    /// <summary>The person continued without resolution at the Land loop's review decision.</summary>
+    LandReviewEnded,
 }
 
 /// <summary>One reviewer's question, as a round with two reviewers asks it.</summary>
@@ -296,6 +308,9 @@ public sealed record LoopChange
 
     /// <summary>At an answer: mark the decision as one after a Land-loop Check, when it is.</summary>
     public bool? ForACheck { get; init; }
+
+    /// <summary>At an answer: mark the decision as one that ends the Land loop's review, when it is.</summary>
+    public bool? ForTheLandReview { get; init; }
 }
 
 /// <summary>What a loop decided.</summary>
@@ -409,6 +424,11 @@ public static class LoopRules
     /// <summary>What every decision a Check reaches adds after its reason.</summary>
     public const string CheckDecidesSentence = "A person decides how to go on.";
 
+    /// <summary>What a Land review's end says, at its own decision and at the judge's pause before its Fix.</summary>
+    private const string LandReviewEndedSentence =
+        "The Land loop's review ends here, and its open findings are left and recorded on the pull request. "
+        + "The run goes on to the trial merge and land.";
+
     /// <summary>The reason a Check at its limit asks the person with.</summary>
     public static string CheckLimitReason(int limit) =>
         $"{RoundsOf(limit)} of fixes did not make the check pass.";
@@ -473,6 +493,12 @@ public static class LoopRules
         [
             new StepMatch { Kind = RunStepKind.Edit, Origins = [RunStepOrigin.LandLoop] },
             new StepMatch { Kind = RunStepKind.Check, Origins = [RunStepOrigin.LandLoop] },
+            new StepMatch
+            {
+                Kind = RunStepKind.Review,
+                Stage = RunStage.Delivery,
+                Origins = [RunStepOrigin.LandLoop],
+            },
         ],
     };
 
@@ -485,11 +511,12 @@ public static class LoopRules
     /// </summary>
     /// <remarks>
     /// A Check is a round's end, whether the review block or the Land loop owns it. A Review is a
-    /// round's end only when a review loop is running: one the loop added, or one whose own limit
-    /// starts it. A Review with no limit outside the loop, a Fix, a Plan and an Edit end no round.
-    /// A journey Review whose partner comes after it ends none either: the round ends with the
-    /// second reviewer (ADR-013 §4). The run is the one after the step's write, so a sign-off
-    /// Review that the very ending added is in it.
+    /// round's end only when it carries a limit: one a review loop added, or one whose own limit
+    /// starts it. The Land loop's reviewers carry the block's bound, so they end their round too. A
+    /// Review with no limit outside a loop, a Fix, a Plan and an Edit end no round. A journey Review
+    /// whose partner comes after it ends none either: the round ends with the second reviewer
+    /// (ADR-013 §4). The run is the one after the step's write, so a sign-off Review that the very
+    /// ending added is in it.
     /// </remarks>
     public static bool EndsARound(Run run, int position)
     {
@@ -502,7 +529,7 @@ public static class LoopRules
     }
 
     private static bool WaitsForItsPartner(Run run, int position) =>
-        IsBlockReview(run.Steps[position])
+        IsPairedReview(run.Steps[position])
         && RoleOf(run.Steps[position]) == ReviewerRole.Journey
         && PartnerOf(run, position) is { } partner
         && partner > position;
@@ -612,9 +639,15 @@ public static class LoopRules
                 "The run lands without a passing check, and the pull request will record that.",
             LoopDecisionKind.EndedWithoutAPassingCheck => EndsTheTests(next),
             LoopDecisionKind.EndedWithOpenFindings => EndsTheReviews(next),
+            LoopDecisionKind.LandReviewEnded => LandReviewEndedSentence,
             LoopDecisionKind.LandedWithoutTheBase =>
                 "The run lands without the base branch merged in, and the pull request will record that.",
-            LoopDecisionKind.JudgeContinuedWithoutResolution => JudgeContinues(step, decided, next),
+            LoopDecisionKind.JudgeContinuedWithoutResolution => JudgeContinues(
+                step,
+                decided,
+                next,
+                run.Steps.Take(position).Any(one =>
+                    IsLandReview(one) && one.State == RunStepState.Succeeded)),
             LoopDecisionKind.AsksThePerson => NotAnAnswer(decided),
             LoopDecisionKind.FixAndCheckAgain => NotAnAnswer(decided),
             LoopDecisionKind.CheckAgain => NotAnAnswer(decided),
@@ -629,6 +662,9 @@ public static class LoopRules
             LoopDecisionKind.FixAndBothReviewersFromTheDecision => NotAnAnswer(decided),
             LoopDecisionKind.ResolveAgain => NotAnAnswer(decided),
             LoopDecisionKind.JudgeFeedback => NotAnAnswer(decided),
+            LoopDecisionKind.LandReviewsAdded => NotAnAnswer(decided),
+            LoopDecisionKind.LandReviewFixAndCheck => NotAnAnswer(decided),
+            LoopDecisionKind.LandReviewFixAndCheckFromTheDecision => NotAnAnswer(decided),
         };
 #pragma warning restore CS8524
 
@@ -665,7 +701,7 @@ public static class LoopRules
             ? "The tests run once more first."
             : "The run goes on.");
 
-    private static string JudgeContinues(RunStep step, LoopDecision decided, RunStep? next)
+    private static string JudgeContinues(RunStep step, LoopDecision decided, RunStep? next, bool landReviewRan)
     {
         if (decided.Change?.EndedLoop is not { } ended)
         {
@@ -675,6 +711,15 @@ public static class LoopRules
 
         if (ended == RunStepOrigin.LandLoop)
         {
+            if (decided.Change.ForTheLandReview == true)
+            {
+                // The same flag covers the pause before the reviewers, where no review has run, and
+                // the pause before their Fix, where it has and its findings are what is left.
+                return landReviewRan
+                    ? LandReviewEndedSentence
+                    : "The Land loop's review is skipped, and the run goes on to the trial merge and land.";
+            }
+
             return decided.Change.ForACheck == true
                 ? "The run lands without a passing check, and the pull request will record that."
                 : "The run lands without the base branch merged in, and the pull request will record that.";
@@ -966,30 +1011,31 @@ public static class LoopRules
         };
 
     /// <summary>
-    /// The position of a Review's partner: the nearest Review of the other role in the review block,
+    /// The position of a Review's partner: the nearest Review of the other role in the same pair,
     /// before or after it with no Fix and no Check between them, or null when there is none.
     /// </summary>
     public static int? PartnerOf(Run run, int position)
     {
-        if (position < 0 || position >= run.Steps.Count || !IsBlockReview(run.Steps[position]))
+        if (position < 0 || position >= run.Steps.Count || !IsPairedReview(run.Steps[position]))
         {
             return null;
         }
 
-        var role = RoleOf(run.Steps[position]);
+        var step = run.Steps[position];
+        var role = RoleOf(step);
         int? before = null;
         int? after = null;
 
         for (var at = position - 1; at >= 0; at--)
         {
-            var step = run.Steps[at];
+            var earlier = run.Steps[at];
 
-            if (step.Kind is RunStepKind.Edit or RunStepKind.Check)
+            if (earlier.Kind is RunStepKind.Edit or RunStepKind.Check)
             {
                 break;
             }
 
-            if (IsBlockReview(step) && RoleOf(step) != role)
+            if (InSamePair(step, earlier) && RoleOf(earlier) != role)
             {
                 before = at;
 
@@ -999,14 +1045,14 @@ public static class LoopRules
 
         for (var at = position + 1; at < run.Steps.Count; at++)
         {
-            var step = run.Steps[at];
+            var earlier = run.Steps[at];
 
-            if (step.Kind is RunStepKind.Edit or RunStepKind.Check)
+            if (earlier.Kind is RunStepKind.Edit or RunStepKind.Check)
             {
                 break;
             }
 
-            if (IsBlockReview(step) && RoleOf(step) != role)
+            if (InSamePair(step, earlier) && RoleOf(earlier) != role)
             {
                 after = at;
 
@@ -1021,6 +1067,17 @@ public static class LoopRules
             _ => after,
         };
     }
+
+    /// <summary>Whether two Reviews belong to the same pair: the block's, or the Land loop's of one round.</summary>
+    private static bool InSamePair(RunStep step, RunStep other) =>
+        IsBlockReview(step)
+            ? IsBlockReview(other)
+            : IsLandReview(step) && IsLandReview(other) && step.Round == other.Round;
+
+    private static bool IsPairedReview(RunStep step) => IsBlockReview(step) || IsLandReview(step);
+
+    private static bool IsLandReview(RunStep step) =>
+        step is { Kind: RunStepKind.Review, Origin: RunStepOrigin.LandLoop, Stage: RunStage.Delivery };
 
     /// <summary>
     /// What the loop that owns an agent step decides once it has returned, before its ending is moved.
@@ -1041,8 +1098,10 @@ public static class LoopRules
         {
             RunStepOrigin.ReviewLoop when step.BlockPart is not null => AfterBlockStep(run, position, result),
             RunStepOrigin.ReviewLoop => AfterReviewStep(run, position, result),
+            RunStepOrigin.LandLoop when step.Kind == RunStepKind.Review => AfterLandReview(run, position, result),
             RunStepOrigin.LandLoop when step.Kind == RunStepKind.Check => AfterLandCheck(run, position, result),
             RunStepOrigin.LandLoop when step.ForACheck == true => LoopDecision.NothingToDo,
+            RunStepOrigin.LandLoop when step.ForTheLandReview == true => LoopDecision.NothingToDo,
             RunStepOrigin.LandLoop => AfterResolve(run, position, result),
             _ => LoopDecision.NothingToDo,
         };
@@ -1057,6 +1116,24 @@ public static class LoopRules
     {
         if (conflicted.Count == 0)
         {
+            if (LandReviewsApply(run))
+            {
+                var landPosition = run.Steps.Count - 1;
+                var round = LatestResolveRound(run);
+
+                return new LoopDecision
+                {
+                    Loop = Land.Name,
+                    Kind = LoopDecisionKind.LandReviewsAdded,
+                    Outcome = LoopOutcome.Again,
+                    Change = ChangeAfter(
+                        run,
+                        landPosition - 1,
+                        RunStage.Delivery,
+                        LandReviews(run, landPosition, round)),
+                };
+            }
+
             return new LoopDecision
             {
                 Loop = Land.Name,
@@ -1297,6 +1374,8 @@ public static class LoopRules
 
         var ended = next.Origin;
         var forACheck = ended == RunStepOrigin.LandLoop && next.ForACheck == true;
+        var forTheLandReview = ended == RunStepOrigin.LandLoop
+            && (next.Kind == RunStepKind.Review || next.ForTheLandReview == true);
 
         IReadOnlyList<RunStep> added = ended == RunStepOrigin.ReviewLoop && step.BlockPart is { } part
             ? FollowOnAfterEnding(run, decision, part)
@@ -1315,6 +1394,7 @@ public static class LoopRules
                 DropsTheLoopsWaitingSteps = true,
                 EndedLoop = ended,
                 ForACheck = forACheck ? true : null,
+                ForTheLandReview = forTheLandReview ? true : null,
             },
         };
     }
@@ -1352,7 +1432,9 @@ public static class LoopRules
     /// </remarks>
     public static bool LandContinuedWithoutResolution(Run run) =>
         PausesOf(run).LastOrDefault(pause =>
-                pause.Loop == RunStepOrigin.LandLoop && run.Steps[pause.Position].ForACheck != true)
+                pause.Loop == RunStepOrigin.LandLoop
+                && run.Steps[pause.Position].ForACheck != true
+                && run.Steps[pause.Position].ForTheLandReview != true)
             is { Answer: DecideAnswer.ContinueWithoutResolution } landed
         && !run.Steps.Skip(landed.Position + 1).Any(IsResolve);
 
@@ -1941,11 +2023,23 @@ public static class LoopRules
     public static bool PartEnded(Run run, RunStepBlockPart part) => run.Steps.Any(step => PartEndedBy(step) == part);
 
     /// <summary>
-    /// Whether a review follows a Fix of the block: a test Fix whose reviews have not ended. False
-    /// for a Fix of the Land loop, which no review sees.
+    /// Whether a review follows a Fix: a test Fix of the block whose reviews have not ended, or the
+    /// Land loop's Fix under Exhaustive while its one review of that change is still to come.
     /// </summary>
     public static bool ReviewFollows(Run run, RunStep fix) =>
-        fix.BlockPart == RunStepBlockPart.Tests && !PartEnded(run, RunStepBlockPart.Reviews);
+        (fix.BlockPart == RunStepBlockPart.Tests && !PartEnded(run, RunStepBlockPart.Reviews))
+        || (fix.Origin == RunStepOrigin.LandLoop && LandReviewStillToCome(run));
+
+    /// <summary>Whether the Land loop's change has its one review still to come (ADR-013 §10).</summary>
+    private static bool LandReviewStillToCome(Run run) =>
+        ReviewLevels.Of(run).ReviewsLandChange
+        && IsBlockRun(run)
+        && run.Steps.Any(step => step is { Kind: RunStepKind.Review, BlockPart: not null })
+        && !run.Steps.Concat(run.DroppedSteps).Any(step => step is
+        {
+            Kind: RunStepKind.Review,
+            Origin: RunStepOrigin.LandLoop,
+        });
 
     /// <summary>
     /// Whether a Fix of the block succeeded after the Check last passed, walking back from the
@@ -2094,6 +2188,105 @@ public static class LoopRules
         };
     }
 
+    /// <summary>What the Land loop decides once its two reviewers have ended.</summary>
+    /// <remarks>
+    /// Modeled on the review block's round with two reviewers, but with one round only: a flag from
+    /// either reviewer asks the person once, both clean goes on to Land, and anything else adds one
+    /// Fix and the Land loop's Check. Nothing after that is reviewed again (ADR-013 §10).
+    /// </remarks>
+    private static LoopDecision AfterLandReview(Run run, int position, AgentStepResult result)
+    {
+        var step = run.Steps[position];
+        var loop = Land.Name;
+
+        if (!result.Succeeded)
+        {
+            return new LoopDecision { Loop = loop, Kind = LoopDecisionKind.Nothing, Outcome = LoopOutcome.Passes };
+        }
+
+        var partner = PartnerOf(run, position);
+
+        if (partner is { } other && run.Steps[other].State is RunStepState.Waiting or RunStepState.Running)
+        {
+            return new LoopDecision { Loop = loop, Kind = LoopDecisionKind.Nothing, Outcome = LoopOutcome.Passes };
+        }
+
+        var judged = run.Recording(position, null, null, verdict: result.Verdict, findings: result.Findings);
+        var asked = new List<ReviewerFlag>();
+
+        if (partner is { } earlier && earlier < position && judged.Steps[earlier].Flag is { } partnerFlag)
+        {
+            asked.Add(new ReviewerFlag(RoleOf(judged.Steps[earlier]), partnerFlag));
+        }
+
+        if (result.Flag is { } flag)
+        {
+            asked.Add(new ReviewerFlag(RoleOf(step), flag));
+        }
+
+        if (asked.Count > 0)
+        {
+            return AsksThePersonAfter(
+                    judged,
+                    position,
+                    loop,
+                    ReviewersAskSentence,
+                    round: step.Round,
+                    reviewerQuestion: true,
+                    forTheLandReview: true) with
+            {
+                ReviewerQuestions = asked,
+            };
+        }
+
+        var partnerClean = partner is not { } reviewed || reviewed >= position || IsClean(judged, reviewed);
+
+        if (partnerClean && IsClean(judged, position))
+        {
+            return new LoopDecision { Loop = loop, Kind = LoopDecisionKind.Nothing, Outcome = LoopOutcome.Passes };
+        }
+
+        var round = step.Round ?? LatestResolveRound(judged);
+
+        return new LoopDecision
+        {
+            Loop = loop,
+            Kind = LoopDecisionKind.LandReviewFixAndCheck,
+            Outcome = LoopOutcome.Again,
+            Change = ChangeAfter(
+                judged,
+                position,
+                RunStage.Delivery,
+                AddSomeSteps(judged, Land.Name, position, round, 0)
+                    .Select(added => added.Kind == RunStepKind.Edit
+                        ? added with { ForACheck = null, ForTheLandReview = true }
+                        : added)
+                    .ToList()),
+        };
+    }
+
+    /// <summary>Whether the Land loop's change gets its one review before Land (ADR-013 §10).</summary>
+    private static bool LandReviewsApply(Run run) =>
+        LandReviewStillToCome(run)
+        && run.Steps.Any(step => step is
+        {
+            Kind: RunStepKind.Edit,
+            Origin: RunStepOrigin.LandLoop,
+            State: RunStepState.Succeeded,
+        })
+        && run.Steps.LastOrDefault(step => step is
+        {
+            Kind: RunStepKind.Check,
+            Origin: RunStepOrigin.LandLoop,
+        }) is { State: RunStepState.Succeeded };
+
+    /// <summary>The Land loop's two reviewers, journey first, carrying the latest Resolve's round.</summary>
+    private static IReadOnlyList<RunStep> LandReviews(Run run, int position, int round) =>
+    [
+        JudgeOf(run, position, RunStepKind.Review, Land.Name, round, ReviewerRole.Journey),
+        JudgeOf(run, position, RunStepKind.Review, Land.Name, round, ReviewerRole.Second),
+    ];
+
     private static LoopDecision AfterLandCheck(Run run, int position, AgentStepResult result)
     {
         var step = run.Steps[position];
@@ -2195,6 +2388,37 @@ public static class LoopRules
     {
         var step = run.Steps[decision];
 
+        if (step.ForTheLandReview == true)
+        {
+            if (answer == DecideAnswer.ContinueWithoutResolution)
+            {
+                return Answered(
+                    run,
+                    decision,
+                    Land.Name,
+                    LoopDecisionKind.LandReviewEnded,
+                    answer,
+                    step.Stage,
+                    []);
+            }
+
+            var reviewedRound = step.Round ?? LatestResolveRound(run);
+            IReadOnlyList<RunStep> reviewed = AddSomeSteps(run, Land.Name, decision, reviewedRound, 0)
+                .Select(added => added.Kind == RunStepKind.Edit
+                    ? added with { ForACheck = null, ForTheLandReview = true }
+                    : added)
+                .ToList();
+
+            return Answered(
+                run,
+                decision,
+                Land.Name,
+                LoopDecisionKind.LandReviewFixAndCheckFromTheDecision,
+                answer,
+                RunStage.Delivery,
+                reviewed);
+        }
+
         if (answer == DecideAnswer.ContinueWithoutResolution)
         {
             return Answered(
@@ -2278,6 +2502,7 @@ public static class LoopRules
         string reason,
         int? round = null,
         bool? forACheck = null,
+        bool? forTheLandReview = null,
         IReadOnlyList<string>? conflictedFiles = null,
         bool reviewerQuestion = false,
         RunStepBlockPart? blockPart = null)
@@ -2304,6 +2529,7 @@ public static class LoopRules
                         Round = round ?? step.RoundIn(loop),
                         BlockPart = blockPart,
                         ForACheck = forACheck,
+                        ForTheLandReview = forTheLandReview,
                         ConflictedFiles = conflictedFiles,
                         ReviewerQuestion = reviewerQuestion,
                     },
@@ -2430,7 +2656,10 @@ public static class LoopRules
     private static ReviewerRole RoleOf(RunStep step) => step.ReviewerRole ?? ReviewerRole.Journey;
 
     public static bool IsResolve(RunStep step) =>
-        step.Kind == RunStepKind.Edit && step.Origin == RunStepOrigin.LandLoop && step.ForACheck != true;
+        step.Kind == RunStepKind.Edit
+        && step.Origin == RunStepOrigin.LandLoop
+        && step.ForACheck != true
+        && step.ForTheLandReview != true;
 
     /// <summary>The round of the run's latest Resolve, or 0 when it has none.</summary>
     private static int LatestResolveRound(Run run) =>

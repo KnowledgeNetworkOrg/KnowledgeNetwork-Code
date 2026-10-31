@@ -1490,6 +1490,182 @@ public sealed partial class PullRequestWordsTests
     }
 
     [Fact]
+    public async Task BodyAsync_ALandReviewAfterAResolveThenItsFix_NamesTheFixAndNotTheResolve()
+    {
+        // The Land loop's review read the Resolve, so it is not named; the review's own Fix and a
+        // Resolve after the review reach the pull request with no review after them.
+        var run = BareRun(
+                RunStepKind.Prepare,
+                RunStepKind.Plan,
+                RunStepKind.Edit,
+                RunStepKind.Review,
+                RunStepKind.Edit,
+                RunStepKind.Review,
+                RunStepKind.Review,
+                RunStepKind.Edit,
+                RunStepKind.Edit,
+                RunStepKind.Land)
+            .Succeeded(3, "Reviewed the change in 9s: PASS.")
+            .WithStep(3, step => step with { Commit = "review-commit" })
+            .WithStep(4, step => step with
+            {
+                Name = "Resolve",
+                Origin = RunStepOrigin.LandLoop,
+                State = RunStepState.Succeeded,
+                StartCommit = "resolve-base",
+                Commit = "resolve-changed",
+                Detail = "Resolved the conflict.",
+            })
+            .WithStep(5, step => step with
+            {
+                Origin = RunStepOrigin.LandLoop,
+                Stage = RunStage.Delivery,
+                State = RunStepState.Succeeded,
+            })
+            .WithStep(6, step => step with
+            {
+                Origin = RunStepOrigin.LandLoop,
+                Stage = RunStage.Delivery,
+                State = RunStepState.Succeeded,
+                ReviewerRole = ReviewerRole.Second,
+            })
+            .WithStep(7, step => step with
+            {
+                Name = "Fix",
+                Origin = RunStepOrigin.LandLoop,
+                State = RunStepState.Succeeded,
+                StartCommit = "land-fix-base",
+                Commit = "land-fix-changed",
+                ForTheLandReview = true,
+                Detail = "Fixed what the Land review found.",
+            })
+            .WithStep(8, step => step with
+            {
+                Name = "Resolve",
+                Origin = RunStepOrigin.LandLoop,
+                State = RunStepState.Succeeded,
+                StartCommit = "late-resolve-base",
+                Commit = "late-resolve-changed",
+                Detail = "Resolved a later conflict.",
+            }) with
+        {
+            Directory = "C:\\does-not-exist",
+            BaseBranch = "main",
+            BaseCommit = "basecafe0",
+        };
+
+        var commits = new BodyCommits("")
+        {
+            SizeOfCommit = _ => new DiffSize(1, 1, 1),
+        };
+
+        var body = await new PullRequestWords(commits, NullLogger<PullRequestWords>.Instance)
+            .BodyAsync(run, DiffSize.Nothing);
+
+        var section = Section(body, "Changed after the last review");
+
+        section.ShouldNotContain("Resolved the conflict.", Case.Sensitive);
+        section.ShouldContain("Fixed what the Land review found.", Case.Sensitive);
+        section.ShouldContain("Resolved a later conflict.", Case.Sensitive);
+    }
+
+    [Fact]
+    public async Task Body_ABlockContinuedAnywayThenALandReview_KeepsTheBlocksOpenFindings()
+    {
+        // The block's pause is what its findings belong to. A Land review that follows the block
+        // must not stand in for the block's own last round, or the block's open findings vanish
+        // from the description while the posted comment still points at them.
+        var run = BareRun(
+                RunStepKind.Prepare,
+                RunStepKind.Plan,
+                RunStepKind.Edit,
+                RunStepKind.Review,
+                RunStepKind.Approve,
+                RunStepKind.Edit,
+                RunStepKind.Review,
+                RunStepKind.Review,
+                RunStepKind.Land)
+            .Succeeded(3, "Reviewed the change in 9s: REVISE.")
+            .WithStep(3, step => step with
+            {
+                Commit = "review-commit",
+                BlockPart = RunStepBlockPart.Reviews,
+            })
+            .WithStep(4, step => step with
+            {
+                Origin = RunStepOrigin.ReviewLoop,
+                BlockPart = RunStepBlockPart.Reviews,
+                Decision = DecideAnswer.ContinueWithoutResolution,
+            })
+            .WithStep(5, step => step with
+            {
+                Name = "Resolve",
+                Origin = RunStepOrigin.LandLoop,
+                State = RunStepState.Succeeded,
+                StartCommit = "resolve-base",
+                Commit = "resolve-changed",
+            })
+            .WithStep(6, step => step with
+            {
+                Origin = RunStepOrigin.LandLoop,
+                Stage = RunStage.Delivery,
+                State = RunStepState.Succeeded,
+            })
+            .WithStep(7, step => step with
+            {
+                Origin = RunStepOrigin.LandLoop,
+                Stage = RunStage.Delivery,
+                State = RunStepState.Succeeded,
+                ReviewerRole = ReviewerRole.Second,
+            }) with
+        {
+            Directory = "C:\\does-not-exist",
+            BaseBranch = "main",
+            BaseCommit = "basecafe0",
+        };
+
+        var body = await new PullRequestWords(
+                new BodyCommits("REVISE\n\nMust fix:\n1. src/Reader.cs:2 does not buffer."),
+                NullLogger<PullRequestWords>.Instance)
+            .BodyAsync(run, DiffSize.Nothing);
+
+        Section(body, "Continued with open findings")
+            .ShouldContain("src/Reader.cs:2 does not buffer.", Case.Sensitive);
+    }
+
+    [Fact]
+    public void ContinueWithoutResolutionFindingsSection_LandReviewContinuedAnyway_ListsItsOpenMustFix()
+    {
+        var run = BareRun(
+                RunStepKind.Prepare,
+                RunStepKind.Plan,
+                RunStepKind.Edit,
+                RunStepKind.Review,
+                RunStepKind.Approve,
+                RunStepKind.Land)
+            .WithStep(3, step => step with
+            {
+                Origin = RunStepOrigin.LandLoop,
+                Stage = RunStage.Delivery,
+                State = RunStepState.Succeeded,
+            })
+            .WithStep(4, step => step with
+            {
+                Origin = RunStepOrigin.LandLoop,
+                Stage = RunStage.Delivery,
+                ForTheLandReview = true,
+                Decision = DecideAnswer.ContinueWithoutResolution,
+            });
+
+        var section = PullRequestWords.ContinueWithoutResolutionFindingsSection(
+            run,
+            "REVISE\n\nMust fix:\n1. src/Reader.cs:2 does not buffer.");
+
+        section.ShouldNotBeNull();
+        section.ShouldContain("src/Reader.cs:2 does not buffer.", Case.Sensitive);
+    }
+
+    [Fact]
     public async Task Body_ATestFixAfterTheReviewsEnded_IsNamedAsAChangeNoReviewSaw()
     {
         // The reviews ended without resolution, and the Check after them still asked for a Fix, which

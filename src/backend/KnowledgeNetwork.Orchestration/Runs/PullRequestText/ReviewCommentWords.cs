@@ -209,7 +209,14 @@ public sealed class ReviewCommentWords(
 
         // A Check's pause and a Review's can both be here. The reviews' own heading wins, since
         // this line is about how the reviews ended, not how the tests did.
-        if (continued.Any(pause => run.Steps[pause.Position].BlockPart == RunStepBlockPart.Reviews))
+        if (continued.Any(pause =>
+            run.Steps[pause.Position].BlockPart == RunStepBlockPart.Reviews
+            || (run.Steps[pause.Position].ForTheLandReview == true
+                && run.Steps.Any(step => step is
+                {
+                    Kind: RunStepKind.Review,
+                    Origin: RunStepOrigin.LandLoop,
+                }))))
         {
             return $"The reviews ended under **{PullRequestWords.ContinueWithoutResolutionFindingsHeading}**.";
         }

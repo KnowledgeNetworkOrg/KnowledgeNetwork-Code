@@ -61,6 +61,16 @@ public sealed class LoopDecisionLog(ILogger<LoopDecisionLog> logger)
             case LoopDecisionKind.JudgeFeedback:
                 logger.LogInformation("Run {RunId} carries on from the conflict judge's decision with feedback.", runId);
                 break;
+
+            case LoopDecisionKind.LandReviewEnded:
+                logger.LogInformation(
+                    "Run {RunId} continued without resolution at the Land loop's review decision.", runId);
+                break;
+
+            case LoopDecisionKind.LandReviewFixAndCheckFromTheDecision:
+                logger.LogInformation(
+                    "Run {RunId} carries on from the Land loop's review decision with a Fix and a Check.", runId);
+                break;
         }
     }
 
@@ -101,6 +111,16 @@ public sealed class LoopDecisionLog(ILogger<LoopDecisionLog> logger)
 
             case LoopDecisionKind.FixAndReviewAgain:
                 logger.LogInformation("Run {RunId} adds a Fix and another review after {Step}.", runId, step.Name);
+                break;
+
+            case LoopDecisionKind.LandReviewsAdded:
+                logger.LogInformation(
+                    "Run {RunId} adds the Land loop's two reviewers before Land after {Step}.", runId, step.Name);
+                break;
+
+            case LoopDecisionKind.LandReviewFixAndCheck:
+                logger.LogInformation(
+                    "Run {RunId} adds a Fix and a Check after the Land loop's review at {Step}.", runId, step.Name);
                 break;
         }
     }

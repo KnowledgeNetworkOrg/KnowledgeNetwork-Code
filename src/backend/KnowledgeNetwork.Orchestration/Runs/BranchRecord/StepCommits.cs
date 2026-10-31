@@ -127,6 +127,36 @@ public interface IStepCommits
         string from,
         CancellationToken cancellationToken = default);
 
+    /// <summary>What one step's commit changed, as diff text, or empty when it changed nothing.</summary>
+    /// <remarks>
+    /// A merge commit is read as git's combined diff, so a Resolve shows only the hunks where the
+    /// resolution differs from both parents and not everything the base branch brought in. A
+    /// resolution that keeps one side whole differs from no parent and is therefore empty here;
+    /// <see cref="MergeSideChangesAsync"/> is the read that shows what it did to each side. The same
+    /// bookkeeping rule applies as to <see cref="DiffAsync"/>.
+    /// </remarks>
+    Task<string> CommitChangeAsync(
+        string directory,
+        string commit,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// What a merge commit's resolution changed compared with each of its parents, limited to these
+    /// paths, in parent order: the branch merged into first, the branch merged in second.
+    /// </summary>
+    /// <remarks>
+    /// A combined diff shows only the hunks that differ from every parent, so a resolution that keeps
+    /// one side whole leaves it empty and tells a reviewer nothing. This read is that missing fact:
+    /// the side it kept is empty, and the side it dropped shows the change that went with it. Empty
+    /// when there are no paths or no parents. A commit git cannot read is not empty: it throws, as
+    /// the other reads do.
+    /// </remarks>
+    Task<IReadOnlyList<string>> MergeSideChangesAsync(
+        string directory,
+        string commit,
+        IReadOnlyList<string> paths,
+        CancellationToken cancellationToken = default);
+
     /// <summary>A file's text out of a commit, as <c>git show &lt;commit&gt;:&lt;path&gt;</c> prints it.</summary>
     /// <remarks>
     /// A step's words live in its own file, sealed by its commit (<c>ADR-007</c>), so reading an
@@ -329,6 +359,57 @@ public sealed class StepCommits(
             cancellationToken: cancellationToken);
 
         return result.StandardOutput.Trim();
+    }
+
+    public async Task<string> CommitChangeAsync(
+        string directory,
+        string commit,
+        CancellationToken cancellationToken = default)
+    {
+        // --cc shows a merge's combined diff and an ordinary commit's own diff, so one read serves
+        // both a Fix and a Resolve.
+        var result = await git.RunAsync(
+            directory,
+            ["show", "--format=", "--cc", commit, "--", .. ExceptBookkeeping],
+            cancellationToken: cancellationToken);
+
+        return result.StandardOutput.Trim();
+    }
+
+    public async Task<IReadOnlyList<string>> MergeSideChangesAsync(
+        string directory,
+        string commit,
+        IReadOnlyList<string> paths,
+        CancellationToken cancellationToken = default)
+    {
+        if (paths.Count == 0)
+        {
+            return [];
+        }
+
+        // Parent order is git's: the branch the merge was made on, then the branch merged in. The
+        // caller names them; nothing here knows which one is a run's.
+        var parents = (await git.RunAsync(
+                directory,
+                ["show", "-s", "--format=%P", commit],
+                cancellationToken: cancellationToken))
+            .StandardOutput
+            .Trim()
+            .Split(' ', StringSplitOptions.RemoveEmptyEntries);
+
+        var sides = new List<string>(parents.Length);
+
+        foreach (var parent in parents)
+        {
+            var result = await git.RunAsync(
+                directory,
+                ["--literal-pathspecs", "diff", parent, commit, "--", .. paths],
+                cancellationToken: cancellationToken);
+
+            sides.Add(result.StandardOutput.Trim());
+        }
+
+        return sides;
     }
 
     public async Task<string> FileAsync(

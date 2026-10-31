@@ -184,9 +184,24 @@ public sealed class PullRequestWords(
             assumptions = StepReply.AssumptionsIn(files);
             var scopeNotices = StepReply.ScopeNoticesIn(files);
 
-            var reply = await ReviewReplyAsync(run, LastReview(run)?.Step, run.Directory!, cancellationToken);
+            var last = LastReview(run);
+            var partner = CountedPartner(run);
+            var reply = await ReviewReplyAsync(run, last?.Step, run.Directory!, cancellationToken);
             var partnerReply = await ReviewReplyAsync(
-                run, CountedPartner(run)?.Step, run.Directory!, cancellationToken);
+                run, partner?.Step, run.Directory!, cancellationToken);
+
+            // The block's own last round, which a Land review may have followed and so not be the
+            // run's last review. When no Land review follows, the two rounds are the same steps and
+            // their words are already read above.
+            var blockLast = LastReview(run, blockOnly: true);
+            var blockPartner = CountedPartner(run, blockOnly: true);
+            var blockReply = blockLast?.Position == last?.Position
+                ? reply
+                : await ReviewReplyAsync(run, blockLast?.Step, run.Directory!, cancellationToken);
+            var blockPartnerReply = blockPartner?.Position == partner?.Position
+                ? partnerReply
+                : await ReviewReplyAsync(run, blockPartner?.Step, run.Directory!, cancellationToken);
+
             reviews = RoundWithReplies(run, reply, partnerReply)
                 .Select(review => (review.Reply, review.Step.ReviewVerdict))
                 .ToList();
@@ -212,7 +227,7 @@ public sealed class PullRequestWords(
             Add(
                 sections,
                 ContinueWithoutResolutionFindingsHeading,
-                ContinueWithoutResolutionFindingsSection(run, reply, partnerReply));
+                ContinueWithoutResolutionFindingsSection(run, reply, partnerReply, blockReply, blockPartnerReply));
 
             // The change lands although its last Check did not pass (#195), so the Check's words
             // travel with it.
@@ -742,10 +757,48 @@ public sealed class PullRequestWords(
     /// <see cref="ContinueWithoutResolutionCheckSection"/>; so does a decision of the review block's
     /// tests, which is a review-loop decision too. A reviewer's question left open is listed at any
     /// pause, by its id (ADR-014, addendum of 2026-10-14).
+    /// <para>
+    /// The block's findings come from the block's own last round, never from a Land review that
+    /// followed it: the two loops are answered at different pauses, and a Land review's findings
+    /// belong under its own answer.
+    /// </para>
     /// </remarks>
-    public static string? ContinueWithoutResolutionFindingsSection(Run run, string reply, string partnerReply = "")
+    /// <param name="reply">
+    /// The last review's reply, which is the Land loop's when its review ended without resolution.
+    /// </param>
+    /// <param name="partnerReply">Its partner's reply.</param>
+    /// <param name="blockReply">
+    /// The review block's last round replies, or null to read <paramref name="reply"/> as the
+    /// block's. A run with no Land review passes the same reply, not null, so this is a plain string
+    /// on every call <see cref="BodyAsync"/> makes.
+    /// </param>
+    /// <param name="blockPartnerReply">The block's partner reply.</param>
+    public static string? ContinueWithoutResolutionFindingsSection(
+        Run run,
+        string reply,
+        string partnerReply = "",
+        string? blockReply = null,
+        string blockPartnerReply = "")
     {
         var section = new StringBuilder();
+
+        if (run.Steps.Any(step => step is
+            {
+                Kind: RunStepKind.Review,
+                Origin: RunStepOrigin.LandLoop,
+            })
+            && LoopRules.PausesOf(run).Any(pause =>
+                pause.Loop == RunStepOrigin.LandLoop
+                && pause.Answer == DecideAnswer.ContinueWithoutResolution
+                && run.Steps[pause.Position].ForTheLandReview == true))
+        {
+            foreach (var line in new[] { reply, partnerReply }
+                .Where(text => text.Length > 0)
+                .SelectMany(StepReply.MustFixFindingsOf))
+            {
+                section.AppendLine(line);
+            }
+        }
 
         if (LoopRules.PausesOf(run).Any(pause =>
             pause.Loop == RunStepOrigin.ReviewLoop
@@ -754,8 +807,9 @@ public sealed class PullRequestWords(
         {
             // Both reviewers of the last round looked at the same code, so their two lists are the
             // round's open findings.
-            var round = RoundWithReplies(run, reply, partnerReply);
-            var mustFix = (round.Count == 2 ? round.Select(review => review.Reply) : [reply])
+            var round = RoundWithReplies(
+                run, blockReply ?? reply, blockReply is null ? partnerReply : blockPartnerReply, blockOnly: true);
+            var mustFix = (round.Count == 2 ? round.Select(review => review.Reply) : [blockReply ?? reply])
                 .SelectMany(StepReply.MustFixFindingsOf)
                 .ToList();
 
@@ -766,7 +820,8 @@ public sealed class PullRequestWords(
 
             // A Fix that ran after this review may already have addressed some of what is listed, and
             // leaving that unsaid would read as though every finding still stood.
-            if (mustFix.Count > 0 && LastReview(run) is { } review && EditRanAfter(run, review.Position))
+            if (mustFix.Count > 0 && LastReview(run, blockOnly: true) is { } review
+                && EditRanAfter(run, review.Position))
             {
                 section.AppendLine();
                 section.AppendLine(EditAfterReview);
@@ -1528,7 +1583,8 @@ public sealed class PullRequestWords(
 
     /// <summary>
     /// The last step of kind Review that has started, or the last one when none has, with its
-    /// position; null when the run has none.
+    /// position; null when the run has none. <paramref name="blockOnly"/> passes the Land loop's
+    /// reviews over, for a caller that wants the review block's own last round.
     /// </summary>
     /// <remarks>
     /// A Review the loop has only queued must not hide the findings of the one before it, which is
@@ -1536,7 +1592,7 @@ public sealed class PullRequestWords(
     /// that is still running is passed over too: its words are not in yet, and the draft is rebuilt
     /// while it works.
     /// </remarks>
-    private static (int Position, RunStep Step)? LastReview(Run run)
+    private static (int Position, RunStep Step)? LastReview(Run run, bool blockOnly = false)
     {
         (int Position, RunStep Step)? passedOver = null;
 
@@ -1544,7 +1600,8 @@ public sealed class PullRequestWords(
         {
             var review = run.Steps[position];
 
-            if (review.Kind != RunStepKind.Review)
+            if (review.Kind != RunStepKind.Review
+                || (blockOnly && review is { Origin: RunStepOrigin.LandLoop }))
             {
                 continue;
             }
@@ -1567,9 +1624,9 @@ public sealed class PullRequestWords(
     /// journey reviewer's result is shown, or still running, or after the journey reviewer failed,
     /// does not count.
     /// </summary>
-    private static (int Position, RunStep Step)? CountedPartner(Run run)
+    private static (int Position, RunStep Step)? CountedPartner(Run run, bool blockOnly = false)
     {
-        if (LastReview(run) is not { } last
+        if (LastReview(run, blockOnly) is not { } last
             || LoopRules.PartnerOf(run, last.Position) is not { } at
             || run.Steps[at].State is RunStepState.Waiting or RunStepState.Running)
         {
@@ -1585,14 +1642,14 @@ public sealed class PullRequestWords(
     /// <paramref name="partnerReply"/> its partner's.
     /// </summary>
     private static IReadOnlyList<(int Position, RunStep Step, string Reply)> RoundWithReplies(
-        Run run, string reply, string partnerReply)
+        Run run, string reply, string partnerReply, bool blockOnly = false)
     {
-        if (LastReview(run) is not { } last)
+        if (LastReview(run, blockOnly) is not { } last)
         {
             return [];
         }
 
-        if (CountedPartner(run) is not { } partner)
+        if (CountedPartner(run, blockOnly) is not { } partner)
         {
             return [(last.Position, last.Step, reply)];
         }

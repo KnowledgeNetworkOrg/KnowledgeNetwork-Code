@@ -419,6 +419,10 @@ public sealed partial class StepInstructionsTests
 
         private string _diff = "";
 
+        private string _commitChange = "";
+
+        private IReadOnlyList<string> _sides = [];
+
         public Run Run { get; private set; } = run;
 
         public Scenario Diff(string diff)
@@ -428,11 +432,32 @@ public sealed partial class StepInstructionsTests
             return this;
         }
 
+        public Scenario CommitChange(string change)
+        {
+            _commitChange = change;
+
+            return this;
+        }
+
+        public Scenario MergeSides(params string[] sides)
+        {
+            _sides = sides;
+
+            return this;
+        }
+
         public Scenario Sealed(int position, string words)
         {
             Run = CommitAt(position);
 
             _reads[PathOf(Run, position)] = () => Task.FromResult(words);
+
+            return this;
+        }
+
+        public Scenario Succeeded(int position)
+        {
+            Run = Run.WithStep(position, step => step with { State = RunStepState.Succeeded });
 
             return this;
         }
@@ -471,6 +496,18 @@ public sealed partial class StepInstructionsTests
             commits
                 .DiffAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
                 .Returns(_ => Task.FromResult(_diff));
+
+            commits
+                .CommitChangeAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+                .Returns(_ => Task.FromResult(_commitChange));
+
+            commits
+                .MergeSideChangesAsync(
+                    Arg.Any<string>(),
+                    Arg.Any<string>(),
+                    Arg.Any<IReadOnlyList<string>>(),
+                    Arg.Any<CancellationToken>())
+                .Returns(_ => Task.FromResult(_sides));
 
             foreach (var (path, read) in _reads)
             {

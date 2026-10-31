@@ -1042,12 +1042,12 @@ public sealed class AgentStepRunner(
     {
         StepRole.Plan => null,
         StepRole.Change => null,
-        StepRole.FixReview => assignment.OwnedByReviewLoop ? ButtonSet.Fix : null,
+        StepRole.FixReview => assignment.KeepsFindings ? ButtonSet.Fix : null,
         StepRole.FixCheck => ButtonSet.Fix,
         StepRole.Resolve => null,
         StepRole.Check => ButtonSet.Check,
-        StepRole.Review => assignment.OwnedByReviewLoop ? ButtonSet.Review : ButtonSet.Verdict,
-        StepRole.SecondReview => assignment.OwnedByReviewLoop ? ButtonSet.Review : ButtonSet.Verdict,
+        StepRole.Review => assignment.KeepsFindings ? ButtonSet.Review : ButtonSet.Verdict,
+        StepRole.SecondReview => assignment.KeepsFindings ? ButtonSet.Review : ButtonSet.Verdict,
     };
 #pragma warning restore CS8524
 

@@ -189,6 +189,21 @@ public sealed class AgentPromptsTests
     }
 
     [Fact]
+    public void Review_TheLandLoopsChange_MatchesApprovedText()
+    {
+        // The Land loop's reviewers judge that change, not the whole card again (ADR-013 §10).
+        AgentPrompts.Review(Brief, "the plan", "the previous", "the change", landChange: true)
+            .ShouldMatchApproved(b => b.NoDiff());
+    }
+
+    [Fact]
+    public void SecondReview_TheLandLoopsChange_MatchesApprovedText()
+    {
+        AgentPrompts.SecondReview(Brief, "the plan", "the previous", "the change", landChange: true)
+            .ShouldMatchApproved(b => b.NoDiff());
+    }
+
+    [Fact]
     public void For_EveryRole_HasAnApprovedPrompt()
     {
         // A ninth job added to the enum without a prompt here fails rather than quietly sending an

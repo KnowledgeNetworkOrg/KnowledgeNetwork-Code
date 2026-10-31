@@ -124,8 +124,21 @@ public static class FindingsLedger
             .OrderBy(finding => finding.Id, IdOrder.Instance)
             .ToList();
 
+        // The Land loop's review and the Fix after it answer only what that loop raised: the block's
+        // findings belong to a review that has already ended.
+        if (step.ForTheLandReview == true || step is { Kind: RunStepKind.Review, Origin: RunStepOrigin.LandLoop })
+        {
+            var landSteps = run.Steps
+                .Where(one => LoopRules.OwnerOf(one)?.Name == RunStepOrigin.LandLoop)
+                .Select(one => one.Id)
+                .ToHashSet();
+
+            known = known.Where(finding => landSteps.Contains(finding.RaisedBy)).ToList();
+            open = open.Where(finding => landSteps.Contains(finding.RaisedBy)).ToList();
+        }
+
         var isReview = step.Kind == RunStepKind.Review
-            && LoopRules.OwnerOf(step)?.Name == RunStepOrigin.ReviewLoop;
+            && LoopRules.OwnerOf(step)?.Name is RunStepOrigin.ReviewLoop or RunStepOrigin.LandLoop;
         var isFix = IsFix(run, position);
 
         if (isReview)
@@ -224,9 +237,13 @@ public static class FindingsLedger
                 }
                 else if (step.Kind == RunStepKind.Review)
                 {
+                    var landReview = step.Origin == RunStepOrigin.LandLoop;
                     var mustAnswer = state.Values
                         .Where(finding => finding.Status is FindingStatus.Open or FindingStatus.ClaimedFixed
-                            && SameReviewer(finding.RaisedByKind, finding.RaisedByRole, step))
+                            && SameReviewer(finding.RaisedByKind, finding.RaisedByRole, step)
+                            && (!landReview
+                                || (steps.TryGetValue(finding.RaisedBy, out var raised)
+                                    && LoopRules.OwnerOf(raised)?.Name == RunStepOrigin.LandLoop)))
                         .Select(finding => finding.Id)
                         .ToHashSet(StringComparer.Ordinal);
 
@@ -256,10 +273,14 @@ public static class FindingsLedger
                     // stay open for the next Review, and it is not recorded as having missed them.
                     var byCheck = StepAssignment.Of(run, position).Role == StepRole.FixCheck;
                     var fixes = ReviewLevels.Of(run).Fixes;
+                    var landReviewFix = step.ForTheLandReview == true;
                     var mustAnswer = state.Values
                         .Where(finding => finding.Status == FindingStatus.Open
                             && fixes.Contains(finding.Bucket)
-                            && (!byCheck || !string.IsNullOrWhiteSpace(finding.Failure)))
+                            && (!byCheck || !string.IsNullOrWhiteSpace(finding.Failure))
+                            && (!landReviewFix
+                                || (steps.TryGetValue(finding.RaisedBy, out var raised)
+                                    && LoopRules.OwnerOf(raised)?.Name == RunStepOrigin.LandLoop)))
                         .Select(finding => finding.Id)
                         .ToHashSet(StringComparer.Ordinal);
 

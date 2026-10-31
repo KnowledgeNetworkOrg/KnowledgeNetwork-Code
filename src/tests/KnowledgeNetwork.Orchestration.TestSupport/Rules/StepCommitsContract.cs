@@ -93,6 +93,85 @@ public abstract class StepCommitsContract
     }
 
     [Fact]
+    public async Task CommitChangeAsync_ACommitThatChangedAFile_ReturnsItsDiffAndNoBookkeeping()
+    {
+        var (folder, commits, repository) = await NewRepositoryAsync();
+        using var keeper = repository;
+
+        await WriteFileAsync(folder, "src/Reader.cs", "one\n");
+        await WriteFileAsync(folder, $"{RunRecordFile.RunsFolder}/a3f21b9c/002-plan.md", "the record\n");
+
+        var commit = await commits.WriteAsync(new StepCommitRequest
+        {
+            Directory = folder,
+            Subject = "Fix #31",
+            StageEverything = true,
+        });
+
+        var change = await commits.CommitChangeAsync(folder, commit);
+
+        change.ShouldContain("+one", Case.Sensitive);
+        change.ShouldNotContain(RunRecordFile.RunsFolder, Case.Sensitive);
+    }
+
+    [Fact]
+    public async Task MergeSideChangesAsync_ACommitWithOneParent_ReturnsThatParentsDiffOfTheNamedPaths()
+    {
+        var (folder, commits, repository) = await NewRepositoryAsync();
+        using var keeper = repository;
+
+        await WriteFileAsync(folder, "src/Reader.cs", "one\n");
+        await WriteFileAsync(folder, "src/Other.cs", "same\n");
+
+        var commit = await commits.WriteAsync(new StepCommitRequest
+        {
+            Directory = folder,
+            Subject = "Fix #31",
+            StageEverything = true,
+        });
+
+        var sides = await commits.MergeSideChangesAsync(folder, commit, ["src/Reader.cs"]);
+
+        sides.ShouldHaveSingleItem();
+        sides[0].ShouldContain("+one", Case.Sensitive);
+        sides[0].ShouldNotContain("src/Other.cs", Case.Sensitive);
+    }
+
+    [Fact]
+    public async Task MergeSideChangesAsync_APathWithABracket_ReadsOnlyThatFile()
+    {
+        // A conflicted path is a name, not a pattern: a[1].md must not read a1.md.
+        var (folder, commits, repository) = await NewRepositoryAsync();
+        using var keeper = repository;
+
+        await WriteFileAsync(folder, "a[1].md", "one\n");
+        await WriteFileAsync(folder, "a1.md", "same\n");
+
+        await commits.WriteAsync(new StepCommitRequest
+        {
+            Directory = folder,
+            Subject = "First #31",
+            StageEverything = true,
+        });
+
+        await WriteFileAsync(folder, "a[1].md", "two\n");
+        await WriteFileAsync(folder, "a1.md", "changed\n");
+
+        var commit = await commits.WriteAsync(new StepCommitRequest
+        {
+            Directory = folder,
+            Subject = "Second #31",
+            StageEverything = true,
+        });
+
+        var sides = await commits.MergeSideChangesAsync(folder, commit, ["a[1].md"]);
+
+        sides.ShouldHaveSingleItem();
+        sides[0].ShouldContain("+two", Case.Sensitive);
+        sides[0].ShouldNotContain("a1.md", Case.Sensitive);
+    }
+
+    [Fact]
     public async Task WriteAsync_NothingChanged_StillCommits()
     {
         var (folder, commits, repository) = await NewRepositoryAsync();

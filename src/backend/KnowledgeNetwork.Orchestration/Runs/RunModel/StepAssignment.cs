@@ -37,7 +37,7 @@ public enum StepRole
 public sealed record StepAssignment(
     StepRole Role,
     (int Position, RunStep Step)? Answered,
-    bool OwnedByReviewLoop)
+    bool KeepsFindings)
 {
     /// <summary>The job of the agent step at <paramref name="position"/>.</summary>
     /// <exception cref="ArgumentOutOfRangeException">The step is a tool's or a person's.</exception>
@@ -66,10 +66,10 @@ public sealed record StepAssignment(
         var owned = role switch
         {
             StepRole.Review or StepRole.SecondReview =>
-                LoopRules.OwnerOf(step)?.Name == RunStepOrigin.ReviewLoop,
+                LoopRules.OwnerOf(step)?.Name is RunStepOrigin.ReviewLoop or RunStepOrigin.LandLoop,
             StepRole.FixReview =>
                 answered is { } review
-                && LoopRules.OwnerOf(review.Step)?.Name == RunStepOrigin.ReviewLoop,
+                && LoopRules.OwnerOf(review.Step)?.Name is RunStepOrigin.ReviewLoop or RunStepOrigin.LandLoop,
             _ => false,
         };
 

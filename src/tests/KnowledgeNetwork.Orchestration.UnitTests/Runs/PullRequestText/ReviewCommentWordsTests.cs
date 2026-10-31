@@ -297,6 +297,83 @@ public sealed class ReviewCommentWordsTests
     }
 
     [Fact]
+    public async Task PartsAsync_ALandReviewContinuedAnyway_SaysTheReviewsEndedWithOpenFindings()
+    {
+        var run = BlockRun();
+        var steps = run.Steps.ToList();
+
+        run = run with
+        {
+            Steps =
+            [
+                .. steps.Take(steps.Count - 1),
+                new RunStep
+                {
+                    Id = 39,
+                    Name = "Review",
+                    Kind = RunStepKind.Review,
+                    Performer = RunPerformer.Agent,
+                    Stage = RunStage.Delivery,
+                    Origin = RunStepOrigin.LandLoop,
+                    State = RunStepState.Succeeded,
+                    ReviewerRole = ReviewerRole.Journey,
+                },
+                new RunStep
+                {
+                    Id = 40,
+                    Name = "Decide",
+                    Kind = RunStepKind.Approve,
+                    Performer = RunPerformer.Person,
+                    Stage = RunStage.Delivery,
+                    Origin = RunStepOrigin.LandLoop,
+                    ForTheLandReview = true,
+                    Decision = DecideAnswer.ContinueWithoutResolution,
+                },
+                steps[^1],
+            ],
+        };
+
+        var comment = (await Words().PartsAsync(run))[0];
+
+        comment.ShouldContain(
+            "The reviews ended under **Continued with open findings**.", Case.Sensitive);
+        comment.ShouldNotContain("signed off by both reviewers", Case.Sensitive);
+    }
+
+    [Fact]
+    public async Task PartsAsync_AJudgesSkipBeforeTheLandReviews_DoesNotSayTheReviewsEndedWithOpenFindings()
+    {
+        var run = BlockRun();
+        var steps = run.Steps.ToList();
+
+        run = run with
+        {
+            Steps =
+            [
+                .. steps.Take(steps.Count - 1),
+                new RunStep
+                {
+                    Id = 40,
+                    Name = "Decide",
+                    Kind = RunStepKind.Approve,
+                    Performer = RunPerformer.Person,
+                    Stage = RunStage.Delivery,
+                    Origin = RunStepOrigin.ConflictJudge,
+                    EndedLoop = RunStepOrigin.LandLoop,
+                    ForTheLandReview = true,
+                    Decision = DecideAnswer.ContinueWithoutResolution,
+                },
+                steps[^1],
+            ],
+        };
+
+        var comment = (await Words().PartsAsync(run))[0];
+
+        comment.ShouldNotContain(
+            "The reviews ended under **Continued with open findings**.", Case.Sensitive);
+    }
+
+    [Fact]
     public async Task PartsAsync_NoJudgeSummary_SaysInOneLineThatNoneWasWritten()
     {
         var run = BlockRun();
