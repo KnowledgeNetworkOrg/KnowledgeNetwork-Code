@@ -433,6 +433,8 @@ Three values describe this computer:
 
 - **a name for it**, shown on another computer beside a run this one is running, which defaults
   to the computer's host name;
+  *(Narrowed 2026-10-31 by the addendum of that date: a run's pull request does not carry this
+  name, so another computer does not show it beside a run.)*
 - **the list of checkouts**;
 - **the runs-at-once limit**;
 - **the branches picked for its projects** *(added 2026-10-24: a fourth value, in the computer
@@ -510,6 +512,8 @@ after each step (#144). On top of that:
 - **The run block also says**:
   - who started the run, by forge login;
   - on which computer, by the name above;
+    *(Withdrawn 2026-10-31 by the addendum of that date, the owner's decision: the block names
+    who started the run by forge login only, not the computer.)*
   - with which profile;
   - the run's own state.
 
@@ -604,3 +608,21 @@ is refused, and a run already under way keeps working while its card moves are r
 its feed (for a merge, in the merge's answer). Nothing else changes: saving other settings, other
 projects, the board itself and every run already under way go on. Nothing is read from another
 branch in its place, and no read changes a pick or starts or stops anything.
+
+## Addendum, 2026-10-31 - a run's pull request names who started it, not the computer
+
+The owner's decision of 2026-10-31, made at the card review of #598. It withdraws one line of the
+2026-10-22 addendum, marked beside it: the run block's "on which computer, by the name above".
+
+The run block in a pull request's description names who started the run by forge login, and
+nothing about the computer it runs on. A pull request is readable by anyone who can read the
+repository, which for a public repository is everyone, and the computer's name is its host name
+unless the person sets another. The login is already public there, as the pull request's author
+and the card's assignee (§4).
+
+So another computer that draws a run under way says it runs "on another computer", not which
+one. A person who runs the tool on two computers under one login cannot tell from a third which
+of the two holds the run. That is accepted.
+
+This computer's name stays one of the values that describe it (*What stays on this computer*). It
+is no longer sent anywhere; a later decision may still use it on this computer's own pages.
