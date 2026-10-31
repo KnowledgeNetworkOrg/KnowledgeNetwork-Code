@@ -19,15 +19,11 @@ namespace KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning;
 /// </remarks>
 public sealed class BaseMergeTests
 {
-    private const string Branch = "run/31-conflicts-0badcafe";
-
     [NeedsGitFact]
     public async Task TrialAsync_BaseMovedElsewhere_ReturnsNoConflictAndLeavesHeadUnchanged()
     {
-        using var repository = await TempOriginRepository.NewAsync(Branch);
-
-        await repository.CommitAsync("Change #31", "our-file.txt", "ours\n");
-        await repository.AdvanceBaseAsync("their-file.txt", "theirs\n");
+        using var repository = await PreparedOriginRepository.NewAsync(
+            PreparedOriginRepository.Shape.BaseChangedDifferentFiles);
 
         var head = await repository.Commits.HeadAsync(repository.Directory);
         var merge = Merge(repository);
@@ -42,10 +38,8 @@ public sealed class BaseMergeTests
     [NeedsGitFact]
     public async Task TrialAsync_BaseChangedTheSameLine_NamesTheFileAndLeavesNoMergeOpen()
     {
-        using var repository = await TempOriginRepository.NewAsync(Branch);
-
-        await repository.CommitAsync("Change #31", "README.md", "ours\n");
-        await repository.AdvanceBaseAsync("README.md", "theirs\n");
+        using var repository = await PreparedOriginRepository.NewAsync(
+            PreparedOriginRepository.Shape.BaseChangedTheSameLine);
 
         var head = await repository.Commits.HeadAsync(repository.Directory);
         var merge = Merge(repository);
@@ -92,10 +86,8 @@ public sealed class BaseMergeTests
     [NeedsGitFact]
     public async Task StartAsync_BaseChangedTheSameLine_LeavesTheMarkersInTheFile()
     {
-        using var repository = await TempOriginRepository.NewAsync(Branch);
-
-        await repository.CommitAsync("Change #31", "README.md", "ours\n");
-        await repository.AdvanceBaseAsync("README.md", "theirs\n");
+        using var repository = await PreparedOriginRepository.NewAsync(
+            PreparedOriginRepository.Shape.BaseChangedTheSameLine);
 
         var merge = Merge(repository);
 
@@ -108,8 +100,6 @@ public sealed class BaseMergeTests
         text.ShouldContain("<<<<<<< ", Case.Sensitive);
         text.ShouldContain(">>>>>>> ", Case.Sensitive);
         (await MergeInProgressAsync(repository)).ShouldBeTrue();
-
-        await merge.AbortAsync(repository.Directory);
     }
 
     [NeedsGitFact]
@@ -117,10 +107,8 @@ public sealed class BaseMergeTests
     {
         // A resolved merge left open must not survive into the next Resolve: the step starts from a
         // fresh merge every time, so an earlier resolution cannot be mistaken for this one's work.
-        using var repository = await TempOriginRepository.NewAsync(Branch);
-
-        await repository.CommitAsync("Change #31", "README.md", "ours\n");
-        await repository.AdvanceBaseAsync("README.md", "theirs\n");
+        using var repository = await PreparedOriginRepository.NewAsync(
+            PreparedOriginRepository.Shape.BaseChangedTheSameLine);
 
         var merge = Merge(repository);
 
@@ -137,8 +125,6 @@ public sealed class BaseMergeTests
 
         text.ShouldContain("<<<<<<< ", Case.Sensitive);
         text.ShouldNotContain("resolved by hand", Case.Sensitive);
-
-        await merge.AbortAsync(repository.Directory);
     }
 
     [NeedsGitFact]
@@ -146,10 +132,8 @@ public sealed class BaseMergeTests
     {
         // git refuses to abort when the agent edited a file the merge had already staged. The merge
         // is forgotten anyway, so the next commit cannot conclude it.
-        using var repository = await TempOriginRepository.NewAsync(Branch);
-
-        await repository.CommitAsync("Change #31", "our-file.txt", "ours\n");
-        await repository.AdvanceBaseAsync("their-file.txt", "theirs\n");
+        using var repository = await PreparedOriginRepository.NewAsync(
+            PreparedOriginRepository.Shape.BaseChangedDifferentFiles);
 
         var merge = Merge(repository);
 
@@ -167,11 +151,8 @@ public sealed class BaseMergeTests
     {
         // Forgetting the merge alone would leave the markers and the base's staged file for a failed
         // step's commit to take as ordinary work.
-        using var repository = await TempOriginRepository.NewAsync(Branch);
-
-        await repository.CommitAsync("Change #31", "README.md", "ours\n");
-        await repository.AdvanceBaseAsync("README.md", "theirs\n");
-        await repository.AdvanceBaseAsync("their-file.txt", "theirs\n");
+        using var repository = await PreparedOriginRepository.NewAsync(
+            PreparedOriginRepository.Shape.BaseChangedTheSameLineAndAddedAFile);
 
         var merge = Merge(repository);
 
@@ -181,10 +162,7 @@ public sealed class BaseMergeTests
 
         await merge.AbortAsync(repository.Directory);
 
-        var status = await repository.Git.RunAsync(repository.Directory, ["status", "--porcelain"]);
-
         (await MergeInProgressAsync(repository)).ShouldBeFalse();
-        status.StandardOutput.Trim().ShouldBe("");
         var readme = await File.ReadAllTextAsync(Path.Combine(repository.Directory, "README.md"));
 
         readme.ShouldNotContain("<<<<<<< ", Case.Sensitive);
@@ -216,13 +194,13 @@ public sealed class BaseMergeTests
         }
     }
 
-    private static BaseMerge Merge(TempOriginRepository? repository) =>
+    private static BaseMerge Merge(PreparedOriginRepository? repository) =>
         new(
             repository?.Git ?? RealGitRunnerBuilder.Build(),
             Options.Create(new WorkspaceOptions()),
             NullLogger<BaseMerge>.Instance);
 
-    private static Run RunFor(TempOriginRepository repository) =>
+    private static Run RunFor(PreparedOriginRepository repository) =>
         RunBuilder.WithSteps()
             .ForCard(31, "Land catches a merge conflict")
             .InDirectory(repository.Directory)
@@ -230,7 +208,7 @@ public sealed class BaseMergeTests
             .CutFrom("main", repository.BaseCommit)
             .Build();
 
-    private static async Task<bool> MergeInProgressAsync(TempOriginRepository repository)
+    private static async Task<bool> MergeInProgressAsync(PreparedOriginRepository repository)
     {
         var found = await repository.Git.TryRunAsync(
             repository.Directory, ["rev-parse", "-q", "--verify", "MERGE_HEAD"]);

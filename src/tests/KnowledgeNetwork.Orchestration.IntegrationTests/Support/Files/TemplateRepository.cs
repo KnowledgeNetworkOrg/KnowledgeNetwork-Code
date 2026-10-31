@@ -20,6 +20,8 @@ internal sealed class TemplateRepository : ITestRepository, IDisposable
 {
     private static readonly SemaphoreSlim Gate = new(1, 1);
 
+    private static readonly object FolderLock = new();
+
     private static readonly Dictionary<Shape, Prepared> Templates = [];
 
     private static readonly List<TempFolder> TemplateFolders = [];
@@ -123,7 +125,7 @@ internal sealed class TemplateRepository : ITestRepository, IDisposable
     {
         var folder = new TempFolder("kn-template-");
 
-        TemplateFolders.Add(folder);
+        KeepUntilProcessEnds(folder);
 
         var template = await TempRepository.PrepareAsync(folder);
         var head = await HeadAsync(template);
@@ -139,7 +141,7 @@ internal sealed class TemplateRepository : ITestRepository, IDisposable
     {
         var folder = new TempFolder("kn-template-");
 
-        TemplateFolders.Add(folder);
+        KeepUntilProcessEnds(folder);
         Copy(baseTemplate.Path, folder.Path);
 
         var template = TempRepository.Wrap(folder);
@@ -213,7 +215,8 @@ internal sealed class TemplateRepository : ITestRepository, IDisposable
         return head.StandardOutput.Trim();
     }
 
-    private static void Copy(string source, string destination)
+    /// <summary>Copies a prepared folder's files, for a template or for a test's own copy.</summary>
+    internal static void Copy(string source, string destination)
     {
         Directory.CreateDirectory(destination);
 
@@ -232,6 +235,15 @@ internal sealed class TemplateRepository : ITestRepository, IDisposable
         }
     }
 
+    /// <summary>Keeps a prepared folder until the process ends, for every fixture that builds one.</summary>
+    internal static void KeepUntilProcessEnds(TempFolder folder)
+    {
+        lock (FolderLock)
+        {
+            TemplateFolders.Add(folder);
+        }
+    }
+
     private static void Report(Shape shape, string head)
     {
         try
@@ -247,9 +259,12 @@ internal sealed class TemplateRepository : ITestRepository, IDisposable
 
     private static void CleanUp()
     {
-        foreach (var folder in TemplateFolders)
+        lock (FolderLock)
         {
-            folder.Dispose();
+            foreach (var folder in TemplateFolders)
+            {
+                folder.Dispose();
+            }
         }
     }
 

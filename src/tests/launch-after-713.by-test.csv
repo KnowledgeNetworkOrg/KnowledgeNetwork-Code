@@ -1,0 +1,30 @@
+# commit: 89c702da
+# based on: 90ddf506e6fa1d4996f40e18e4b25070c01211f7
+# date: 2026-10-30
+# cpu average: 3.2
+# quiet: quiet
+# git version: git version 2.43.0.windows.1
+# filter: (FullyQualifiedName~Runs.StepRunning.AgentStepRunnerRunAsyncResolveTests)|(FullyQualifiedName~Runs.StepRunning.BaseMergeTests)
+# attributed git launches: 230
+# launches in these rows: 230
+# unattributed git launches: 85
+# verbs: the git program each launch started, read from git's own trace; a program git starts for itself appears under its own verb, and (unknown) means the trace named no verb this script could read.
+class,test,launches,verbs
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncResolveTests,RunAsync_ResolveAgentFails_ClosesTheMergeBeforeItsCommit,32,rev-parse:8 add:3 rev-list:3 diff:2 merge:2 pack-objects:2 unpack-objects:2 commit:1 fetch:1 for-each-ref:1 gc:1 interpret-trailers:1 push:1 receive-pack:1 stash:1 status:1 upload-pack:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncResolveTests,RunAsync_ResolveLeavesAMarker_FailsAndUndoesTheMerge,32,rev-parse:8 add:3 rev-list:3 diff:2 merge:2 pack-objects:2 unpack-objects:2 commit:1 fetch:1 for-each-ref:1 gc:1 interpret-trailers:1 push:1 receive-pack:1 stash:1 status:1 upload-pack:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncResolveTests,RunAsync_Resolve_HandsTheAgentTheConflictedFiles,28,rev-parse:5 add:3 rev-list:3 diff:2 pack-objects:2 unpack-objects:2 commit:1 fetch:1 for-each-ref:1 gc:1 interpret-trailers:1 merge:1 push:1 receive-pack:1 stash:1 status:1 upload-pack:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncResolveTests,RunAsync_ResolveBaseNowMergesCleanly_CommitsWithoutTheAgent,24,add:3 rev-list:3 rev-parse:3 pack-objects:2 unpack-objects:2 commit:1 diff:1 fetch:1 for-each-ref:1 gc:1 interpret-trailers:1 merge:1 push:1 receive-pack:1 stash:1 upload-pack:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.BaseMergeTests,StartAsync_MergeLeftOpen_ClosesItFirst,20,rev-parse:4 merge:3 diff:2 fetch:2 rev-list:2 stash:2 upload-pack:2 add:1 pack-objects:1 unpack-objects:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncResolveTests,RunAsync_ResolveWhoseCommitCannotBeWritten_FailsAndClosesTheMerge,16,rev-parse:6 merge:2 diff:1 fetch:1 pack-objects:1 rev-list:1 stash:1 status:1 unpack-objects:1 upload-pack:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.BaseMergeTests,AbortAsync_AbortRefusedWithMarkersLeft_PutsTheFilesBackAsHeadHasThem,15,rev-parse:4 merge:3 diff:1 fetch:1 pack-objects:1 read-tree:1 rev-list:1 stash:1 unpack-objects:1 upload-pack:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.BaseMergeTests,AbortAsync_AbortRefused_ForgetsTheMerge,14,merge:3 rev-parse:3 diff:1 fetch:1 pack-objects:1 read-tree:1 rev-list:1 stash:1 unpack-objects:1 upload-pack:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncResolveTests,RunAsync_ResolveBaseNowMergesCleanlyButCannotCommit_FailsAndClosesTheMerge,13,rev-parse:4 merge:2 diff:1 fetch:1 pack-objects:1 rev-list:1 stash:1 unpack-objects:1 upload-pack:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.BaseMergeTests,TrialAsync_BaseChangedTheSameLine_NamesTheFileAndLeavesNoMergeOpen,13,rev-parse:4 merge:2 diff:1 fetch:1 pack-objects:1 rev-list:1 stash:1 unpack-objects:1 upload-pack:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.BaseMergeTests,TrialAsync_BaseMovedElsewhere_ReturnsNoConflictAndLeavesHeadUnchanged,12,rev-parse:3 merge:2 diff:1 fetch:1 pack-objects:1 rev-list:1 stash:1 unpack-objects:1 upload-pack:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.BaseMergeTests,StartAsync_BaseChangedTheSameLine_LeavesTheMarkersInTheFile,11,rev-parse:3 diff:1 fetch:1 merge:1 pack-objects:1 rev-list:1 stash:1 unpack-objects:1 upload-pack:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncResolveTests,RunAsync_LandFixAfterACheck_RunsAsAFixWithoutOpeningTheBaseMerge,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncResolveTests,RunAsync_ResolveAfterAReviewWritesAFlagLine_RaisesNoFlag,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncResolveTests,RunAsync_ResolveAgentThrows_ClosesTheMergeAndRethrows,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncResolveTests,RunAsync_ResolveRunsOutOfTimeAfterTheAgent_ClosesTheMerge,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.BaseMergeTests,MarkersIn_FileContent_NamesOnlyAConflictMarker,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.BaseMergeTests,TrialAsync_NetworkTimeoutSet_FetchesWithIt,0,

@@ -1,0 +1,24 @@
+# commit: 89c702da
+# based on: 90ddf506e6fa1d4996f40e18e4b25070c01211f7
+# date: 2026-10-30
+# cpu average: 3.2
+# quiet: quiet
+# git version: git version 2.43.0.windows.1
+# other programs: only programs other than git started through the git runner; programs a test starts through its own process runner are not counted.
+# filter: (FullyQualifiedName~Runs.StepRunning.AgentStepRunnerRunAsyncResolveTests)|(FullyQualifiedName~Runs.StepRunning.BaseMergeTests)
+class,tests,git_launches,launches_per_test,other_programs,quiet_seconds
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncResolveTests,10,145,14.50,0,9.8
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.BaseMergeTests,10,85,8.50,0,11.7
+TOTAL,20,230,11.50,0,21.5
+# unattributed git launches: 85
+# costliest tests:
+# 32  KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncResolveTests.RunAsync_ResolveAgentFails_ClosesTheMergeBeforeItsCommit
+# 32  KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncResolveTests.RunAsync_ResolveLeavesAMarker_FailsAndUndoesTheMerge
+# 28  KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncResolveTests.RunAsync_Resolve_HandsTheAgentTheConflictedFiles
+# 24  KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncResolveTests.RunAsync_ResolveBaseNowMergesCleanly_CommitsWithoutTheAgent
+# 20  KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.BaseMergeTests.StartAsync_MergeLeftOpen_ClosesItFirst
+# 16  KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncResolveTests.RunAsync_ResolveWhoseCommitCannotBeWritten_FailsAndClosesTheMerge
+# 15  KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.BaseMergeTests.AbortAsync_AbortRefusedWithMarkersLeft_PutsTheFilesBackAsHeadHasThem
+# 14  KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.BaseMergeTests.AbortAsync_AbortRefused_ForgetsTheMerge
+# 13  KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncResolveTests.RunAsync_ResolveBaseNowMergesCleanlyButCannotCommit_FailsAndClosesTheMerge
+# 13  KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.BaseMergeTests.TrialAsync_BaseChangedTheSameLine_NamesTheFileAndLeavesNoMergeOpen

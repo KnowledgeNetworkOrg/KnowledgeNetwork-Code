@@ -25,4 +25,12 @@ internal static class RealGitRunnerBuilder
 
         return new GitRunner(processes, NullLogger<GitRunner>.Instance);
     }
+
+    /// <summary>
+    /// The real runner with no counting, for a fixture's once-per-process work: the counter charges
+    /// a program to whichever test is running, so a build of a whole repository would put an
+    /// accident of test order over a test's allowance.
+    /// </summary>
+    internal static IGitRunner BuildUncounted() =>
+        new GitRunner(new ProcessRunner(), NullLogger<GitRunner>.Instance);
 }
