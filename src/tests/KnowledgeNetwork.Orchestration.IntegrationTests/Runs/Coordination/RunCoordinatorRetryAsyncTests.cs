@@ -373,30 +373,17 @@ public sealed class RunCoordinatorRetryAsyncTests : RunCoordinatorTestsBase
         });
     }
 
-    [NeedsGitFact]
+    [Fact]
     public async Task RetryAsync_EarlierReviewerSucceededAndLaterFailed_GoesBackToTheRoundsLastCommit()
     {
         // The round's last commit is the later reviewer's own, even when it failed: going back to
-        // the earlier one would drop what the later one had already recorded (ADR-013 §5).
-        using var repository = await TempRepository.NewAsync();
+        // the earlier one would drop what the later one had already recorded (ADR-013 §5). The rule
+        // is which commit the retry asks to go back to, so git is scripted and that ask is checked.
+        using var folder = WorkingCopy();
 
-        var start = await RevAsync(repository, "HEAD");
-
-        await repository.WriteAsync("src/First.cs", "the first reviewer's file\n");
-        var first = await repository.Commits.WriteAsync(new StepCommitRequest
-        {
-            Directory = repository.Path,
-            Subject = "The first reviewer's own change",
-            StageEverything = true,
-        });
-
-        await repository.WriteAsync("src/Second.cs", "the second reviewer's file\n");
-        var second = await repository.Commits.WriteAsync(new StepCommitRequest
-        {
-            Directory = repository.Path,
-            Subject = "The second reviewer's own change",
-            StageEverything = true,
-        });
+        var start = PretendCommits.Head;
+        const string first = "f1257c0";
+        const string second = "5ec04d1";
 
         var steps = RunBuilder.WithSteps(
                 StepBuilder.Prepare(),
@@ -410,7 +397,7 @@ public sealed class RunCoordinatorRetryAsyncTests : RunCoordinatorTestsBase
             .Build()
             .Steps;
 
-        var run = (TempRun(repository) with { Steps = steps, BaseCommit = start })
+        var run = (TempRunAt(folder.Path) with { Steps = steps, BaseCommit = start })
             .Succeeded(0, "Copied the repository and cut a branch.")
             .Succeeded(1, "Wrote a plan.")
             .Succeeded(2, "Made the change.")
@@ -433,19 +420,20 @@ public sealed class RunCoordinatorRetryAsyncTests : RunCoordinatorTestsBase
         {
             StoredRuns.AddWithMoves(store, run);
 
+            var commits = Substitute.For<IStepCommits>();
+            commits.HeadAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(second);
+
             using var coordinator = new RunCoordinatorBuilder(store)
                 .WithAgentSteps(new PretendSteps(PretendSteps.Fine))
-                .WithCommits(repository.Commits)
+                .WithCommits(commits)
                 .Build();
 
             (await coordinator.RetryAsync(run.Id))!.Succeeded.ShouldBeTrue();
 
             await WaitForEnd(store, run.Id);
 
-            File.Exists(Path.Combine(repository.Path, "src", "First.cs"))
-                .ShouldBeTrue("the earlier reviewer's recorded file was dropped");
-            File.Exists(Path.Combine(repository.Path, "src", "Second.cs"))
-                .ShouldBeTrue("the round's last commit was not the one retried from");
+            await commits.Received(1).RestoreAsync(folder.Path, second, Arg.Any<CancellationToken>());
+            await commits.DidNotReceive().RestoreAsync(Arg.Any<string>(), first, Arg.Any<CancellationToken>());
 
             await Cleared(coordinator, run.Id);
         });

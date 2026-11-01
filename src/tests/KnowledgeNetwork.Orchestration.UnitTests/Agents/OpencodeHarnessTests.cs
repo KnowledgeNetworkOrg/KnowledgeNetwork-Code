@@ -534,6 +534,37 @@ public sealed class OpencodeHarnessTests
     }
 
     [Fact]
+    public async Task RunAsync_WokenAfterItsFirstStop_EndsWithTheLaterWords()
+    {
+        // The reader writes the later words only when the loop asks it to close after a finish went
+        // by, so this needs both of them.
+        using var home = new TempFolder("kn-opencode-");
+        var harness = new OpencodeHarness(
+            new ScriptedStreamingProcessRunner(
+                new ProcessOutputLine("""{"type":"step_start","timestamp":1793075285000,"sessionID":"ses_a","part":{"type":"step-start"}}"""),
+                new ProcessOutputLine("""{"type":"text","timestamp":1793075286000,"sessionID":"ses_a","part":{"type":"text","text":"waiting for the suites"}}"""),
+                new ProcessOutputLine("""{"type":"step_finish","timestamp":1793075287000,"sessionID":"ses_a","part":{"type":"step-finish","reason":"stop"}}"""),
+                new ProcessOutputLine("""{"type":"step_start","timestamp":1793075887000,"sessionID":"ses_a","part":{"type":"step-start"}}"""),
+                new ProcessOutputLine("""{"type":"text","timestamp":1793075888000,"sessionID":"ses_a","part":{"type":"text","text":"all suites done"}}"""),
+                new ProcessEnded(ProcessOutcome.Exited, 0, "", TimeSpan.Zero)),
+            new ProcessRunner(),
+            Options.Create(new OpencodeOptions { HomeFolder = home.Path }),
+            NullLogger<OpencodeHarness>.Instance);
+
+        var events = new List<AgentEvent>();
+
+        await foreach (var next in harness.RunAsync(new AgentRunRequest { WorkingDirectory = ".", Prompt = "hello" }))
+        {
+            events.Add(next);
+        }
+
+        var finishes = events.OfType<AgentRunFinished>().ToList();
+
+        finishes.Select(finished => finished.Text).ShouldBe(["waiting for the suites", "all suites done"]);
+        events[^1].ShouldBe(finishes[1]);
+    }
+
+    [Fact]
     public async Task RunAsync_Always_TurnsOffClaudeCodesSkills()
     {
         // The configuration home alone does not stop Claude Code's skills loading, so they are

@@ -15,11 +15,13 @@ namespace KnowledgeNetwork.Orchestration.Agents;
 /// carries the whole of a tool call — input <em>and</em> output — in one event, and no
 /// `result` line with the agent's closing words or its total cost. So this reader keeps a little
 /// state across lines: the last thing the agent said, the cost of every step so far, and how many
-/// steps there were. opencode 1 hands them over in a final <c>step_finish</c> whose reason is
-/// <c>stop</c>; opencode 2 does not send one, and <see cref="Closing"/> hands them over when the
-/// process ends instead. Everything else is deliberately forgiving — an
-/// unrecognised line produces no events rather than an exception, because a vendor adding a field
-/// must never stop a run.
+/// steps there were. opencode hands them over in a <c>step_finish</c> whose reason is <c>stop</c>,
+/// once for every stop: it wakes an agent whose turn ended when a background job finishes, so a
+/// run can stop more than once, and each record holds the totals so far. opencode 2 often sends no
+/// <c>stop</c> at all, and <see cref="Closing"/> hands them over when the process ends instead,
+/// as it does for whatever the model said after its last <c>stop</c>. Everything else is
+/// deliberately forgiving — an unrecognised line produces no events rather than an exception,
+/// because a vendor adding a field must never stop a run.
 /// </para>
 /// </remarks>
 public sealed class OpencodeEventReader(string model, TimeProvider? time = null)
@@ -70,6 +72,12 @@ public sealed class OpencodeEventReader(string model, TimeProvider? time = null)
     /// running out of length with another step.
     /// </summary>
     private bool _cutOff;
+
+    /// <summary>
+    /// Whether the model has started a step, said something or thought since the last finish went
+    /// out, so that what it said after a <c>stop</c> is not lost when the run ends without another.
+    /// </summary>
+    private bool _wentOnSinceFinish;
 
     private bool _sawTrouble;
 
@@ -187,7 +195,11 @@ public sealed class OpencodeEventReader(string model, TimeProvider? time = null)
     /// The model going on after a step that was cut off means the run went on, whether or not the
     /// step_start that should announce the next step arrived: opencode 2 sometimes loses it.
     /// </summary>
-    private void ModelWentOn() => _cutOff = false;
+    private void ModelWentOn()
+    {
+        _cutOff = false;
+        _wentOnSinceFinish = true;
+    }
 
     private IReadOnlyList<AgentEvent> Thought(JsonObject? part)
     {
@@ -232,7 +244,7 @@ public sealed class OpencodeEventReader(string model, TimeProvider? time = null)
 
         _cutOff = reason is not ("stop" or "tool-calls");
 
-        if (reason != "stop" || _sawStop)
+        if (reason != "stop")
         {
             return [];
         }
@@ -243,9 +255,9 @@ public sealed class OpencodeEventReader(string model, TimeProvider? time = null)
     }
 
     /// <summary>
-    /// The run's closing record, for a process that ended without sending a <c>stop</c>: a clean
-    /// exit with no error on the way, after at least one step, whose last reported step end was not a
-    /// cut-off.
+    /// The run's closing record, for a process that ended without sending a <c>stop</c>, or whose
+    /// model went on after the last one: a clean exit with no error on the way, after at least one
+    /// step, whose last reported step end was not a cut-off.
     /// </summary>
     /// <remarks>
     /// opencode 2 ends a run when its session goes idle and then prints what its live stream had
@@ -266,14 +278,15 @@ public sealed class OpencodeEventReader(string model, TimeProvider? time = null)
     /// <para>
     /// A step the stream lagged behind is neither counted nor priced, so turns, cost and tokens can
     /// miss every step after the point it lagged from; turns are counted from the steps that
-    /// started. When the last step says nothing, the run's text is the last thing said before it.
+    /// started. The run's text is the last thing said, after the last <c>stop</c> if the model went
+    /// on; when the last step says nothing, it is the last thing said before it.
     /// Standard error and lines that did not parse are not looked at here, and a run whose first
     /// <c>step_start</c> never arrived is not recognised.
     /// </para>
     /// </remarks>
     public AgentRunFinished? Closing(ProcessEnded ended)
     {
-        if (_sawStop || _sawTrouble || _cutOff || _stepStarts == 0 || !ended.Succeeded)
+        if ((_sawStop && !_wentOnSinceFinish) || _sawTrouble || _cutOff || _stepStarts == 0 || !ended.Succeeded)
         {
             return null;
         }
@@ -284,6 +297,7 @@ public sealed class OpencodeEventReader(string model, TimeProvider? time = null)
     private AgentRunFinished Settled(DateTimeOffset now)
     {
         _sawStop = true;
+        _wentOnSinceFinish = false;
 
         var duration = _startedAt is { } started
             ? Adjust(now - started)

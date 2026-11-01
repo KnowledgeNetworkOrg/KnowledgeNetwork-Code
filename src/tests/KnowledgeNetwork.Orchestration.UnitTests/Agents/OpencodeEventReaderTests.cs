@@ -126,6 +126,57 @@ public sealed class OpencodeEventReaderTests
         finished.Usage.ShouldBeNull();
     }
 
+    // A turn that ends in a stop, and a second turn ten minutes later, which is what an agent that
+    // paused to wait for a background job and was woken again looks like.
+
+    private const string WaitingForTheSuites =
+        """{"type":"text","timestamp":1793075286000,"sessionID":"ses_a","part":{"type":"text","text":"waiting for the suites"}}""";
+
+    private const string FirstStop =
+        """{"type":"step_finish","timestamp":1793075287000,"sessionID":"ses_a","part":{"type":"step-finish","reason":"stop","cost":0.25,"tokens":{"input":100,"output":10}}}""";
+
+    private const string WokenStep =
+        """{"type":"step_start","timestamp":1793075887000,"sessionID":"ses_a","part":{"type":"step-start"}}""";
+
+    private const string AllSuitesDone =
+        """{"type":"text","timestamp":1793075888000,"sessionID":"ses_a","part":{"type":"text","text":"all suites done"}}""";
+
+    private const string PressesAButton =
+        """{"type":"tool_use","timestamp":1793075888000,"sessionID":"ses_a","part":{"type":"tool","tool":"submit_check","state":{"status":"completed","input":{"verdict":"PASS"},"output":"recorded"}}}""";
+
+    private const string SecondStop =
+        """{"type":"step_finish","timestamp":1793075889000,"sessionID":"ses_a","part":{"type":"step-finish","reason":"stop","cost":0.5,"tokens":{"input":200,"output":20}}}""";
+
+    public static TheoryData<string[], string> WhatTheWokenTurnDoes => new()
+    {
+        { [WokenStep, AllSuitesDone], "all suites done" },
+        { [WokenStep, PressesAButton], "waiting for the suites" },
+    };
+
+    [Theory]
+    [MemberData(nameof(WhatTheWokenTurnDoes))]
+    public void Translate_SecondStopAfterTheFirst_FinishesAgainWithTheTotalsSoFar(string[] woken, string text)
+    {
+        // The step's account is the last finish, so the second must hold both turns' totals; the
+        // first holds the first turn alone.
+        var reader = new OpencodeEventReader(Model);
+
+        var finishes = Feed(reader, [FirstStep, WaitingForTheSuites, FirstStop, .. woken, SecondStop])
+            .OfType<AgentRunFinished>()
+            .ToList();
+
+        finishes.Count.ShouldBe(2);
+
+        finishes[0].Text.ShouldBe("waiting for the suites");
+        finishes[0].SizeInDollars.ShouldBe(0.25m);
+
+        finishes[1].Text.ShouldBe(text);
+        finishes[1].SizeInDollars.ShouldBe(0.75m);
+        finishes[1].Usage.ShouldNotBeNull().InputTokens.ShouldBe(300);
+        finishes[1].Turns.ShouldBe(2);
+        finishes[1].Duration.ShouldBe(TimeSpan.FromMilliseconds(TimestampOf(SecondStop) - TimestampOf(FirstStep)));
+    }
+
     // The first row is from a second real opencode 1 run, captured the same day through the same
     // agent definition. The second is a real opencode 2.1.4 run of a command that exits 3, captured
     // on 2026-10-27. Both are kept verbatim apart from the ids, which were shortened, and the fields
@@ -429,6 +480,30 @@ public sealed class OpencodeEventReaderTests
         Feed(reader, [FirstStep, HalfAnAnswer, CutOffByLength, .. afterwards]);
 
         reader.Closing(ExitedCleanly).ShouldNotBeNull().Text.ShouldBe(text);
+    }
+
+    public static TheoryData<string[], string, int> WhatTheModelDoesAfterAStop => new()
+    {
+        { [AllSuitesDone], "all suites done", 1 },
+        { [WokenStep, AllSuitesDone], "all suites done", 2 },
+        { [WokenStep], "waiting for the suites", 2 },
+    };
+
+    [Theory]
+    [MemberData(nameof(WhatTheModelDoesAfterAStop))]
+    public void Closing_ModelWentOnAfterAStop_FinishesAgainWithWhatItSaidLast(string[] afterwards, string text, int turns)
+    {
+        // opencode 2 often ends a woken run without another stop, and sometimes loses the
+        // step_start too, so a step starting, words or thinking after the stop is what shows the run
+        // went on.
+        var reader = new OpencodeEventReader(Model);
+
+        Feed(reader, [FirstStep, WaitingForTheSuites, FirstStop, .. afterwards]);
+
+        var finished = reader.Closing(ExitedCleanly).ShouldNotBeNull();
+
+        finished.Text.ShouldBe(text);
+        finished.Turns.ShouldBe(turns);
     }
 
     [Fact]

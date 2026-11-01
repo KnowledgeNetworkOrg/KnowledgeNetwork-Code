@@ -38,8 +38,9 @@ public static class AgentProcess
     /// The same, for an agent that may end a good run without a closing record.
     /// </summary>
     /// <param name="close">
-    /// Asked when the process ends having sent no closing record, for one the agent's reader is
-    /// willing to write. Null means a run with no closing record failed.
+    /// Asked when the process ends without having timed out, for a closing record the agent's reader
+    /// is willing to write, whether or not one went by: an agent woken after a closing record may
+    /// have said more since. Null means a run with no closing record failed.
     /// </param>
     public static async IAsyncEnumerable<AgentEvent> StreamAsync(
         IStreamingProcessRunner processes,
@@ -95,7 +96,7 @@ public static class AgentProcess
                     yield return Stopped(AgentOutcome.TimedOut, ended, "The agent ran out of time and was stopped.");
                     break;
 
-                case ProcessEnded ended when !sawFinish && close?.Invoke(ended) is { } closing:
+                case ProcessEnded ended when close?.Invoke(ended) is { } closing:
                     note(closing);
 
                     yield return closing;

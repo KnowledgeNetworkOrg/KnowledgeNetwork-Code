@@ -205,10 +205,14 @@ public sealed class AgentProcessTests
         events.ShouldHaveSingleItem().ShouldBeOfType<AgentRunFinished>().Outcome.ShouldBe(AgentOutcome.Failed);
     }
 
-    [Fact]
-    public async Task StreamAsync_FinishSeenThenCleanExit_DoesNotAskTheReaderToClose()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task StreamAsync_FinishSeenThenCleanExit_AsksTheReaderToClose(bool readerCloses)
     {
-        // A run that sent its closing record has nothing left for the reader to write.
+        // An agent woken after a closing record may have said more since, which only its reader
+        // knows; so the reader is asked even though a finish went by.
+        var closing = new AgentRunFinished(AgentOutcome.Succeeded, "said more", TimeSpan.FromSeconds(2), 2, null, "ses");
         var processes = new ScriptedStreamingProcessRunner(
             new ProcessOutputLine("""{"done":true}"""),
             new ProcessEnded(ProcessOutcome.Exited, 0, "", TimeSpan.Zero));
@@ -218,11 +222,15 @@ public sealed class AgentProcessTests
         {
             asked = true;
 
-            return null;
+            return readerCloses ? closing : null;
         });
 
-        asked.ShouldBeFalse();
-        events.OfType<AgentRunFinished>().ShouldHaveSingleItem();
+        asked.ShouldBeTrue();
+
+        var finishes = events.OfType<AgentRunFinished>().ToList();
+
+        finishes.Count.ShouldBe(readerCloses ? 2 : 1);
+        events[^1].ShouldBe(readerCloses ? closing : finishes[0]);
     }
 
     [Fact]

@@ -128,7 +128,10 @@ public sealed record AgentUsage(
     long? ReasoningTokens,
     TimeSpan? ModelTime);
 
-/// <summary>The agent stopped. Always the last event of a run.</summary>
+/// <summary>
+/// The agent stopped. A run's last one is its account. An opencode agent woken after a stop sends
+/// another, each holding the totals so far.
+/// </summary>
 /// <param name="Text">The agent's closing message: its plan, its summary, or its reason for failing.</param>
 /// <param name="Turns">How many exchanges the run took.</param>
 /// <param name="SizeInDollars">
