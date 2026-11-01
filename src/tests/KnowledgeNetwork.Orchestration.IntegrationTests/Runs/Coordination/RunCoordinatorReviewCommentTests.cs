@@ -1,3 +1,4 @@
+using KnowledgeNetwork.Orchestration.Runs.LiveUpdates;
 using KnowledgeNetwork.Orchestration.Runs.RunModel;
 using KnowledgeNetwork.Orchestration.Runs.StepRunning;
 using Shouldly;
@@ -149,8 +150,10 @@ public sealed class RunCoordinatorReviewCommentTests : RunCoordinatorTestsBase
             pullRequests.Posted.ShouldHaveSingleItem();
             run.ReviewComment!.State.ShouldBe(ReviewCommentState.Posted);
 
-            // The comment comes after the description it points at.
-            order.LastIndexOf("update").ShouldBeLessThan(order.IndexOf("comment"));
+            // The comment comes after the description it points at, and the description is written
+            // once more after it to name the comment's address.
+            order.IndexOf("update").ShouldBeLessThan(order.IndexOf("comment"));
+            order.LastIndexOf("update").ShouldBeGreaterThan(order.IndexOf("comment"));
 
             var retried = await coordinator.RetryAsync(started.Id);
 
@@ -194,9 +197,63 @@ public sealed class RunCoordinatorReviewCommentTests : RunCoordinatorTestsBase
     }
 
     [Theory]
-    [InlineData(ReviewCommentState.Posted)]
-    [InlineData(ReviewCommentState.Failed)]
-    public async Task RetryAsync_ALandRunAgainWithARecord_PostsNoSecondComment(ReviewCommentState state)
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task StartAsync_ARunWhoseCommentPostedOrWasRefused_LeavesItsLastDescriptionPointingOrQuoting(
+        bool refused)
+    {
+        // Proves the Land finish writes the description in the right order around the post and the
+        // board's report: the last write is made before the board is told the pull request opened.
+        var pullRequests = new PretendPullRequests { RefuseComment = refused ? "GitHub said no." : null };
+        List<(string Repository, int Number, string Body)>? writtenWhenTold = null;
+
+        var reporter = new PretendReporter
+        {
+            WhenTold = moment =>
+            {
+                if (moment == RunMoment.PullRequestOpened)
+                {
+                    writtenWhenTold = [.. pullRequests.Updated];
+                }
+
+                return Task.CompletedTask;
+            },
+        };
+
+        var run = await RunToCompletion(
+            FindingsAndAFailingCheck(),
+            reporter: reporter,
+            pullRequests: pullRequests,
+            discard: false);
+
+        run.State.ShouldBe(RunState.Finished);
+        var told = writtenWhenTold.ShouldNotBeNull();
+        pullRequests.Updated.Count.ShouldBe(told.Count);
+
+        var last = told[^1].Body;
+
+        if (refused)
+        {
+            run.ReviewComment!.State.ShouldBe(ReviewCommentState.Failed);
+            last.ShouldNotContain("[the review comment](", Case.Sensitive);
+            last.ShouldNotContain("A long comment goes on in the comments after it.", Case.Sensitive);
+
+            // Still quotes as before: the pretend commits read every words file back empty, so the
+            // quote is the sentence saying the words could not be read back.
+            last.ShouldContain("its words could not be read back from its commit.", Case.Sensitive);
+        }
+        else
+        {
+            run.ReviewComment!.State.ShouldBe(ReviewCommentState.Posted);
+            last.ShouldContain($"[the review comment]({run.ReviewComment.Url})", Case.Sensitive);
+            last.ShouldContain("A long comment goes on in the comments after it.", Case.Sensitive);
+        }
+    }
+
+    [Theory]
+    [InlineData(ReviewCommentState.Posted, 2)]
+    [InlineData(ReviewCommentState.Failed, 2)]
+    public async Task RetryAsync_ALandRunAgainWithARecord_PostsNoSecondComment(ReviewCommentState state, int writes)
     {
         await WithFreshStore(async store =>
         {
@@ -247,6 +304,23 @@ public sealed class RunCoordinatorReviewCommentTests : RunCoordinatorTestsBase
             pullRequests.Calls.ShouldNotContain("comment");
             pullRequests.Posted.ShouldBeEmpty();
             ended.ReviewComment!.State.ShouldBe(state);
+
+            // The same writes whatever the record says: a record that is already there costs no
+            // extra description, and the last one points at the comment only when it was posted.
+            pullRequests.Updated.Count.ShouldBe(writes);
+
+            if (state == ReviewCommentState.Posted)
+            {
+                var last = pullRequests.Updated[^1].Body;
+                last.ShouldContain(
+                    "[the review comment](https://github.com/someone/some-repo/pull/50#issuecomment-1)",
+                    Case.Sensitive);
+                last.ShouldContain("A long comment goes on in the comments after it.", Case.Sensitive);
+            }
+            else
+            {
+                pullRequests.Updated[^1].Body.ShouldNotContain("[the review comment](", Case.Sensitive);
+            }
 
             await Cleared(coordinator, run.Id);
         });

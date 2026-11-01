@@ -1271,8 +1271,9 @@ public sealed class RunCoordinatorAnswerAsyncTests : RunCoordinatorTestsBase
 
             // The answer is a step that wrote a commit, so the draft's account is rebuilt from it,
             // then from each step the run carried on with — the edit, the check and the review — and
-            // once more after landing, from the finished run.
-            pullRequests.Updated.Count.ShouldBe(5);
+            // once more after landing, from the finished run, and again after the reviews' comment,
+            // to name its address.
+            pullRequests.Updated.Count.ShouldBe(6);
 
             pullRequests.Updated[0].Body.ShouldContain("The person answered", Case.Sensitive);
 

@@ -1,6 +1,7 @@
 using KnowledgeNetwork.Orchestration.Git;
 using KnowledgeNetwork.Orchestration.Runs.BranchRecord;
 using KnowledgeNetwork.Orchestration.Runs.LiveUpdates;
+using KnowledgeNetwork.Orchestration.Runs.PullRequestText;
 using KnowledgeNetwork.Orchestration.Runs.RunModel;
 using KnowledgeNetwork.Orchestration.Runs.StepMoves;
 using KnowledgeNetwork.Orchestration.Runs.StepRunning;
@@ -368,8 +369,19 @@ public sealed class RunLanding(
             await draftPullRequests.RefreshDescriptionAsync(landed, number, stopping, card);
 
             // The comment is the second half of publishing: after the description it points at,
-            // and before the board says the pull request is open.
+            // and before the board says the pull request is open. The description is written once
+            // more when this pass posted it, so it can name the comment's address, which does not
+            // exist until then.
+            var hadRecord = landed.ReviewComment is not null;
+
             await reviewComment.PostAsync(runId, landed, stopping);
+
+            if (!hadRecord
+                && runs.Find(runId) is { } posted
+                && PullRequestWords.PointsAtTheComment(posted.ReviewComment))
+            {
+                await draftPullRequests.RefreshDescriptionAsync(posted, number, stopping, card);
+            }
 
             await reporter.ReportAsync(landed, RunMoment.PullRequestOpened, attempt.Token);
         }

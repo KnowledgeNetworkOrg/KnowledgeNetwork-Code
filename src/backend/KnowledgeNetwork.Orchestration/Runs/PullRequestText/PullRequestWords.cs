@@ -48,6 +48,11 @@ public sealed class PullRequestWords(
     private const string EditAfterReview =
         "An edit step ran after this review; its commit says which findings it fixed.";
 
+    private const string NoVerdictRecorded = "No verdict was recorded.";
+
+    private const string StepAccountCut =
+        "*The step-by-step account is cut: GitHub takes 65,536 characters.*";
+
     private const string AnswerNotReadSentence =
         "The conflict judge could not read this answer, so every question in it was counted as answered.";
 
@@ -315,7 +320,11 @@ public sealed class PullRequestWords(
         IReadOnlyList<PullRequestSection> sections,
         string runBlock)
     {
-        var body = new StringBuilder();
+        // Three parts, so a description over what GitHub takes can lose the step bullets whole
+        // before it loses a section or the assumptions.
+        var lead = new StringBuilder();
+        var steps = new StringBuilder();
+        var tail = new StringBuilder();
 
         // The steps this body names: everything but the landing step, and only those that said what
         // they did. Worked out once here, so the opening line and the list below cannot disagree
@@ -325,75 +334,75 @@ public sealed class PullRequestWords(
             .Where(step => step.Detail is { Length: > 0 })
             .ToList();
 
-        body.AppendLine(Opening(run, listed));
-        body.AppendLine();
+        lead.AppendLine(Opening(run, listed));
+        lead.AppendLine();
 
         if (run.CardNumber is { } number)
         {
             // The line GitHub itself reads. Merging this closes the issue, and the project's own
             // automation then moves the card to Done — a transition never written from here.
-            body.AppendLine($"Closes #{number}");
-            body.AppendLine();
+            lead.AppendLine($"Closes #{number}");
+            lead.AppendLine();
         }
 
-        body.AppendLine("## What the run did");
-        body.AppendLine();
+        lead.AppendLine("## What the run did");
+        lead.AppendLine();
 
         var level = ReviewLevels.Of(run);
-        body.AppendLine($"The review level was **{level.Name}**: {level.Description}");
+        lead.AppendLine($"The review level was **{level.Name}**: {level.Description}");
 
         if (NitsLeftAtCutoff(run) is { } cutoff)
         {
-            body.AppendLine();
-            body.AppendLine(cutoff);
+            lead.AppendLine();
+            lead.AppendLine(cutoff);
         }
 
         var howItWent = HowItWent(run);
 
         if (howItWent.Count > 0)
         {
-            body.AppendLine();
+            lead.AppendLine();
 
             foreach (var line in howItWent)
             {
-                body.AppendLine(line);
+                lead.AppendLine(line);
             }
         }
 
-        body.AppendLine();
+        lead.AppendLine();
 
         foreach (var step in listed)
         {
-            body.AppendLine(Line(run, step));
+            steps.AppendLine(Line(run, step));
         }
 
         foreach (var section in sections)
         {
-            body.AppendLine();
-            body.AppendLine($"## {section.Heading}");
-            body.AppendLine();
-            body.AppendLine(section.Text);
+            tail.AppendLine();
+            tail.AppendLine($"## {section.Heading}");
+            tail.AppendLine();
+            tail.AppendLine(section.Text);
         }
 
-        body.AppendLine();
-        body.AppendLine("## What the agent assumed");
-        body.AppendLine();
+        tail.AppendLine();
+        tail.AppendLine("## What the agent assumed");
+        tail.AppendLine();
 
         if (assumptions.Count == 0)
         {
-            body.AppendLine("It recorded nothing that it had to guess at.");
+            tail.AppendLine("It recorded nothing that it had to guess at.");
         }
         else
         {
-            body.AppendLine(
+            tail.AppendLine(
                 "An unattended agent is never allowed to stop and ask a question, so it is told at "
                 + "every step to write down whatever the card left it to decide. This is that list, "
                 + "read back out of its own commits. It is the part worth reading before the diff.");
-            body.AppendLine();
+            tail.AppendLine();
 
             foreach (var assumption in assumptions)
             {
-                body.AppendLine($"- {assumption}");
+                tail.AppendLine($"- {assumption}");
             }
         }
 
@@ -402,30 +411,31 @@ public sealed class PullRequestWords(
         var head = run.PullRequestNumber is { } pullRequest ? $"pull/{pullRequest}/head" : run.Branch;
         var logged = run.PullRequestNumber is null ? run.Branch : "FETCH_HEAD";
 
-        body.AppendLine();
-        body.AppendLine("## Reading it back");
-        body.AppendLine();
-        body.AppendLine(
+        tail.AppendLine();
+        tail.AppendLine("## Reading it back");
+        tail.AppendLine();
+        tail.AppendLine(
             $"{size.Describe()}, on `{head}`, cut from `{baseBranch}` at `{run.BaseCommit![..7]}`.");
-        body.AppendLine();
-        body.AppendLine(
+        tail.AppendLine();
+        tail.AppendLine(
             "Every commit carries structured trailers — the run, the step, the card, the agent and "
             + "the outcome — so the history is queryable with git alone:");
-        body.AppendLine();
-        body.AppendLine("```");
+        tail.AppendLine();
+        tail.AppendLine("```");
 
         if (run.PullRequestNumber is not null)
         {
-            body.AppendLine($"git fetch origin {head}");
+            tail.AppendLine($"git fetch origin {head}");
         }
 
-        body.AppendLine(
+        tail.AppendLine(
             $"git log {run.BaseCommit[..7]}..{logged} --first-parent --format='%(trailers:only=true,unfold=true)'");
-        body.AppendLine("```");
+        tail.AppendLine("```");
 
         // The run itself, for a computer that has no record of it. An HTML comment, so GitHub shows
         // the readable account above and not this.
-        return Fitted(body.ToString(), Environment.NewLine + runBlock + Environment.NewLine);
+        return Fitted(
+            lead.ToString(), steps.ToString(), tail.ToString(), Environment.NewLine + runBlock + Environment.NewLine);
     }
 
     /// <summary>The Nits the run left at the cutoff, listed, or null when it left none.</summary>
@@ -520,37 +530,50 @@ public sealed class PullRequestWords(
 
     /// <summary>
     /// The account and the run block, cut to what GitHub takes: step sentences are not bounded, and
-    /// a description GitHub refuses fails the landing. A block up to <see cref="MaxBlockLength"/> is
-    /// kept and the account cut to make room; a bigger one is left out first.
+    /// a description GitHub refuses fails the landing. The account is its <paramref name="head"/>
+    /// (the opening and the lead), the step bullets, and its <paramref name="tail"/> (every section,
+    /// the assumptions and how to read it back). A block up to <see cref="MaxBlockLength"/> is kept;
+    /// a bigger one is left out first. Then the step bullets go whole, and a sentence says so, before
+    /// any section or the assumptions; only if it still does not fit is the end of the tail cut.
     /// </summary>
-    public static string Fitted(string account, string block)
+    public static string Fitted(string head, string steps, string tail, string block)
     {
-        if (account.Length + block.Length <= MaxBodyLength)
+        if (head.Length + steps.Length + tail.Length + block.Length <= MaxBodyLength)
         {
-            return account + block;
+            return head + steps + tail + block;
         }
 
         if (block.Length > MaxBlockLength)
         {
             block = "";
 
-            if (account.Length <= MaxBodyLength)
+            if (head.Length + steps.Length + tail.Length <= MaxBodyLength)
             {
-                return account;
+                return head + steps + tail;
+            }
+        }
+
+        if (steps.Length > 0)
+        {
+            steps = StepAccountCut + Environment.NewLine;
+
+            if (head.Length + steps.Length + tail.Length + block.Length <= MaxBodyLength)
+            {
+                return head + steps + tail + block;
             }
         }
 
         var cut = Environment.NewLine + Environment.NewLine
             + string.Create(CultureInfo.InvariantCulture, $"*The rest is cut: GitHub takes {MaxBodyLength:N0} characters.*")
             + Environment.NewLine;
-        var at = MaxBodyLength - block.Length - cut.Length;
+        var at = Math.Max(0, MaxBodyLength - head.Length - steps.Length - block.Length - cut.Length);
 
-        if (char.IsHighSurrogate(account[at - 1]))
+        if (at > 0 && char.IsHighSurrogate(tail[at - 1]))
         {
             at--;
         }
 
-        return account[..at] + cut + block;
+        return head + steps + tail[..at] + cut + block;
     }
 
     /// <summary>
@@ -644,9 +667,23 @@ public sealed class PullRequestWords(
     }
 
     /// <summary>
-    /// The last review's words as the body's reviewer section shows them: the verdict it pressed in
-    /// bold, its Must fix list as written, and its Optional and Nit lists folded away — or one
-    /// sentence saying why there is nothing to quote.
+    /// Whether the description points at the run's review comment instead of quoting the reviews:
+    /// the comment is posted and its address is known. A record that is only about to post, one
+    /// that failed, and a posted one with no address leave the quote, because a stop or a refusal
+    /// loses the comment and there would be nothing to point at.
+    /// </summary>
+    /// <remarks>
+    /// Public so the section and the Land finish ask one definition.
+    /// </remarks>
+    public static bool PointsAtTheComment(ReviewComment? comment) =>
+        comment is { State: ReviewCommentState.Posted, Url: { Length: > 0 } };
+
+    /// <summary>
+    /// The last round's reviews as the body's reviewer section shows them. Until the run's review
+    /// comment is posted: the verdict each pressed in bold, its Must fix list as written, and its
+    /// Optional and Nit lists folded away — or one sentence saying why there is nothing to quote.
+    /// Once it is posted (<see cref="PointsAtTheComment"/>): one line for each review naming its
+    /// role, signature and verdict, and a sentence pointing at the comment, which holds the findings.
     /// </summary>
     /// <remarks>
     /// <b>Public because the body is built more than once.</b> Landing writes it, and the
@@ -657,7 +694,8 @@ public sealed class PullRequestWords(
     /// The state decides the sentence for a review that is not quotable: a review that failed
     /// never had a verdict to show, and one that has not finished has none yet. A review that
     /// succeeded pressed one by definition — the step only passes when its reviewer pressed — so
-    /// words that cannot be read back get their own sentence rather than the failed one's.
+    /// words that cannot be read back get their own sentence rather than the failed one's. The
+    /// posted form keeps those sentences where the verdict would stand.
     /// </para>
     /// <para>
     /// When the last round had both reviewers, each is shown in turn under its role and signature,
@@ -675,6 +713,11 @@ public sealed class PullRequestWords(
         if (round.Count == 0)
         {
             return null;
+        }
+
+        if (PointsAtTheComment(run.ReviewComment) && run.ReviewComment?.Url is { } address)
+        {
+            return PointerSection(run, round, address);
         }
 
         if (round.Count == 1)
@@ -700,7 +743,14 @@ public sealed class PullRequestWords(
     }
 
     /// <summary>One review's part of the section: its quote, or the sentence saying why there is none.</summary>
-    private static string QuoteOf(Run run, int position, RunStep step, string reply)
+    private static string QuoteOf(Run run, int position, RunStep step, string reply) =>
+        WhyNothingToQuote(step, reply) ?? Quote(reply, step.ReviewVerdict, EditRanAfter(run, position));
+
+    /// <summary>
+    /// The sentence saying why a review has nothing to quote, or null when it has words to show.
+    /// One choice for the quoted and the posted forms, so they cannot drift.
+    /// </summary>
+    private static string? WhyNothingToQuote(RunStep step, string reply)
     {
         // The step's own sentence, so the pull request and the board agree on why it failed (#217).
         if (step.State == RunStepState.Failed)
@@ -717,9 +767,49 @@ public sealed class PullRequestWords(
         // reviewer pressed — so an empty reply means the words could not be read back, not that the
         // reviewer stayed silent. #149's unsealed commit is the likeliest way to arrive here, and
         // the board already says so on the step; the body must not contradict it.
-        return reply.Trim().Length == 0
-            ? ReviewNotReadable
-            : Quote(reply, step.ReviewVerdict, EditRanAfter(run, position));
+        return reply.Trim().Length == 0 ? ReviewNotReadable : null;
+    }
+
+    /// <summary>
+    /// The posted form of the section: a line for each review, then where its findings are. The
+    /// findings are not quoted here because the comment has a row for each.
+    /// </summary>
+    private static string PointerSection(
+        Run run, IReadOnlyList<(int Position, RunStep Step, string Reply)> round, string address)
+    {
+        var section = new StringBuilder();
+
+        foreach (var (position, step, reply) in round)
+        {
+            // A Land review judges a merge resolution, not the whole change, so a bare verdict
+            // would read as the review block's final word.
+            var landLoop = step.Origin == RunStepOrigin.LandLoop ? ", the Land loop's review" : "";
+            var lead = $"**{RoleName(step)}**, {RunAgents.Signature(step)}{landLoop}: ";
+
+            if (WhyNothingToQuote(step, reply) is { } sentence)
+            {
+                section.AppendLine(lead + sentence);
+
+                continue;
+            }
+
+            section.AppendLine(lead + (step.ReviewVerdict is { } pressed
+                ? $"**{pressed.ToString().ToUpperInvariant()}**"
+                : NoVerdictRecorded));
+
+            if (EditRanAfter(run, position))
+            {
+                section.AppendLine(EditAfterReview);
+            }
+        }
+
+        section.AppendLine();
+        section.AppendLine(
+            $"Every review this run made is in [the review comment]({address}) on this pull request, "
+            + "one row for each finding, with a link to the words. A long comment goes on in the "
+            + "comments after it.");
+
+        return section.ToString().TrimEnd();
     }
 
     private static string RoleName(RunStep step) =>

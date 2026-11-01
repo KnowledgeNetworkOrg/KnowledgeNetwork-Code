@@ -1699,6 +1699,118 @@ public sealed partial class PullRequestWordsTests
         section.ShouldContain("src/Reader.cs:2 does not buffer.", Case.Sensitive);
     }
 
+    [Theory]
+    [InlineData("Block")]
+    [InlineData("Land")]
+    [InlineData("BlockThenLand")]
+    public async Task BodyAsync_CommentPosted_OpenFindingsStayListed(string kind)
+    {
+        // The comment has a row for each finding, but a person still has to decide these, so the
+        // description keeps them whichever review they came from.
+        var run = OpenFindingsRun(kind) with
+        {
+            Directory = "C:\\does-not-exist",
+            BaseBranch = "main",
+            BaseCommit = "basecafe0",
+            ReviewComment = ReviewComment.Posted(CommentAddress),
+        };
+
+        var body = await new PullRequestWords(
+                new BodyCommits("REVISE\n\nMust fix:\n1. src/Reader.cs:2 does not buffer."),
+                NullLogger<PullRequestWords>.Instance)
+            .BodyAsync(run, DiffSize.Nothing);
+
+        body.ShouldContain("[the review comment]", Case.Sensitive);
+        Section(body, "Continued with open findings")
+            .ShouldContain("src/Reader.cs:2 does not buffer.", Case.Sensitive);
+    }
+
+    /// <summary>A run whose person continued a review loop without resolution, by one of three routes.</summary>
+    private static Run OpenFindingsRun(string kind) => kind switch
+    {
+        "Block" => BareRun(
+                RunStepKind.Prepare,
+                RunStepKind.Plan,
+                RunStepKind.Edit,
+                RunStepKind.Review,
+                RunStepKind.Approve,
+                RunStepKind.Land)
+            .Succeeded(3, "Reviewed the change.")
+            .Recording(3, "review-commit", null, verdict: ReviewVerdict.Revise)
+            .WithStep(4, step => step with
+            {
+                Origin = RunStepOrigin.ReviewLoop,
+                Decision = DecideAnswer.ContinueWithoutResolution,
+            }),
+
+        "Land" => BareRun(
+                RunStepKind.Prepare,
+                RunStepKind.Plan,
+                RunStepKind.Edit,
+                RunStepKind.Review,
+                RunStepKind.Approve,
+                RunStepKind.Land)
+            .WithStep(3, step => step with
+            {
+                Origin = RunStepOrigin.LandLoop,
+                Stage = RunStage.Delivery,
+                State = RunStepState.Succeeded,
+                Commit = "review-commit",
+                ReviewVerdict = ReviewVerdict.Revise,
+            })
+            .WithStep(4, step => step with
+            {
+                Origin = RunStepOrigin.LandLoop,
+                Stage = RunStage.Delivery,
+                ForTheLandReview = true,
+                Decision = DecideAnswer.ContinueWithoutResolution,
+            }),
+
+        _ => BareRun(
+                RunStepKind.Prepare,
+                RunStepKind.Plan,
+                RunStepKind.Edit,
+                RunStepKind.Review,
+                RunStepKind.Approve,
+                RunStepKind.Edit,
+                RunStepKind.Review,
+                RunStepKind.Review,
+                RunStepKind.Land)
+            .Succeeded(3, "Reviewed the change in 9s: REVISE.")
+            .WithStep(3, step => step with
+            {
+                Commit = "review-commit",
+                BlockPart = RunStepBlockPart.Reviews,
+            })
+            .WithStep(4, step => step with
+            {
+                Origin = RunStepOrigin.ReviewLoop,
+                BlockPart = RunStepBlockPart.Reviews,
+                Decision = DecideAnswer.ContinueWithoutResolution,
+            })
+            .WithStep(5, step => step with
+            {
+                Name = "Resolve",
+                Origin = RunStepOrigin.LandLoop,
+                State = RunStepState.Succeeded,
+                StartCommit = "resolve-base",
+                Commit = "resolve-changed",
+            })
+            .WithStep(6, step => step with
+            {
+                Origin = RunStepOrigin.LandLoop,
+                Stage = RunStage.Delivery,
+                State = RunStepState.Succeeded,
+            })
+            .WithStep(7, step => step with
+            {
+                Origin = RunStepOrigin.LandLoop,
+                Stage = RunStage.Delivery,
+                State = RunStepState.Succeeded,
+                ReviewerRole = ReviewerRole.Second,
+            }),
+    };
+
     [Fact]
     public async Task Body_ATestFixAfterTheReviewsEnded_IsNamedAsAChangeNoReviewSaw()
     {
@@ -2263,6 +2375,7 @@ public sealed partial class PullRequestWordsTests
 
     [Theory]
     [InlineData("Reviewed")]
+    [InlineData("PostedComment")]
     [InlineData("ContinuedWithOpenFindings")]
     [InlineData("AnsweredReviewDecision")]
     [InlineData("CheckContinuedWithoutResolution")]
@@ -2335,6 +2448,13 @@ public sealed partial class PullRequestWordsTests
                 Directory = "C:\\does-not-exist",
                 BaseBranch = "main",
                 BaseCommit = "basecafe0",
+            },
+            new BodyCommits("Must fix: none.")),
+
+        "PostedComment" => (
+            BodyOf("Reviewed").Run with
+            {
+                ReviewComment = ReviewComment.Posted("https://github.com/someone/some-repo/pull/50#issuecomment-1"),
             },
             new BodyCommits("Must fix: none.")),
 
@@ -2612,9 +2732,10 @@ public sealed partial class PullRequestWordsTests
     }
 
     [Fact]
-    public async Task BodyAsync_AccountItselfPassesGitHubsLimit_CutsItToFit()
+    public async Task BodyAsync_AStepSentenceOverTheCap_DropsTheStepBullets()
     {
-        // A step's sentence is not bounded, and a description GitHub refuses fails the landing.
+        // A step's sentence is not bounded, and a description GitHub refuses fails the landing. This
+        // one is too big for the run block as well, so the block goes whole too.
         var run = BareRun(RunStepKind.Prepare, RunStepKind.Plan, RunStepKind.Land)
             .Succeeded(1, new string('x', 70_000)) with
         {
@@ -2626,22 +2747,105 @@ public sealed partial class PullRequestWordsTests
         var body = await new PullRequestWords(new BodyCommits(""), NullLogger<PullRequestWords>.Instance)
             .BodyAsync(run, DiffSize.Nothing);
 
-        body.Length.ShouldBe(65_536);
-        body.ShouldContain("*The rest is cut: GitHub takes 65,536 characters.*", Case.Sensitive);
+        body.Length.ShouldBeLessThanOrEqualTo(65_536);
+        body.ShouldContain("*The step-by-step account is cut: GitHub takes 65,536 characters.*", Case.Sensitive);
+        body.ShouldNotContain("*The rest is cut", Case.Sensitive);
         RunBlockReader.Read(body).ShouldBeNull();
     }
 
     [Fact]
-    public void Fitted_AccountOverWithASmallBlock_CutsTheAccountAndKeepsTheBlock()
+    public async Task BodyAsync_OverTheCap_DropsTheStepBulletsAndSaysSo()
     {
-        // The block is what another computer reads the run from, so the account gives way.
+        // The step sentences are about 12,000 characters, which the run block repeats and still
+        // keeps. The reviewers' Optional text, which the block does not carry, takes the body over
+        // the cap, and the bullets alone are what bring it back under.
+        var optional = "Must fix: none.\n\nOptional:\n"
+            + string.Join("\n", Enumerable.Repeat("1. " + new string('o', 997), 30));
+
+        var run = WithACopy(RunBuilder.WithSteps(
+                StepBuilder.Prepare(),
+                StepBuilder.Plan(),
+                StepBuilder.Edit(),
+                JourneyReview(),
+                SecondReview(),
+                StepBuilder.Land()))
+            .Succeeded(0, new string('a', 4_000))
+            .Succeeded(1, new string('b', 4_000))
+            .Succeeded(2, new string('c', 4_000))
+            .Succeeded(3, "Reviewed the change.")
+            .Recording(3, "review-commit", null, verdict: ReviewVerdict.Pass)
+            .Succeeded(4, "Signed off the change.")
+            .Recording(4, "second-commit", null, verdict: ReviewVerdict.Pass);
+
+        var body = await new PullRequestWords(
+                new BodyCommits(optional, secondReply: optional), NullLogger<PullRequestWords>.Instance)
+            .BodyAsync(run, DiffSize.Nothing);
+
+        body.Length.ShouldBeLessThanOrEqualTo(65_536);
+        body.ShouldContain("*The step-by-step account is cut: GitHub takes 65,536 characters.*", Case.Sensitive);
+        body.ShouldNotContain("*The rest is cut", Case.Sensitive);
+        body.ShouldNotContain("\n- **", Case.Sensitive);
+        body.ShouldContain("## What the reviewers found", Case.Sensitive);
+        body.ShouldContain("## What the agent assumed", Case.Sensitive);
+        body.ShouldContain("## Reading it back", Case.Sensitive);
+        RunBlockReader.Read(body).ShouldNotBeNull();
+    }
+
+    [Fact]
+    public void Fitted_StepBulletsOverWithASmallBlock_DropsTheBulletsAndKeepsTheBlock()
+    {
+        // The block is what another computer reads the run from, so the bullets give way first.
         var block = "\n<!-- kn-code-run v1\n{\"v\":1,\"card\":199,\"steps\":[]}\n-->\n";
 
-        var body = PullRequestWords.Fitted(new string('x', 70_000), block);
+        var body = PullRequestWords.Fitted("Head.\n\n", new string('x', 70_000), "\n## Tail\n", block);
+
+        body.Length.ShouldBeLessThanOrEqualTo(65_536);
+        body.ShouldStartWith("Head.\n\n*The step-by-step account is cut: GitHub takes 65,536 characters.*", Case.Sensitive);
+        body.ShouldContain("\n## Tail\n", Case.Sensitive);
+        body.ShouldNotContain("xxx", Case.Sensitive);
+        body.ShouldNotContain("*The rest is cut", Case.Sensitive);
+        RunBlockReader.Read(body).ShouldNotBeNull().Card.ShouldBe(199);
+    }
+
+    [Fact]
+    public void Fitted_StepsGoneAndStillOver_CutsTheTailAndKeepsTheHeadTheNoticeAndTheBlock()
+    {
+        var block = "\n<!-- kn-code-run v1\n{\"v\":1,\"card\":199,\"steps\":[]}\n-->\n";
+
+        var body = PullRequestWords.Fitted("Head.\n\n", "- **plan** — Planned.\n", new string('y', 70_000), block);
 
         body.Length.ShouldBeInRange(65_535, 65_536);
+        body.ShouldStartWith("Head.\n\n*The step-by-step account is cut: GitHub takes 65,536 characters.*", Case.Sensitive);
         body.ShouldContain("*The rest is cut: GitHub takes 65,536 characters.*", Case.Sensitive);
         RunBlockReader.Read(body).ShouldNotBeNull().Card.ShouldBe(199);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("y")]
+    public void Fitted_TailCutInsideAnEmoji_KeepsThePairWhole(string lead)
+    {
+        // One of the two leads puts the cut between the halves of an emoji; half of one shows as a
+        // replacement character on GitHub, so the cut steps back over it.
+        var tail = lead + string.Concat(Enumerable.Repeat("\U0001F600", 35_000));
+
+        var body = PullRequestWords.Fitted("Head.\n\n", "", tail, "");
+
+        body.Length.ShouldBeLessThanOrEqualTo(65_536);
+        body.ShouldContain("*The rest is cut: GitHub takes 65,536 characters.*", Case.Sensitive);
+        body.EnumerateRunes().ShouldNotContain(System.Text.Rune.ReplacementChar);
+    }
+
+    [Fact]
+    public void Fitted_BlockOverItsShare_DropsTheBlockBeforeTouchingTheBullets()
+    {
+        // Without the block the whole account fits, so the bullets stay.
+        var steps = new string('x', 30_000);
+        var tail = new string('y', 30_000);
+
+        var body = PullRequestWords.Fitted("Head.\n\n", steps, tail, new string('b', 20_000));
+
+        body.ShouldBe("Head.\n\n" + steps + tail);
     }
 
     [Fact]

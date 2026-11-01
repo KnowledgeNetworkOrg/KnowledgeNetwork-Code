@@ -298,12 +298,13 @@ public sealed class RunCoordinatorStartAsyncDraftTests : RunCoordinatorTestsBase
 
         // A GitHub that refused the draft is not a step failure: the run's own work carries on,
         // and each later step tries the draft again. Each attempt finds first, then opens (#194).
-        // The last write is the rebuild of the run block after landing, against the pull request
-        // landing reported, and then the reviews' one comment (#421).
+        // The writes after the last open are the rebuild of the run block after landing, against the
+        // pull request landing reported, then the reviews' one comment (#421), then the rebuild that
+        // names the comment's address.
         run.State.ShouldBe(RunState.Finished);
 
         pullRequests.Calls.ShouldBe([
-            "find", "open", "find", "open", "find", "open", "find", "open", "update", "comment",
+            "find", "open", "find", "open", "find", "open", "find", "open", "update", "comment", "update",
         ]);
     }
 
@@ -322,8 +323,9 @@ public sealed class RunCoordinatorStartAsyncDraftTests : RunCoordinatorTestsBase
                 RunStepKind.Review,
                 RunStepKind.Land)));
 
-        // The draft opened after the plan, and each step after it rebuilds the description.
-        pullRequests.Updated.Count.ShouldBe(4);
+        // The draft opened after the plan, and each step after it rebuilds the description, then
+        // once more after the reviews' comment, to name its address.
+        pullRequests.Updated.Count.ShouldBe(5);
 
         var updated = pullRequests.Updated[0];
 

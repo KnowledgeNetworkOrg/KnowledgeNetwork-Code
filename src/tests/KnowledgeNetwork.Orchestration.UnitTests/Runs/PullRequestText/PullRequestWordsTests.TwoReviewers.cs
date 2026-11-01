@@ -359,6 +359,155 @@ public sealed partial class PullRequestWordsTests
         body.ShouldMatchApproved(b => b.NoDiff());
     }
 
+    private const string CommentAddress = "https://github.com/someone/some-repo/pull/50#issuecomment-1";
+
+    private const string PointerSentence =
+        $"Every review this run made is in [the review comment]({CommentAddress}) on this pull request, "
+        + "one row for each finding, with a link to the words. A long comment goes on in the comments after it.";
+
+    [Theory]
+    [InlineData(null, null, false)]
+    [InlineData(ReviewCommentState.AboutToPost, null, false)]
+    [InlineData(ReviewCommentState.Failed, null, false)]
+    [InlineData(ReviewCommentState.Posted, "", false)]
+    [InlineData(ReviewCommentState.Posted, null, false)]
+    [InlineData(ReviewCommentState.Posted, CommentAddress, true)]
+    public void PointsAtTheComment_EachRecord_SaysWhetherTheDescriptionPointsAtIt(
+        ReviewCommentState? state, string? url, bool expected)
+    {
+        var comment = state is { } found ? new ReviewComment { State = found, Url = url } : null;
+
+        PullRequestWords.PointsAtTheComment(comment).ShouldBe(expected);
+    }
+
+    [Fact]
+    public void ReviewerSection_CommentPosted_NamesEachReviewersRoleSignatureAndVerdictAndPointsAtTheComment()
+    {
+        var run = BothReviewed(ReviewVerdict.Revise, ReviewVerdict.Pass) with
+        {
+            ReviewComment = ReviewComment.Posted(CommentAddress),
+        };
+
+        var section = PullRequestWords.ReviewerSection(run, CleanReply, FirstReply);
+
+        section.ShouldNotBeNull().ReplaceLineEndings("\n").ShouldBe(
+            "**Reviewer**, opus-high: **REVISE**\n"
+            + "**Second reviewer**, opencode-go/deepseek-v4.1-flash: **PASS**\n\n"
+            + PointerSentence);
+    }
+
+    [Fact]
+    public void ReviewerSection_NotPointingAtTheComment_QuotesAsToday()
+    {
+        var run = BothReviewed(ReviewVerdict.Revise, ReviewVerdict.Pass) with
+        {
+            ReviewComment = ReviewComment.Failed("The reviews could not be posted: refused."),
+        };
+
+        var section = PullRequestWords.ReviewerSection(run, CleanReply, FirstReply);
+
+        section.ShouldNotBeNull().ReplaceLineEndings("\n").ShouldBe(
+            "### Reviewer, opus-high\n\n**REVISE**\n\nMust fix:\n1. First gap.\n\n"
+            + "### Second reviewer, opencode-go/deepseek-v4.1-flash\n\n**PASS**\n\nMust fix: none.");
+    }
+
+    [Theory]
+    [InlineData("FailedWithASentence", "The review step failed: the reviewer timed out.")]
+    [InlineData("FailedWithoutOne", "The review step did not give a verdict.")]
+    [InlineData("DidNotRun", "The review step did not run.")]
+    [InlineData(
+        "NotReadable",
+        "The review step gave a verdict, but its words could not be read back from its commit.")]
+    [InlineData("NoVerdictRecorded", "No verdict was recorded.")]
+    public void ReviewerSection_CommentPostedReviewWithNoVerdict_KeepsItsSentence(string kind, string sentence)
+    {
+        var run = WithACopy(RunBuilder.WithSteps(
+                StepBuilder.Prepare(),
+                StepBuilder.Plan(),
+                StepBuilder.Edit(),
+                JourneyReview(),
+                StepBuilder.Land()));
+
+        run = kind switch
+        {
+            "FailedWithASentence" => run.Failed(3, sentence),
+            "FailedWithoutOne" => run.Failed(3, ""),
+            "DidNotRun" => run,
+            "NotReadable" => run.Succeeded(3, "Reviewed the change.")
+                .Recording(3, "review-commit", null, verdict: ReviewVerdict.Pass),
+            _ => run.Succeeded(3, "Reviewed the change.").Recording(3, "review-commit", null),
+        };
+
+        var reply = kind == "NoVerdictRecorded" ? CleanReply : "";
+
+        var section = PullRequestWords.ReviewerSection(
+            run with { ReviewComment = ReviewComment.Posted(CommentAddress) }, reply);
+
+        section.ShouldNotBeNull().ReplaceLineEndings("\n").ShouldBe(
+            $"**Reviewer**, opus-high: {sentence}\n\n{PointerSentence}");
+    }
+
+    [Fact]
+    public void ReviewerSection_CommentPostedAnEditRanAfter_KeepsTheSentence()
+    {
+        var run = WithACopy(RunBuilder.WithSteps(
+                StepBuilder.Prepare(),
+                StepBuilder.Plan(),
+                StepBuilder.Edit(),
+                JourneyReview(),
+                StepBuilder.Edit().InStage(RunStage.Review).InTheBlock(RunStepBlockPart.Reviews),
+                StepBuilder.Land()))
+            .Succeeded(3, "Reviewed the change.")
+            .Recording(3, "review-commit", null, verdict: ReviewVerdict.Revise)
+            .Succeeded(4, "Fixed it.") with
+        {
+            ReviewComment = ReviewComment.Posted(CommentAddress),
+        };
+
+        var section = PullRequestWords.ReviewerSection(run, FirstReply);
+
+        section.ShouldNotBeNull().ReplaceLineEndings("\n").ShouldBe(
+            "**Reviewer**, opus-high: **REVISE**\n"
+            + "An edit step ran after this review; its commit says which findings it fixed.\n\n"
+            + PointerSentence);
+    }
+
+    [Fact]
+    public void ReviewerSection_CommentPostedTheLandLoopsReviews_SaysSo()
+    {
+        // The review block's pair, then the Land loop's: the section shows the last round, which is
+        // the Land pair, and a bare verdict there would read as the block's final word.
+        var run = WithACopy(RunBuilder.WithSteps(
+                StepBuilder.Prepare(),
+                StepBuilder.Plan(),
+                StepBuilder.Edit(),
+                JourneyReview(),
+                SecondReview(),
+                StepBuilder.Review().ByAgent("claude").UsingModel("sonnet").UsingEffort("low"),
+                StepBuilder.Review().AsReviewer(ReviewerRole.Second).ByAgent("opencode").UsingModel("kimi"),
+                StepBuilder.Land()))
+            .Succeeded(3, "Reviewed the change.")
+            .Recording(3, "review-commit", null, verdict: ReviewVerdict.Pass)
+            .Succeeded(4, "Signed off the change.")
+            .Recording(4, "second-commit", null, verdict: ReviewVerdict.Pass)
+            .WithStep(5, step => step with { Origin = RunStepOrigin.LandLoop, Stage = RunStage.Delivery })
+            .Succeeded(5, "Reviewed the merge.")
+            .Recording(5, "land-review-commit", null, verdict: ReviewVerdict.Minor)
+            .WithStep(6, step => step with { Origin = RunStepOrigin.LandLoop, Stage = RunStage.Delivery })
+            .Succeeded(6, "Signed off the merge.")
+            .Recording(6, "land-second-commit", null, verdict: ReviewVerdict.Pass) with
+        {
+            ReviewComment = ReviewComment.Posted(CommentAddress),
+        };
+
+        var section = PullRequestWords.ReviewerSection(run, CleanReply, CleanReply);
+
+        section.ShouldNotBeNull().ReplaceLineEndings("\n").ShouldBe(
+            "**Reviewer**, sonnet-low, the Land loop's review: **MINOR**\n"
+            + "**Second reviewer**, kimi, the Land loop's review: **PASS**\n\n"
+            + PointerSentence);
+    }
+
     private static async Task<string> BodyOfAsync(Run run) =>
         await new PullRequestWords(
                 new BodyCommits(FirstReply, secondReply: SecondReply), NullLogger<PullRequestWords>.Instance)
