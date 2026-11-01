@@ -128,10 +128,7 @@ public static class FindingsLedger
         // findings belong to a review that has already ended.
         if (step.ForTheLandReview == true || step is { Kind: RunStepKind.Review, Origin: RunStepOrigin.LandLoop })
         {
-            var landSteps = run.Steps
-                .Where(one => LoopRules.OwnerOf(one)?.Name == RunStepOrigin.LandLoop)
-                .Select(one => one.Id)
-                .ToHashSet();
+            var landSteps = LandLoopSteps(run);
 
             known = known.Where(finding => landSteps.Contains(finding.RaisedBy)).ToList();
             open = open.Where(finding => landSteps.Contains(finding.RaisedBy)).ToList();
@@ -181,6 +178,45 @@ public static class FindingsLedger
         && partner < position
             ? partner
             : null;
+
+    /// <summary>The steps of the Land loop, by id, as <see cref="ForStep"/> narrows to them.</summary>
+    private static HashSet<int> LandLoopSteps(Run run) =>
+        run.Steps
+            .Where(one => LoopRules.OwnerOf(one)?.Name == RunStepOrigin.LandLoop)
+            .Select(one => one.Id)
+            .ToHashSet();
+
+    /// <summary>
+    /// The findings a step is handed as history, apart from the ones it may press about.
+    /// </summary>
+    /// <remarks>
+    /// A Land-loop Review and the Fix after it see everything raised before the Land loop began; a
+    /// Resolve sees everything, the Land review's own findings included, because a Resolve after
+    /// that review has them behind it. Duplicates are left out either way. Every other step is
+    /// handed none.
+    /// </remarks>
+    public static IReadOnlyList<EarlierFinding> EarlierFor(Run run, int position)
+    {
+        var step = run.Steps[position];
+        var readsTheLandLoop = step.ForTheLandReview == true
+            || step is { Kind: RunStepKind.Review, Origin: RunStepOrigin.LandLoop };
+        var resolves = LoopRules.IsResolve(step);
+
+        if (!readsTheLandLoop && !resolves)
+        {
+            return [];
+        }
+
+        var state = Apply(run, position, PartnerBefore(run, position));
+        var landSteps = readsTheLandLoop ? LandLoopSteps(run) : null;
+
+        return state.Order
+            .Select(id => state.Findings[id].ToLedgerFinding())
+            .Where(finding => finding.Status != FindingStatus.Duplicate)
+            .Where(finding => landSteps is null || !landSteps.Contains(finding.RaisedBy))
+            .Select(finding => new EarlierFinding(finding, StepNaming.Of(run, finding.RaisedBy)))
+            .ToList();
+    }
 
     /// <summary>Whether a Review may answer a finding another Review raised.</summary>
     /// <remarks>Only a Review of the same role answers a Review's finding (ADR-013 §4).</remarks>

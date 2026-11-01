@@ -423,7 +423,14 @@ public sealed partial class StepInstructionsTests
 
         private IReadOnlyList<string> _sides = [];
 
+        private MergeHistory _history = MergeHistory.Nothing;
+
+        private Exception? _historyFailure;
+
         public Run Run { get; private set; } = run;
+
+        /// <summary>The arguments the last history read was given, or null when none was made.</summary>
+        public (string First, string Second, IReadOnlyList<string> Paths, int Newest)? HistoryAsked { get; private set; }
 
         public Scenario Diff(string diff)
         {
@@ -442,6 +449,21 @@ public sealed partial class StepInstructionsTests
         public Scenario MergeSides(params string[] sides)
         {
             _sides = sides;
+
+            return this;
+        }
+
+        public Scenario History(MergeHistory history)
+        {
+            _history = history;
+
+            return this;
+        }
+
+        public Scenario HistoryUnreadable()
+        {
+            _historyFailure = new GitCommandException(
+                "git could not be started", GitFailure.CouldNotRunGit);
 
             return this;
         }
@@ -489,7 +511,10 @@ public sealed partial class StepInstructionsTests
             return this;
         }
 
-        public async Task<string> PromptAsync(int position, ILogger<StepInstructions>? logger = null)
+        public async Task<string> PromptAsync(
+            int position,
+            ILogger<StepInstructions>? logger = null,
+            IReadOnlyList<string>? conflicted = null)
         {
             var commits = Substitute.For<IStepCommits>();
 
@@ -509,6 +534,27 @@ public sealed partial class StepInstructionsTests
                     Arg.Any<CancellationToken>())
                 .Returns(_ => Task.FromResult(_sides));
 
+            commits
+                .MergeHistoryAsync(
+                    Arg.Any<string>(),
+                    Arg.Any<string>(),
+                    Arg.Any<string>(),
+                    Arg.Any<IReadOnlyList<string>>(),
+                    Arg.Any<int>(),
+                    Arg.Any<CancellationToken>())
+                .Returns(call =>
+                {
+                    HistoryAsked = (
+                        call.ArgAt<string>(1),
+                        call.ArgAt<string>(2),
+                        call.ArgAt<IReadOnlyList<string>>(3),
+                        call.ArgAt<int>(4));
+
+                    return _historyFailure is { } failure
+                        ? Task.FromException<MergeHistory>(failure)
+                        : Task.FromResult(_history);
+                });
+
             foreach (var (path, read) in _reads)
             {
                 commits
@@ -519,7 +565,8 @@ public sealed partial class StepInstructionsTests
             var instructions = new StepInstructions(commits, logger ?? NullLogger<StepInstructions>.Instance);
 
             var (prompt, _) = await instructions.PromptAsync(
-                Run, position, Brief, Directory, StepAssignment.Of(Run, position), CancellationToken.None);
+                Run, position, Brief, Directory, StepAssignment.Of(Run, position), CancellationToken.None,
+                conflicted);
 
             return prompt;
         }

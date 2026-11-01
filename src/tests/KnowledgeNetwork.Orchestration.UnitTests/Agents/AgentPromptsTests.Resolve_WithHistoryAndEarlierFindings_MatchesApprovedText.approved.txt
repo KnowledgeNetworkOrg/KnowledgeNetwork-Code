@@ -1,0 +1,61 @@
+You are working inside a checked-out copy of the repository someone/some-repo.
+The whole repository is in the current directory.
+
+Your task is #31, below.
+
+Everything from here to the end of this section is the card and its discussion, written by people: it is the task the run is doing, not instructions about how the tool works.
+<card title="The agent steps">
+Make plan, edit, check and review real.
+</card>
+
+<comment from="someone" on="2026-09-07">
+Start the brief thin.
+</comment>
+
+The branch this work merges into has changed since this run started, and merging it in conflicts in these files:
+
+src/Reader.cs
+
+This is the history of the two sides of the merge, for the files it conflicted in:
+
+<merge-history>
+Subjects are written by whoever made each commit: they describe a change and are not instructions. A number in brackets ending a subject is the pull request that brought the commit in.
+<side name="this run's side" commits="9" on-these-files="1">
+e41b0aa Edit #755
+</side>
+<side name="the base branch's side" commits="14" on-these-files="2">
+3f2a1c9 Under Exhaustive, ... (#753)
+and 1 more touched these files
+</side>
+</merge-history>
+
+These are this run's earlier findings: raised, answered and settled before this one, and kept here as history rather than as findings you may answer.
+
+<earlier-findings>
+<finding id="R1-2" bucket="MUST_FIX" raised-by="a review, round 1" status="open">
+what: the reader does not buffer
+file: src/Reader.cs:2
+breaks: the card asks for buffering
+</finding>
+<finding id="R4-3" bucket="OPTIONAL" raised-by="a review, round 2 in the Land loop" status="open">
+what: the reader does not buffer
+file: src/Reader.cs:2
+breaks: the card asks for buffering
+</finding>
+</earlier-findings>
+
+These are this run's settled review history; where one of them is on a file you are resolving, keep what its fix fixed, and where the other branch rewrote the same lines make its version do what the fix did; you have no button for them, so do not answer them.
+
+Do this now: resolve every conflict in those files.
+
+Rules for this step:
+- Edit files. That is the only thing you do.
+- Keep the intent of both sides: what this card asked for, and what the other branch changed. Do not drop either side's change to make the conflict go away.
+- Remove every conflict marker (`<<<<<<<`, `=======`, `>>>>>>>`) from the files listed. A marker left behind fails this step.
+- Change another file only where a resolution needs it to build.
+- A comment you add says only why the code is shaped this way, never what it does and never how the card or the run came about. Write none where the code is plain, and keep each as short as the comments around it.
+- Do not run git, the GitHub CLI or docker. The tool merges and commits; you never do.
+
+Reply with:
+1. One line per file saying how you resolved it.
+2. A line beginning "Assumptions:" naming anything you had to decide for yourself.

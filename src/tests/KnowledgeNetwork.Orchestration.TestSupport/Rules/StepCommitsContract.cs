@@ -138,6 +138,24 @@ public abstract class StepCommitsContract
     }
 
     [Fact]
+    public async Task MergeHistoryAsync_BothSidesTheSameCommit_ListsNothing()
+    {
+        var (folder, commits, repository) = await NewRepositoryAsync();
+        using var keeper = repository;
+
+        var head = await commits.HeadAsync(folder);
+
+        var history = await commits.MergeHistoryAsync(folder, head, head, ["README.md"], 6);
+
+        history.First.Commits.ShouldBe(0);
+        history.First.Touching.ShouldBe(0);
+        history.First.Newest.ShouldBeEmpty();
+        history.Second.Commits.ShouldBe(0);
+        history.Second.Touching.ShouldBe(0);
+        history.Second.Newest.ShouldBeEmpty();
+    }
+
+    [Fact]
     public async Task MergeSideChangesAsync_APathWithABracket_ReadsOnlyThatFile()
     {
         // A conflicted path is a name, not a pattern: a[1].md must not read a1.md.

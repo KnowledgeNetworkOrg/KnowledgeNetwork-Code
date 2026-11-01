@@ -157,6 +157,24 @@ public interface IStepCommits
         IReadOnlyList<string> paths,
         CancellationToken cancellationToken = default);
 
+    /// <summary>
+    /// What each side of a merge has done since the two last agreed, for these paths: the two commit
+    /// counts, how many of each side's commits touched the paths, and the newest of those, newest first.
+    /// </summary>
+    /// <remarks>
+    /// The sides are <paramref name="first"/> and <paramref name="second"/> in parent order, the
+    /// branch merged into first. Nothing here knows which side is a run's. The range is git's
+    /// symmetric <c>first...second</c>, so no merge base is looked up. Empty when there are no paths.
+    /// A failure, including two sides with no common ancestor, throws as the other reads do.
+    /// </remarks>
+    Task<MergeHistory> MergeHistoryAsync(
+        string directory,
+        string first,
+        string second,
+        IReadOnlyList<string> paths,
+        int newest,
+        CancellationToken cancellationToken = default);
+
     /// <summary>A file's text out of a commit, as <c>git show &lt;commit&gt;:&lt;path&gt;</c> prints it.</summary>
     /// <remarks>
     /// A step's words live in its own file, sealed by its commit (<c>ADR-007</c>), so reading an
@@ -411,6 +429,88 @@ public sealed class StepCommits(
 
         return sides;
     }
+
+    public async Task<MergeHistory> MergeHistoryAsync(
+        string directory,
+        string first,
+        string second,
+        IReadOnlyList<string> paths,
+        int newest,
+        CancellationToken cancellationToken = default)
+    {
+        if (paths.Count == 0)
+        {
+            return MergeHistory.Nothing;
+        }
+
+        var range = $"{first}...{second}";
+
+        var counts = (await git.RunAsync(
+                directory,
+                ["--literal-pathspecs", "rev-list", "--left-right", "--count", range],
+                cancellationToken: cancellationToken))
+            .StandardOutput
+            .Split(['\t', ' ', '\n', '\r'], StringSplitOptions.RemoveEmptyEntries);
+
+        var firstCount = counts.Length > 0 && int.TryParse(counts[0], out var left) ? left : 0;
+        var secondCount = counts.Length > 1 && int.TryParse(counts[1], out var right) ? right : 0;
+
+        // -c core.quotepath=false so a name comes back as it is on disk rather than escaped as
+        // "caf\303\251.md", and --literal-pathspecs so "a[1].md" is a name and not a pattern.
+        var log = await git.RunAsync(
+            directory,
+            [
+                "--literal-pathspecs", "-c", "core.quotepath=false",
+                "log", "--left-right", "--name-only", "--format=%m%h%x09%s", range, "--", .. paths,
+            ],
+            cancellationToken: cancellationToken);
+
+        var firstHistory = new List<(string Id, string Subject, List<string> Paths)>();
+        var secondHistory = new List<(string Id, string Subject, List<string> Paths)>();
+        List<string>? open = null;
+
+        foreach (var raw in log.StandardOutput.Split('\n'))
+        {
+            var line = raw.TrimEnd('\r');
+
+            if (line.Length == 0)
+            {
+                continue;
+            }
+
+            var side = line[0] is '<' or '>' ? line[0] : '\0';
+            var tab = line.IndexOf('\t');
+
+            if (side != '\0' && tab > 1)
+            {
+                var commit = (line[1..tab], line[(tab + 1)..], new List<string>());
+
+                (side == '<' ? firstHistory : secondHistory).Add(commit);
+                open = commit.Item3;
+
+                continue;
+            }
+
+            // A commit git listed with no file names of its own leaves nothing to attach these to.
+            open?.Add(line);
+        }
+
+        return new MergeHistory(
+            Side(firstCount, firstHistory, newest),
+            Side(secondCount, secondHistory, newest));
+    }
+
+    private static MergeSideHistory Side(
+        int commits,
+        IReadOnlyList<(string Id, string Subject, List<string> Paths)> history,
+        int newest) =>
+        new(
+            commits,
+            history.Count,
+            history
+                .Take(Math.Max(newest, 0))
+                .Select(commit => new HistoryCommit(commit.Id, commit.Subject, commit.Paths))
+                .ToList());
 
     public async Task<string> FileAsync(
         string directory,

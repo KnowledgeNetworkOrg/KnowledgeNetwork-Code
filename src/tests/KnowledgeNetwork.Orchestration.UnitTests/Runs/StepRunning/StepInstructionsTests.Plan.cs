@@ -93,8 +93,19 @@ public sealed partial class StepInstructionsTests
 
         var conflicted = new[] { "README.md", "src/Reader.cs" };
 
+        var commits = Substitute.For<IStepCommits>();
+        commits
+            .MergeHistoryAsync(
+                Arg.Any<string>(),
+                Arg.Any<string>(),
+                Arg.Any<string>(),
+                Arg.Any<IReadOnlyList<string>>(),
+                Arg.Any<int>(),
+                Arg.Any<CancellationToken>())
+            .Returns(_ => Task.FromResult(MergeHistory.Nothing));
+
         var (prompt, _) = await new StepInstructions(
-                Substitute.For<IStepCommits>(),
+                commits,
                 NullLogger<StepInstructions>.Instance)
             .PromptAsync(
                 run,

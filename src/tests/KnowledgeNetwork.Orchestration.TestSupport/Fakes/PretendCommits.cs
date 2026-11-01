@@ -37,6 +37,15 @@ internal sealed class PretendCommits : IStepCommits
         CancellationToken cancellationToken = default) =>
         Task.FromResult<IReadOnlyList<string>>([]);
 
+    public Task<MergeHistory> MergeHistoryAsync(
+        string directory,
+        string first,
+        string second,
+        IReadOnlyList<string> paths,
+        int newest,
+        CancellationToken cancellationToken = default) =>
+        Task.FromResult(MergeHistory.Nothing);
+
     public Task<string> FileAsync(
         string directory, string commit, string path, CancellationToken cancellationToken = default) =>
         Task.FromResult("");

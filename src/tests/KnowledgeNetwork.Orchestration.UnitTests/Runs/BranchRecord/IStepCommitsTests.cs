@@ -99,6 +99,23 @@ public sealed class IStepCommitsTests
     }
 
     [Fact]
+    public async Task MergeHistoryAsync_NotOverridden_PassesToInner()
+    {
+        IReadOnlyList<string> paths = ["README.md"];
+        var history = new MergeHistory(
+            new MergeSideHistory(1, 1, [new HistoryCommit("9f3b0cb", "Edit #31", paths)]),
+            MergeHistory.Nothing.Second);
+        var inner = Substitute.For<IStepCommits>();
+        inner.MergeHistoryAsync("somewhere", "HEAD", "MERGE_HEAD", paths, 6, Token).Returns(history);
+
+        var commits = new PassThrough(inner);
+
+        (await commits.MergeHistoryAsync("somewhere", "HEAD", "MERGE_HEAD", paths, 6, Token))
+            .ShouldBeSameAs(history);
+        await inner.Received(1).MergeHistoryAsync("somewhere", "HEAD", "MERGE_HEAD", paths, 6, Token);
+    }
+
+    [Fact]
     public async Task FileAsync_NotOverridden_PassesToInner()
     {
         var inner = Substitute.For<IStepCommits>();

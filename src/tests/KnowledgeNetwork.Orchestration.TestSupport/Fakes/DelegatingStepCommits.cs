@@ -38,6 +38,15 @@ internal abstract class DelegatingStepCommits : IStepCommits
         CancellationToken cancellationToken = default) =>
         Inner.MergeSideChangesAsync(directory, commit, paths, cancellationToken);
 
+    public virtual Task<MergeHistory> MergeHistoryAsync(
+        string directory,
+        string first,
+        string second,
+        IReadOnlyList<string> paths,
+        int newest,
+        CancellationToken cancellationToken = default) =>
+        Inner.MergeHistoryAsync(directory, first, second, paths, newest, cancellationToken);
+
     public virtual Task<string> FileAsync(
         string directory, string commit, string path, CancellationToken cancellationToken = default) =>
         Inner.FileAsync(directory, commit, path, cancellationToken);

@@ -187,6 +187,19 @@ internal sealed class InMemoryStepCommits : IStepCommits
         }
     }
 
+    /// <summary>
+    /// A fake's commits hold one parent, so a side's history has no second branch to read. The
+    /// merge case, where a commit has two, is real git's and is tested there.
+    /// </summary>
+    public Task<MergeHistory> MergeHistoryAsync(
+        string directory,
+        string first,
+        string second,
+        IReadOnlyList<string> paths,
+        int newest,
+        CancellationToken cancellationToken = default) =>
+        Task.FromResult(MergeHistory.Nothing);
+
     private static string SnapshotDiff(
         IReadOnlyDictionary<string, string> before,
         IReadOnlyDictionary<string, string> after,

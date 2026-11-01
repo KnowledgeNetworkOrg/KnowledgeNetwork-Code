@@ -808,6 +808,167 @@ public sealed class FindingsLedgerTests
         run.Findings.Select(finding => finding.Id).ShouldBe(["R1-1", "R2-2"]);
     }
 
+    [Theory]
+    [InlineData(2)]
+    [InlineData(3)]
+    [InlineData(4)]
+    public void EarlierFor_LandLoopStepsThatReadTheReviews_HandsEveryFindingRaisedBeforeTheLandLoopExceptDuplicates(
+        int position)
+    {
+        var run = LandLoopWithEarlierFindings();
+
+        FindingsLedger.EarlierFor(run, position)
+            .Select(earlier => earlier.Finding.Id)
+            .ShouldBe(["R1-1"]);
+    }
+
+    [Fact]
+    public void EarlierFor_ALandReviewWithFindingsOfItsOwn_LeavesThemOut()
+    {
+        var run = LandLoopWithEarlierFindings();
+
+        FindingsLedger.EarlierFor(run, 4)
+            .Select(earlier => earlier.Finding.Id)
+            .ShouldNotContain("R2-3");
+    }
+
+    [Fact]
+    public void EarlierFor_Resolve_HandsEveryFindingExceptDuplicatesTheLandReviewsIncluded()
+    {
+        var run = LandLoopWithEarlierFindings();
+
+        FindingsLedger.EarlierFor(run, 5)
+            .Select(earlier => earlier.Finding.Id)
+            .ShouldBe(["R1-1", "R2-3"]);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(2)]
+    [InlineData(3)]
+    public void EarlierFor_Finding_CarriesTheStepThatRaisedItAsStepNamingNamesIt(int raiser)
+    {
+        // A dropped step's press never reaches the ledger, so StepNaming's own test proves it is
+        // still named there; every finding the ledger does hold is named once, here.
+        var run = RunBuilder.WithSteps(
+                StepBuilder.Check(),
+                StepBuilder.Review().InStage(RunStage.Review).InsertedBy(RunStepOrigin.ReviewLoop, 1),
+                StepBuilder.Review().InStage(RunStage.Review).InsertedBy(RunStepOrigin.ReviewLoop, 1)
+                    .AsReviewer(ReviewerRole.Second),
+                StepBuilder.Review().InStage(RunStage.Delivery).InsertedBy(RunStepOrigin.LandLoop, 1),
+                StepBuilder.Edit().Named("Resolve").InStage(RunStage.Delivery)
+                    .InsertedBy(RunStepOrigin.LandLoop, 2),
+                StepBuilder.Land())
+            .Build();
+
+        run = run
+            .WithStep(0, step => step with
+            {
+                CheckVerdict = CheckVerdict.Fail,
+                Findings = Reported(Report("C0-1", failure: "ReaderTests.Buffers")),
+            })
+            .WithStep(1, step => step with { Findings = Reported(Report("R1-2")) })
+            .WithStep(2, step => step with { Findings = Reported(Report("R1-3")) })
+            .WithStep(3, step => step with { Findings = Reported(Report("R1-4")) });
+
+        var earlier = FindingsLedger.EarlierFor(run, 4);
+        var finding = earlier.Single(entry => entry.Finding.RaisedBy == run.Steps[raiser].Id);
+
+        finding.RaisedBy.ShouldBe(StepNaming.Of(run, finding.Finding.RaisedBy));
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    [InlineData(4)]
+    [InlineData(5)]
+    [InlineData(6)]
+    public void EarlierFor_StepsThatAreNotTheLandLoopsToRead_HandsNothing(int position)
+    {
+        // Position 0 raises a finding, so every row after it has one before it to hand over.
+        var run = RunBuilder.WithSteps(
+                StepBuilder.Review().InStage(RunStage.Review).InsertedBy(RunStepOrigin.ReviewLoop, 1),
+                StepBuilder.Edit().InStage(RunStage.Review).InTheBlock(RunStepBlockPart.Reviews)
+                    .InsertedBy(RunStepOrigin.ReviewLoop, 1),
+                StepBuilder.Review().InStage(RunStage.Review).InsertedBy(RunStepOrigin.ReviewLoop, 2),
+                StepBuilder.Check(),
+                StepBuilder.Edit(),
+                StepBuilder.Check().InStage(RunStage.Delivery).InsertedBy(RunStepOrigin.LandLoop, 1),
+                StepBuilder.Edit().Named("Fix").InStage(RunStage.Delivery).InsertedBy(RunStepOrigin.LandLoop, 1))
+            .Build();
+
+        run = run
+            .WithStep(0, step => step with { Findings = Reported(Report("R1-1")) })
+            .WithStep(4, step => step with { ForACheck = true })
+            .WithStep(6, step => step with { ForACheck = true });
+
+        FindingsLedger.EarlierFor(run, position).ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void ForStep_LandLoopReview_NamesNoEarlierFindingToAnswerRaiseOrDuplicate()
+    {
+        var run = RunBuilder.WithSteps(
+                StepBuilder.Review().InStage(RunStage.Review).InsertedBy(RunStepOrigin.ReviewLoop, 1),
+                StepBuilder.Review().InStage(RunStage.Delivery).InsertedBy(RunStepOrigin.LandLoop, 1),
+                StepBuilder.Review().InStage(RunStage.Delivery).InsertedBy(RunStepOrigin.LandLoop, 1)
+                    .AsReviewer(ReviewerRole.Second),
+                StepBuilder.Edit().Named("Fix").InStage(RunStage.Delivery)
+                    .InsertedBy(RunStepOrigin.LandLoop, 1))
+            .AtLevel(ReviewLevels.ExhaustiveName)
+            .Build();
+
+        run = run
+            .WithStep(0, step => step with { Findings = Reported(Report("R1-1")) })
+            .WithStep(3, step => step with { ForTheLandReview = true });
+
+        var handed = FindingsLedger.ForStep(run, 1);
+
+        handed.Open.ShouldBeEmpty();
+        handed.ToAnswer.ShouldBeEmpty();
+        handed.MustAnswer.ShouldBeEmpty();
+        handed.RaisableAgain.ShouldBeEmpty();
+        handed.Known.ShouldBeEmpty();
+    }
+
+    /// <summary>
+    /// A block review that raised a finding and a duplicate, then the Land loop's two reviewers and
+    /// its Fix, and a Resolve after them.
+    /// </summary>
+    private static Run LandLoopWithEarlierFindings()
+    {
+        var run = RunBuilder.WithSteps(
+                StepBuilder.Review().InStage(RunStage.Review).InTheBlock(RunStepBlockPart.Reviews)
+                    .InsertedBy(RunStepOrigin.ReviewLoop, 1),
+                StepBuilder.Edit().InStage(RunStage.Review).InTheBlock(RunStepBlockPart.Reviews)
+                    .InsertedBy(RunStepOrigin.ReviewLoop, 1),
+                StepBuilder.Review().InStage(RunStage.Delivery).InsertedBy(RunStepOrigin.LandLoop, 1),
+                StepBuilder.Review().InStage(RunStage.Delivery).InsertedBy(RunStepOrigin.LandLoop, 1)
+                    .AsReviewer(ReviewerRole.Second),
+                StepBuilder.Edit().Named("Fix").InStage(RunStage.Delivery)
+                    .InsertedBy(RunStepOrigin.LandLoop, 1),
+                StepBuilder.Edit().Named("Resolve").InStage(RunStage.Delivery)
+                    .InsertedBy(RunStepOrigin.LandLoop, 2),
+                StepBuilder.Land())
+            .AtLevel(ReviewLevels.ExhaustiveName)
+            .Build();
+
+        return run
+            .WithStep(0, step => step with
+            {
+                Findings = Reported(
+                    Report("R1-1"),
+                    Report("R1-2", FindingBucket.Optional)),
+            })
+            .WithStep(1, step => step with
+            {
+                Findings = Answered(AnswerAt("R1-2", FindingAnswerKind.Duplicate, duplicateOf: "R1-1")),
+            })
+            .WithStep(2, step => step with { Findings = Reported(Report("R2-3")) })
+            .WithStep(4, step => step with { ForTheLandReview = true });
+    }
+
     /// <summary>
     /// A journey Review that raised R1-1, the Fix that answered it, the journey reviewer's next review
     /// — which answered R1-1 FIXED and raised R2-2 — and the second reviewer right after it.

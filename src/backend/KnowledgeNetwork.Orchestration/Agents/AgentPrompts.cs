@@ -123,6 +123,14 @@ public static class AgentPrompts
     /// Whether the Review judges the Land loop's change after the reviews signed off, rather than
     /// the whole change since the run started.
     /// </param>
+    /// <param name="History">
+    /// The account of a merge's two sides, for a Resolve, or for each Resolve inside a Land
+    /// reviewer's change. Empty when there is nothing to show.
+    /// </param>
+    /// <param name="Earlier">
+    /// The run's findings raised before the Land loop, or before a Resolve, handed as history
+    /// rather than as findings the step may answer. Null or empty for a step handed none.
+    /// </param>
     public sealed record PromptInput(
         string Previous,
         string Plan = "",
@@ -134,7 +142,9 @@ public static class AgentPrompts
         ReviewLevelForm? Level = null,
         bool ReviewFollows = false,
         IReadOnlyList<ThreadEntry>? BothReviewers = null,
-        bool LandChange = false);
+        bool LandChange = false,
+        string History = "",
+        IReadOnlyList<EarlierFinding>? Earlier = null);
 
     /// <summary>One earlier step of a review loop, as a later Review or Fix is handed it.</summary>
     /// <param name="Label">Which step it was, such as "Review, round 2".</param>
@@ -247,16 +257,18 @@ public static class AgentPrompts
         StepRole.Change => Edit(brief, input.Previous, input.Answer),
         StepRole.FixReview => Fix(
             brief, input.Plan, input.Previous, input.Answer, input.Thread, input.Findings, input.Level,
-            input.BothReviewers),
+            input.BothReviewers, input.History, input.Earlier),
         StepRole.FixCheck => FixAfterCheck(
             brief, input.Previous, input.Answer, input.Findings, input.ReviewFollows),
-        StepRole.Resolve => Resolve(brief, input.Conflicted ?? [], input.Answer),
+        StepRole.Resolve => Resolve(
+            brief, input.Conflicted ?? [], input.Answer, input.History, input.Earlier),
         StepRole.Check => Check(brief, input.Plan, input.Previous, input.Answer),
         StepRole.Review => Review(
             brief, input.Plan, input.Previous, input.Change, input.Thread, input.Answer, input.Findings,
-            input.LandChange),
+            input.LandChange, input.History, input.Earlier),
         StepRole.SecondReview => SecondReview(
-            brief, input.Plan, input.Previous, input.Change, input.Answer, input.Findings, input.LandChange),
+            brief, input.Plan, input.Previous, input.Change, input.Answer, input.Findings,
+            input.LandChange, input.History, input.Earlier),
     };
 #pragma warning restore CS8524
 
@@ -344,7 +356,9 @@ public static class AgentPrompts
         IReadOnlyList<ThreadEntry>? thread = null,
         FindingsHanded? findings = null,
         ReviewLevelForm? level = null,
-        IReadOnlyList<ThreadEntry>? reviews = null) =>
+        IReadOnlyList<ThreadEntry>? reviews = null,
+        string history = "",
+        IReadOnlyList<EarlierFinding>? earlier = null) =>
         $"""
         {Header(brief)}
 
@@ -354,7 +368,7 @@ public static class AgentPrompts
         {Trim(plan, MaxBodyLength)}
         </plan>
 
-        {PersonAnswer(answer, AnswerForFix)}{ReviewThread(thread, ThreadForFix(level ?? ReviewLevels.Minimal))}{OpenFindings(findings, FixFindingsRule)}{ReviewsSaid(review, reviews)}
+        {PersonAnswer(answer, AnswerForFix)}{ReviewThread(thread, ThreadForFix(level ?? ReviewLevels.Minimal))}{OpenFindings(findings, FixFindingsRule)}{EarlierFindings(earlier, FixEarlierRule)}{ReviewsSaid(review, reviews)}
 
         Do this now: {ReviewersWhoRead(reviews)} read the change made for this card. {FixTask(level ?? ReviewLevels.Minimal, answer.Length > 0)}{DuplicateBetweenReviewers(reviews)}
 
@@ -542,7 +556,11 @@ public static class AgentPrompts
     /// commit lands on. The person's answer reaches it as context, as it does a Check (ADR-008 §3).
     /// </remarks>
     public static string Resolve(
-        TaskBrief brief, IReadOnlyList<string> conflicted, string answer = "") =>
+        TaskBrief brief,
+        IReadOnlyList<string> conflicted,
+        string answer = "",
+        string history = "",
+        IReadOnlyList<EarlierFinding>? earlier = null) =>
         $"""
         {Header(brief)}
 
@@ -550,7 +568,7 @@ public static class AgentPrompts
 
         {string.Join("\n", conflicted)}
 
-        Do this now: resolve every conflict in those files.
+        {HistoryOf(history)}{EarlierFindings(earlier, ResolveEarlierRule)}Do this now: resolve every conflict in those files.
 
         Rules for this step:
         - Edit files. That is the only thing you do.
@@ -693,7 +711,9 @@ public static class AgentPrompts
         IReadOnlyList<ThreadEntry>? thread = null,
         string answer = "",
         FindingsHanded? findings = null,
-        bool landChange = false) =>
+        bool landChange = false,
+        string history = "",
+        IReadOnlyList<EarlierFinding>? earlier = null) =>
         $"""
         {Header(brief)}
 
@@ -703,7 +723,7 @@ public static class AgentPrompts
         {Trim(plan, MaxBodyLength)}
         </plan>
 
-        {PersonAnswer(answer, AnswerToJudgeBy)}{ReviewThread(thread, ThreadForReview)}{OpenFindings(findings, ReviewFindingsRule)}This is what the agent step before this one said:
+        {PersonAnswer(answer, AnswerToJudgeBy)}{ReviewThread(thread, ThreadForReview)}{OpenFindings(findings, ReviewFindingsRule)}{EarlierFindings(earlier, EarlierFindingRule)}This is what the agent step before this one said:
 
         <previous-step>
         {Trim(previous, MaxBodyLength)}
@@ -746,7 +766,9 @@ public static class AgentPrompts
         string change,
         string answer = "",
         FindingsHanded? findings = null,
-        bool landChange = false) =>
+        bool landChange = false,
+        string history = "",
+        IReadOnlyList<EarlierFinding>? earlier = null) =>
         $"""
         {Header(brief)}
 
@@ -756,7 +778,7 @@ public static class AgentPrompts
         {Trim(plan, MaxBodyLength)}
         </plan>
 
-        {PersonAnswer(answer, AnswerToJudgeBy)}{KnownFindings(findings, SecondReviewFindingsRule)}This is what the agent step before this one said:
+        {PersonAnswer(answer, AnswerToJudgeBy)}{KnownFindings(findings, SecondReviewFindingsRule)}{EarlierFindings(earlier, EarlierFindingRule)}This is what the agent step before this one said:
 
         <previous-step>
         {Trim(previous, MaxBodyLength)}
@@ -822,8 +844,31 @@ public static class AgentPrompts
     private const string LandChangeIntro =
         "This is what the Land loop changed after the reviews signed off, as a diff. A Resolve's change "
         + "is git's combined diff, which is empty when the resolution keeps one side whole. Where its "
-        + "conflicted files were recorded, each Resolve also shows what it changed compared with this "
-        + "run's side and with the base branch's side, for those files:";
+        + "conflicted files were recorded, each Resolve also shows the commits each side gained since "
+        + "the merge for those files, and what it changed compared with this run's side and with the "
+        + "base branch's side:";
+
+    /// <summary>How many of the run's earlier findings a step is handed, and how much of each one's what.</summary>
+    private const int MaxEarlierFindings = 30;
+
+    private const int MaxEarlierWhat = 300;
+
+    /// <summary>For a Resolve: what to do about a fix an earlier finding records.</summary>
+    private const string ResolveEarlierRule =
+        "These are this run's settled review history; where one of them is on a file you are resolving, "
+        + "keep what its fix fixed, and where the other branch rewrote the same lines make its version "
+        + "do what the fix did; you have no button for them, so do not answer them.";
+
+    /// <summary>For a Land reviewer: an earlier finding is history, and a regression is a new finding.</summary>
+    private const string EarlierFindingRule =
+        "These were raised, answered and settled before the Land loop began; they are history, not "
+        + "yours to answer, and no button takes their ids; if the Land loop's change brings back a "
+        + "problem one of them describes, report it as a new finding without an id and write the "
+        + "earlier id in its words.";
+
+    /// <summary>For a Fix after a Land review: it answers its own findings without undoing an earlier fix.</summary>
+    private const string FixEarlierRule =
+        "Do not undo a fix listed here while you answer the findings above.";
 
     private static readonly string WholeCardReviewJob =
         "Do this now: review this change as the implementation of the card. Check that every requirement and every \"Done when\" line in the card is implemented, the tests the card lists exist, and nothing outside the card's scope changed. Report gaps; put minor wording, naming and layout under "
@@ -1010,39 +1055,114 @@ public static class AgentPrompts
             """;
     }
 
+    /// <summary>The account of a merge's two sides for a Resolve, blank-line separated, or nothing.</summary>
+    private static string HistoryOf(string history) =>
+        history.Length == 0
+            ? ""
+            : "This is the history of the two sides of the merge, for the files it conflicted in:"
+              + Environment.NewLine + Environment.NewLine
+              + history
+              + Environment.NewLine + Environment.NewLine;
+
+    /// <summary>
+    /// The run's earlier findings, as history a step must not answer, or nothing when there are none.
+    /// </summary>
+    /// <remarks>
+    /// Ordered by bucket and then by when each was raised; past the limit the last ones are left out,
+    /// so the last nits go before a must-fix finding does. The block says how many, rather than
+    /// losing them silently.
+    /// </remarks>
+    private static string EarlierFindings(IReadOnlyList<EarlierFinding>? earlier, string rule)
+    {
+        if (earlier is not { Count: > 0 })
+        {
+            return "";
+        }
+
+        var ordered = earlier.OrderBy(entry => entry.Finding.Bucket).ToList();
+        var kept = ordered.Take(MaxEarlierFindings).ToList();
+        var left = ordered.Count - kept.Count;
+        var entries = kept.Select(entry => FindingEntry(
+            entry.Finding with { What = Trim(entry.Finding.What, MaxEarlierWhat) },
+            RaisedByWords(entry.RaisedBy),
+            false,
+            LastAnswerText(entry.Finding)));
+
+        var leftOut = left == 0
+            ? ""
+            : $"({left} earlier findings are left out to keep this short.){Environment.NewLine}";
+
+        return "These are this run's earlier findings: raised, answered and settled before this one, "
+            + "and kept here as history rather than as findings you may answer."
+            + Environment.NewLine + Environment.NewLine
+            + "<earlier-findings>" + Environment.NewLine
+            + leftOut
+            + string.Join(Environment.NewLine, entries) + Environment.NewLine
+            + "</earlier-findings>"
+            + Environment.NewLine + Environment.NewLine
+            + rule
+            + Environment.NewLine + Environment.NewLine;
+    }
+
+    /// <summary>
+    /// Where an earlier finding was raised, from the step that raised it, saying when that step was
+    /// in the Land loop so two rounds of two different reviews cannot read alike.
+    /// </summary>
+    private static string RaisedByWords(NamedStep? raisedBy)
+    {
+        if (raisedBy is null)
+        {
+            return "an earlier step";
+        }
+
+        var words = raisedBy.Reviewer is null
+            ? "a check"
+            : raisedBy.Reviewer == ReviewerRole.Second
+                ? $"the second reviewer, round {raisedBy.Round}"
+                : $"a review, round {raisedBy.Round}";
+
+        return raisedBy.Loop == StepNaming.LoopWord(RunStepOrigin.LandLoop)
+            ? $"{words} in the Land loop"
+            : words;
+    }
+
     private static string FindingEntry(LedgerFinding finding, string raised, bool mine, string? answer = null)
     {
         var lines = new List<string>
         {
-            $"what: {finding.What}",
+            $"what: {EscapeText(finding.What)}",
         };
 
         if (finding.File is { } file)
         {
-            lines.Add($"file: {file}{(finding.Line is { } line ? $":{line}" : "")}");
+            lines.Add($"file: {EscapeText(file)}{(finding.Line is { } line ? $":{line}" : "")}");
         }
 
         if (finding.Breaks is { } breaks)
         {
-            lines.Add($"breaks: {breaks}");
+            lines.Add($"breaks: {EscapeText(breaks)}");
         }
 
         if (finding.Failure is { } failure)
         {
-            lines.Add($"failing test: {failure}");
+            lines.Add($"failing test: {EscapeText(failure)}");
         }
 
         if (answer is not null)
         {
-            lines.Add($"answer: {answer}");
+            lines.Add($"answer: {EscapeText(answer)}");
         }
 
         return $"""
-            <finding id="{finding.Id}" bucket="{ReportFindingButton.Word(finding.Bucket)}" raised-by="{raised}" status="{StatusOf(finding)}"{(mine ? " yours-to-answer=\"true\"" : "")}>
+            <finding id="{finding.Id}" bucket="{ReportFindingButton.Word(finding.Bucket)}" raised-by="{raised}" status="{EscapeAttribute(StatusOf(finding))}"{(mine ? " yours-to-answer=\"true\"" : "")}>
             {string.Join(Environment.NewLine, lines)}
             </finding>
             """;
     }
+
+    /// <summary>A finding's words are third-party text, so its brackets cannot open or close a tag.</summary>
+    private static string EscapeText(string text) =>
+        text.Replace("<", "&lt;").Replace(">", "&gt;");
 
     /// <summary>The latest answer a finding was given, in words, or null when nobody has answered it.</summary>
     private static string? LastAnswerText(LedgerFinding finding)

@@ -30,6 +30,13 @@ public sealed class StepInstructions(IStepCommits commits, ILogger<StepInstructi
     /// none. Every step, whatever its kind, is also handed what the person said at the nearest
     /// earlier gate, in a slot of its own: the agent step's slot is labelled as the plan for an
     /// Edit, so the answer put there would replace the plan rather than sit beside it.
+    /// <para>
+    /// A Resolve is also handed the history of both sides of the merge it is resolving, for the
+    /// files it conflicted in, and the run's earlier findings. A Land loop's reviewers are handed
+    /// each Resolve's own history inside its block, and they and the Land loop's Fix after its
+    /// review are handed the earlier findings. An earlier finding is history rather than something
+    /// the step may answer: no button takes its id.
+    /// </para>
     /// </remarks>
     /// <returns>
     /// The prompt, and whether this step answers a review or a check that left no words for it to
@@ -127,6 +134,7 @@ public sealed class StepInstructions(IStepCommits commits, ILogger<StepInstructi
             {
                 var previous = await WordsBeforeAsync();
                 var plan = await PlanAsync(run, position, directory, cancellationToken);
+                var earlier = FindingsLedger.EarlierFor(run, position);
 
                 // A Fix after a round with two reviewers answers both, so it is handed the partner's
                 // words beside the review's, and the thread repeats neither.
@@ -157,6 +165,8 @@ public sealed class StepInstructions(IStepCommits commits, ILogger<StepInstructi
                     directory,
                     cancellationToken);
 
+                LogHanded(run, step, 0, 0, earlier.Count);
+
                 return (
                     AgentPrompts.For(StepRole.FixReview, brief, new AgentPrompts.PromptInput(
                         HandedOver(previous),
@@ -167,17 +177,28 @@ public sealed class StepInstructions(IStepCommits commits, ILogger<StepInstructi
                             ? FindingsLedger.ForStep(run, position)
                             : null,
                         Level: ReviewLevels.Of(run),
-                        BothReviewers: bothReviewers)),
+                        BothReviewers: bothReviewers,
+                        Earlier: earlier)),
                     previous.Length == 0 && partnerWords.Length == 0);
             }
 
             case StepRole.Resolve:
+            {
+                var earlier = FindingsLedger.EarlierFor(run, position);
+                var history = await HistoryAsync(
+                    run, step, "HEAD", "MERGE_HEAD", conflicted ?? [], directory, cancellationToken);
+
+                LogHanded(run, step, history.First, history.Second, earlier.Count);
+
                 return (
                     AgentPrompts.For(StepRole.Resolve, brief, new AgentPrompts.PromptInput(
                         "",
                         Answer: answer,
-                        Conflicted: conflicted ?? [])),
+                        Conflicted: conflicted ?? [],
+                        History: history.Text,
+                        Earlier: earlier)),
                     false);
+            }
 
             case StepRole.Check:
             {
@@ -196,10 +217,13 @@ public sealed class StepInstructions(IStepCommits commits, ILogger<StepInstructi
             case StepRole.SecondReview:
             {
                 var landReview = step.Origin == RunStepOrigin.LandLoop;
+                IReadOnlyList<EarlierFinding> earlier = landReview
+                    ? FindingsLedger.EarlierFor(run, position)
+                    : [];
                 var previous = await WordsBeforeAsync();
                 var plan = await PlanAsync(run, position, directory, cancellationToken);
                 var change = landReview
-                    ? await LandChangeAsync(run, position, directory, cancellationToken)
+                    ? await LandChangeAsync(run, position, earlier.Count, directory, cancellationToken)
                     : run.BaseCommit is { } started
                         ? await commits.DiffAsync(directory, started, cancellationToken)
                         : null;
@@ -245,7 +269,8 @@ public sealed class StepInstructions(IStepCommits commits, ILogger<StepInstructi
                         Thread: thread,
                         Answer: answer,
                         Findings: reviewFindings,
-                        LandChange: landReview)),
+                        LandChange: landReview,
+                        Earlier: earlier)),
                     false);
             }
 
@@ -523,10 +548,12 @@ public sealed class StepInstructions(IStepCommits commits, ILogger<StepInstructi
     private async Task<string> LandChangeAsync(
         Run run,
         int position,
+        int earlier,
         string directory,
         CancellationToken cancellationToken)
     {
         var blocks = new List<string>();
+        var logged = false;
 
         foreach (var (_, step) in LandReviewSteps(run, position))
         {
@@ -534,54 +561,82 @@ public sealed class StepInstructions(IStepCommits commits, ILogger<StepInstructi
                 ? await commits.CommitChangeAsync(directory, commit, cancellationToken)
                 : "";
 
-            blocks.Add(LoopRules.IsResolve(step)
-                ? await ResolveBlockAsync(step, text, directory, cancellationToken)
-                : $"""
-                    <step name="{step.Name}" round="{step.Round ?? 0}">
-                    <diff>
-                    {(text.Length > 0 ? text : "(This step left no change to read.)")}
-                    </diff>
-                    </step>
-                    """);
+            if (LoopRules.IsResolve(step))
+            {
+                var (block, read) = await ResolveBlockAsync(
+                    run, step, run.Steps[position], text, earlier, directory, cancellationToken);
+
+                blocks.Add(block);
+                logged |= read;
+
+                continue;
+            }
+
+            blocks.Add($"""
+                <step name="{step.Name}" round="{step.Round ?? 0}">
+                <diff>
+                {(text.Length > 0 ? text : "(This step left no change to read.)")}
+                </diff>
+                </step>
+                """);
+        }
+
+        if (!logged)
+        {
+            LogHanded(run, run.Steps[position], 0, 0, earlier);
         }
 
         return string.Join(Environment.NewLine, blocks);
     }
 
-    /// <summary>What a Resolve's two sides are called in what the reviewers are handed.</summary>
-    private static readonly string[] MergeSides = ["this run's side", "the base branch's side"];
-
     /// <summary>
-    /// A Resolve's block: what the resolution changed compared with each side of the files the trial
-    /// named, then git's combined diff. The sides come first because the whole change is cut at a
-    /// fixed length from its end, and a resolution that keeps one side whole has no combined diff.
+    /// A Resolve's block: the history of the two sides, what the resolution changed compared with
+    /// each of them, then git's combined diff. The history and the sides come first because the
+    /// whole change is cut at a fixed length from its end, and a resolution that keeps one side
+    /// whole has no combined diff.
     /// </summary>
-    private async Task<string> ResolveBlockAsync(
+    /// <returns>The block, and whether a history was read for it.</returns>
+    private async Task<(string Block, bool Read)> ResolveBlockAsync(
+        Run run,
         RunStep step,
+        RunStep reviewer,
         string combined,
+        int earlier,
         string directory,
         CancellationToken cancellationToken)
     {
         if (step.Commit is not { Length: > 0 } commit)
         {
-            return $"""
+            return ($"""
                 <step name="{step.Name}" round="{step.Round ?? 0}">
                 <diff>
                 (This Resolve's commit was never written, so its change is not shown.)
                 </diff>
                 </step>
-                """;
+                """, false);
         }
 
-        IReadOnlyList<string> sides = step.ConflictedFiles is { Count: > 0 } files
+        IReadOnlyList<string> files = step.ConflictedFiles is { Count: > 0 } recorded ? recorded : [];
+        IReadOnlyList<string> sides = files.Count > 0
             ? await commits.MergeSideChangesAsync(directory, commit, files, cancellationToken)
             : [];
+
+        var history = files.Count > 0
+            ? await HistoryAsync(run, step, $"{commit}^1", $"{commit}^2", files, directory, cancellationToken)
+            : HistoryRead.None;
+
+        if (files.Count > 0)
+        {
+            LogHanded(run, reviewer, history.First, history.Second, earlier);
+        }
 
         var compared = new List<string>();
 
         for (var at = 0; at < sides.Count; at++)
         {
-            var label = at < MergeSides.Length ? MergeSides[at] : $"parent {at + 1}";
+            var label = at < MergeHistoryWords.Sides.Length
+                ? MergeHistoryWords.Sides[at]
+                : $"parent {at + 1}";
             var diff = sides[at].Length > 0
                 ? sides[at]
                 : "(The resolution is exactly this side's version, on these files.)";
@@ -606,13 +661,84 @@ public sealed class StepInstructions(IStepCommits commits, ILogger<StepInstructi
             ? ""
             : string.Join(Environment.NewLine, compared) + Environment.NewLine;
 
-        return $"""
+        var historyText = history.Text.Length == 0
+            ? ""
+            : history.Text + Environment.NewLine;
+
+        return ($"""
             <step name="{step.Name}" round="{step.Round ?? 0}">
-            {sideText}<diff>
+            {sideText}{historyText}<diff>
             {explanation}
             </diff>
             </step>
-            """;
+            """, files.Count > 0);
+    }
+
+    /// <summary>What one history read answered: the block, or nothing, and each side's commit count.</summary>
+    private sealed record HistoryRead(string Text, int First, int Second)
+    {
+        public static readonly HistoryRead None = new("", 0, 0);
+    }
+
+    /// <summary>
+    /// The account of a merge's two sides, or the sentence saying it could not be read.
+    /// </summary>
+    /// <remarks>
+    /// <b>Never throws</b>, except when the step is being cancelled: a history that could not be
+    /// read is logged, and the step runs without it rather than failing over material it was only
+    /// being handed.
+    /// </remarks>
+    private async Task<HistoryRead> HistoryAsync(
+        Run run,
+        RunStep step,
+        string first,
+        string second,
+        IReadOnlyList<string> paths,
+        string directory,
+        CancellationToken cancellationToken)
+    {
+        if (paths.Count == 0)
+        {
+            return HistoryRead.None;
+        }
+
+        try
+        {
+            var history = await commits.MergeHistoryAsync(
+                directory, first, second, paths, MergeHistoryWords.Newest, cancellationToken);
+
+            return new HistoryRead(
+                MergeHistoryWords.Account(history, paths.Count),
+                history.First.Commits,
+                history.Second.Commits);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            logger.LogWarning(
+                ex,
+                "Run {RunId} could not read the history of the two sides for {Step}; it is handed on without it",
+                run.Id,
+                step.Name);
+
+            return new HistoryRead(MergeHistoryWords.Unreadable, 0, 0);
+        }
+    }
+
+    /// <summary>One line per hand-off of a side's history or the run's earlier findings.</summary>
+    private void LogHanded(Run run, RunStep step, int first, int second, int earlier)
+    {
+        if (first == 0 && second == 0 && earlier == 0)
+        {
+            return;
+        }
+
+        logger.LogInformation(
+            "Run {RunId} handed {Step} {First} and {Second} commits from the two sides of its merge and {Earlier} earlier findings",
+            run.Id,
+            step.Name,
+            first,
+            second,
+            earlier);
     }
 
     /// <summary>

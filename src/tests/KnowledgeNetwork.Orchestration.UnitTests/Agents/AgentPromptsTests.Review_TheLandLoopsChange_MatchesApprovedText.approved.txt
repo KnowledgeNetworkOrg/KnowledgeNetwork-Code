@@ -24,7 +24,7 @@ This is what the agent step before this one said:
 the previous
 </previous-step>
 
-This is what the Land loop changed after the reviews signed off, as a diff. A Resolve's change is git's combined diff, which is empty when the resolution keeps one side whole. Where its conflicted files were recorded, each Resolve also shows what it changed compared with this run's side and with the base branch's side, for those files:
+This is what the Land loop changed after the reviews signed off, as a diff. A Resolve's change is git's combined diff, which is empty when the resolution keeps one side whole. Where its conflicted files were recorded, each Resolve also shows the commits each side gained since the merge for those files, and what it changed compared with this run's side and with the base branch's side:
 
 <change>
 the change

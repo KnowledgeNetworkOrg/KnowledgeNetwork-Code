@@ -434,6 +434,47 @@ public sealed class StepCommitsTests : StepCommitsContract
     }
 
     [NeedsGitFact]
+    public async Task MergeHistoryAsync_AMergeOpenOnAConflict_ReadsHeadAndMergeHeadAsTheRunAndBaseSides()
+    {
+        // The two sides of a merge are read by the symmetric range, so the reader needs no merge
+        // base: HEAD is this run's side, MERGE_HEAD the base branch's, and only commits that
+        // touched the conflicted files are named.
+        using var repository = await TemplateRepository.NewAsync();
+
+        await repository.Git.RunAsync(repository.Path, ["checkout", "-b", "side"]);
+        await repository.WriteAsync("README.md", "base\n");
+        await repository.WriteAsync("src/Reader.cs", "base\n");
+        await repository.Git.RunAsync(repository.Path, ["add", "src/Reader.cs"]);
+        await repository.Git.RunAsync(repository.Path, ["commit", "--all", "--message", "Base (#753)"]);
+        await repository.WriteAsync("src/Reader.cs", "reader\n");
+        await repository.Git.RunAsync(repository.Path, ["add", "src/Reader.cs"]);
+        await repository.Git.RunAsync(repository.Path, ["commit", "--all", "--message", "Base, another file"]);
+        await repository.Git.RunAsync(repository.Path, ["checkout", "main"]);
+        await repository.WriteAsync("README.md", "run\n");
+        await repository.Git.RunAsync(repository.Path, ["commit", "--all", "--message", "Run"]);
+
+        var merge = await repository.Git.TryRunAsync(
+            repository.Path, ["merge", "--no-commit", "--no-ff", "side"]);
+
+        merge.Succeeded.ShouldBeFalse("the two branches were expected to conflict");
+
+        var history = await repository.Commits.MergeHistoryAsync(
+            repository.Path, "HEAD", "MERGE_HEAD", ["README.md"], 6);
+
+        history.First.Commits.ShouldBe(1);
+        history.First.Touching.ShouldBe(1);
+        history.First.Newest.ShouldHaveSingleItem();
+        history.First.Newest[0].Subject.ShouldBe("Run");
+        history.First.Newest[0].Paths.ShouldBe(["README.md"]);
+
+        history.Second.Commits.ShouldBe(2);
+        history.Second.Touching.ShouldBe(1);
+        history.Second.Newest.ShouldHaveSingleItem();
+        history.Second.Newest[0].Subject.ShouldBe("Base (#753)");
+        history.Second.Newest[0].Paths.ShouldBe(["README.md"]);
+    }
+
+    [NeedsGitFact]
     public async Task ChangedPathsAsync_UnusualNamesNewFolderAndDeletion_NamesEachAsOnDiskAndStagesThem()
     {
         // The paths go straight back to git add when a Review's or a Check's leftovers are
