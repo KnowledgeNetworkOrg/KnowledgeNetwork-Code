@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test'
-import { REFRESH_MS, POLL_MS, column, dialog, grown, holdsFocus, openButton, openPopup } from './support/board'
+import { REFRESH_MS, POLL_MS, column, dialog, face, grown, holdsFocus, openButton, openPopup } from './support/board'
 import {
   askingRun,
   board,
@@ -17,6 +17,7 @@ import {
   outsideCardRun,
   OUTSIDE_CARD_TEXT,
   pausedRun,
+  remoteRun,
   reviewedRun,
   runDefaults,
   twoReviewerRun,
@@ -328,6 +329,104 @@ test('A card that has never run shows the steps start would run, none of them ca
     /^review\s*claude reviews$/,
     /^land$/,
   ])
+})
+
+test('A card with a run under way on another computer opens it read-only, with no run button and start still offered', async ({
+  page,
+  app,
+}) => {
+  app.answer('GET', '/api/board/remote-runs', () => ({
+    json: [
+      remoteRun({
+        block: {
+          v: 1,
+          card: 101,
+          state: 'under-way',
+          startedBy: 'cookc',
+          profile: 'team',
+          steps: [
+            {
+              key: 'step-plan-1',
+              name: 'plan',
+              kind: 'Plan',
+              state: 'done',
+              who: 'claude',
+              model: 'sonnet',
+              sentence: 'Planned the change.',
+            },
+            { key: 'step-edit-1', name: 'edit', kind: 'Edit', state: 'running', who: 'claude' },
+          ],
+        },
+      }),
+    ],
+  }))
+  await app.open()
+  // The popup opens over a board that already draws the run, so no start preview is asked for first.
+  await expect(face(page)).toContainText('Running on another computer, started by cookc.')
+  await openPopup(page)
+
+  const popup = dialog(page)
+  const stops = popup.getByRole('tab')
+
+  await expect(popup).toContainText('Running on another computer, started by cookc. Profile: team.')
+  await expect(popup.getByRole('link', { name: /pull request #12/ })).toHaveAttribute(
+    'href',
+    'https://github.com/acme/shop/pull/12',
+  )
+
+  // The other computer's steps stand where a start's planned steps would, the last one picked.
+  await expect(stops).toHaveText([/^the card/, /^plan/, /^edit/])
+  await expect(stops.nth(2)).toHaveAttribute('aria-selected', 'true')
+  await app.settle()
+  expect(app.sent('GET', '/api/workflow')).toHaveLength(0)
+
+  await stops.nth(1).click()
+  await expect(stops.nth(1)).toHaveAttribute('aria-selected', 'true')
+  await expect(popup).toContainText('Planned the change.')
+  await expect(popup).toContainText('sonnet')
+
+  // With the done step picked, only the chip at the top still reads running.
+  await expect(popup.getByText('running', { exact: true })).toHaveCount(1)
+
+  for (const name of [/cancel/, /resume/, /retry/, /pause/, /answer/, /merge/, /discard/]) {
+    await expect(popup.getByRole('button', { name })).toHaveCount(0)
+  }
+
+  await expect(popup.getByRole('button', { name: 'change…', exact: true })).toBeVisible()
+  await expect(popup.getByRole('button', { name: /start/ })).toBeEnabled()
+})
+
+test('A card with a local run and a run on another computer opens the local run', async ({ page, app }) => {
+  app.runs = [reviewedRun(false)]
+  app.answer('GET', '/api/board/remote-runs', () => ({ json: [remoteRun()] }))
+  await app.open()
+  await openPopup(page)
+
+  await expect(dialog(page).getByRole('button', { name: 'cancel run' })).toBeVisible()
+  await expect(dialog(page)).not.toContainText('another computer')
+  await expect(dialog(page).getByRole('link', { name: /pull request #12/ })).toHaveCount(0)
+})
+
+test('A run on another computer with no block draws its line and chip, no steps, and the card’s text', async ({
+  page,
+  app,
+}) => {
+  app.answer('GET', '/api/board/remote-runs', () => ({ json: [remoteRun({ block: undefined })] }))
+  await app.open()
+  await expect(face(page)).toContainText('Running on another computer.')
+  await openPopup(page)
+
+  const popup = dialog(page)
+  const stops = popup.getByRole('tab')
+
+  await expect(popup).toContainText('running')
+  await expect(popup).toContainText('Running on another computer.')
+  await expect(popup.getByRole('link', { name: /pull request #12/ })).toBeVisible()
+  await expect(stops).toHaveCount(1)
+  await expect(stops.first()).toHaveAttribute('aria-selected', 'true')
+  await expect(popup).toContainText('drops the query string')
+  await app.settle()
+  expect(app.sent('GET', '/api/workflow')).toHaveLength(0)
 })
 
 test('At a waiting decision the popup shows what continue anyway would end, under the answer box', async ({

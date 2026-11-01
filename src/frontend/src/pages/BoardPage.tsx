@@ -332,6 +332,7 @@ export function BoardPage({
 
   const openedCard = opened === null || board === null ? undefined : cardOf(board, opened)
   const popupDrawn = openedCard !== undefined
+  const openedRuns = openedCard === undefined ? [] : cardRuns(openedCard, runs)
   const closePopup = (itemId: string) => {
     setOpened(null)
     // The popup gives focus back to what opened it, but a card that changed column while it was
@@ -1488,7 +1489,8 @@ export function BoardPage({
           project={project}
           configured={configured}
           settingsRefusal={settingsRefusal}
-          runs={cardRuns(openedCard, runs)}
+          runs={openedRuns}
+          remoteRun={openedRuns.length === 0 ? remoteRunOf(openedCard, remoteRuns) : null}
           isClosed={isClosed(openedCard)}
           prUrl={doneOf(openedCard).prUrl}
           isWaiting={waiting.includes(openedCard.itemId)}

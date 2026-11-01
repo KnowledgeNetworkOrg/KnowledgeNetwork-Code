@@ -39,6 +39,7 @@ import {
   type DecideAnswer,
   type PullRequestRun,
   type PullRequestRunStep,
+  type RemoteRun,
   type Run,
 } from '../api/runs'
 import { canStartWith, sentChoiceOf, useAgentChoice } from '../hooks/useAgentChoice'
@@ -52,6 +53,7 @@ import { ArchiveButton, SAVING_TITLE } from './ArchiveButton'
 import { JudgeSessions } from './JudgeSessions'
 import { isMerging, mergePullRequest, MERGE_FAILED_TITLE, MERGED_NOT_MOVED_TITLE } from './mergePullRequest'
 import { ConfirmationText, RunChoices } from './RunChoices'
+import { cardRemoteRun, remoteRunLine } from './board/cardParts'
 import { RunStartNote } from './board/RunPanelCard'
 import { StepStop } from './StepStop'
 import {
@@ -166,6 +168,25 @@ function PrStepDetail({
   )
 }
 
+function RemoteRunNote({ remote }: { remote: RemoteRun }) {
+  const profile = remote.block?.profile?.trim()
+
+  return (
+    <p className="mb-3 text-[13px] leading-relaxed text-ink-2">
+      {remoteRunLine(remote)}
+      {profile ? ` Profile: ${profile}.` : ''}{' '}
+      <a
+        href={remote.url}
+        target="_blank"
+        rel="noreferrer"
+        className="font-medium text-ink-accent hover:text-primary"
+      >
+        pull request #{remote.pullRequest}
+      </a>
+    </p>
+  )
+}
+
 /**
  * A card opened over the board: its issue and its run as a pipeline, one stop at a time, and the
  * buttons the card's state allows.
@@ -179,6 +200,7 @@ export function OpenedCard({
   configured,
   settingsRefusal,
   runs: storedRuns,
+  remoteRun = null,
   isClosed,
   prUrl,
   isWaiting,
@@ -205,6 +227,8 @@ export function OpenedCard({
   settingsRefusal?: string | null
   /** The card's own runs, every one of them. */
   runs: Run[]
+  /** A run on another computer, drawn read-only on an open card for as long as this computer holds none of its own. */
+  remoteRun?: RemoteRun | null
   isClosed: boolean
   /** A done card's pull request: the footer leaves out its own GitHub link when the two are one. */
   prUrl?: string
@@ -304,10 +328,17 @@ export function OpenedCard({
   // moves them off a stop: even a finished run here may not be the one that merged.
   const asking = isClosed && prBlock === undefined && mergedHere === null
 
+  // A run on another computer is drawn from its block as a done card draws its pull request's. A
+  // state the board cannot paint draws nothing here either, as on the card's face.
+  const remoteDrawn =
+    !isClosed && storedRuns.length === 0 && remoteRun !== null ? cardRemoteRun(remoteRun) : undefined
+  const remote = remoteDrawn === undefined ? null : remoteRun
+  const shownBlock = prRun ?? (remote?.block ? paintable(remote.block) : null)
+
   // Null is the run the card stands on: the pull request's when this computer has no record of it,
-  // and otherwise the latest.
+  // another computer's run when it has none of its own, and otherwise the latest.
   const [viewedId, setViewedId] = useState<string | null>(null)
-  const showingPr = prRun !== null && viewedId === null
+  const showingPr = shownBlock !== null && viewedId === null
   const viewed =
     showingPr || (asking && viewedId === null) ? undefined : (runs.find((run) => run.id === viewedId) ?? latest)
   const viewing = viewed !== undefined && (prRun !== null || viewed.id !== latest?.id)
@@ -315,7 +346,7 @@ export function OpenedCard({
   // The reader's stop is kept while the run moves on, and never taken back; a different run starts
   // over at its own current stop.
   const viewedKey = showingPr ? PR_RUN : (viewed?.id ?? null)
-  const current = showingPr ? prCurrentStop(prRun) : currentStop(viewed)
+  const current = showingPr ? prCurrentStop(shownBlock) : currentStop(viewed)
   const [picked, setPicked] = useState(() => ({ run: viewedKey, key: current }))
   const selected = picked.run === viewedKey ? picked.key : current
   const position = positionOf(viewed, selected)
@@ -369,14 +400,14 @@ export function OpenedCard({
   const judgeSessions = useJudgeSessions(viewed, `${finished}:${attempts}`, hidden)
   const issue = useIssueCard(card.repository, card.number)
 
-  const prStep = showingPr ? prRun.steps.find((one) => one.key === selected) : undefined
+  const prStep = showingPr ? shownBlock.steps.find((one) => one.key === selected) : undefined
 
   const runState = latest === undefined ? null : CardRunState(latest)
-  const state = isClosed ? 'done' : (runState ?? 'none')
+  const state = isClosed ? 'done' : (runState ?? remoteDrawn?.state ?? 'none')
 
   // Asked only where a start can be made: the agents are asked each time, which costs.
   const startable = !isClosed && (latest === undefined || ended(latest.state))
-  const beforeRun = startable && viewed === undefined
+  const beforeRun = startable && viewed === undefined && remote === null
   const workflow = useWorkflow(beforeRun)
   const {
     agents,
@@ -970,8 +1001,10 @@ export function OpenedCard({
         }
         pipeline={
           <>
+            {remote !== null && <RemoteRunNote remote={remote} />}
+
             <Pipeline
-              steps={beforeRun ? plannedStops : showingPr ? prStopsOf(prRun) : stopsOf(viewed)}
+              steps={beforeRun ? plannedStops : showingPr ? prStopsOf(shownBlock) : stopsOf(viewed)}
               selected={selected}
               onSelect={pick}
             />
@@ -1030,7 +1063,7 @@ export function OpenedCard({
             }}
           />
         ) : prStep !== undefined ? (
-          <PrStepDetail step={prStep} review={prRun?.review} assumptions={prRun?.assumptions} />
+          <PrStepDetail step={prStep} review={shownBlock?.review} assumptions={shownBlock?.assumptions} />
         ) : (
           text
         )}
