@@ -10,9 +10,11 @@ import {
   failedRun,
   finishedRun,
   mergeableRun,
+  NOW,
   pausedRun,
   progress,
   projectProfile,
+  remoteRun,
   run,
   runDefaults,
   settings,
@@ -1713,4 +1715,56 @@ test('GitHub coming back while the popup shows gives retry and discard back', as
   await app.settle()
   await expect(retry).toBeEnabled()
   await expect(discard).toBeEnabled()
+})
+
+test('A card with no local run draws another computer’s run and offers no cancel', async ({ page, app }) => {
+  // The run is under way elsewhere: the card says so with its chip, its steps and the login, and has
+  // no button because a run has one writer, the computer that ran it.
+  app.answer('GET', '/api/board/remote-runs', () => ({ json: [remoteRun()] }))
+  await app.open()
+
+  await expect(face(page)).toContainText('running')
+  await expect(face(page).getByRole('img', { name: /plan done, edit running/ })).toBeVisible()
+  await expect(face(page)).toContainText('Running on another computer, started by cookc.')
+
+  await face(page).click()
+
+  await expect(grown(page)).toContainText('Running on another computer, started by cookc.')
+  await expect(grown(page).getByRole('button', { name: /cancel run/ })).toHaveCount(0)
+})
+
+test('A card with a local run draws it, not another computer’s newer one', async ({ page, app }) => {
+  app.runs = [run('Working', progress(workflow(), 2))]
+  app.answer('GET', '/api/board/remote-runs', () => ({ json: [remoteRun()] }))
+  await app.open()
+
+  await expect(face(page)).toContainText('claude: implementing')
+  await expect(face(page)).not.toContainText('another computer')
+})
+
+test('A failed read of another computer’s runs keeps the last answer drawn', async ({ page, app }) => {
+  // The board keeps polling, but its remote-runs read may fail: the last good runs stay on screen
+  // until a later read replaces them.
+  let boardReads = 0
+  let failures = 0
+  let failing = false
+  app.answer('GET', '/api/board', () => {
+    boardReads += 1
+    return { json: { ...app.board, fetchedAt: new Date(NOW + boardReads * 1000).toISOString() } }
+  })
+  app.answer('GET', '/api/board/remote-runs', () => {
+    if (!failing) return { json: [remoteRun()] }
+
+    failures += 1
+    return { status: 502, json: { error: 'no' } }
+  })
+  await app.open()
+  await expect(face(page)).toContainText('Running on another computer, started by cookc.')
+
+  failing = true
+  await page.clock.runFor(REFRESH_MS)
+  await app.settle()
+
+  await expect.poll(() => failures).toBeGreaterThan(0)
+  await expect(face(page)).toContainText('Running on another computer, started by cookc.')
 })

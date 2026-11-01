@@ -22,6 +22,7 @@ public class BoardController(
     IBoardStatusWriter boardWriter,
     IGitHubIssueReader issues,
     IPullRequestRunReader pullRequestRuns,
+    IRemoteRunReader remoteRuns,
     ListedBoards boards,
     ILogger<BoardController> logger) : ControllerBase
 {
@@ -352,6 +353,38 @@ public class BoardController(
         catch (GitHubCliException ex)
         {
             logger.LogWarning(ex, "Could not read the run block for {Owner}/{Name}#{Number}", owner, name, number);
+            return StatusCode(StatusCodes.Status502BadGateway, new { error = ex.Message });
+        }
+    }
+
+    /// <summary>
+    /// The runs on other computers, read from the run pull requests of the board's repositories.
+    /// Read-only: a run has one writer, the computer that ran it.
+    /// </summary>
+    [HttpGet("remote-runs")]
+    [ProducesResponseType(typeof(IReadOnlyList<RemoteRun>), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status502BadGateway)]
+    public async Task<ActionResult<IReadOnlyList<RemoteRun>>> GetRemoteRuns(
+        [FromQuery] string[]? repository,
+        CancellationToken cancellationToken)
+    {
+        var repositories = (repository ?? [])
+            .Where(RepositoryName.IsOwnerSlashName)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        if (repositories.Count == 0)
+        {
+            return Ok(Array.Empty<RemoteRun>());
+        }
+
+        try
+        {
+            return Ok(await remoteRuns.ReadAsync(repositories, cancellationToken));
+        }
+        catch (GitHubCliException ex)
+        {
+            logger.LogWarning(ex, "Could not read the run pull requests from GitHub.");
             return StatusCode(StatusCodes.Status502BadGateway, new { error = ex.Message });
         }
     }

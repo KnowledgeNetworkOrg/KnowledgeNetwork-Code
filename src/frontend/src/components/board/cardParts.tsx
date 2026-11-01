@@ -7,10 +7,18 @@ import {
   type IssueCardRun,
   type PipelineStep,
 } from '../../ds/components'
-import { STAGE_LABEL, type Run, type RunStep, type RunStepKind } from '../../api/runs'
-import type { BoardCard } from '../../api/board'
+import {
+  STAGE_LABEL,
+  type RemoteRun,
+  type RemoteRunState,
+  type Run,
+  type RunStep,
+  type RunStepKind,
+} from '../../api/runs'
+import type { BoardCard, ProjectBoard } from '../../api/board'
 import type { SentChoice } from '../../hooks/useHeldStart'
 import { composedState, foldedReviewSteps } from '../reviewStops'
+import { paintable, prStopsOf } from '../openedCardParts'
 
 /** What a click on a card can do, so the page owns every change and the cards only ask. */
 export interface CardActions {
@@ -67,6 +75,81 @@ export const cardRun = (run: Run): (IssueCardRun & { steps: PipelineStep[] }) | 
     line: runLine(run),
     ...(run.state !== 'Queued' && { startedAt: new Date(run.startedAt).getTime() }),
   }
+}
+
+/** An open issue card: the only card another computer's run is drawn on. */
+const openIssueCard = (card: BoardCard): card is BoardCard & { number: number; repository: string } =>
+  card.state === 'OPEN' && !card.isPullRequest && card.number !== null && card.repository !== null
+
+/** The repositories of the board's open issue cards, each once. */
+export const remoteRunRepositories = (board: ProjectBoard): string[] => {
+  const seen = new Set<string>()
+  const repositories: string[] = []
+
+  for (const column of board.columns) {
+    for (const card of column.cards) {
+      if (!openIssueCard(card)) continue
+      const key = card.repository.toLowerCase()
+      if (seen.has(key)) continue
+      seen.add(key)
+      repositories.push(card.repository)
+    }
+  }
+
+  return repositories
+}
+
+/** The run on another computer that a card draws, or null when the card is closed, a pull request, or a draft. */
+export const remoteRunOf = (card: BoardCard, remoteRuns: RemoteRun[]): RemoteRun | null => {
+  if (!openIssueCard(card)) return null
+
+  return (
+    remoteRuns.find((run) => run.repository === card.repository && run.card === card.number) ?? null
+  )
+}
+
+const REMOTE_CHIP: Record<RemoteRunState, IssueCardRun['state']> = {
+  'under-way': 'running',
+  'waiting-on-a-person': 'asks',
+  failed: 'failed',
+  cancelled: 'cancelled',
+  interrupted: 'interrupted',
+  finished: 'ready',
+}
+
+/**
+ * Another computer's run as the card draws it. No started or last-activity time: the block carries
+ * no time, so the card shows no clock and never calls the run quiet.
+ */
+export const cardRemoteRun = (
+  remote: RemoteRun,
+): (IssueCardRun & { steps: PipelineStep[] }) | undefined => {
+  const state = Object.hasOwn(REMOTE_CHIP, remote.state) ? REMOTE_CHIP[remote.state] : undefined
+  if (state === undefined) return undefined
+
+  return {
+    state,
+    ...(remote.state === 'finished' && { label: `PR #${remote.pullRequest}` }),
+    steps: remote.block ? prStopsOf(paintable(remote.block)) : [],
+    line: remoteRunLine(remote),
+  }
+}
+
+const REMOTE_LINE: Record<RemoteRunState, string> = {
+  'under-way': 'Running on another computer',
+  'waiting-on-a-person': 'Waiting for a person on another computer',
+  failed: 'Failed on another computer',
+  cancelled: 'Cancelled on another computer',
+  interrupted: 'Interrupted on another computer',
+  finished: 'Finished on another computer',
+}
+
+/** What another computer's run is doing and who started it, never which computer. */
+export const remoteRunLine = (remote: RemoteRun): string => {
+  const sentence = REMOTE_LINE[remote.state] ?? 'Running on another computer'
+  const login = remote.block?.startedBy?.trim()
+
+  return login ? `${sentence}, started by ${login}.` : `${sentence}.`
 }
 
 // The two reviewers of one round are one stop here too, as they are on the rail.

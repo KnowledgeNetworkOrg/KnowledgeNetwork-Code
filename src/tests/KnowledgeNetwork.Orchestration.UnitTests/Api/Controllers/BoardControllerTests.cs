@@ -264,6 +264,97 @@ public sealed class BoardControllerTests
         await client.Received(1).GetProjectsAsync("acme", Arg.Any<CancellationToken>());
     }
 
+    [Fact]
+    public async Task GetRemoteRuns_TwoRepositories_ReturnsWhatTheReaderGave()
+    {
+        RemoteRun[] runs =
+        [
+            new()
+            {
+                Repository = "acme/shop",
+                Card = 12,
+                PullRequest = 40,
+                Url = "https://github.com/acme/shop/pull/40",
+                Draft = true,
+                Closed = false,
+                Branch = "run/12-query-string",
+                UpdatedAt = DateTimeOffset.Parse("2026-11-01T10:00:00Z"),
+                State = "under-way",
+            },
+        ];
+        var reader = Substitute.For<IRemoteRunReader>();
+        reader.ReadAsync(
+                Arg.Is<IReadOnlyList<string>>(repositories =>
+                    repositories.SequenceEqual(new[] { "acme/shop", "acme/lib" })),
+                Arg.Any<CancellationToken>())
+            .Returns(runs);
+        var controller = ControllerWith(
+            Substitute.For<IGitHubBoardClient>(),
+            BoardList(),
+            reader);
+
+        var result = await controller.GetRemoteRuns(["acme/shop", "acme/lib"], CancellationToken.None);
+
+        result.Result.ShouldBeOfType<OkObjectResult>().Value.ShouldBeAssignableTo<IReadOnlyList<RemoteRun>>()
+            .ShouldBe(runs);
+    }
+
+    [Fact]
+    public async Task GetRemoteRuns_GitHubFails_Returns502WithItsSentence()
+    {
+        var reader = Substitute.For<IRemoteRunReader>();
+        reader.ReadAsync(Arg.Any<IReadOnlyList<string>>(), Arg.Any<CancellationToken>())
+            .Returns(Task.FromException<IReadOnlyList<RemoteRun>>(new GitHubCliException("no access")));
+        var controller = ControllerWith(
+            Substitute.For<IGitHubBoardClient>(),
+            BoardList(),
+            reader);
+
+        var result = await controller.GetRemoteRuns(["acme/shop"], CancellationToken.None);
+
+        var answer = result.Result.ShouldBeOfType<ObjectResult>();
+
+        answer.StatusCode.ShouldBe(502);
+        answer.Value!.GetType().GetProperty("error")!.GetValue(answer.Value).ShouldBe("no access");
+    }
+
+    [Fact]
+    public async Task GetRemoteRuns_NoRepository_AsksNothing()
+    {
+        var reader = Substitute.For<IRemoteRunReader>();
+        var controller = ControllerWith(
+            Substitute.For<IGitHubBoardClient>(),
+            BoardList(),
+            reader);
+
+        var result = await controller.GetRemoteRuns([], CancellationToken.None);
+
+        result.Result.ShouldBeOfType<OkObjectResult>().Value.ShouldBeAssignableTo<IReadOnlyList<RemoteRun>>()
+            .ShouldBeEmpty();
+        await reader.DidNotReceive().ReadAsync(
+            Arg.Any<IReadOnlyList<string>>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task GetRemoteRuns_RepositoryNotOwnerSlashName_IsLeftOut()
+    {
+        var reader = Substitute.For<IRemoteRunReader>();
+        reader.ReadAsync(Arg.Any<IReadOnlyList<string>>(), Arg.Any<CancellationToken>())
+            .Returns(Array.Empty<RemoteRun>());
+        var controller = ControllerWith(
+            Substitute.For<IGitHubBoardClient>(),
+            BoardList(),
+            reader);
+
+        await controller.GetRemoteRuns(
+            ["not-a-repository", "acme/shop/extra", " acme/shop", "acme/shop"],
+            CancellationToken.None);
+
+        await reader.Received(1).ReadAsync(
+            Arg.Is<IReadOnlyList<string>>(repositories => repositories.SequenceEqual(new[] { "acme/shop" })),
+            Arg.Any<CancellationToken>());
+    }
+
     private static ProjectBoard Board() => new()
     {
         ProjectId = "PVT_board",
@@ -292,12 +383,16 @@ public sealed class BoardControllerTests
             client,
             ListedBoardsBuilder.Listing(listed.Length == 0 ? new[] { Entry("acme", 1) } : listed));
 
-    private static BoardController ControllerWith(IGitHubBoardClient client, ListedBoards boards) =>
+    private static BoardController ControllerWith(
+        IGitHubBoardClient client,
+        ListedBoards boards,
+        IRemoteRunReader? remote = null) =>
         new(
             client,
             Substitute.For<IBoardStatusWriter>(),
             Substitute.For<IGitHubIssueReader>(),
             Substitute.For<IPullRequestRunReader>(),
+            remote ?? Substitute.For<IRemoteRunReader>(),
             boards,
             NullLogger<BoardController>.Instance);
 }

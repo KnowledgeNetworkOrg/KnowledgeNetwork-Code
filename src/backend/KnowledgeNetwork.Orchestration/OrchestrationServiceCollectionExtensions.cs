@@ -168,6 +168,10 @@ public static class OrchestrationServiceCollectionExtensions
         // because it keeps the block it read and a merged description does not change.
         services.AddSingleton<IPullRequestRunReader, PullRequestRunReader>();
 
+        // Another computer's runs, read from the board's repositories. One instance, because its
+        // 15-second store is shared by every open tab.
+        services.AddSingleton<IRemoteRunReader, RemoteRunReader>();
+
         // Publishing what the other steps built: the branch pushed, the pull request opened.
         services.AddSingleton<ILandingStep, LandingStep>();
 

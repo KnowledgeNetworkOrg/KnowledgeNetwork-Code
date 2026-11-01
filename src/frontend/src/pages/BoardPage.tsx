@@ -63,6 +63,7 @@ import {
 } from '../api/runs'
 import { messageOf, reasonOf } from '../api/http'
 import { useBoardRead } from '../hooks/useBoardRead'
+import { useRemoteRuns } from '../hooks/useRemoteRuns'
 import { useNotice } from '../hooks/useNotice'
 import { useSignedInLogin } from '../hooks/useSignedInLogin'
 import type { SentChoice } from '../hooks/useHeldStart'
@@ -72,11 +73,13 @@ import { otherHolders } from '../components/otherHolders'
 import { OpenedCard } from '../components/OpenedCard'
 import { ColumnCard } from '../components/board/ColumnCard'
 import {
+  cardRemoteRun,
   cardRun,
   cardRuns,
   doneOf,
   hasIssue,
   isClosed,
+  remoteRunOf,
   type CardActions,
 } from '../components/board/cardParts'
 import {
@@ -248,6 +251,9 @@ export function BoardPage({
     onOffline,
     onMissingProject: () => onProject(null),
   })
+
+  // The board's own read says when to ask again; hidden, the remote runs have no reason to poll.
+  const remoteRuns = useRemoteRuns(read, active)
 
   // A mark lives only until its run has ended (or gone): the cancel's own answer does not carry a
   // new run, so the polled list is what says the work came to rest.
@@ -618,8 +624,11 @@ export function BoardPage({
   // The card in hand draws its face exactly as the column does, run and all.
   const faceRun = (card: BoardCard) => {
     const run = CardRunOf(card, runs)
+    if (run !== null) return cardRun(run)
 
-    return run === null ? undefined : cardRun(run)
+    const remote = remoteRunOf(card, remoteRuns)
+
+    return remote === null ? undefined : cardRemoteRun(remote)
   }
 
   // A move still saving draws its card closed before the issue is, and a close that failed must
@@ -1289,6 +1298,7 @@ export function BoardPage({
         column={column}
         index={spot?.index ?? 0}
         runs={runs}
+        remoteRuns={remoteRuns}
         filter={filter}
         isGrown={card.itemId === grown}
         isChoosing={choosing}
@@ -1373,6 +1383,7 @@ export function BoardPage({
                       column={index}
                       index={at}
                       runs={runs}
+                      remoteRuns={remoteRuns}
                       filter={filter}
                       isGrown={card.itemId === grown}
                       isChoosing={choosing}

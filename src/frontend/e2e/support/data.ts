@@ -9,6 +9,7 @@ import type { BoardCard, ProjectBoard } from '../../src/api/board'
 import type {
   DecideAnswer,
   JudgeSession,
+  RemoteRun,
   Run,
   RunPause,
   RunPerformer,
@@ -276,6 +277,35 @@ export const mergeableRun = () =>
 /** A run that stopped at its edit, with the working copy still there to retry from. */
 export const failedRun = () =>
   run('Failed', progress(workflow(), 2, 'Failed'), { finishedAt: before(30) })
+
+/**
+ * Another computer's run pull request, as the remote-runs read answers it. Under way on this
+ * card's branch, with the block #598 writes at the end of the description.
+ */
+export function remoteRun(over: Partial<RemoteRun> = {}): RemoteRun {
+  return {
+    repository: 'acme/shop',
+    card: 101,
+    pullRequest: 12,
+    url: 'https://github.com/acme/shop/pull/12',
+    draft: true,
+    closed: false,
+    branch: 'run/101-query-string',
+    updatedAt: before(60),
+    state: 'under-way',
+    block: {
+      v: 1,
+      card: 101,
+      state: 'under-way',
+      startedBy: 'cookc',
+      steps: [
+        { key: 'step-plan-1', name: 'plan', kind: 'Plan', state: 'done' },
+        { key: 'step-edit-1', name: 'edit', kind: 'Edit', state: 'running' },
+      ],
+    },
+    ...over,
+  }
+}
 
 /** A run waiting at a person's step, which only an answer moves. */
 export const askingRun = () => {

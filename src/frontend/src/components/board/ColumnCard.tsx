@@ -7,10 +7,19 @@ import {
   type BoardFilter,
 } from '../../ds/components'
 import type { BoardCard } from '../../api/board'
-import { canCancel, cancelWaitsOffline, canResume, type Run } from '../../api/runs'
+import { canCancel, cancelWaitsOffline, canResume, type RemoteRun, type Run } from '../../api/runs'
 import { ArchiveButton } from '../ArchiveButton'
 import { RunPanelCard, RunStartNote } from './RunPanelCard'
-import { cardRun, cardRuns, doneOf, hasIssue, isClosed, type CardActions } from './cardParts'
+import {
+  cardRemoteRun,
+  cardRun,
+  cardRuns,
+  doneOf,
+  hasIssue,
+  isClosed,
+  remoteRunOf,
+  type CardActions,
+} from './cardParts'
 
 /** A card on the board: its face, or grown in the same place, or the Run panel in place of that. */
 export function ColumnCard({
@@ -21,6 +30,7 @@ export function ColumnCard({
   column,
   index,
   runs,
+  remoteRuns,
   filter,
   isGrown,
   isChoosing,
@@ -42,6 +52,8 @@ export function ColumnCard({
   column: number
   index: number
   runs: Run[]
+  /** The runs other computers hold, drawn only when this card has no local run. */
+  remoteRuns: RemoteRun[]
   filter: BoardFilter
   isGrown: boolean
   isChoosing: boolean
@@ -57,7 +69,9 @@ export function ColumnCard({
 }) {
   const closed = isClosed(card)
   const run = CardRunOf(card, runs)
-  const drawn = run === null ? undefined : cardRun(run)
+  // A local run wins in every state, even when another computer's is newer.
+  const remote = run === null ? remoteRunOf(card, remoteRuns) : null
+  const drawn = run !== null ? cardRun(run) : remote !== null ? cardRemoteRun(remote) : undefined
 
   // "Cancel run" is wired only where the server would accept it. Publishing is short, and half of it
   // is worse. A paused run, or one at a gate, has no agent going, and cancelling it closes its

@@ -667,6 +667,12 @@ export interface PullRequestRunReview {
 export interface PullRequestRun {
   v: number
   card?: number
+  /** One of the six words the run block uses, when it carries one. */
+  state?: string
+  /** The GitHub login read when the run started; absent when it could not be read. */
+  startedBy?: string
+  /** The profile's name; absent when the run has none. */
+  profile?: string
   steps: PullRequestRunStep[]
   review?: PullRequestRunReview
   assumptions?: string[]
@@ -674,11 +680,47 @@ export interface PullRequestRun {
   pullRequest?: number
 }
 
+/** The six words a run block uses for a run's state. */
+export type RemoteRunState =
+  | 'under-way'
+  | 'waiting-on-a-person'
+  | 'failed'
+  | 'cancelled'
+  | 'interrupted'
+  | 'finished'
+
+/** A run pull request on GitHub, as another computer's board draws it. Mirrors the server's `RemoteRun`. */
+export interface RemoteRun {
+  /** GitHub's `nameWithOwner` of the repository the pull request is in. */
+  repository: string
+  /** The card in the branch's name, `run/<n>-...`. */
+  card: number
+  pullRequest: number
+  url: string
+  draft: boolean
+  closed: boolean
+  branch: string
+  updatedAt: string
+  state: RemoteRunState
+  block?: PullRequestRun
+}
+
 /** The run block a card's pull request carries, or null when it carries none. */
 export const fetchPullRequestRun = (repository: string, number: number, signal?: AbortSignal) =>
   request<PullRequestRun | null>(`/api/board/cards/${repository}/${number}/pull-request-run`, {
     signal,
   }).then((block) => block ?? null)
+
+/**
+ * The runs on other computers, read from the run pull requests of these repositories.
+ * Read-only: a run has one writer, the computer that ran it.
+ */
+export const fetchRemoteRuns = (repositories: string[], signal?: AbortSignal) => {
+  const search = new URLSearchParams()
+  for (const repository of repositories) search.append('repository', repository)
+
+  return request<RemoteRun[]>(`/api/board/remote-runs?${search.toString()}`, { signal })
+}
 
 /** Where a run took one of its values from. */
 export type ValueSource = 'RunChoices' | 'Override' | 'Profile' | 'ShippedProfile' | 'Automatic'
