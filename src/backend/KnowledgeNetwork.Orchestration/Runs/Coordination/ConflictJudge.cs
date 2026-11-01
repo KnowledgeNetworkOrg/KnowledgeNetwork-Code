@@ -273,6 +273,15 @@ public sealed class ConflictJudge(
                 logger.LogWarning(ex, "Run {RunId} could not write the numbers for judge session {Session}", run.Id, number);
             }
 
+            try
+            {
+                await JudgeFindingsFile.WriteFileAsync(run, folder, cancellationToken);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+            {
+                logger.LogWarning(ex, "Run {RunId} could not write the findings for judge session {Session}", run.Id, number);
+            }
+
             if (moment is JudgeMoment.AfterRound or JudgeMoment.BeforeLand)
             {
                 try
@@ -512,7 +521,12 @@ public sealed class ConflictJudge(
 
             var (open, low) = FindingsLedger.RequiredOpen(run);
 
-            return numbers with { OpenFindings = open, LowestOpenFindings = low };
+            return numbers with
+            {
+                OpenFindings = open,
+                LowestOpenFindings = low,
+                ReturnsToTheTests = BlockReturns.Count(run),
+            };
         }
         catch (Exception ex)
         {
@@ -596,13 +610,6 @@ public sealed class ConflictJudge(
             logger.LogWarning(ex, "A conflict judge run folder could not be removed at {Folder}", folder);
         }
     }
-
-    private static string? LoopWord(RunStepOrigin? loop) => loop switch
-    {
-        RunStepOrigin.ReviewLoop => "review",
-        RunStepOrigin.LandLoop => "land",
-        _ => null,
-    };
 
     private async Task<TaskBrief> SafeBriefAsync(Run run, CancellationToken cancellationToken) =>
         OutsideCardApproval.ForAgents(run, await ReadBriefAsync(run, cancellationToken));
@@ -1094,7 +1101,7 @@ public sealed class ConflictJudge(
                 name = followed.Name,
                 kind = followed.Kind,
             },
-            loop = LoopWord(loop),
+            loop = StepNaming.LoopWord(loop),
             round,
             level = (string?)null,
             picks = new
@@ -1108,6 +1115,7 @@ public sealed class ConflictJudge(
                 roundsSinceLastDecision = numbers.RoundsSinceLastDecision,
                 openFindings = numbers.OpenFindings,
                 lowestOpenFindings = numbers.LowestOpenFindings,
+                returnsToTheTests = numbers.ReturnsToTheTests,
                 runCostSoFar = numbers.RunCostSoFar,
                 stepsWithoutCost = numbers.StepsWithoutCost,
             },

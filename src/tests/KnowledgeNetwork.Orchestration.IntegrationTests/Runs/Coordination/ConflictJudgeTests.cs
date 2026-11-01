@@ -61,6 +61,7 @@ public sealed class ConflictJudgeTests : IDisposable
         json.RootElement.GetProperty("moment").GetString().ShouldBe("afterRound");
         json.RootElement.GetProperty("outcome").GetString().ShouldBe("done");
         json.RootElement.GetProperty("numbers").GetProperty("openFindings").ValueKind.ShouldBe(JsonValueKind.Null);
+        json.RootElement.GetProperty("numbers").GetProperty("returnsToTheTests").ValueKind.ShouldBe(JsonValueKind.Null);
 
         var situations = json.RootElement.GetProperty("situations");
 
@@ -612,10 +613,11 @@ public sealed class ConflictJudgeTests : IDisposable
     }
 
     [Fact]
-    public async Task RunAsync_ABlockRun_HandsTheJudgeTheOpenAndLowCounts()
+    public async Task RunAsync_ABlockRun_HandsTheJudgeTheReturnsToTheTestsInBothFiles()
     {
         // A block run's numbers come from the ledger: the Check's failure keeps one open at its
-        // round end, and the Review's finding makes the open count two by the last step.
+        // round end, and the Review's finding makes the open count two by the last step. The second
+        // Check after the Review is the block's one return to its tests.
         var folder = NewFolder();
         string? written = null;
         var (judge, store, _, _) = Make(folder, _ => new ScriptedAgent(request =>
@@ -632,6 +634,7 @@ public sealed class ConflictJudgeTests : IDisposable
                 StepBuilder.Of(RunStepKind.Edit),
                 StepBuilder.Check().InStage(RunStage.Review).InTheBlock(RunStepBlockPart.Tests),
                 StepBuilder.Review().InStage(RunStage.Review).InTheBlock(RunStepBlockPart.Reviews),
+                StepBuilder.Check().InStage(RunStage.Review).InTheBlock(RunStepBlockPart.Tests),
                 StepBuilder.Of(RunStepKind.Land))
             .Identified("a3f21b9c")
             .JudgedBy("claude", "haiku")
@@ -676,16 +679,75 @@ public sealed class ConflictJudgeTests : IDisposable
 
         store.Add(run);
 
-        await judge.RunAsync(run.Id, JudgeMoment.BeforeLand, 4, null);
+        await judge.RunAsync(run.Id, JudgeMoment.BeforeLand, 5, null);
 
         using var file = JsonDocument.Parse(written!);
+        using var report = JsonDocument.Parse(await File.ReadAllTextAsync(SingleReport(folder)));
 
         file.RootElement.GetProperty("openFindings").GetInt32().ShouldBe(2);
         file.RootElement.GetProperty("lowestOpenFindings").GetInt32().ShouldBe(1);
+        file.RootElement.GetProperty("returnsToTheTests").GetInt32().ShouldBe(1);
+        report.RootElement.GetProperty("numbers").GetProperty("returnsToTheTests").GetInt32().ShouldBe(1);
     }
 
     [Fact]
-    public async Task RunAsync_TheNumbersFile_HoldsAllFiveFields()
+    public async Task RunAsync_ARunWithFindings_HandsTheJudgeTheFindingsFile()
+    {
+        var folder = NewFolder();
+        string? findings = null;
+        string? judgeFolder = null;
+        var (judge, store, _, _) = Make(folder, _ => new ScriptedAgent(request =>
+        {
+            judgeFolder = request.WorkingDirectory;
+            var path = Path.Combine(request.WorkingDirectory, "findings.json");
+            findings = File.Exists(path) ? File.ReadAllText(path) : null;
+
+            return Task.FromResult<IReadOnlyList<AgentEvent>>(
+                [new AgentRunFinished(AgentOutcome.Succeeded, "judged", TimeSpan.FromSeconds(2), 3, 0.1m, "session")]);
+        }));
+
+        var run = RunBuilder.WithSteps(
+                StepBuilder.Of(RunStepKind.Prepare),
+                StepBuilder.Of(RunStepKind.Plan),
+                StepBuilder.Of(RunStepKind.Edit),
+                StepBuilder.Check().InStage(RunStage.Review).InTheBlock(RunStepBlockPart.Tests),
+                StepBuilder.Review().InStage(RunStage.Review).InTheBlock(RunStepBlockPart.Reviews),
+                StepBuilder.Of(RunStepKind.Land))
+            .Identified("a3f21b9c")
+            .JudgedBy("claude", "haiku")
+            .Build()
+            .WithStep(4, step => step with
+            {
+                Findings = new StepFindings
+                {
+                    Reports =
+                    [
+                        new FindingReport
+                        {
+                            Id = "R1-1",
+                            Bucket = FindingBucket.MustFix,
+                            What = "The writer does not flush.",
+                            File = "src/Writer.cs",
+                            Line = 3,
+                            Breaks = "The card asks for flushing.",
+                        },
+                    ],
+                },
+            });
+
+        store.Add(run);
+
+        await judge.RunAsync(run.Id, JudgeMoment.BeforeLand, 4, null);
+
+        using var json = JsonDocument.Parse(findings!);
+
+        json.RootElement.GetArrayLength().ShouldBe(1);
+        json.RootElement[0].GetProperty("id").GetString().ShouldBe("R1-1");
+        Directory.Exists(judgeFolder!).ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task RunAsync_TheNumbersFile_HoldsAllSixFields()
     {
         var folder = NewFolder();
         string? written = null;
@@ -708,6 +770,7 @@ public sealed class ConflictJudgeTests : IDisposable
             "roundsSinceLastDecision",
             "openFindings",
             "lowestOpenFindings",
+            "returnsToTheTests",
             "runCostSoFar",
             "stepsWithoutCost",
         };

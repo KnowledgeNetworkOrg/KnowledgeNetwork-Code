@@ -317,6 +317,36 @@ public sealed class ButtonServerTests
         session.Situations.ShouldHaveSingleItem().Criterion.ShouldBe(JudgeCriteria.NoCostFigure);
     }
 
+    [Theory]
+    [InlineData("reworded-repeat")]
+    [InlineData("stuck-open")]
+    [InlineData("unmerged-duplicate")]
+    [InlineData("stand-off")]
+    [InlineData("slow-progress")]
+    [InlineData("back-and-forth")]
+    public void Answer_ANewCriterion_IsRecordedByReportSituationAndByAskPerson(string criterion)
+    {
+        var server = Server();
+
+        var reported = server.OpenJudge("report-run", 1, JudgeMoment.AfterRound);
+        var reportReply = server.Answer(
+            TokenOf(reported),
+            PressJudge(JudgeButtons.ReportSituation, new { criterion, seen = "x", evidence = "y" }));
+
+        Result(reportReply)["isError"].ShouldBeNull();
+        reported.Situations.ShouldHaveSingleItem().Criterion.ShouldBe(criterion);
+
+        var asked = server.OpenJudge("ask-run", 1, JudgeMoment.AfterRound);
+        var askReply = server.Answer(
+            TokenOf(asked),
+            PressJudge(
+                JudgeButtons.AskPerson,
+                new { criterion, seen = "x", evidence = "y", question = "Is this allowed?" }));
+
+        Result(askReply)["isError"].ShouldBeNull();
+        asked.Situations.ShouldHaveSingleItem().Criterion.ShouldBe(criterion);
+    }
+
     [Fact]
     public void Answer_OtherWithoutAProposedName_IsRefused()
     {

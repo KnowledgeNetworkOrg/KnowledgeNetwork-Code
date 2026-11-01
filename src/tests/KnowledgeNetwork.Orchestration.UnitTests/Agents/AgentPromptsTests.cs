@@ -2033,6 +2033,29 @@ public sealed class AgentPromptsTests
     }
 
     [Fact]
+    public void Judge_Always_NamesTheFindingsFileAndSaysToQuoteTheFindingIds()
+    {
+        var prompt = AgentPrompts.Judge(Brief, JudgeMoment.AfterRound);
+
+        prompt.ShouldContain("findings.json", Case.Sensitive);
+        prompt.ShouldContain("each keeping its ID across rounds", Case.Sensitive);
+        prompt.ShouldContain("A round number counts inside its loop", Case.Sensitive);
+        prompt.ShouldContain("quote the findings' IDs", Case.Sensitive);
+    }
+
+    [Fact]
+    public void Judge_Always_SaysWhatReturnsToTheTestsCounts()
+    {
+        var prompt = AgentPrompts.Judge(Brief, JudgeMoment.AfterRound);
+
+        prompt.ShouldContain("returnsToTheTests", Case.Sensitive);
+        prompt.ShouldContain(
+            "how many times the review block went from its reviews back to its tests",
+            Case.Sensitive);
+        prompt.ShouldContain("While `runCostSoFar` is empty, `slow-progress` is judged on the count alone", Case.Sensitive);
+    }
+
+    [Fact]
     public void Judge_AskingMoments_NameTheQuestionsFileWithItsAskingsAndStates()
     {
         foreach (var moment in new[] { JudgeMoment.AfterRound, JudgeMoment.BeforeLand })

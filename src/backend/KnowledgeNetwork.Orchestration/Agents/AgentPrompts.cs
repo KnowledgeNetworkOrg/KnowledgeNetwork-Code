@@ -184,18 +184,20 @@ public static class AgentPrompts
         - `card.md`: the card's title and text, or one line saying it could not be read.
         - `change.diff`: everything the run changed from the base commit to its head.
         - `numbers.json`: the tool's own numbers about this run.
+        - `findings.json`: the tool's ledger of every finding the run raised, each keeping its ID across rounds, with its bucket and status, what it says and where, the step that raised it, and its history. A round number counts inside its loop, and a step the workflow itself started has an empty `loop` and round 0.
         {questionsFile}{heldFilesFile}
         These are what the numbers mean:
         - `roundsSinceLastDecision`: how many rounds the loop has added since its last decision. It is 0 after the workflow's own Review or Check.
         - `openFindings` and `lowestOpenFindings`: how many required findings the run holds open, and the lowest that count has been. A number is empty only when the tool does not keep it.
+        - `returnsToTheTests`: how many times the review block went from its reviews back to its tests.
         - `runCostSoFar` and `stepsWithoutCost`: what the run has cost so far, and how many agent steps reported no cost. Empty until the tool keeps them.
 
-        For every one of these, an empty number is unknown, never zero.
+        For every one of these, an empty number is unknown, never zero. While `runCostSoFar` is empty, `slow-progress` is judged on the count alone.
 
         The criteria, each with where in the record it shows:
         {string.Join(Environment.NewLine, JudgeCriteria.Rows.Select(row => $"- `{row.Id}`: {row.LooksFor}. Where: {row.Where}."))}
 
-        Press `{JudgeButtons.ReportSituation}` once for each situation you find, quoting the record as evidence in `evidence`, and saying what you saw in `seen`. When a situation rests on one of the numbers, quote that number in `evidence`. Use `other` only when no row fits, and then give a short `proposedName` for a new row.
+        Press `{JudgeButtons.ReportSituation}` once for each situation you find, quoting the record as evidence in `evidence`, and saying what you saw in `seen`. When a situation rests on one of the numbers, quote that number in `evidence`. When it rests on findings, quote the findings' IDs in `evidence`. Use `other` only when no row fits, and then give a short `proposedName` for a new row.
         {askRule}
         Name `{JudgeCriteria.NoCostFigure}` only when `stepsWithoutCost` is above zero. While that number is empty or 0, the tool drops the press.
 

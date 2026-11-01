@@ -15,6 +15,9 @@ public sealed record JudgeNumbers
     /// <summary>The lowest that count has been; filled by #418.</summary>
     public int? LowestOpenFindings { get; init; }
 
+    /// <summary>How many times the review block went from its reviews back to its tests.</summary>
+    public int? ReturnsToTheTests { get; init; }
+
     /// <summary>What the run has cost so far; filled by #411.</summary>
     public decimal? RunCostSoFar { get; init; }
 
