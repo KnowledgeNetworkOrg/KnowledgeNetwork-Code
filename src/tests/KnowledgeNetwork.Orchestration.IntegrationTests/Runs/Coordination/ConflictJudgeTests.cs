@@ -530,11 +530,40 @@ public sealed class ConflictJudgeTests : IDisposable
         root.GetProperty("followed").GetProperty("kind").GetString().ShouldBe("review");
         root.GetProperty("loop").GetString().ShouldBe("review");
         root.GetProperty("round").ValueKind.ShouldBe(JsonValueKind.Null);
-        root.GetProperty("level").ValueKind.ShouldBe(JsonValueKind.Null);
+        root.GetProperty("level").GetString().ShouldBe("Minimal");
+        // The run has no picks.
         root.GetProperty("picks").GetProperty("secondReviewer").ValueKind.ShouldBe(JsonValueKind.Null);
         root.GetProperty("numbers").EnumerateObject()
             .ShouldAllBe(number => number.Value.ValueKind == JsonValueKind.Null);
         root.GetProperty("outcome").GetString().ShouldBe("done");
+    }
+
+    // Proves the run's level and its second reviewer's pick reach the written file.
+    [Fact]
+    public async Task RunAsync_ARunWithPicks_NamesItsLevelAndSecondReviewer()
+    {
+        var folder = NewFolder();
+        var (judge, store, _, _) = Make(folder, buttons => ScriptedAgent.Judging(buttons, []));
+        var run = StoredRun(
+            store,
+            folder,
+            level: ReviewLevels.ExhaustiveName,
+            picks: new RunPicks
+            {
+                Writer = new AgentPick { Agent = "opencode", Model = "big-pickle" },
+                Reviewer = new AgentPick { Agent = "claude", Model = "sonnet" },
+                SecondReviewer = new AgentPick { Agent = "opencode", Model = "opus" },
+            });
+
+        await judge.RunAsync(run.Id, JudgeMoment.BeforeLand, 3, null);
+
+        using var json = JsonDocument.Parse(await File.ReadAllTextAsync(SingleReport(folder)));
+        var root = json.RootElement;
+        var second = root.GetProperty("picks").GetProperty("secondReviewer");
+
+        root.GetProperty("level").GetString().ShouldBe(ReviewLevels.ExhaustiveName);
+        second.GetProperty("agent").GetString().ShouldBe("opencode");
+        second.GetProperty("model").GetString().ShouldBe("opus");
     }
 
     [Theory]
@@ -1716,12 +1745,24 @@ public sealed class ConflictJudgeTests : IDisposable
         RunStep? extra = null,
         IReadOnlyList<RunStep>? more = null,
         string? directory = null,
-        bool judged = true)
+        bool judged = true,
+        string? level = null,
+        RunPicks? picks = null)
     {
         var work = directory ?? Path.Combine(folder.Path, "work");
         Directory.CreateDirectory(Path.Combine(work, ".kncode", "runs"));
 
         var usual = RunBuilder.Usual().Identified("a3f21b9c");
+
+        if (level is not null)
+        {
+            usual = usual.AtLevel(level);
+        }
+
+        if (picks is not null)
+        {
+            usual = usual.WithPicks(picks);
+        }
 
         var run = (judged ? usual.JudgedBy("claude", "haiku", effort) : usual)
             .InDirectory(work)

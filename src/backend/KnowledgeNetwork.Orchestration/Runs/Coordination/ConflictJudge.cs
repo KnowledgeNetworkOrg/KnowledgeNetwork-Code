@@ -1103,12 +1103,15 @@ public sealed class ConflictJudge(
             },
             loop = StepNaming.LoopWord(loop),
             round,
-            level = (string?)null,
+            level = run.Level,
             picks = new
             {
                 writer = new { agent = run.Agent, model = edit?.Model },
                 reviewer = new { agent = review?.Agent, model = review?.Model },
-                secondReviewer = (object?)null,
+                // The pick, not a step: the second reviewer has no step until it joins.
+                secondReviewer = run.Picks is null
+                    ? (object?)null
+                    : new { agent = run.Picks.SecondReviewer.Agent, model = run.Picks.SecondReviewer.Model },
             },
             numbers = new
             {
