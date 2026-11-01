@@ -374,7 +374,7 @@ test('A card with a run under way on another computer opens it read-only, with n
     'https://github.com/acme/shop/pull/12',
   )
 
-  // The other computer's steps stand where a start's planned steps would, the last one picked.
+  // The other computer's steps stand where a start's planned steps would, the one the run is at picked.
   await expect(stops).toHaveText([/^the card/, /^plan/, /^edit/])
   await expect(stops.nth(2)).toHaveAttribute('aria-selected', 'true')
   await app.settle()
@@ -394,6 +394,60 @@ test('A card with a run under way on another computer opens it read-only, with n
 
   await expect(popup.getByRole('button', { name: 'change…', exact: true })).toBeVisible()
   await expect(popup.getByRole('button', { name: /start/ })).toBeEnabled()
+})
+
+test('A card whose run on another computer lists the whole workflow opens on the step the run is at, and back to the current step goes there', async ({
+  page,
+  app,
+}) => {
+  app.answer('GET', '/api/board/remote-runs', () => ({
+    json: [
+      remoteRun({
+        block: {
+          v: 1,
+          card: 101,
+          state: 'under-way',
+          startedBy: 'cookc',
+          steps: [
+            {
+              key: 'step-plan-1',
+              name: 'plan',
+              kind: 'Plan',
+              state: 'done',
+              who: 'claude',
+              model: 'sonnet',
+              sentence: 'Planned the change.',
+            },
+            { key: 'step-edit-1', name: 'edit', kind: 'Edit', state: 'running', who: 'claude', model: 'haiku-edit' },
+            { key: 'step-check-1', name: 'check', kind: 'Check', state: 'next', who: 'claude' },
+            { key: 'step-review-1', name: 'review', kind: 'Review', state: 'next', who: 'claude' },
+            { key: 'step-land-1', name: 'land', kind: 'Land', state: 'next', who: 'the tool' },
+          ],
+        },
+      }),
+    ],
+  }))
+  await app.open()
+  await expect(face(page)).toContainText('Running on another computer, started by cookc.')
+  await openPopup(page)
+
+  const popup = dialog(page)
+  const stops = popup.getByRole('tab')
+  const back = popup.getByRole('button', { name: /back to the current step/ })
+
+  await expect(stops).toHaveText([/^the card/, /^plan/, /^edit/, /^check/, /^review/, /^land/])
+  await expect(stops.nth(2)).toHaveAttribute('aria-selected', 'true')
+  await expect(stops.nth(5)).toHaveAttribute('aria-selected', 'false')
+  await expect(popup).toContainText('haiku-edit')
+  await expect(back).toHaveCount(0)
+
+  await stops.nth(1).click()
+  await expect(stops.nth(1)).toHaveAttribute('aria-selected', 'true')
+  await expect(back).toBeVisible()
+
+  await back.click()
+  await expect(stops.nth(2)).toHaveAttribute('aria-selected', 'true')
+  await expect(back).toHaveCount(0)
 })
 
 test('A card with a local run and a run on another computer opens the local run', async ({ page, app }) => {

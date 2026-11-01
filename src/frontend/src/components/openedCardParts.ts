@@ -122,8 +122,16 @@ export const hasItsRecord = (runs: Run[], block: PullRequestRun) =>
       (block.pullRequest === undefined || run.pullRequestNumber === block.pullRequest),
   )
 
-/** Where a pull request's run stands: its last step, or the card when it carries none. */
+/** Where a done card's merged run ended: its last step, or the card when it carries none. */
 export const prCurrentStop = (block: PullRequestRun) => block.steps.at(-1)?.key ?? CARD_STOP
+
+// A block lists every step of the workflow, so a run under way is not at its last. A fix Check was
+// moved past, and a skipped step never started in a run that ended before it.
+const PASSED_OVER: ReadonlySet<RunBlockStepState> = new Set(['done', 'fix', 'skipped'])
+
+/** Where a run on another computer is: its first step not passed over, or its last once all are. */
+export const remoteCurrentStop = (block: PullRequestRun) =>
+  (block.steps.find((step) => !PASSED_OVER.has(step.state)) ?? block.steps.at(-1))?.key ?? CARD_STOP
 
 /** One stop per step a pull request's run block carries, keyed as the record's stops are. */
 export const prStopsOf = (block: PullRequestRun): PipelineStep[] =>

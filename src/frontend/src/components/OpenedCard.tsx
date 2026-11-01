@@ -70,6 +70,7 @@ import {
   prCurrentStop,
   prFactsOf,
   prStopsOf,
+  remoteCurrentStop,
   runWords,
   stopsOf,
 } from './openedCardParts'
@@ -346,7 +347,11 @@ export function OpenedCard({
   // The reader's stop is kept while the run moves on, and never taken back; a different run starts
   // over at its own current stop.
   const viewedKey = showingPr ? PR_RUN : (viewed?.id ?? null)
-  const current = showingPr ? prCurrentStop(shownBlock) : currentStop(viewed)
+  const current = !showingPr
+    ? currentStop(viewed)
+    : prRun === null
+      ? remoteCurrentStop(shownBlock)
+      : prCurrentStop(shownBlock)
   const [picked, setPicked] = useState(() => ({ run: viewedKey, key: current }))
   const selected = picked.run === viewedKey ? picked.key : current
   const position = positionOf(viewed, selected)

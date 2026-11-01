@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import type { Run, RunStep } from '../api/runs'
-import { currentStop, positionOf, stopKey, stopsOf } from './openedCardParts'
+import type { PullRequestRun, Run, RunBlockStepState, RunStep, RunStepKind } from '../api/runs'
+import { CARD_STOP } from '../ds/components'
+import { currentStop, positionOf, remoteCurrentStop, stopKey, stopsOf } from './openedCardParts'
 import {
   composedState,
   defaultReviewPart,
@@ -195,6 +196,52 @@ describe('stopKey', () => {
     const run = runOf([review(), second()], { currentPosition: 1 })
 
     expect(currentStop(run)).toBe(stopKey(run, 0))
+  })
+})
+
+describe('remoteCurrentStop', () => {
+  const KINDS: Record<string, RunStepKind> = {
+    plan: 'Plan',
+    edit: 'Edit',
+    fix: 'Edit',
+    check: 'Check',
+    review: 'Review',
+    approve: 'Approve',
+    decide: 'Approve',
+    land: 'Land',
+  }
+
+  const blockOf = (steps: [string, RunBlockStepState][]): PullRequestRun => {
+    const times = new Map<string, number>()
+
+    return {
+      v: 1,
+      steps: steps.map(([name, state]) => {
+        const nth = (times.get(name) ?? 0) + 1
+        times.set(name, nth)
+
+        return { key: `step-${name}-${nth}`, name, kind: KINDS[name], state }
+      }),
+    }
+  }
+
+  it.each([
+    ['RunUnderWay', 'TheRunningStep', [['plan', 'done'], ['edit', 'running'], ['check', 'next'], ['review', 'next'], ['land', 'next']], 'step-edit-1'],
+    ['RunWaitingOnAnAnswer', 'TheAskingStep', [['plan', 'done'], ['approve', 'asks'], ['edit', 'next'], ['land', 'next']], 'step-approve-1'],
+    ['RunPaused', 'ThePausedStep', [['plan', 'done'], ['edit', 'done'], ['decide', 'paused'], ['land', 'next']], 'step-decide-1'],
+    ['RunFailed', 'TheFailedStep', [['plan', 'done'], ['edit', 'failed'], ['check', 'skipped'], ['review', 'skipped'], ['land', 'skipped']], 'step-edit-1'],
+    ['RunCancelled', 'TheCancelledStep', [['plan', 'done'], ['edit', 'cancelled'], ['check', 'skipped'], ['review', 'skipped'], ['land', 'skipped']], 'step-edit-1'],
+    ['StepJustFinished', 'TheNextStep', [['plan', 'done'], ['edit', 'done'], ['check', 'next'], ['review', 'next'], ['land', 'next']], 'step-check-1'],
+    [
+      'FixRequestedEarlier',
+      'TheRunningStep',
+      [['plan', 'done'], ['edit', 'done'], ['check', 'fix'], ['fix', 'running'], ['check', 'next'], ['review', 'next'], ['land', 'next']],
+      'step-fix-1',
+    ],
+    ['EveryStepDone', 'TheLastStep', [['plan', 'done'], ['edit', 'done'], ['check', 'done'], ['review', 'done'], ['land', 'done']], 'step-land-1'],
+    ['NoSteps', 'TheCardStop', [], CARD_STOP],
+  ] as [string, string, [string, RunBlockStepState][], string][])('remoteCurrentStop_%s_Is%s', (_context, _result, steps, expected) => {
+    expect(remoteCurrentStop(blockOf(steps))).toBe(expected)
   })
 })
 
