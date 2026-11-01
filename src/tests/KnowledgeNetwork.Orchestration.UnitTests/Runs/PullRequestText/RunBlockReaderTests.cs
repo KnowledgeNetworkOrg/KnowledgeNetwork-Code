@@ -29,7 +29,7 @@ public sealed class RunBlockReaderTests
     }
 
     [Fact]
-    public void Read_BlockWithStateWhoAndWhere_ReadsThem()
+    public void Read_BlockWithStateWhoAndProfile_ReadsThem()
     {
         const string json =
             """{"v":1,"state":"under-way","startedBy":"octocat","profile":"fast","steps":[]}""";
