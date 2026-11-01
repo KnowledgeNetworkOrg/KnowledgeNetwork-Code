@@ -4,6 +4,7 @@ using KnowledgeNetwork.Orchestration.Git;
 using KnowledgeNetwork.Orchestration.GitHub;
 using KnowledgeNetwork.Orchestration.Power;
 using KnowledgeNetwork.Orchestration.Runs.Coordination;
+using KnowledgeNetwork.Orchestration.Runs.PullRequestText;
 using KnowledgeNetwork.Orchestration.Runs.RunModel;
 using KnowledgeNetwork.Orchestration.Runs.Storage;
 using KnowledgeNetwork.Orchestration.Workspaces;
@@ -332,13 +333,16 @@ public sealed class RunCoordinatorEndInterruptedRunsAsyncTests : RunCoordinatorT
             // A second coordinator on the same store is what the tool looks like after a restart.
             var reporter = new PretendReporter();
             var steps = new PretendSteps(PretendSteps.Fine);
+            var pullRequests = new PretendPullRequests();
 
             using var after = new RunCoordinatorBuilder(store)
                 .WithAgentSteps(steps)
                 .WithReporter(reporter)
+                .WithPullRequests(pullRequests)
                 .Build();
 
             await after.EndInterruptedRunsAsync();
+            await Rested(after.AllWorkUnderWay());
 
             var kept = store.Find(id)!;
 
@@ -348,6 +352,10 @@ public sealed class RunCoordinatorEndInterruptedRunsAsyncTests : RunCoordinatorT
             store.Moves(id).Count.ShouldBe(movesBefore);
             steps.Ran.ShouldBeEmpty();
             reporter.Told.ShouldBeEmpty();
+
+            // It holds a draft, so a restart that rebuilt every run would have asked GitHub for it.
+            kept.PullRequestNumber.ShouldNotBeNull();
+            pullRequests.Calls.ShouldBeEmpty();
 
             // The paused run still holds its place after the restart.
             after.Queue().Working.ShouldBe(1);
@@ -658,10 +666,10 @@ public sealed class RunCoordinatorEndInterruptedRunsAsyncTests : RunCoordinatorT
     }
 
     [Fact]
-    public async Task EndInterruptedRunsAsync_OpenDraft_LeavesItOpen()
+    public async Task EndInterruptedRunsAsync_RunHoldingADraft_LeavesItOpenAndRebuildsItAsInterrupted()
     {
-        // The visit covers only what #190's catch cannot, and never closes a draft or tells the
-        // board: an open draft is left as it is for the person's Retry (#194).
+        // The visit never closes a draft or tells the board, but a tool that stopped wrote nothing
+        // to GitHub, so the description is rebuilt in the background to say interrupted.
         await WithFreshStore(async store =>
         {
             var pullRequests = new PretendPullRequests();
@@ -670,7 +678,11 @@ public sealed class RunCoordinatorEndInterruptedRunsAsyncTests : RunCoordinatorT
                 .WithPullRequests(pullRequests)
                 .Build();
 
-            var run = RunBuilder.Usual().Build() with
+            var run = RunBuilder.Usual()
+                .InDirectory("C:\\does-not-exist")
+                .OnBranch("run/31-the-agent-steps-0badcafe")
+                .CutFrom("main", "basecafe0")
+                .Build() with
             {
                 PullRequestNumber = 50,
                 PullRequestUrl = "https://github.com/someone/some-repo/pull/50",
@@ -680,13 +692,62 @@ public sealed class RunCoordinatorEndInterruptedRunsAsyncTests : RunCoordinatorT
                 store, run.Succeeded(0, "Copied.").Succeeded(1, "Wrote a plan.").Starting(2));
 
             await coordinator.EndInterruptedRunsAsync();
+            await Rested(coordinator.AllWorkUnderWay());
 
             var after = store.Find(stored.Id)!;
 
             after.PullRequestNumber.ShouldBe(50);
             after.PullRequestUrl.ShouldBe("https://github.com/someone/some-repo/pull/50");
             pullRequests.Closed.ShouldBeNull();
-            pullRequests.Calls.ShouldBeEmpty();
+            pullRequests.Updated.ShouldHaveSingleItem();
+            RunBlockReader.Read(pullRequests.Updated[0].Body)!.State.ShouldBe("interrupted");
+        });
+    }
+
+    [Fact]
+    public async Task EndInterruptedRunsAsync_GitHubSlow_ReturnsBeforeTheRebuildEnds()
+    {
+        await WithFreshStore(async store =>
+        {
+            var updating = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var release = new TaskCompletionSource();
+
+            var pullRequests = new PretendPullRequests
+            {
+                WhenUpdated = () =>
+                {
+                    updating.TrySetResult();
+
+                    return release.Task;
+                },
+            };
+
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithPullRequests(pullRequests)
+                .Build();
+
+            var run = RunBuilder.Usual()
+                .InDirectory("C:\\does-not-exist")
+                .OnBranch("run/31-the-agent-steps-0badcafe")
+                .CutFrom("main", "basecafe0")
+                .Build() with
+            {
+                PullRequestNumber = 50,
+                PullRequestUrl = "https://github.com/someone/some-repo/pull/50",
+            };
+
+            StoredRuns.AddWithMoves(
+                store, run.Succeeded(0, "Copied.").Succeeded(1, "Wrote a plan.").Starting(2));
+
+            await coordinator.EndInterruptedRunsAsync();
+            await updating.Task.WaitAsync(TestWaits.StuckAfter);
+
+            // The rebuild is still held, so the start did not wait for it.
+            coordinator.AllWorkUnderWay().IsCompleted.ShouldBeFalse();
+
+            release.SetResult();
+            await Rested(coordinator.AllWorkUnderWay());
+            pullRequests.Updated.ShouldHaveSingleItem();
         });
     }
 
@@ -717,7 +778,12 @@ public sealed class RunCoordinatorEndInterruptedRunsAsyncTests : RunCoordinatorT
                 Round = 0,
             };
 
-            var run = (RunBuilder.Usual().Build() with { Steps = [.. kinds.Take(4), decide, kinds[4]] })
+            var run = (RunBuilder.Usual().Build() with
+                {
+                    Steps = [.. kinds.Take(4), decide, kinds[4]],
+                    PullRequestNumber = 50,
+                    PullRequestUrl = "https://github.com/someone/some-repo/pull/50",
+                })
                 .Succeeded(0, "Copied.")
                 .Succeeded(1, "Wrote a plan.")
                 .Succeeded(2, "Made the change.")
@@ -733,6 +799,7 @@ public sealed class RunCoordinatorEndInterruptedRunsAsyncTests : RunCoordinatorT
                 .Build();
 
             await coordinator.EndInterruptedRunsAsync();
+            await Rested(coordinator.AllWorkUnderWay());
 
             var reached = store.Find(stored.Id)!;
 

@@ -13,8 +13,8 @@ public static class RunStartChecks
     /// step works inside the copy it makes, and land last because it is what publishes the work.
     /// An approve step is performed by a person and is not refused: the run stops there and waits
     /// until an answer arrives. The first review or approve step must not come right after prepare
-    /// either, because the draft pull request opens once the step before it has been pushed (#144)
-    /// and prepare pushes nothing. The list's stages must never move backwards and must end in Delivery,
+    /// either, because prepare pushes nothing, so there is no branch for a draft pull request to
+    /// point at. The list's stages must never move backwards and must end in Delivery,
     /// so the board only ever shows a run moving left to right — since a default stage is never
     /// earlier than the step before it, only an explicitly given stage can trip either of those.
     /// The review block must sit in the Review stage, and a Check needs an Edit to review the change
@@ -82,10 +82,9 @@ public static class RunStartChecks
     /// Where a run's first review or approve step sits, or null when its list has neither.
     /// </summary>
     /// <remarks>
-    /// The point the run's pull request opens as a draft before (#144): the step before this one
-    /// has been pushed, so there is a branch for the draft to point at, and a person waiting at a
-    /// gate has the run's account in front of them. Taken from the run's own list, which is the
-    /// snapshot it started with (ADR-004), and never judged per step.
+    /// A person waiting at a gate has the run's account in front of them, and the step before this
+    /// one has been pushed, so there is a branch for the draft to point at. Taken from the run's own
+    /// list, which is the snapshot it started with (ADR-004), and never judged per step.
     /// </remarks>
     internal static int? BoundaryIn(IEnumerable<RunStepKind> kinds)
     {
@@ -94,32 +93,6 @@ public static class RunStartChecks
         foreach (var kind in kinds)
         {
             if (kind is RunStepKind.Review or RunStepKind.Approve)
-            {
-                return position;
-            }
-
-            position++;
-        }
-
-        return null;
-    }
-
-    /// <summary>
-    /// Where a stored run's first review or approve step sits, or null when its list has no such
-    /// step besides an outside-card decision.
-    /// </summary>
-    /// <remarks>
-    /// The outside-card decision asks before anything has been pushed, so it is not a place a draft
-    /// pull request can open. Leaving it out keeps a card the person drops from opening one.
-    /// </remarks>
-    internal static int? BoundaryIn(IEnumerable<RunStep> steps)
-    {
-        var position = 0;
-
-        foreach (var step in steps)
-        {
-            if (step.Origin != RunStepOrigin.OutsideCard
-                && (step.Kind is RunStepKind.Review or RunStepKind.Approve))
             {
                 return position;
             }

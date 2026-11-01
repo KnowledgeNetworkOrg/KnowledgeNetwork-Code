@@ -196,7 +196,9 @@ stop found and ended at the next start (C4, closed by #194), and two cancels tha
 
 ### A. The step's work went wrong
 
-- The run's draft pull request is closed, except at Land.
+- The run's draft pull request is closed, except at Land, and its description is rebuilt after the
+  close so it says `failed`. When the run held no draft and the ending wrote a commit, the draft is
+  opened first and then closed.
 - The project board is told the run failed, **if** the owner has mapped that moment to a column.
   It is unmapped by default.
 - The steps after it stay `Waiting`, except a round's other reviewer: when one of a round's two
@@ -220,9 +222,10 @@ stop found and ended at the next start (C4, closed by #194), and two cancels tha
 ### B. The step could not be done at all
 
 The same draft and board consequences as A, except B5, which now has C's consequences (2026-10-02,
-#197): the board is not told, and the draft is left open. Only B3 and B5 commit anything: the agent
-was started, or reached, and what it left is committed with `Outcome: failed` — or, for B5,
-`Outcome: interrupted`.
+#197): the board is not told, and the draft is left open with its description rebuilt as
+`interrupted`. Only B3 and B5 commit anything: the agent was started, or reached, and what it left
+is committed with `Outcome: failed` — or, for B5, `Outcome: interrupted`. A B3 that opened no draft
+opens one first, because its ending pushed a commit.
 
 | # | What happened | Moves | The sentence on the board |
 | --- | --- | --- | --- |
@@ -246,8 +249,9 @@ was started, or reached, and what it left is committed with `Outcome: failed` �
 ### C. The tool stopped, or the agent went silent
 
 The board is **not** told: moving a card because a machine switched off is worse than leaving it.
-The draft pull request is left open. Nothing is committed: what an agent had done stays in the
-working copy, for #74 to commit before it goes back.
+The draft pull request is left open, and its description is rebuilt as `interrupted` at the next
+start of the tool. Nothing is committed: what an agent had done stays in the working copy, for #74
+to commit before it goes back.
 
 | # | What happened | Moves | Today |
 | --- | --- | --- | --- |
@@ -274,7 +278,9 @@ working copy, for #74 to commit before it goes back.
 
 ### D. A person ended it
 
-The card is not moved (#186). The draft pull request is closed.
+The card is not moved (#186). The draft pull request is closed, and its description is rebuilt
+after the close so it says `cancelled`. A cancel whose ending wrote a commit opens a draft first
+when the run held none.
 
 | # | What happened | Moves | The sentence on the board |
 | --- | --- | --- | --- |
@@ -285,7 +291,7 @@ The card is not moved (#186). The draft pull request is closed.
 | D5 | Cancel while Land publishes | refused; no move | "This run has started publishing its work, which is short, so it is left to finish: publishing half of the work would be worse." |
 | D6 | Cancel arriving just after the run ended by itself | refused; no move | "This run ended by itself before it could be cancelled." |
 | D7 | Cancel while the run waits to start *(2026-10-02, #200)* | Waiting `Cancel` Cancelled, on Prepare | "Cancelled by a person before this step started." |
-| D8 | Cancel a paused run *(2026-10-06, #305)* | Paused `Cancel` Cancelled | "Cancelled by a person before this step finished." — reaching the decision recorded a time, so the sentence is D3's. The draft pull request is closed |
+| D8 | Cancel a paused run *(2026-10-06, #305)* | Paused `Cancel` Cancelled | "Cancelled by a person before this step finished." — reaching the decision recorded a time, so the sentence is D3's. The draft pull request is closed, and its description is rebuilt as `cancelled` |
 | D9 | Cancel while a round's two reviewers run *(2026-10-29, #417)* | Both `Running` `Cancel` Cancelled, in the round's one write, with one cancel commit for what they left | "Cancelled by a person before this step finished." on both. After a Retry that runs only one reviewer, a Cancel cancels only that one |
 
 - Prepare cannot be cancelled mid-copy: it works on the tool's own stop signal, so a cancel waits
@@ -326,7 +332,7 @@ Every ending waits for a person today. What a person can do, and what each leave
 
 | Mechanism | Built | What it does | Its record, and where | What it costs |
 | --- | --- | --- | --- | --- |
-| **Retry** | **#74, built 2026-10-02; renamed from Resume 2026-10-06, #305; a round's reviewers since 2026-10-29, #417** | The same run carries on: the ended step goes back to its starting point (§3) and runs again as its next attempt. In a round of two reviewers, every reviewer that did not succeed runs again, from the round's last commit, and the one that succeeded is left alone | **Database:** one `Retry` move for one step, or one write carrying the moves of every reviewer retried, and each attempt one higher. **GitHub:** if the ended attempt left anything uncommitted, a "left behind" commit of it, carrying that attempt's own `Attempt` and `Cause`; then a commit restoring the starting point's files, with the new `Attempt` and `Cause: person`; a push after each. The run's draft pull request is reopened (one already open is left as it is), a run that never had one gets one as a fresh run does, and the board is told the run started | Storage is small: one row and at most two commits; the "left behind" commit may add files. **The real cost is the re-run:** the retried step and the steps after it, which never ran, spend their time and the account's allowance |
+| **Retry** | **#74, built 2026-10-02; renamed from Resume 2026-10-06, #305; a round's reviewers since 2026-10-29, #417** | The same run carries on: the ended step goes back to its starting point (§3) and runs again as its next attempt. In a round of two reviewers, every reviewer that did not succeed runs again, from the round's last commit, and the one that succeeded is left alone | **Database:** one `Retry` move for one step, or one write carrying the moves of every reviewer retried, and each attempt one higher. **GitHub:** if the ended attempt left anything uncommitted, a "left behind" commit of it, carrying that attempt's own `Attempt` and `Cause`; then a commit restoring the starting point's files, with the new `Attempt` and `Cause: person`; a push after each. The run's draft pull request is reopened (one already open is left as it is), its description is rebuilt so it says the run is under way again, a run that never had one gets one as a fresh run does once a step before has pushed, and the board is told the run started | Storage is small: one row and at most two commits; the "left behind" commit may add files. **The real cost is the re-run:** the retried step and the steps after it, which never ran, spend their time and the account's allowance |
 | **Pause run** | **#305, built 2026-10-06** | At a decision, the loop stops and the run rests: nothing is sealed and nothing is cancelled. The decision moves `Waiting` → `Paused`, its draft pull request stays open, and its working copy is kept | **Database:** one `Pause` move, and the decision's state `Paused`. No working copy is released and nothing is cancelled. **GitHub:** nothing | A paused run keeps its place under the run limit *(2026-10-17, #505)*, but it is still live: it blocks a new run on its item and Discard refuses it until it is cancelled. The run waits for a person's Resume |
 | **Resume** | **#305, built 2026-10-06** | A paused run's decision goes back to waiting, with its three choices again | **Database:** one `Resume` move, and the decision's state back to `Waiting`. No pass starts: the run kept its place while paused and keeps it *(2026-10-17, #505)*. **GitHub:** nothing | Nothing is spent: the run waits for a person's answer again |
 | **Run again** | yes | A new run of the card, from `main` | **Database:** a new run row with its own moves. **Disk:** a new working copy, checked out from the shared clone of the repository. **GitHub:** a new branch. The old run stays until discarded | The new working copy's checked-out files, a branch on GitHub, and every step run again from the start |

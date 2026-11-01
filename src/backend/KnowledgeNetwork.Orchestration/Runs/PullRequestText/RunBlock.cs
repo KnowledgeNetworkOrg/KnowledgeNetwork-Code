@@ -57,6 +57,12 @@ public sealed record RunBlock
 
     public int? Card { get; init; }
 
+    public string? State { get; init; }
+
+    public string? StartedBy { get; init; }
+
+    public string? Profile { get; init; }
+
     public IReadOnlyList<RunBlockStep> Steps { get; init; } = [];
 
     public RunBlockReview? Review { get; init; }
@@ -81,11 +87,15 @@ public sealed record RunBlock
     public static string Write(
         Run run,
         IReadOnlyList<(string Reply, ReviewVerdict? Verdict)> reviews,
-        IReadOnlyList<string> assumptions)
+        IReadOnlyList<string> assumptions,
+        string state)
     {
         var block = new RunBlock
         {
             Card = run.CardNumber,
+            State = Part(state),
+            StartedBy = Part(run.Picks?.StartedBy),
+            Profile = Part(run.Picks?.Profile?.Name),
             Steps = StepsOf(run),
             Review = ReviewOf(reviews),
             Assumptions = assumptions,

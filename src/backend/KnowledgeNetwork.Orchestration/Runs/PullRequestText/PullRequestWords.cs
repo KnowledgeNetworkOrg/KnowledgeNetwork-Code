@@ -12,10 +12,11 @@ namespace KnowledgeNetwork.Orchestration.Runs.PullRequestText;
 /// the account of the run so far.
 /// </summary>
 /// <remarks>
-/// Built more than once. Landing writes the body when it opens the pull request or one last time
-/// before marking a draft ready, and the coordinator rebuilds it after every step that writes a
-/// commit while the draft is open (#144). Both go through here, so the account a person reads
-/// mid-run and the one they read at the end cannot disagree.
+/// Built more than once. A run's draft opens once a step after Prepare has pushed, and the
+/// coordinator rebuilds its description at every change of the run's state (#144). Landing writes
+/// the body when it opens the pull request or one last time before marking a draft ready. Both go
+/// through here, so the account a person reads mid-run and the one they read at the end cannot
+/// disagree.
 /// </remarks>
 public sealed class PullRequestWords(
     IStepCommits commits,
@@ -281,7 +282,7 @@ public sealed class PullRequestWords(
             run.BaseBranch!,
             assumptions,
             Ordered(sections),
-            RunBlock.Write(run, reviews, assumptions));
+            RunBlock.Write(run, reviews, assumptions, RunBlockState.Of(run)));
     }
 
     private static void Add(

@@ -23,5 +23,5 @@ git log basecaf..FETCH_HEAD --first-parent --format='%(trailers:only=true,unfold
 ```
 
 <!-- kn-code-run v1
-{"v":1,"card":35,"steps":[{"key":"step-prepare-1","name":"prepare","kind":"Prepare","state":"next","round":1,"who":"the tool"},{"key":"step-land-1","name":"land","kind":"Land","state":"next","round":1,"who":"the tool"}],"assumptions":[]}
+{"v":1,"card":35,"state":"under-way","steps":[{"key":"step-prepare-1","name":"prepare","kind":"Prepare","state":"next","round":1,"who":"the tool"},{"key":"step-land-1","name":"land","kind":"Land","state":"next","round":1,"who":"the tool"}],"assumptions":[]}
 -->

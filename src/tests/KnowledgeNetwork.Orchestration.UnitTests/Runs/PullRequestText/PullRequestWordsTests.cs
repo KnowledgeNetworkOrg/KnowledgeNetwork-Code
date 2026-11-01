@@ -800,6 +800,40 @@ public sealed partial class PullRequestWordsTests
     }
 
     [Fact]
+    public async Task BodyAsync_RunStartedBySomeone_BlockNamesTheLoginAndNoComputer()
+    {
+        var body = await BodyOf(WithPicks(ReviewedRun(), startedBy: "octocat", profile: null));
+        var block = RunBlockReader.Read(body);
+
+        block.ShouldNotBeNull();
+        block.StartedBy.ShouldBe("octocat");
+        body.ShouldNotContain("\"computer\"", Case.Sensitive);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    public async Task BodyAsync_NothingToName_BlockLeavesStartedByAndProfileOut(string? startedBy)
+    {
+        var body = await BodyOf(WithPicks(ReviewedRun(), startedBy, profile: null));
+        var block = RunBlockReader.Read(body);
+
+        block.ShouldNotBeNull();
+        block.StartedBy.ShouldBeNull();
+        block.Profile.ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task BodyAsync_RunWithAProfile_BlockCarriesTheProfilesName()
+    {
+        var body = await BodyOf(WithPicks(ReviewedRun(), startedBy: null, profile: "fast"));
+        var block = RunBlockReader.Read(body);
+
+        block.ShouldNotBeNull();
+        block.Profile.ShouldBe("fast");
+    }
+
+    [Fact]
     public async Task Body_WithNoOpenFindings_OmitsTheContinuedHeading()
     {
         // A clean review has nothing open to list, even when the person continued without
@@ -2747,6 +2781,24 @@ public sealed partial class PullRequestWordsTests
 
         return await words.BodyAsync(run, DiffSize.Nothing);
     }
+
+    private static Task<string> BodyOf(Run run) =>
+        new PullRequestWords(
+                new BodyCommits("PASS\n\nMust fix: none."), NullLogger<PullRequestWords>.Instance)
+            .BodyAsync(run, DiffSize.Nothing);
+
+    private static Run WithPicks(Run run, string? startedBy, string? profile) =>
+        run with
+        {
+            Picks = new RunPicks
+            {
+                Writer = new AgentPick { Agent = "claude" },
+                Reviewer = new AgentPick { Agent = "opencode" },
+                SecondReviewer = new AgentPick { Agent = "claude" },
+                StartedBy = startedBy,
+                Profile = profile is null ? null : new ProfileUsed { Name = profile },
+            },
+        };
 
     /// <summary>The judge sessions the pull request's words read, fixed by the test.</summary>
     private sealed class SessionList(IReadOnlyList<JudgeSessionSummary> sessions) : IJudgeSessionList

@@ -79,31 +79,6 @@ public sealed class RunStartChecksTests
         RunStartChecks.BoundaryIn(kinds).ShouldBe(expected);
     }
 
-    [Fact]
-    public void BoundaryIn_StoredStepsWithAnOutsideCardGate_SkipsIt()
-    {
-        var steps = Stored(
-            (RunStepKind.Prepare, RunStepOrigin.Workflow),
-            (RunStepKind.Plan, RunStepOrigin.Workflow),
-            (RunStepKind.Approve, RunStepOrigin.OutsideCard),
-            (RunStepKind.Edit, RunStepOrigin.Workflow),
-            (RunStepKind.Review, RunStepOrigin.Workflow),
-            (RunStepKind.Land, RunStepOrigin.Workflow));
-
-        RunStartChecks.BoundaryIn(steps).ShouldBe(4);
-    }
-
-    [Fact]
-    public void BoundaryIn_StoredStepsWithOnlyAnOutsideCardGate_ReturnsNothing()
-    {
-        var steps = Stored(
-            (RunStepKind.Prepare, RunStepOrigin.Workflow),
-            (RunStepKind.Approve, RunStepOrigin.OutsideCard),
-            (RunStepKind.Land, RunStepOrigin.Workflow));
-
-        RunStartChecks.BoundaryIn(steps).ShouldBeNull();
-    }
-
     [Theory]
     [MemberData(nameof(ListsWithACheck))]
     public void Unrunnable_AnyListWithACheck_LeavesNoCheckOutsideTheBlock(IReadOnlyList<WorkflowStep> list)
@@ -173,14 +148,4 @@ public sealed class RunStartChecksTests
         Workflow.WithReviewBlock(Workflow.Default.Steps
             .Select(step => step.Kind == RunStepKind.Edit ? step with { Stage = RunStage.Delivery } : step)
             .ToList());
-
-    private static IReadOnlyList<RunStep> Stored(params (RunStepKind Kind, RunStepOrigin Origin)[] steps) =>
-        Workflow.NewSteps(steps.Select(step => new WorkflowStep
-        {
-            Kind = step.Kind,
-            Name = step.Kind.ToString(),
-            Performer = Workflow.PerformerOf(step.Kind),
-        }))
-            .Select((step, index) => step with { Origin = steps[index].Origin })
-            .ToList();
 }

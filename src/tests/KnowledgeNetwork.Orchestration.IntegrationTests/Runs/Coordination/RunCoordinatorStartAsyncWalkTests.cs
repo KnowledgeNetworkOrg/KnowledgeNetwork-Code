@@ -237,13 +237,14 @@ public sealed class RunCoordinatorStartAsyncWalkTests : RunCoordinatorTestsBase
             Detail = "The branch could not be pushed to GitHub, so nothing was published.",
         });
 
-        // A list with no review, so no draft was opened on the way and any pull request on the run
-        // could only have come from landing.
+        // A list with no review still opens a draft after its first pushed step, and a failed Land
+        // leaves that draft on the run.
         var run = await RunToCompletion(new PretendSteps(PretendSteps.Fine), landing, workflows: NoBlockList());
 
         State(run, "Land").ShouldBe(RunStepState.Failed);
         run.State.ShouldBe(RunState.Failed);
-        run.PullRequestUrl.ShouldBeNull();
+        run.PullRequestNumber.ShouldBe(50);
+        run.PullRequestUrl.ShouldBe("https://github.com/someone/some-repo/pull/50");
         Step(run, "Land").Detail.ShouldNotBeNull().ShouldContain("could not be pushed", Case.Sensitive);
     }
 

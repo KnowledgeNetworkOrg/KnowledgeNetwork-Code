@@ -6,6 +6,7 @@ using KnowledgeNetwork.Orchestration.Power;
 using KnowledgeNetwork.Orchestration.Processes;
 using KnowledgeNetwork.Orchestration.Runs.Coordination;
 using KnowledgeNetwork.Orchestration.Runs.LiveUpdates;
+using KnowledgeNetwork.Orchestration.Runs.PullRequestText;
 using KnowledgeNetwork.Orchestration.Runs.RunModel;
 using KnowledgeNetwork.Orchestration.Workspaces;
 using Microsoft.Data.Sqlite;
@@ -106,6 +107,7 @@ public sealed class RunCoordinatorStartAsyncAllowanceTests : RunCoordinatorTests
             // The draft is left open for a retry to pick up, and the step's sentence says so.
             pullRequests.Closed.ShouldBeNull();
             Step(stopped, "Edit").Detail.ShouldEndWith("Its draft pull request was left open.", Case.Sensitive);
+            RunBlockReader.Read(pullRequests.Updated[^1].Body)!.State.ShouldBe("interrupted");
             events.Closed.ShouldContain(stopped.Id);
 
             await Cleared(coordinator, started.Id);

@@ -1,5 +1,7 @@
 using KnowledgeNetwork.Orchestration.Agents;
+using KnowledgeNetwork.Orchestration.GitHub;
 using KnowledgeNetwork.Orchestration.Runs.RunModel;
+using NSubstitute;
 using Shouldly;
 
 namespace KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination;
@@ -52,5 +54,55 @@ public sealed class RunCoordinatorPicksTests : RunCoordinatorTestsBase
 
             await Cleared(coordinator, paused.Id);
         });
+    }
+
+    [Fact]
+    public async Task StartAsync_SignedIn_StoresTheLogin()
+    {
+        await WithFreshStore(async store =>
+        {
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(new PretendSteps(PretendSteps.Fine))
+                .WithSignIn(SignIn(" octocat "))
+                .Build();
+
+            var started = await coordinator.StartAsync(Request());
+
+            started.Picks.ShouldNotBeNull();
+            started.Picks!.StartedBy.ShouldBe("octocat");
+
+            await Cleared(coordinator, started.Id);
+        });
+    }
+
+    [Fact]
+    public async Task StartAsync_SignInUnreadable_StartsWithNoLogin()
+    {
+        await WithFreshStore(async store =>
+        {
+            var signIn = Substitute.For<IForgeSignIn>();
+            signIn.LoginAsync(Arg.Any<CancellationToken>())
+                .Returns<Task<string>>(_ => throw new GitHubCliException("GitHub did not give a login."));
+
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(new PretendSteps(PretendSteps.Fine))
+                .WithSignIn(signIn)
+                .Build();
+
+            var started = await coordinator.StartAsync(Request());
+
+            started.Picks.ShouldNotBeNull();
+            started.Picks!.StartedBy.ShouldBeNull();
+
+            await Cleared(coordinator, started.Id);
+        });
+    }
+
+    private static IForgeSignIn SignIn(string login)
+    {
+        var signIn = Substitute.For<IForgeSignIn>();
+        signIn.LoginAsync(Arg.Any<CancellationToken>()).Returns(login);
+
+        return signIn;
     }
 }

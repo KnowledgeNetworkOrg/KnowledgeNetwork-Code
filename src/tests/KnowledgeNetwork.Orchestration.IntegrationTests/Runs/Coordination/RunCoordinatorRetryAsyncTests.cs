@@ -7,6 +7,7 @@ using KnowledgeNetwork.Orchestration.Processes;
 using KnowledgeNetwork.Orchestration.Runs.BranchRecord;
 using KnowledgeNetwork.Orchestration.Runs.Coordination;
 using KnowledgeNetwork.Orchestration.Runs.LiveUpdates;
+using KnowledgeNetwork.Orchestration.Runs.PullRequestText;
 using KnowledgeNetwork.Orchestration.Runs.RunModel;
 using KnowledgeNetwork.Orchestration.Runs.StepRunning;
 using KnowledgeNetwork.Orchestration.Workspaces;
@@ -833,6 +834,8 @@ public sealed class RunCoordinatorRetryAsyncTests : RunCoordinatorTestsBase
             (await coordinator.RetryAsync(run.Id))!.Succeeded.ShouldBeTrue();
 
             pullRequests.Reopened.ShouldBe(("someone/some-repo", 50));
+            pullRequests.Updated.ShouldNotBeEmpty();
+            RunBlockReader.Read(pullRequests.Updated[^1].Body)!.State.ShouldBe("under-way");
 
             var ended = await WaitForEnd(store, run.Id);
 
@@ -889,13 +892,21 @@ public sealed class RunCoordinatorRetryAsyncTests : RunCoordinatorTestsBase
     }
 
     [Fact]
-    public async Task RetryAsync_EditBeforeTheDraftPoint_OpensNoDraftEarly()
+    public async Task RetryAsync_FirstStepAfterPrepare_OpensNoDraft()
     {
-        // A retry stands where a fresh run stood, so a step before the draft point opens no draft.
+        // A retry stands where a fresh run stood, and Prepare pushed nothing.
         using var folder = WorkingCopy();
 
         var start = PretendCommits.Head;
-        var run = FailedEditAt(folder.Path, start);
+        var run = (TempRunAt(folder.Path) with { BaseCommit = start })
+            .Succeeded(0, "Copied the repository and cut a branch.")
+            .Failed(1, "The plan step failed.")
+            .WithStep(1, step => step with
+            {
+                StartedAt = DateTimeOffset.UtcNow,
+                StartCommit = start,
+                Commit = start,
+            });
 
         await WithFreshStore(async store =>
         {
@@ -903,7 +914,39 @@ public sealed class RunCoordinatorRetryAsyncTests : RunCoordinatorTestsBase
 
             var pullRequests = new PretendPullRequests();
 
-            // Edit holds, so the retried walk cannot reach the draft point before the assertion.
+            // The retried Plan holds, so the draft cannot open after it before the assertion.
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(new WaitingSteps(store, "Plan"))
+                .WithCommits(new PretendCommits())
+                .WithPullRequests(pullRequests)
+                .Build();
+
+            (await coordinator.RetryAsync(run.Id))!.Succeeded.ShouldBeTrue();
+
+            pullRequests.Asked.ShouldBeNull();
+
+            await coordinator.CancelAsync(run.Id);
+            await Cleared(coordinator, run.Id);
+        });
+    }
+
+    [Fact]
+    public async Task RetryAsync_LaterStepAfterAPush_OpensTheDraft()
+    {
+        // The plan pushed before the failed edit, so retrying the edit opens the draft.
+        using var folder = WorkingCopy();
+
+        var start = PretendCommits.Head;
+        var run = FailedEditAt(folder.Path, start)
+            .WithStep(1, step => step with { Commit = start });
+
+        await WithFreshStore(async store =>
+        {
+            StoredRuns.AddWithMoves(store, run);
+
+            var pullRequests = new PretendPullRequests();
+
+            // Edit holds, so the retried walk cannot get past the draft opening before the assertion.
             using var coordinator = new RunCoordinatorBuilder(store)
                 .WithAgentSteps(new WaitingSteps(store, "Edit"))
                 .WithCommits(new PretendCommits())
@@ -912,7 +955,7 @@ public sealed class RunCoordinatorRetryAsyncTests : RunCoordinatorTestsBase
 
             (await coordinator.RetryAsync(run.Id))!.Succeeded.ShouldBeTrue();
 
-            pullRequests.Asked.ShouldBeNull();
+            pullRequests.Asked.ShouldNotBeNull();
 
             await coordinator.CancelAsync(run.Id);
             await Cleared(coordinator, run.Id);
@@ -977,18 +1020,34 @@ public sealed class RunCoordinatorRetryAsyncTests : RunCoordinatorTestsBase
         {
             var updating = new TaskCompletionSource();
             var release = new TaskCompletionSource();
+            var failed = false;
 
             var pullRequests = new PretendPullRequests
             {
                 WhenUpdated = () =>
                 {
+                    if (!failed)
+                    {
+                        return Task.CompletedTask;
+                    }
+
                     updating.TrySetResult();
 
                     return release.Task;
                 },
             };
 
-            var steps = FailingReview();
+            var steps = new PretendSteps(step =>
+            {
+                if (step != "Review")
+                {
+                    return PretendSteps.Fine(step);
+                }
+
+                failed = true;
+
+                return new AgentStepResult { Succeeded = false, Detail = "The review step failed." };
+            });
 
             using var coordinator = new RunCoordinatorBuilder(store)
                 .WithAgentSteps(steps)
@@ -1027,11 +1086,17 @@ public sealed class RunCoordinatorRetryAsyncTests : RunCoordinatorTestsBase
         {
             var updating = new TaskCompletionSource();
             var release = new TaskCompletionSource();
+            var failed = false;
 
             var pullRequests = new PretendPullRequests
             {
                 WhenUpdated = () =>
                 {
+                    if (!failed)
+                    {
+                        return Task.CompletedTask;
+                    }
+
                     updating.TrySetResult();
 
                     return release.Task;
@@ -1041,7 +1106,7 @@ public sealed class RunCoordinatorRetryAsyncTests : RunCoordinatorTestsBase
             var clock = new FakeTimeProvider();
 
             using var coordinator = new RunCoordinatorBuilder(store)
-                .WithAgentSteps(FailingReview())
+                .WithAgentSteps(FailingReviewAfter(() => failed = true))
                 .WithWorkflows(ReviewThenLand())
                 .WithPullRequests(pullRequests)
                 .WithTime(clock)
@@ -1080,11 +1145,17 @@ public sealed class RunCoordinatorRetryAsyncTests : RunCoordinatorTestsBase
         {
             var updating = new TaskCompletionSource();
             var release = new TaskCompletionSource();
+            var failed = false;
 
             var pullRequests = new PretendPullRequests
             {
                 WhenUpdated = () =>
                 {
+                    if (!failed)
+                    {
+                        return Task.CompletedTask;
+                    }
+
                     updating.TrySetResult();
 
                     return release.Task;
@@ -1092,7 +1163,7 @@ public sealed class RunCoordinatorRetryAsyncTests : RunCoordinatorTestsBase
             };
 
             using var coordinator = new RunCoordinatorBuilder(store)
-                .WithAgentSteps(FailingReview())
+                .WithAgentSteps(FailingReviewAfter(() => failed = true))
                 .WithWorkflows(ReviewThenLand())
                 .WithPullRequests(pullRequests)
                 .Build();
@@ -1119,9 +1190,19 @@ public sealed class RunCoordinatorRetryAsyncTests : RunCoordinatorTestsBase
         });
     }
 
-    private static PretendSteps FailingReview() => new(step => step == "Review"
-        ? new AgentStepResult { Succeeded = false, Detail = "The review step failed." }
-        : PretendSteps.Fine(step));
+    private static PretendSteps FailingReview() => FailingReviewAfter(() => { });
+
+    private static PretendSteps FailingReviewAfter(Action failed) => new(step =>
+    {
+        if (step != "Review")
+        {
+            return PretendSteps.Fine(step);
+        }
+
+        failed();
+
+        return new AgentStepResult { Succeeded = false, Detail = "The review step failed." };
+    });
 
     private static ListSource ReviewThenLand() => new(WorkflowStepsBuilder.OfKinds(
         RunStepKind.Prepare,

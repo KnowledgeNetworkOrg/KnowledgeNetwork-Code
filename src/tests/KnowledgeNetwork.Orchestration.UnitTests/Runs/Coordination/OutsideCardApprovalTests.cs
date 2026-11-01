@@ -48,6 +48,23 @@ public sealed class OutsideCardApprovalTests
                 Version)
             .ShouldBe(OutsideCardApprovalResult.Dropped);
 
+    [Theory]
+    [InlineData(false, null, null)]
+    [InlineData(false, DecideAnswer.Allow, null)]
+    [InlineData(true, DecideAnswer.Drop, null)]
+    [InlineData(false, DecideAnswer.Drop, DecideAnswer.Allow)]
+    [InlineData(true, DecideAnswer.Allow, DecideAnswer.Drop)]
+    public void NewestAnswerIsDrop_NewestAnsweredConcernDecides_IsItsAnswer(
+        bool expected, DecideAnswer? first, DecideAnswer? second)
+    {
+        var concerns = new[] { first, second }
+            .OfType<DecideAnswer>()
+            .Select(answer => Concern(answer))
+            .ToArray();
+
+        OutsideCardApproval.NewestAnswerIsDrop(RunOf(concerns)).ShouldBe(expected);
+    }
+
     [Fact]
     public void ForAgents_TrustedCard_ReturnsTheBriefUnchanged()
     {

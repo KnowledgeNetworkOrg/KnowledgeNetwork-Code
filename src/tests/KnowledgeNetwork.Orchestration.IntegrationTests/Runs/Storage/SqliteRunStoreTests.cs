@@ -150,6 +150,58 @@ public sealed class SqliteRunStoreTests : IDisposable
     }
 
     [Fact]
+    public void Update_PicksWithAStarter_KeepsItAcrossAWriteAndARead()
+    {
+        var store = NewStore();
+        var run = NewRun() with
+        {
+            Picks = new RunPicks
+            {
+                Writer = new AgentPick { Agent = "claude" },
+                Reviewer = new AgentPick { Agent = "opencode" },
+                SecondReviewer = new AgentPick { Agent = "claude" },
+                StartedBy = "octocat",
+                Profile = new ProfileUsed { Name = "fast" },
+            },
+        };
+
+        store.Add(run);
+        NewStore().Update(run.Id, current => current with { CardTitle = "Changed" });
+
+        var found = NewStore().Find(run.Id);
+
+        found.ShouldNotBeNull();
+        found!.Picks.ShouldNotBeNull();
+        found.Picks!.StartedBy.ShouldBe("octocat");
+        found.Picks.Profile!.Name.ShouldBe("fast");
+    }
+
+    [Fact]
+    public void Find_PicksStoredWithoutAStarter_ReadsItAsNull()
+    {
+        var store = NewStore();
+        var run = NewRun() with
+        {
+            Picks = new RunPicks
+            {
+                Writer = new AgentPick { Agent = "claude" },
+                Reviewer = new AgentPick { Agent = "opencode" },
+                SecondReviewer = new AgentPick { Agent = "claude" },
+                StartedBy = "octocat",
+            },
+        };
+
+        store.Add(run);
+        RemoveStartedByFromStoredPicks(run.Id);
+
+        var found = NewStore().Find(run.Id);
+
+        found.ShouldNotBeNull();
+        found!.Picks.ShouldNotBeNull();
+        found.Picks!.StartedBy.ShouldBeNull();
+    }
+
+    [Fact]
     public void Find_StepsStoredWithoutAReviewerRole_ReadTheJourneyReviewer()
     {
         var store = NewStore();
@@ -2833,6 +2885,21 @@ public sealed class SqliteRunStoreTests : IDisposable
         {
             picks[role]!.AsObject().Remove("from").ShouldBeTrue($"The stored {role} had no source.");
         }
+
+        connection.Execute(
+            "UPDATE Runs SET Picks = @Picks WHERE Id = @Id",
+            new { Picks = picks.ToJsonString(), Id = id });
+    }
+
+    private void RemoveStartedByFromStoredPicks(string id)
+    {
+        using var connection = Open();
+
+        var picksText = connection.QuerySingle<string>(
+            "SELECT Picks FROM Runs WHERE Id = @Id", new { Id = id });
+
+        var picks = JsonNode.Parse(picksText)!.AsObject();
+        picks.Remove("startedBy").ShouldBeTrue("The stored picks had no starter.");
 
         connection.Execute(
             "UPDATE Runs SET Picks = @Picks WHERE Id = @Id",

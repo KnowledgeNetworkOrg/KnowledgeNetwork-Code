@@ -19,6 +19,31 @@ namespace KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination;
 public sealed class RunCoordinatorStartAsyncLandTests : RunCoordinatorTestsBase
 {
     [Fact]
+    public async Task StartAsync_NothingToPublishWithADraft_RebuildsTheClosedDraftAsFinished()
+    {
+        // The run had a draft open before Land. Land published nothing and cleared the number, so
+        // the closed draft would otherwise still say the run was under way.
+        var pullRequests = new PretendPullRequests();
+
+        var landing = new PretendLanding(new LandingResult
+        {
+            Succeeded = true,
+            Detail = "There was nothing to publish.",
+            PullRequestNumber = null,
+        });
+
+        var run = await RunToCompletion(
+            new PretendSteps(PretendSteps.Fine),
+            landing,
+            pullRequests: pullRequests);
+
+        run.State.ShouldBe(RunState.Finished);
+        run.PullRequestNumber.ShouldBeNull();
+        pullRequests.Updated.ShouldNotBeEmpty();
+        RunBlockReader.Read(pullRequests.Updated[^1].Body)!.State.ShouldBe("finished");
+    }
+
+    [Fact]
     public async Task StartAsync_ConflictAfterThreeResolves_WaitsAtADecideBeforeLand()
     {
         // The bound reaches the walk and the board: three Resolves, then a Decide directly before

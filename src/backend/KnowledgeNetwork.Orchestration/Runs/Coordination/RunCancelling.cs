@@ -266,6 +266,13 @@ public sealed class RunCancelling(
                 }
             }
 
+            // The commit is not on the run yet, so the opening rule cannot see it.
+            if (commit is not null && run.PullRequestNumber is null)
+            {
+                await draftPullRequests.OpenDraftAtEndingAsync(id, recording.Token);
+                run = runs.Find(id) ?? run;
+            }
+
             // Straight to the draft rather than through the failure path's rule, which spares a
             // draft at landing: a cancel never reaches a landing that has started.
             var cancelled = started ? RunEdits.CancelledByAPerson : RunEdits.CancelledBeforeItStarted;
@@ -296,6 +303,13 @@ public sealed class RunCancelling(
                 return runs.Find(id) is null
                     ? null
                     : PersonActionResult.Refused("This run ended by itself before it could be cancelled.");
+            }
+
+            // Read again: the opening or the close above may have just saved a pull request.
+            if (!recording.IsCancellationRequested
+                && (runs.Find(id) ?? run) is { PullRequestNumber: { } number } current)
+            {
+                await draftPullRequests.RefreshDescriptionAsync(current, number, recording.Token);
             }
 
             logger.LogInformation("Run {RunId} was cancelled at {Step}.", id, step.Name);

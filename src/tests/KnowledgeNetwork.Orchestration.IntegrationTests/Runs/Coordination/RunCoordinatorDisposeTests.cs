@@ -42,7 +42,8 @@ public sealed class RunCoordinatorDisposeTests : RunCoordinatorTestsBase
             var stopped = await WaitForClose(store, started.Id, events);
 
             stopped.State.ShouldBe(RunState.Interrupted);
-            Step(stopped, "Edit").Detail.ShouldBe("The application stopped before the step finished.");
+            Step(stopped, "Edit").Detail.ShouldStartWith(
+                "The application stopped before the step finished.", Case.Sensitive);
             steps.CancelledAt.ShouldBeEmpty();
 
             await Rested(store.AllWorkUnderWay());
@@ -133,7 +134,8 @@ public sealed class RunCoordinatorDisposeTests : RunCoordinatorTestsBase
             // C1: the tool shutting down while a step works is an interrupt, not a failure.
             stopped.State.ShouldBe(RunState.Interrupted);
             State(stopped, "Edit").ShouldBe(RunStepState.Interrupted);
-            Step(stopped, "Edit").Detail.ShouldBe("The application stopped before the step finished.");
+            Step(stopped, "Edit").Detail.ShouldStartWith(
+                "The application stopped before the step finished.", Case.Sensitive);
             Tuples(store.Moves(started.Id))[^1].ShouldBe((2, RunStepState.Running, StepEvent.Interrupt, RunStepState.Interrupted));
 
             // A machine stopping is not the person's run failing, and a report sent with a
@@ -353,7 +355,8 @@ public sealed class RunCoordinatorDisposeTests : RunCoordinatorTestsBase
 
             stopped.State.ShouldBe(RunState.Interrupted);
             State(stopped, name).ShouldBe(RunStepState.Interrupted);
-            Step(stopped, name).Detail.ShouldBe("The tool stopped before this step began.");
+            Step(stopped, name).Detail.ShouldStartWith(
+                "The tool stopped before this step began.", Case.Sensitive);
             Step(stopped, name).StartedAt.ShouldBeNull();
             Tuples(store.Moves(started.Id)).Where(move => move.PositionWhenWritten == position).ShouldBe([(position, RunStepState.Waiting, StepEvent.Interrupt, RunStepState.Interrupted)]);
 

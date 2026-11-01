@@ -1144,7 +1144,10 @@ public sealed record AgentPick
     public ValueSource? From { get; init; }
 }
 
-/// <summary>The writer and the two reviewers a run keeps for its whole life (ADR-013 §3, §4).</summary>
+/// <summary>
+/// What a run chose at its start, and who started it: the writer and the two reviewers it keeps for
+/// its whole life (ADR-013 §3, §4).
+/// </summary>
 public sealed record RunPicks
 {
     public required AgentPick Writer { get; init; }
@@ -1155,6 +1158,12 @@ public sealed record RunPicks
 
     /// <summary>The profile this run used, or null for a run stored before profiles existed.</summary>
     public ProfileUsed? Profile { get; init; }
+
+    /// <summary>
+    /// The forge login of whoever started the run, read at its start, or null when it could not be
+    /// read or the run was stored before it was recorded.
+    /// </summary>
+    public string? StartedBy { get; init; }
 
     public ValueSource? JudgeFrom { get; init; }
 

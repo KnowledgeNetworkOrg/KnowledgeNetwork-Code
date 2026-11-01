@@ -199,20 +199,34 @@ public sealed class RunCoordinatorDiscardAsyncTests : RunCoordinatorTestsBase
         {
             var updating = new TaskCompletionSource();
             var release = new TaskCompletionSource();
+            var failed = false;
 
             var pullRequests = new PretendPullRequests
             {
                 WhenUpdated = () =>
                 {
+                    if (!failed)
+                    {
+                        return Task.CompletedTask;
+                    }
+
                     updating.TrySetResult();
 
                     return release.Task;
                 },
             };
 
-            var steps = new PretendSteps(step => step == "Review"
-                ? new AgentStepResult { Succeeded = false, Detail = "The review step failed." }
-                : PretendSteps.Fine(step));
+            var steps = new PretendSteps(step =>
+            {
+                if (step != "Review")
+                {
+                    return PretendSteps.Fine(step);
+                }
+
+                failed = true;
+
+                return new AgentStepResult { Succeeded = false, Detail = "The review step failed." };
+            });
 
             using var coordinator = new RunCoordinatorBuilder(store)
                 .WithAgentSteps(steps)

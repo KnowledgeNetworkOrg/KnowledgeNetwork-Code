@@ -57,10 +57,10 @@ public sealed class RunCoordinatorStartAsyncBlockCheckTests : RunCoordinatorTest
     }
 
     [Fact]
-    public async Task StartAsync_CheckPauseBeforeTheFirstReview_OpensTheDraftWithTheReason()
+    public async Task StartAsync_CheckPauseBeforeTheFirstReview_RebuildsTheDraftWithTheReason()
     {
-        // The block's first Check runs before the draft exists. A run that pauses there opens its
-        // draft at the pause, and the person reads the reason in the pull request's account while it waits.
+        // The plan pushes before the block's first Check, so the draft is already open at the pause.
+        // Its description is rebuilt there, so the person reads the reason while it waits.
         await WithFreshStore(async store =>
         {
             var pullRequests = new PretendPullRequests();
@@ -77,7 +77,8 @@ public sealed class RunCoordinatorStartAsyncBlockCheckTests : RunCoordinatorTest
             pullRequests.Asked.ShouldNotBeNull();
             pullRequests.Asked.Draft.ShouldBeTrue();
             waiting.PullRequestNumber.ShouldBe(50);
-            pullRequests.Asked.Body.ShouldContain("Three rounds of fixes did not make the check pass.", Case.Sensitive);
+            pullRequests.Updated[^1].Body.ShouldContain(
+                "Three rounds of fixes did not make the check pass.", Case.Sensitive);
 
             // The failed Check's own board sentence ends with what the loop added, joined on by the walk.
             waiting.Steps.First(step => step.Kind == RunStepKind.Check).Detail.ShouldEndWith("A fix and another check follow.");

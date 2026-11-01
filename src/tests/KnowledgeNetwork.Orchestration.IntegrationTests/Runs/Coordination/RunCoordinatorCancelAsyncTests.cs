@@ -7,6 +7,7 @@ using KnowledgeNetwork.Orchestration.Processes;
 using KnowledgeNetwork.Orchestration.Runs.BranchRecord;
 using KnowledgeNetwork.Orchestration.Runs.Coordination;
 using KnowledgeNetwork.Orchestration.Runs.LiveUpdates;
+using KnowledgeNetwork.Orchestration.Runs.PullRequestText;
 using KnowledgeNetwork.Orchestration.Runs.RunModel;
 using KnowledgeNetwork.Orchestration.Runs.Storage;
 using KnowledgeNetwork.Orchestration.Workspaces;
@@ -129,7 +130,7 @@ public sealed class RunCoordinatorCancelAsyncTests : RunCoordinatorTestsBase
             run.FinishedAt.ShouldNotBeNull();
             State(run, "Plan").ShouldBe(RunStepState.Succeeded);
             State(run, "Edit").ShouldBe(RunStepState.Cancelled);
-            Step(run, "Edit").Detail.ShouldBe(RunEdits.CancelledByAPerson);
+            Step(run, "Edit").Detail.ShouldStartWith(RunEdits.CancelledByAPerson, Case.Sensitive);
             State(run, "Review").ShouldBe(RunStepState.Waiting);
             State(run, "Check").ShouldBe(RunStepState.Waiting);
             State(run, "Land").ShouldBe(RunStepState.Waiting);
@@ -259,8 +260,63 @@ public sealed class RunCoordinatorCancelAsyncTests : RunCoordinatorTestsBase
             pullRequests.Calls.ShouldNotContain("ready");
             State(run, "Edit").ShouldBe(RunStepState.Cancelled);
             Step(run, "Edit").Detail.ShouldNotBeNull().ShouldContain("The draft pull request was closed.", Case.Sensitive);
+            RunBlockReader.Read(pullRequests.Updated[^1].Body)!.State.ShouldBe("cancelled");
 
             await Cleared(coordinator, run.Id);
+        });
+    }
+
+    [Fact]
+    public async Task CancelAsync_CancelledAtTheFirstPushedStep_OpensTheDraftThenClosesIt()
+    {
+        // The plan is the first pushed step, so the cancel's commit is what makes a draft possible:
+        // it opens first, then closes with the step's sentence, and its description says cancelled.
+        await WithFreshStore(async store =>
+        {
+            var steps = new WaitingSteps(store, "Plan");
+            var pullRequests = new PretendPullRequests();
+
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(steps)
+                .WithWorkflows(new ListSource(WorkflowStepsBuilder.OfKinds(
+                    RunStepKind.Prepare, RunStepKind.Plan, RunStepKind.Land)))
+                .WithPullRequests(pullRequests)
+                .Build();
+
+            var started = await coordinator.StartAsync(Request());
+            await steps.Waiting.WaitAsync(TestWaits.StuckAfter);
+
+            (await coordinator.CancelAsync(started.Id))!.Succeeded.ShouldBeTrue();
+
+            pullRequests.Asked.ShouldNotBeNull();
+            pullRequests.Closed.ShouldBe(("someone/some-repo", 50));
+            RunBlockReader.Read(pullRequests.Updated[^1].Body)!.State.ShouldBe("cancelled");
+
+            await Cleared(coordinator, started.Id);
+        });
+    }
+
+    [Fact]
+    public async Task CancelAsync_CancelledBeforeTheFirstPushedStep_OpensNoDraft()
+    {
+        // Prepare pushed nothing and Plan never started, so the cancel wrote no commit: there is
+        // nothing for a draft to point at, and nothing to close.
+        await WithFreshStore(async store =>
+        {
+            var pullRequests = new PretendPullRequests();
+
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithPullRequests(pullRequests)
+                .Build();
+
+            var stored = StoredRuns.AddWithMoves(
+                store, RunBuilder.Usual().Build().Succeeded(0, "Copied the repository and cut a branch."));
+
+            (await coordinator.CancelAsync(stored.Id))!.Succeeded.ShouldBeTrue();
+
+            pullRequests.Asked.ShouldBeNull();
+            pullRequests.Calls.ShouldBeEmpty();
+            State(store.Find(stored.Id)!, "Plan").ShouldBe(RunStepState.Cancelled);
         });
     }
 
@@ -342,7 +398,7 @@ public sealed class RunCoordinatorCancelAsyncTests : RunCoordinatorTestsBase
             State(run, "Edit").ShouldBe(RunStepState.Succeeded);
             Step(run, "Edit").Detail.ShouldBe(PretendSteps.Fine("Edit").Detail);
             State(run, "Check").ShouldBe(RunStepState.Cancelled);
-            Step(run, "Check").Detail.ShouldBe(RunEdits.CancelledBeforeItStarted);
+            Step(run, "Check").Detail.ShouldStartWith(RunEdits.CancelledBeforeItStarted, Case.Sensitive);
             State(run, "Land").ShouldBe(RunStepState.Waiting);
             steps.CancelledAt.ShouldBeEmpty();
 
@@ -1020,7 +1076,7 @@ public sealed class RunCoordinatorCancelAsyncTests : RunCoordinatorTestsBase
             var run = store.Find(started.Id)!;
 
             result!.Succeeded.ShouldBeTrue();
-            Step(run, "Check").Detail.ShouldBe(RunEdits.CancelledBeforeItStarted);
+            Step(run, "Check").Detail.ShouldStartWith(RunEdits.CancelledBeforeItStarted, Case.Sensitive);
             Tuples(store.Moves(run.Id))[^1].ShouldBe((3, RunStepState.Waiting, StepEvent.Cancel, RunStepState.Cancelled));
 
             await Cleared(coordinator, run.Id);

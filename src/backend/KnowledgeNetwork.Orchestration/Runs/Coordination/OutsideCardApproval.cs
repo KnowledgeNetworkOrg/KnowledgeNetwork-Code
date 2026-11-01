@@ -65,6 +65,25 @@ public static class OutsideCardApproval
         };
     }
 
+    /// <summary>Whether the newest answered outside-card concern, by step position, is a Drop.</summary>
+    public static bool NewestAnswerIsDrop(Run run)
+    {
+        PauseConcern? newest = null;
+
+        foreach (var step in run.Steps)
+        {
+            foreach (var concern in step.Concerns ?? [])
+            {
+                if (concern is { Kind: PauseConcernKind.OutsideCard, Answer: not null })
+                {
+                    newest = concern;
+                }
+            }
+        }
+
+        return newest?.Answer == DecideAnswer.Drop;
+    }
+
     /// <summary>
     /// The brief an agent or a judge may be handed: unchanged for a trusted card or one whose exact
     /// text the person allowed, and with its title, body and comments withheld otherwise.

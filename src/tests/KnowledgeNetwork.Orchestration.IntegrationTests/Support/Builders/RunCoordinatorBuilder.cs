@@ -46,6 +46,8 @@ internal sealed class RunCoordinatorBuilder(IRunStore store)
 
     private IPullRequestClient? pullRequests;
 
+    private IForgeSignIn? signIn;
+
     private ILogger<RunCoordinator>? logger;
 
     private ILoggerFactory? loggerFactory;
@@ -167,6 +169,13 @@ internal sealed class RunCoordinatorBuilder(IRunStore store)
         return this;
     }
 
+    public RunCoordinatorBuilder WithSignIn(IForgeSignIn signIn)
+    {
+        this.signIn = signIn;
+
+        return this;
+    }
+
     public RunCoordinatorBuilder WithLogger(ILogger<RunCoordinator> logger)
     {
         this.logger = logger;
@@ -255,6 +264,14 @@ internal sealed class RunCoordinatorBuilder(IRunStore store)
 
         var startValues = howARunGoes ?? ShippedHowARunGoes();
 
+        var givenSignIn = signIn;
+
+        if (givenSignIn is null)
+        {
+            givenSignIn = Substitute.For<IForgeSignIn>();
+            givenSignIn.LoginAsync(Arg.Any<CancellationToken>()).Returns("octocat");
+        }
+
         // Over the commits the test set, so a FailingCommits reaches the seal too.
         var seal = new StepSeal(
             stepCommits,
@@ -272,6 +289,7 @@ internal sealed class RunCoordinatorBuilder(IRunStore store)
             landing ?? new PretendLanding(),
             baseMerge ?? new PretendBaseMerge(),
             pullRequests ?? new PretendPullRequests(),
+            givenSignIn,
             branches ?? new PretendBranches(),
             stepCommits,
             seal,

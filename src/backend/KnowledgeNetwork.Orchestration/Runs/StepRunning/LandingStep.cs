@@ -42,9 +42,9 @@ public sealed record LandingResult
 /// account (<c>ADR-007-step-words-live-in-files.md</c> §7).
 /// </para>
 /// <para>
-/// A run with a Review or Approve step had its pull request opened as a draft mid-run (#144), and
-/// this step marks that one ready instead of opening a second; a run without either kind opens at
-/// landing exactly as it always did.
+/// A run that pushed a step had its pull request opened as a draft mid-run (#144), and this step
+/// marks that one ready instead of opening a second. This step opens one itself only when no step
+/// before Land pushed, or when every attempt to open the draft failed.
 /// </para>
 /// </remarks>
 public interface ILandingStep
@@ -163,7 +163,7 @@ public sealed class LandingStep(
             }
 
             // A draft the run opened while it was working is the pull request this run carries; a run
-            // with no review or approve step in its list opened none, and asks for one now.
+            // that pushed nothing, or whose every attempt to open one failed, asks for one now.
             return run.PullRequestNumber is { } draft
                 ? await MarkReadyAsync(
                     run, directory, branch, size, draft, run.PullRequestUrl, publishing.Token,
@@ -302,8 +302,8 @@ public sealed class LandingStep(
     }
 
     /// <summary>
-    /// The run has no review or approve step, so no draft was ever opened: landing asks for the
-    /// pull request itself, exactly as it did before #144.
+    /// The run pushed no step, or every attempt to open its draft failed, so it holds none:
+    /// landing asks for the pull request itself, exactly as it did before #144.
     /// </summary>
     private async Task<LandingResult> OpenAsync(
         Run run,

@@ -373,6 +373,12 @@ public sealed class RunLanding(
 
             await reporter.ReportAsync(landed, RunMoment.PullRequestOpened, attempt.Token);
         }
+        else if (landed is not null && walked.PullRequestNumber is { } closedDraft)
+        {
+            // Nothing was published, so the draft was closed and the run holds no number now; the
+            // closed draft must still say the run finished.
+            await draftPullRequests.RefreshDescriptionAsync(landed, closedDraft, stopping, card);
+        }
 
         logger.LogInformation("Run {RunId} finished. {Detail}", runId, result.Detail);
 

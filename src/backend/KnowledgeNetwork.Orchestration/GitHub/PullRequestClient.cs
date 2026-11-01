@@ -25,9 +25,9 @@ public sealed record NewPullRequest
     public string Body { get; init; } = "";
 
     /// <summary>
-    /// Whether to open it as a draft, asking for review later. A run opens its draft before the
-    /// first Review or Approve step, so the person has the branch and the run's account in front
-    /// of them when it waits for them, and landing marks it ready when the work is done (#144).
+    /// Whether to open it as a draft, asking for review later. A run opens its draft once a step
+    /// after Prepare has pushed, so the branch and the run's account are on GitHub while it works,
+    /// and landing marks it ready when the work is done (#144).
     /// </summary>
     public bool Draft { get; init; }
 }

@@ -167,6 +167,40 @@ public sealed class RunCoordinatorAnswerAsyncOutsideCardTests : RunCoordinatorTe
     }
 
     [Fact]
+    public async Task AnswerAsync_AllowOnAnOutsideCard_OpensTheDraftAfterTheAnswer()
+    {
+        await WithFreshStore(async store =>
+        {
+            var pullRequests = new PretendPullRequests();
+
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(new PretendSteps(PretendSteps.Fine))
+                .WithWorkflows(ApproveList())
+                .WithBriefs(new PretendBriefs("Make it real.", writtenByTrustedWriter: false, cardWriter: "stranger"))
+                .WithPullRequests(pullRequests)
+                .Build();
+
+            var started = await coordinator.StartAsync(Request());
+            await WaitForDecide(store, started.Id);
+
+            pullRequests.Asked.ShouldBeNull();
+
+            (await coordinator.AnswerAsync(
+                started.Id,
+                "",
+                DecideAnswer.ContinueWithFeedback,
+                cardAnswer: DecideAnswer.Allow))!.Succeeded.ShouldBeTrue();
+
+            await WaitUntil(store, started.Id, run => run.PullRequestNumber is not null);
+
+            pullRequests.Asked.ShouldNotBeNull();
+            pullRequests.Asked.Draft.ShouldBeTrue();
+
+            await Cleared(coordinator, started.Id);
+        });
+    }
+
+    [Fact]
     public async Task AnswerAsync_PauseOnAnOutsideCard_RestsTheRunAndRecordsNoAnswer()
     {
         await WithFreshStore(async store =>

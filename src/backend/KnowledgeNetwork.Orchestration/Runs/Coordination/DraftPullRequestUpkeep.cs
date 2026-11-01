@@ -18,15 +18,14 @@ public sealed class DraftPullRequestUpkeep(
     ILogger<DraftPullRequestUpkeep> logger)
 {
     /// <summary>
-    /// Keeps the run's draft pull request in step with the run, after a step that wrote a commit:
-    /// opens the draft once the step before the boundary has been pushed, and rebuilds its
-    /// description while it is open.
+    /// Keeps the run's draft pull request in step with the run: opens it once a step after Prepare
+    /// has pushed a commit, and rebuilds its description while it is open.
     /// </summary>
     /// <remarks>
-    /// A run with no review or approve step has no draft and never gets one — its pull request
-    /// opens at landing, exactly as it did before #144. Nothing here can fail the run: a GitHub
-    /// that refused is tried again after the next step, and landing opens the pull request itself
-    /// if the draft never made it.
+    /// Every run opens a draft, not only one with a review or approve step. A run that stops before
+    /// anything is pushed opens none, because GitHub opens no pull request for a branch with no
+    /// commits. Nothing here can fail the run: a GitHub that refused is tried again after the next
+    /// step, and landing opens the pull request itself if the draft never made it.
     /// </remarks>
     internal async Task KeepPullRequestCurrentAsync(
         string runId, int position, CancellationToken token, string? card = null)
@@ -43,8 +42,7 @@ public sealed class DraftPullRequestUpkeep(
             return;
         }
 
-        if (RunStartChecks.BoundaryIn(run.Steps) is not { } boundary
-            || position + 1 < boundary)
+        if (!HasPushedAStep(run, position) || OutsideCardApproval.NewestAnswerIsDrop(run))
         {
             return;
         }
@@ -53,8 +51,51 @@ public sealed class DraftPullRequestUpkeep(
     }
 
     /// <summary>
-    /// Opens the run's pull request as a draft, pointing at the branch the step before the
-    /// boundary just pushed.
+    /// Whether a step after Prepare, at or before the position, recorded a commit.
+    /// </summary>
+    /// <remarks>
+    /// The commit, not the position, decides: the walk also calls here when it reaches a pause, and
+    /// an outside-card question sits at position 1 before anything is pushed.
+    /// </remarks>
+    internal static bool HasPushedAStep(Run run, int position) =>
+        run.Steps.Take(position + 1).Skip(1).Any(step => step.Commit is { Length: > 0 });
+
+    /// <summary>
+    /// Opens the run's draft for an ending that has just pushed a commit, before the ending is
+    /// stored, so a run whose first pushed step ends is still seen elsewhere.
+    /// </summary>
+    internal async Task OpenDraftAtEndingAsync(string runId, CancellationToken token)
+    {
+        if (runs.Find(runId) is not { PullRequestNumber: null } run)
+        {
+            return;
+        }
+
+        await OpenDraftAsync(run, token, card: null);
+    }
+
+    /// <summary>
+    /// Rebuilds the description of an interrupted run the next time the tool starts, when it still
+    /// holds a draft.
+    /// </summary>
+    /// <remarks>
+    /// A tool that is stopping writes nothing to GitHub, so the word <c>interrupted</c> is written
+    /// here instead. The run is read again first: a retry may already have rebuilt it.
+    /// </remarks>
+    internal async Task RebuildIfInterruptedAsync(string runId, CancellationToken token)
+    {
+        if (runs.Find(runId) is not { PullRequestNumber: { } number } run
+            || RunBlockState.Of(run) != "interrupted")
+        {
+            return;
+        }
+
+        await RefreshDescriptionAsync(run, number, token);
+    }
+
+    /// <summary>
+    /// Opens the run's pull request as a draft, pointing at the branch a step after Prepare has
+    /// pushed.
     /// </summary>
     /// <remarks>
     /// Stored on the run the moment it exists, so the board shows it while the run is under way.
@@ -231,20 +272,17 @@ public sealed class DraftPullRequestUpkeep(
 
     /// <summary>
     /// Whether a run cancelled at this position may have opened a pull request it never wrote
-    /// down: it holds no number, and it is past the step whose push opens the draft, or it has no
-    /// draft and its Land has run before.
+    /// down: it holds no number, and a step before it has pushed, or its Land has run before.
     /// </summary>
     /// <remarks>
     /// Opening a pull request is "find or open" (#194), so a retry or the next step adopts one whose
     /// number was lost when gh failed after GitHub had made it. A cancel ends the run instead, so it
-    /// looks for itself. Without a draft only Land opens one, so only a resumed Land, or a step its
-    /// trial put in front of it, is looked for: a first Land costs no lookup.
+    /// looks for itself: a step before it has pushed, so a draft was tried, or its Land has run
+    /// before.
     /// </remarks>
     internal static bool MayHoldUnrecordedPullRequest(Run run, int position) =>
         run.PullRequestNumber is null
-        && (RunStartChecks.BoundaryIn(run.Steps) is { } boundary
-            ? position >= boundary
-            : run.Steps[^1].Attempt > 1);
+        && (HasPushedAStep(run, position - 1) || run.Steps[^1].Attempt > 1);
 
     /// <summary>
     /// Closes the pull request of a cancelled run, looking for it by the run's branch when the run
@@ -294,8 +332,8 @@ public sealed class DraftPullRequestUpkeep(
     /// Closes the run's draft pull request, when it has one, and says so after the sentence given.
     /// </summary>
     /// <remarks>
-    /// Shared by a failure and a cancel: neither opens a pull request, and a draft left open would
-    /// be one nobody will finish asking to be reviewed.
+    /// Shared by a failure and a cancel. Either may have opened the draft first when its ending
+    /// wrote a commit, and a draft left open would be one nobody will finish asking to be reviewed.
     /// </remarks>
     internal async Task<string> CloseDraftAsync(Run run, string detail, CancellationToken token, string what = "draft pull request")
     {

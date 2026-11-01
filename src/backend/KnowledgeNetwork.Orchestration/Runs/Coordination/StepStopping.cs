@@ -125,6 +125,16 @@ public sealed class StepStopping(
 
         try
         {
+            // An ending that committed has pushed, so the run may be seen elsewhere before its row
+            // holds the commit. Land is left out: it opens its own pull request.
+            if (commit is not null
+                && !stopping.IsCancellationRequested
+                && runs.Find(runId) is { } current
+                && position < current.Steps.Count - 1)
+            {
+                await draftPullRequests.OpenDraftAtEndingAsync(runId, stopping);
+            }
+
             detail = await draftPullRequests.CloseDraftIfAnyAsync(runId, position, detail, @event, stopping) + SleepClause(slept);
 
             var stopped = stepMoves.Moving(
@@ -142,9 +152,8 @@ public sealed class StepStopping(
             }
 
             // The last rebuild came before this step, so the draft would still say it had not run.
-            // Not at landing, as with the close, nor while stopping, when it could only be cancelled.
+            // Not while stopping, when it could only be cancelled.
             if (stopped.PullRequestNumber is { } number
-                && position < stopped.Steps.Count - 1
                 && !stopping.IsCancellationRequested)
             {
                 await draftPullRequests.RefreshDescriptionAsync(stopped, number, stopping);

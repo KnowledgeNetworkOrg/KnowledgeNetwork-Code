@@ -1164,3 +1164,13 @@ for it (ADR-013 §9 and its addendum of 2026-10-14).
   never written to the session's report file.
 - **The layout version is 12.** A file at version 11 is older and refused, and the start offers the
   wipe as §16 and §17 describe. A row written by hand without either column reads null for it.
+
+## 30. Addendum, 2026-10-31 - the run's starter (#598)
+
+A run's pull request block says who started the run, so another computer can draw it.
+
+- **`Runs.Picks` gains `startedBy`.** It is the forge login read at the run's start, or null when
+  it could not be read. A row written before it reads null. A Retry, a restart and a decision keep
+  it, because they keep `Picks`.
+- **The layout does not change.** `Picks` is stored as JSON, so the field needs no new column. The
+  store stays at version 12, and no run is wiped.

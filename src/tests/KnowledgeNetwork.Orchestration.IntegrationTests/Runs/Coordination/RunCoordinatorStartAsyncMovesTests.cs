@@ -163,7 +163,7 @@ public sealed class RunCoordinatorStartAsyncMovesTests : RunCoordinatorTestsBase
                     (position, RunStepState.Running, StepEvent.Fail, RunStepState.Failed),
                 ]);
 
-            run.Steps[position].Detail.ShouldBe(detail);
+            run.Steps[position].Detail.ShouldStartWith(detail, Case.Sensitive);
             run.State.ShouldBe(RunState.Failed);
             run.Steps.Take(position).ShouldAllBe(step => step.State == RunStepState.Succeeded);
 

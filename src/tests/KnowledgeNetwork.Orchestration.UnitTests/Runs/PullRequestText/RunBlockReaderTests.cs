@@ -28,6 +28,32 @@ public sealed class RunBlockReaderTests
         block!.Steps.ShouldHaveSingleItem().Key.ShouldBe("step-plan-1");
     }
 
+    [Fact]
+    public void Read_BlockWithStateWhoAndWhere_ReadsThem()
+    {
+        const string json =
+            """{"v":1,"state":"under-way","startedBy":"octocat","profile":"fast","steps":[]}""";
+
+        var block = RunBlockReader.Read($"<!-- kn-code-run v1\n{json}\n-->");
+
+        block.ShouldNotBeNull();
+        block.State.ShouldBe("under-way");
+        block.StartedBy.ShouldBe("octocat");
+        block.Profile.ShouldBe("fast");
+    }
+
+    [Fact]
+    public void Read_BlockWrittenBeforeThisCard_ReadsTheNewFieldsAsNull()
+    {
+        var block = RunBlockReader.Read(
+            "<!-- kn-code-run v1\n{\"v\":1,\"steps\":[" + Step + "]}\n-->");
+
+        block.ShouldNotBeNull();
+        block.State.ShouldBeNull();
+        block.StartedBy.ShouldBeNull();
+        block.Profile.ShouldBeNull();
+    }
+
     [Theory]
     [InlineData("""{"v":1,"steps":null}""")]
     [InlineData("""{"v":1,"steps":[null]}""")]

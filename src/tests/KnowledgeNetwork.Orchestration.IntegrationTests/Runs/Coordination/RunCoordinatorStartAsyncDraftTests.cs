@@ -5,6 +5,7 @@ using KnowledgeNetwork.Orchestration.GitHub;
 using KnowledgeNetwork.Orchestration.Power;
 using KnowledgeNetwork.Orchestration.Processes;
 using KnowledgeNetwork.Orchestration.Runs.Coordination;
+using KnowledgeNetwork.Orchestration.Runs.PullRequestText;
 using KnowledgeNetwork.Orchestration.Runs.RunModel;
 using KnowledgeNetwork.Orchestration.Runs.StepRunning;
 using KnowledgeNetwork.Orchestration.Workspaces;
@@ -19,8 +20,8 @@ namespace KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination;
 public sealed class RunCoordinatorStartAsyncDraftTests : RunCoordinatorTestsBase
 {
     /// <summary>
-    /// The draft pull request of #144: opened once the step before the first review or approve has
-    /// been pushed, kept on the run while it works, and closed if the run then fails.
+    /// The draft pull request of #144: opened once a step after Prepare has pushed, kept on the run
+    /// while it works, and closed if the run then fails.
     /// </summary>
     [Fact]
     public async Task StartAsync_RunWithAnApprove_OpensADraftAndKeepsItWhileItWaits()
@@ -143,7 +144,7 @@ public sealed class RunCoordinatorStartAsyncDraftTests : RunCoordinatorTestsBase
     }
 
     [Fact]
-    public async Task StartAsync_RunWithAReview_OpensTheDraftBeforeThatStepRuns()
+    public async Task StartAsync_RunWithAReview_OpensTheDraftAfterItsFirstStep()
     {
         var reviewRan = false;
         var openBeforeReview = false;
@@ -177,8 +178,7 @@ public sealed class RunCoordinatorStartAsyncDraftTests : RunCoordinatorTestsBase
                 RunStepKind.Review,
                 RunStepKind.Land)));
 
-        // The review reads the diff on GitHub as well as in the working copy, so the draft has to
-        // be there before the step begins, not after it ends.
+        // The plan pushes first, so the draft is there before the review begins, not after it ends.
         openBeforeReview.ShouldBeTrue("the draft opened after the review step had run");
         pullRequests.Asked!.Draft.ShouldBeTrue();
         run.State.ShouldBe(RunState.Finished);
@@ -209,10 +209,75 @@ public sealed class RunCoordinatorStartAsyncDraftTests : RunCoordinatorTestsBase
 
         run.State.ShouldBe(RunState.Failed);
 
-        // The step before the boundary never pushed anything, so there was never a branch for a
-        // draft to point at — and a run that failed early leaves no abandoned draft behind.
+        // The first step after Prepare wrote no commit, so there is no branch for a draft to point
+        // at — and a run that failed early leaves no abandoned draft behind.
         pullRequests.Asked.ShouldBeNull();
         pullRequests.Closed.ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task StartAsync_FirstPushedStepFailsWithACommit_OpensTheDraftThenClosesItAsFailed()
+    {
+        var pullRequests = new PretendPullRequests();
+
+        var steps = new PretendSteps(step => step == "Plan"
+            ? new AgentStepResult
+            {
+                Succeeded = false,
+                Detail = "The plan step failed: the agent finished without a plan.",
+                Commit = "abcdef1234567890",
+            }
+            : PretendSteps.Fine(step));
+
+        var run = await RunToCompletion(
+            steps,
+            pullRequests: pullRequests,
+            workflows: new ListSource(WorkflowStepsBuilder.OfKinds(
+                RunStepKind.Prepare,
+                RunStepKind.Plan,
+                RunStepKind.Edit,
+                RunStepKind.Review,
+                RunStepKind.Land)));
+
+        run.State.ShouldBe(RunState.Failed);
+
+        // The ending pushed a commit, so the draft opens first and the failure then closes it.
+        pullRequests.Asked.ShouldNotBeNull();
+        pullRequests.Closed.ShouldBe(("someone/some-repo", 50));
+        RunBlockReader.Read(pullRequests.Updated[^1].Body)!.State.ShouldBe("failed");
+    }
+
+    [Fact]
+    public async Task StartAsync_FirstStepFailsWithNoCommit_OpensNoDraftAndLogsNoWarning()
+    {
+        var pullRequests = new PretendPullRequests();
+        var factory = new RecordingLoggerFactory();
+
+        var steps = new PretendSteps(step => step == "Plan"
+            ? new AgentStepResult
+            {
+                Succeeded = false,
+                Detail = "The plan step could not be run: There is no working copy to run in.",
+            }
+            : PretendSteps.Fine(step));
+
+        var run = await RunToCompletion(
+            steps,
+            pullRequests: pullRequests,
+            workflows: new ListSource(WorkflowStepsBuilder.OfKinds(
+                RunStepKind.Prepare,
+                RunStepKind.Plan,
+                RunStepKind.Edit,
+                RunStepKind.Review,
+                RunStepKind.Land)),
+            loggerFactory: factory);
+
+        run.State.ShouldBe(RunState.Failed);
+        pullRequests.Asked.ShouldBeNull();
+        pullRequests.Closed.ShouldBeNull();
+        factory.Entries.ShouldNotContain(entry =>
+            entry.Level >= LogLevel.Warning
+            && entry.Message.Contains("draft pull request", StringComparison.OrdinalIgnoreCase));
     }
 
     [Fact]
@@ -232,12 +297,14 @@ public sealed class RunCoordinatorStartAsyncDraftTests : RunCoordinatorTestsBase
             discard: false);
 
         // A GitHub that refused the draft is not a step failure: the run's own work carries on,
-        // and the step after the boundary tries the draft again. Each attempt finds first, then
-        // opens (#194). The last write is the rebuild of the run block after landing, against the
-        // pull request landing reported, and then the reviews' one comment (#421).
+        // and each later step tries the draft again. Each attempt finds first, then opens (#194).
+        // The last write is the rebuild of the run block after landing, against the pull request
+        // landing reported, and then the reviews' one comment (#421).
         run.State.ShouldBe(RunState.Finished);
 
-        pullRequests.Calls.ShouldBe(["find", "open", "find", "open", "update", "comment"]);
+        pullRequests.Calls.ShouldBe([
+            "find", "open", "find", "open", "find", "open", "find", "open", "update", "comment",
+        ]);
     }
 
     [Fact]
@@ -255,9 +322,8 @@ public sealed class RunCoordinatorStartAsyncDraftTests : RunCoordinatorTestsBase
                 RunStepKind.Review,
                 RunStepKind.Land)));
 
-        // The draft opened after the edit; the review's own commit is the one step after it, so
-        // one rebuild carries it — and landing rebuilds once more, from the finished run.
-        pullRequests.Updated.Count.ShouldBe(2);
+        // The draft opened after the plan, and each step after it rebuilds the description.
+        pullRequests.Updated.Count.ShouldBe(4);
 
         var updated = pullRequests.Updated[0];
 
@@ -393,43 +459,45 @@ public sealed class RunCoordinatorStartAsyncDraftTests : RunCoordinatorTestsBase
     }
 
     [Fact]
-    public async Task StartAsync_LandingFailsAfterTheDraftOpened_LeavesTheDescriptionAndDraftAlone()
+    public async Task StartAsync_LandingFailsAfterTheDraftOpened_LeavesTheDraftOpen()
     {
-        // Landing's own sentence already says what is and is not published, as with the close.
-        var landing = new PretendLanding(new LandingResult
-        {
-            Succeeded = false,
-            Detail = "The branch could not be pushed to GitHub, so nothing was published.",
-        });
-
-        var updatedAfterLanding = false;
-
-        var pullRequests = new PretendPullRequests
-        {
-            WhenUpdated = () =>
-            {
-                updatedAfterLanding |= landing.WasAsked;
-
-                return Task.CompletedTask;
-            },
-        };
+        var pullRequests = new PretendPullRequests();
 
         var run = await RunToCompletion(
             new PretendSteps(PretendSteps.Fine),
-            landing,
+            LandingThatCannotPush(),
             pullRequests: pullRequests,
             workflows: new ListSource(WorkflowStepsBuilder.OfKinds(
                 RunStepKind.Prepare, RunStepKind.Plan, RunStepKind.Review, RunStepKind.Land)),
             discard: false);
 
         run.State.ShouldBe(RunState.Failed);
-        pullRequests.Updated.ShouldNotBeEmpty();
-        updatedAfterLanding.ShouldBeFalse();
 
         // The one exception to closing a failed run's draft: landing's own sentence already says
         // what is and is not published, and the draft is where the run's work can be looked at. It
         // is Discard, not the failure, that later closes it.
         pullRequests.Closed.ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task StartAsync_LandingFailsAfterTheDraftOpened_RebuildsTheDescriptionAsFailed()
+    {
+        var pullRequests = new PretendPullRequests();
+
+        var run = await RunToCompletion(
+            new PretendSteps(PretendSteps.Fine),
+            LandingThatCannotPush(),
+            pullRequests: pullRequests,
+            workflows: new ListSource(WorkflowStepsBuilder.OfKinds(
+                RunStepKind.Prepare, RunStepKind.Plan, RunStepKind.Review, RunStepKind.Land)),
+            discard: false);
+
+        run.State.ShouldBe(RunState.Failed);
+
+        // Landing's own sentence already says what is and is not published, but the block still has
+        // to say the run failed.
+        pullRequests.Updated.ShouldNotBeEmpty();
+        RunBlockReader.Read(pullRequests.Updated[^1].Body)!.State.ShouldBe("failed");
     }
 
     [Fact]
@@ -537,18 +605,29 @@ public sealed class RunCoordinatorStartAsyncDraftTests : RunCoordinatorTestsBase
     }
 
     [Fact]
-    public async Task StartAsync_RunWithNoReviewOrApprove_OpensNoDraft()
+    public async Task StartAsync_RunWithNoReviewOrApprove_OpensTheDraftAfterItsFirstStepAndFinishesTheRun()
     {
         var pullRequests = new PretendPullRequests();
 
-        await RunToCompletion(new PretendSteps(PretendSteps.Fine), pullRequests: pullRequests, workflows: NoBlockList());
+        var run = await RunToCompletion(
+            new PretendSteps(PretendSteps.Fine), pullRequests: pullRequests, workflows: NoBlockList());
 
-        // A run whose list has neither kind asks for its pull request at landing, exactly as it
-        // did before #144: the coordinator opens nothing on its own. Its one body write is the
-        // rebuild after landing, against the pull request landing reported.
-        pullRequests.Asked.ShouldBeNull();
-        pullRequests.Updated.ShouldHaveSingleItem();
+        // A run whose list has neither kind opens its draft once the plan has pushed.
+        pullRequests.Asked.ShouldNotBeNull();
+        pullRequests.Asked.Draft.ShouldBeTrue();
+        run.PullRequestNumber.ShouldBe(50);
+        run.State.ShouldBe(RunState.Finished);
+        pullRequests.Updated.ShouldNotBeEmpty();
+
+        // Land is a stand-in here, so its own mark-ready is proved by LandingStepTests.
     }
+
+    /// <summary>Landing that fails to push what the run built.</summary>
+    private static PretendLanding LandingThatCannotPush() => new(new LandingResult
+    {
+        Succeeded = false,
+        Detail = "The branch could not be pushed to GitHub, so nothing was published.",
+    });
 
     /// <summary>A pull request's body from its reviewer section on.</summary>
     private static string ReviewerSectionOf(string body)

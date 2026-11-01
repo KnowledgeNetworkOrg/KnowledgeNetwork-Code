@@ -252,9 +252,11 @@ public interface IRunCoordinator
     /// <remarks>
     /// No run survives a restart live — the agent process, this coordinator's background task and
     /// the narration are all gone with the process that made them. A run left with a step
-    /// <c>Running</c> is ended where it stood rather than shown as working forever. Then it sweeps
-    /// away the working copies no stored run names, which a process that stopped holding runs
-    /// would otherwise strand on disk.
+    /// <c>Running</c> is ended where it stood rather than shown as working forever. A run that
+    /// holds a draft and reads <c>interrupted</c> has its description rebuilt in the background, so
+    /// GitHub says so without holding the start on a slow GitHub. Then it sweeps away the working
+    /// copies no stored run names, which a process that stopped holding runs would otherwise
+    /// strand on disk.
     /// </remarks>
     Task EndInterruptedRunsAsync(CancellationToken cancellationToken = default);
 }
@@ -270,6 +272,7 @@ public sealed class RunCoordinator(
     ILandingStep landing,
     IBaseMerge baseMerge,
     IPullRequestClient pullRequests,
+    IForgeSignIn signIn,
     IBranchClient branches,
     IStepCommits commits,
     StepSeal seal,
@@ -490,6 +493,21 @@ public sealed class RunCoordinator(
             }
         }
 
+        // Asked after every refusal, so a start that never becomes a run costs no gh call. A
+        // cancellation passes through, as the other reads here do.
+        string? startedBy = null;
+
+        try
+        {
+            startedBy = (await signIn.LoginAsync(cancellationToken)).Trim() is { Length: > 0 } login
+                ? login
+                : null;
+        }
+        catch (GitHubCliException ex)
+        {
+            logger.LogWarning(ex, "The person who started this run could not be read from GitHub.");
+        }
+
         var run = new Run
         {
             Id = WorkspaceNames.NewId(),
@@ -524,6 +542,7 @@ public sealed class RunCoordinator(
                     From = secondValue.Source,
                 },
                 Profile = values.Profile,
+                StartedBy = startedBy,
                 JudgeFrom = judgeValue.Source,
                 LevelFrom = levelValue.Source,
                 ReviewRoundsFrom = reviewRounds.Source,
@@ -1246,13 +1265,10 @@ public sealed class RunCoordinator(
                 logger.LogWarning(ex, "Run {RunId} could not reopen its pull request #{Number}", id, number);
             }
         }
-        else
-        {
-            // A fresh run stands with only the steps before the ended one behind it, so the
-            // draft is offered at the last step before the boundary, not the ended step itself:
-            // otherwise retrying a step before the boundary would open a draft too early.
-            await _parts.DraftPullRequests.KeepPullRequestCurrentAsync(id, position - 1, _stopping.Token);
-        }
+
+        // A fresh run stands with only the steps before the ended one behind it, so the draft is
+        // offered at the step before the ended one: a retry of the first pushed step opens none.
+        await _parts.DraftPullRequests.KeepPullRequestCurrentAsync(id, position - 1, _stopping.Token);
 
         await reporter.ReportAsync(moved, RunMoment.Started, _stopping.Token);
 
@@ -1531,6 +1547,17 @@ public sealed class RunCoordinator(
     public async Task EndInterruptedRunsAsync(CancellationToken cancellationToken = default)
     {
         await _parts.Restart.VisitAsync(cancellationToken);
+
+        // Not awaited: the tool serves nothing until this returns, and a slow GitHub must not hold
+        // the start. Tracked so a test can wait on what it reaches.
+        foreach (var run in runs.All())
+        {
+            if (run.PullRequestNumber is not null && RunBlockState.Of(run) == "interrupted")
+            {
+                _parts.Live.Track(run.Id, _parts.DraftPullRequests.RebuildIfInterruptedAsync(run.Id, _stopping.Token));
+            }
+        }
+
         StartWaitingRuns();
     }
 

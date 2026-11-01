@@ -77,7 +77,7 @@ public abstract partial class RunCoordinatorTestsBase
         RunStepKind.Check,
         RunStepKind.Land));
 
-    /// <summary>A list with no Check, no Review and no approve, so no draft pull request opens.</summary>
+    /// <summary>A list with no Check, no Review and no approve, for a run that lands without any review.</summary>
     private protected static ListSource NoBlockList() => new(WorkflowStepsBuilder.OfKinds(
         RunStepKind.Prepare,
         RunStepKind.Plan,
@@ -178,7 +178,8 @@ public abstract partial class RunCoordinatorTestsBase
         IMachinePower? power = null,
         bool discard = true,
         IConflictJudge? judge = null,
-        Profiles.IHowARunGoesSource? howARunGoes = null)
+        Profiles.IHowARunGoesSource? howARunGoes = null,
+        ILoggerFactory? loggerFactory = null)
     {
         return await WithFreshStore(async store =>
         {
@@ -247,6 +248,11 @@ public abstract partial class RunCoordinatorTestsBase
             if (howARunGoes is not null)
             {
                 builder.WithHowARunGoes(howARunGoes);
+            }
+
+            if (loggerFactory is not null)
+            {
+                builder.WithLoggerFactory(loggerFactory);
             }
 
             using var coordinator = builder.Build();
