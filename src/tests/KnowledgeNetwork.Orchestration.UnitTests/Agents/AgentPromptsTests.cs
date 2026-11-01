@@ -419,6 +419,21 @@ public sealed class AgentPromptsTests
     }
 
     [Fact]
+    public void Check_Always_SaysToWaitForEveryCommandBeforeTheAnswer()
+    {
+        // A turn ended while a suite still runs left the step with the words the agent paused on
+        // as its reply (#765).
+        var prompt = AgentPrompts.Check(Brief, "A plan.", "Did the thing.");
+
+        prompt.ShouldContain(
+            "Wait for every command you start to finish before you write your reply or press your answer",
+            Case.Sensitive);
+        prompt.ShouldContain("do not end your turn while one is still running", Case.Sensitive);
+        prompt.ShouldContain(
+            "counts as not run, so name it under \"Left out:\" and say why.", Case.Sensitive);
+    }
+
+    [Fact]
     public void FixAfterCheck_Always_ForbidsStartingTheToolOrAnythingThatKeepsRunning()
     {
         var prompt = AgentPrompts.FixAfterCheck(Brief, "FAIL\nThe check could not reach the engine.");

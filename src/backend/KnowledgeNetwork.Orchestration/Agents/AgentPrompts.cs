@@ -612,6 +612,8 @@ public static class AgentPrompts
         it. If the end-to-end check is something a command can do, do it. If it cannot be done
         here — it needs a browser, a person or a service — say so rather than skipping it silently.
 
+        {RunToCompletionInstruction}
+
         Rules for this step:
         - Do not run git, the GitHub CLI or docker.
         - {NoLastingProgramsInstruction}
@@ -1359,6 +1361,20 @@ public static class AgentPrompts
         + "running after its command ends, such as a web server or a file watcher, even where the card "
         + "or the plan asks for one. Where a check needs one, say it was not run and why, and do not "
         + "work around it.";
+
+    /// <summary>
+    /// For Check: an agent that ended its turn to wait for a suite running in the background was
+    /// woken when the suite ended, but the step kept the words it had paused on as its reply (#765).
+    /// Background running itself stays allowed: it is how a suite longer than the shell's limit on
+    /// one command gets run at all.
+    /// </summary>
+    private const string RunToCompletionInstruction =
+        "Wait for every command you start to finish before you write your reply or press your "
+        + "answer, and do not end your turn while one is still running: your reply is what you write "
+        + "after the last one has ended. A command that may run longer than your shell allows can be "
+        + "started in the background; then check on it, for example by waiting a little and reading "
+        + "its output, until it has ended. A suite that cannot finish here, for example because it "
+        + "stops making progress, counts as not run, so name it under \"Left out:\" and say why.";
 
     /// <summary>
     /// For a Fix after a Check: a failure this change did not cause and the card may not touch is

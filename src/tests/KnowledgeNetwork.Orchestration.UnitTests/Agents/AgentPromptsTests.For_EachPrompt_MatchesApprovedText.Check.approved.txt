@@ -36,6 +36,8 @@ Then run the plan's check, once: the commands on its "Verify:" line and on the l
 it. If the end-to-end check is something a command can do, do it. If it cannot be done
 here — it needs a browser, a person or a service — say so rather than skipping it silently.
 
+Wait for every command you start to finish before you write your reply or press your answer, and do not end your turn while one is still running: your reply is what you write after the last one has ended. A command that may run longer than your shell allows can be started in the background; then check on it, for example by waiting a little and reading its output, until it has ended. A suite that cannot finish here, for example because it stops making progress, counts as not run, so name it under "Left out:" and say why.
+
 Rules for this step:
 - Do not run git, the GitHub CLI or docker.
 - Do not start KnowledgeNetwork-Code, the tool running this step, nor any program that keeps running after its command ends, such as a web server or a file watcher, even where the card or the plan asks for one. Where a check needs one, say it was not run and why, and do not work around it.
