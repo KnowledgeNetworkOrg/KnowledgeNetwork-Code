@@ -13,7 +13,13 @@ namespace KnowledgeNetwork.Orchestration.IntegrationTests.Support.Files;
 /// keeps the template's local config, which a clone would drop while adding an origin.
 /// <para>
 /// A shape that arranges what a test is about (a second commit, a branch, a merge, a staged
-/// rename) is prepared in the same pass, so no test body repeats those verbs either.
+/// rename) is prepared in the same pass, so no test body repeats those verbs either. A shape is
+/// copied from the shape it extends, so a start several shapes share is built only once.
+/// </para>
+/// <para>
+/// The build runs git with no counting wrapper, so its programs are reported as unattributed
+/// rather than charged to whichever test asked for the shape first; that keeps a launch check
+/// from failing on an accident of test order.
 /// </para>
 /// </remarks>
 internal sealed class TemplateRepository : ITestRepository, IDisposable
@@ -40,9 +46,13 @@ internal sealed class TemplateRepository : ITestRepository, IDisposable
         _repository = repository;
         BaseCommit = prepared.BaseCommit;
         HeadCommit = prepared.HeadCommit;
+        AllowCommit = prepared.AllowCommit;
     }
 
-    /// <summary>The starts the real tests in <c>StepCommitsTests</c> need beyond a plain first commit.</summary>
+    /// <summary>
+    /// The starts the real tests in <c>StepCommitsTests</c> and <c>LockedFilesGuardTests</c> need
+    /// beyond a plain first commit.
+    /// </summary>
     internal enum Shape
     {
         Base,
@@ -50,6 +60,54 @@ internal sealed class TemplateRepository : ITestRepository, IDisposable
         RestorePoint,
         MergeInProgress,
         StagedRename,
+
+        /// <summary>The list and <c>CLAUDE.md</c> committed, nothing more.</summary>
+        Listed,
+
+        /// <summary>
+        /// A base merge left open that brings the list's files in cleanly, renames one of them, and
+        /// leaves one free file in conflict.
+        /// </summary>
+        MergeBroughtTheLockedFilesInCleanly,
+
+        /// <summary>A base merge left open that leaves <c>CLAUDE.md</c> itself in conflict.</summary>
+        MergeLeftTheLockedFileInConflict,
+
+        /// <summary>A step's commit that changed only <c>CLAUDE.md</c>.</summary>
+        StepChangedTheLockedFile,
+
+        /// <summary>A step's commit that changed <c>CLAUDE.md</c> and one free file.</summary>
+        StepChangedTheLockedFileAndAFreeFile,
+
+        /// <summary>A step's commit that changed <c>CLAUDE.md</c> and added <c>docs/ADR-014.md</c>.</summary>
+        StepChangedTheLockedFileAndAddedADR014,
+
+        /// <summary>
+        /// A step's commit that changed <c>CLAUDE.md</c>, added <c>docs/ADR-014-new.md</c>, and wrote
+        /// a free file.
+        /// </summary>
+        StepChangedTheLockedFileAndAddedADR014New,
+
+        /// <summary><c>CLAUDE.md</c> allowed with a text of its own.</summary>
+        Allowed,
+
+        /// <summary><c>CLAUDE.md</c> allowed as the exact bytes that carry a byte-order mark.</summary>
+        AllowedWithAByteOrderMark,
+
+        /// <summary>An Allow of <c>CLAUDE.md</c>, then another commit that changed it again.</summary>
+        ChangedAfterAnAllow,
+
+        /// <summary>A commit that changed only <c>CLAUDE.md</c>'s executable bit.</summary>
+        ModeChangedAlone,
+
+        /// <summary>The rules as bytes that are not text, then a step's commit that rewrote them.</summary>
+        RulesThatAreNotText,
+
+        /// <summary>Two versions of the rules that decode to the same text, the second a step's.</summary>
+        RulesThatDifferOnlyWhereTextDecodingHidesIt,
+
+        /// <summary>A list that names only <c>start.cmd</c>, and a step's commit that changed it.</summary>
+        AListThatNamesOnlyAFileAndAStepChangedIt,
     }
 
     public string Path => _repository.Path;
@@ -63,6 +121,9 @@ internal sealed class TemplateRepository : ITestRepository, IDisposable
 
     /// <summary>The commit the shape's HEAD is on.</summary>
     public string HeadCommit { get; }
+
+    /// <summary>The commit an Allow named, where a later commit sits on top of it.</summary>
+    public string? AllowCommit { get; }
 
     public static async Task<TemplateRepository> NewAsync(Shape shape = Shape.Base)
     {
@@ -97,23 +158,7 @@ internal sealed class TemplateRepository : ITestRepository, IDisposable
 
         try
         {
-            if (Templates.TryGetValue(shape, out var ready))
-            {
-                return ready;
-            }
-
-            if (!Templates.TryGetValue(Shape.Base, out var baseTemplate))
-            {
-                baseTemplate = await BuildBaseAsync();
-            }
-
-            var prepared = shape == Shape.Base
-                ? baseTemplate
-                : await BuildAsync(shape, baseTemplate);
-
-            Templates[shape] = prepared;
-
-            return prepared;
+            return await PreparedUnderLockAsync(shape);
         }
         finally
         {
@@ -121,15 +166,44 @@ internal sealed class TemplateRepository : ITestRepository, IDisposable
         }
     }
 
+    private static async Task<Prepared> PreparedUnderLockAsync(Shape shape)
+    {
+        if (Templates.TryGetValue(shape, out var ready))
+        {
+            return ready;
+        }
+
+        if (shape == Shape.Base)
+        {
+            return await BuildBaseAsync();
+        }
+
+        var parent = await PreparedUnderLockAsync(ParentOf(shape));
+        var prepared = await BuildAsync(shape, parent);
+
+        Templates[shape] = prepared;
+
+        return prepared;
+    }
+
+    /// <summary>The shape each one is copied from, before its own tail is arranged.</summary>
+    private static Shape ParentOf(Shape shape) => shape switch
+    {
+        Shape.StepsWords or Shape.RestorePoint or Shape.MergeInProgress or Shape.StagedRename
+            or Shape.Listed or Shape.AListThatNamesOnlyAFileAndAStepChangedIt => Shape.Base,
+        Shape.ChangedAfterAnAllow => Shape.Allowed,
+        _ => Shape.Listed,
+    };
+
     private static async Task<Prepared> BuildBaseAsync()
     {
         var folder = new TempFolder("kn-template-");
 
         KeepUntilProcessEnds(folder);
 
-        var template = await TempRepository.PrepareAsync(folder);
+        var template = await TempRepository.PrepareAsync(folder, RealGitRunnerBuilder.BuildUncounted());
         var head = await HeadAsync(template);
-        var prepared = new Prepared(template.Path, head, head);
+        var prepared = new Prepared(template.Path, head, head, null);
 
         Templates[Shape.Base] = prepared;
         Report(Shape.Base, head);
@@ -137,18 +211,19 @@ internal sealed class TemplateRepository : ITestRepository, IDisposable
         return prepared;
     }
 
-    private static async Task<Prepared> BuildAsync(Shape shape, Prepared baseTemplate)
+    private static async Task<Prepared> BuildAsync(Shape shape, Prepared parent)
     {
         var folder = new TempFolder("kn-template-");
 
         KeepUntilProcessEnds(folder);
-        Copy(baseTemplate.Path, folder.Path);
+        Copy(parent.Path, folder.Path);
 
-        var template = TempRepository.Wrap(folder);
+        var template = TempRepository.Wrap(folder, RealGitRunnerBuilder.BuildUncounted());
         var git = template.Git;
         var path = template.Path;
-        var baseCommit = baseTemplate.BaseCommit;
-        var headCommit = baseTemplate.HeadCommit;
+        var baseCommit = parent.BaseCommit;
+        var headCommit = parent.HeadCommit;
+        string? allowCommit = null;
 
         switch (shape)
         {
@@ -190,12 +265,144 @@ internal sealed class TemplateRepository : ITestRepository, IDisposable
                 await git.RunAsync(path, ["mv", "README.md", "GUIDE.md"]);
                 break;
 
+            case Shape.Listed:
+                await template.WriteAsync(LockedFiles.ListPath, LockedFilesList.Text);
+                await template.WriteAsync("CLAUDE.md", "rules\n");
+                await CommitAsync(template, "The list");
+                baseCommit = await HeadAsync(template);
+                headCommit = baseCommit;
+                break;
+
+            case Shape.MergeBroughtTheLockedFilesInCleanly:
+                await template.WriteAsync("docs/ADR-001-old.md", "a decision\n");
+                await CommitAsync(template, "An ADR");
+                await git.RunAsync(path, ["checkout", "-b", "run"]);
+                await template.WriteAsync("src/reader.cs", "code\n");
+                await template.WriteAsync("src/conflict.cs", "the run's\n");
+                await CommitAsync(template, "The run's step");
+                baseCommit = await HeadAsync(template);
+
+                await git.RunAsync(path, ["checkout", "main"]);
+                await git.RunAsync(path, ["mv", "docs/ADR-001-old.md", "docs/ADR-001-new.md"]);
+                await template.WriteAsync("CLAUDE.md", "rules, from the base\n");
+                await template.WriteAsync("src/conflict.cs", "the base's\n");
+                await CommitAsync(template, "The base moves on");
+                await git.RunAsync(path, ["checkout", "run"]);
+                await git.TryRunAsync(path, ["merge", "--no-edit", "main"]);
+                headCommit = baseCommit;
+                break;
+
+            case Shape.MergeLeftTheLockedFileInConflict:
+                await git.RunAsync(path, ["checkout", "-b", "run"]);
+                await template.WriteAsync("CLAUDE.md", "rules, the run's\n");
+                await CommitAsync(template, "The run's step");
+                baseCommit = await HeadAsync(template);
+
+                await git.RunAsync(path, ["checkout", "main"]);
+                await template.WriteAsync("CLAUDE.md", "rules, the base's\n");
+                await CommitAsync(template, "The base moves on");
+                await git.RunAsync(path, ["checkout", "run"]);
+                await git.TryRunAsync(path, ["merge", "--no-edit", "main"]);
+                headCommit = baseCommit;
+                break;
+
+            case Shape.StepChangedTheLockedFile:
+                await template.WriteAsync("CLAUDE.md", "rules, rewritten\n");
+                await CommitAsync(template, "A step's change");
+                headCommit = await HeadAsync(template);
+                break;
+
+            case Shape.StepChangedTheLockedFileAndAFreeFile:
+                await template.WriteAsync("CLAUDE.md", "rules, rewritten\n");
+                await template.WriteAsync("src/reader.cs", "code\n");
+                await CommitAsync(template, "A step's change");
+                headCommit = await HeadAsync(template);
+                break;
+
+            case Shape.StepChangedTheLockedFileAndAddedADR014:
+                await template.WriteAsync("CLAUDE.md", "rules, rewritten\n");
+                await template.WriteAsync("docs/ADR-014.md", "a new decision\n");
+                await CommitAsync(template, "A step's change");
+                headCommit = await HeadAsync(template);
+                break;
+
+            case Shape.StepChangedTheLockedFileAndAddedADR014New:
+                await template.WriteAsync("CLAUDE.md", "rules, rewritten\n");
+                await template.WriteAsync("docs/ADR-014-new.md", "a new decision\n");
+                await template.WriteAsync("src/reader.cs", "code\n");
+                await CommitAsync(template, "A step's change");
+                headCommit = await HeadAsync(template);
+                break;
+
+            case Shape.Allowed:
+                await template.WriteAsync("CLAUDE.md", "rules, allowed\n");
+                await CommitAsync(template, "Approve");
+                headCommit = await HeadAsync(template);
+                break;
+
+            case Shape.AllowedWithAByteOrderMark:
+                byte[] allowedBytes = [0xEF, 0xBB, 0xBF, (byte)'r', (byte)'u', (byte)'l', (byte)'e', (byte)'s', 0x0A];
+
+                await File.WriteAllBytesAsync(System.IO.Path.Combine(path, "CLAUDE.md"), allowedBytes);
+                await CommitAsync(template, "Approve");
+                headCommit = await HeadAsync(template);
+                break;
+
+            case Shape.ChangedAfterAnAllow:
+                await template.WriteAsync("CLAUDE.md", "rules, changed after the allow\n");
+                await CommitAsync(template, "A later change");
+                headCommit = await HeadAsync(template);
+                allowCommit = parent.HeadCommit;
+                break;
+
+            case Shape.ModeChangedAlone:
+                await git.RunAsync(path, ["update-index", "--chmod=+x", "CLAUDE.md"]);
+                await CommitAsync(template, "Only the executable bit");
+                headCommit = await HeadAsync(template);
+                break;
+
+            case Shape.RulesThatAreNotText:
+                byte[] rules = [0xEF, 0xBB, 0xBF, (byte)'r', (byte)'u', (byte)'l', (byte)'e', (byte)'s', 0xFF, 0xFE, 0x00, 0x0A];
+
+                await File.WriteAllBytesAsync(System.IO.Path.Combine(path, "CLAUDE.md"), rules);
+                await CommitAsync(template, "Rules that are not text");
+                baseCommit = await HeadAsync(template);
+
+                await template.WriteAsync("CLAUDE.md", "rules, rewritten\n");
+                await CommitAsync(template, "A step's change");
+                headCommit = await HeadAsync(template);
+                break;
+
+            case Shape.RulesThatDifferOnlyWhereTextDecodingHidesIt:
+                await File.WriteAllBytesAsync(
+                    System.IO.Path.Combine(path, "CLAUDE.md"),
+                    [0xEF, 0xBB, 0xBF, (byte)'a', 0xFF, 0x0A]);
+                await CommitAsync(template, "Rules with a mark");
+                baseCommit = await HeadAsync(template);
+
+                await File.WriteAllBytesAsync(
+                    System.IO.Path.Combine(path, "CLAUDE.md"),
+                    [(byte)'a', 0xFE, 0x0A]);
+                await CommitAsync(template, "A step's change");
+                headCommit = await HeadAsync(template);
+                break;
+
+            case Shape.AListThatNamesOnlyAFileAndAStepChangedIt:
+                await template.WriteAsync(LockedFiles.ListPath, "[named by the card]\nstart.cmd\n");
+                await CommitAsync(template, "The list");
+                baseCommit = await HeadAsync(template);
+
+                await template.WriteAsync("start.cmd", "echo faster\n");
+                await CommitAsync(template, "A step's change");
+                headCommit = await HeadAsync(template);
+                break;
+
             case Shape.Base:
             default:
                 break;
         }
 
-        var prepared = new Prepared(path, baseCommit, headCommit);
+        var prepared = new Prepared(path, baseCommit, headCommit, allowCommit);
 
         Report(shape, headCommit);
 
@@ -268,5 +475,5 @@ internal sealed class TemplateRepository : ITestRepository, IDisposable
         }
     }
 
-    private sealed record Prepared(string Path, string BaseCommit, string HeadCommit);
+    private sealed record Prepared(string Path, string BaseCommit, string HeadCommit, string? AllowCommit);
 }

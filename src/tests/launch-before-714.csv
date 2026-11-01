@@ -1,0 +1,23 @@
+# commit: 8a1b006d
+# based on: f7bcd181492fafaa8c390e2fff885c99e4023113
+# date: 2026-10-31
+# cpu average: 5.4
+# quiet: quiet
+# git version: git version 2.43.0.windows.1
+# other programs: only programs other than git started through the git runner; programs a test starts through its own process runner are not counted.
+# filter: FullyQualifiedName~Runs.BranchRecord.LockedFilesGuardTests
+class,tests,git_launches,launches_per_test,other_programs,quiet_seconds
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.BranchRecord.LockedFilesGuardTests,30,962,32.07,0,49.9
+TOTAL,30,962,32.07,0,49.9
+# unattributed git launches: 2
+# costliest tests:
+# 114  KnowledgeNetwork.Orchestration.IntegrationTests.Runs.BranchRecord.LockedFilesGuardTests.RestoreAllowedAsync_AMergedAllowedVersionWithTheAllowMode_IsWrittenAndStaged
+# 94  KnowledgeNetwork.Orchestration.IntegrationTests.Runs.BranchRecord.LockedFilesGuardTests.AllowedVersionAsync_AllowedChangeDoesNotApply_IsTheNewerBaseAndSaysSo
+# 94  KnowledgeNetwork.Orchestration.IntegrationTests.Runs.BranchRecord.LockedFilesGuardTests.AllowedVersionAsync_ANewerBaseMadeTheFileExecutable_KeepsTheBasesModeInTheMergedVersion
+# 93  KnowledgeNetwork.Orchestration.IntegrationTests.Runs.BranchRecord.LockedFilesGuardTests.AllowedVersionAsync_NewerBaseChangedElsewhere_KeepsTheAllowedChange
+# 83  KnowledgeNetwork.Orchestration.IntegrationTests.Runs.BranchRecord.LockedFilesGuardTests.RestoreAllowedAsync_FileAResolveLeftInConflict_KeepsTheBasesChange
+# 79  KnowledgeNetwork.Orchestration.IntegrationTests.Runs.BranchRecord.LockedFilesGuardTests.UnallowedAsync_BaseMergeBroughtALockedFileIn_IsNotHeld
+# 30  KnowledgeNetwork.Orchestration.IntegrationTests.Runs.BranchRecord.LockedFilesGuardTests.UnallowedAsync_AllowedFileLeftAsAllowed_IsNotHeldAndChangedAgainIs
+# 26  KnowledgeNetwork.Orchestration.IntegrationTests.Runs.BranchRecord.LockedFilesGuardTests.HeldAsync_BaseMergeBringsLockedFilesInCleanly_HoldsNothing
+# 25  KnowledgeNetwork.Orchestration.IntegrationTests.Runs.BranchRecord.LockedFilesGuardTests.RestoreAllowedAsync_AFileThatIsNotUtf8Text_ComesBackByteForByte
+# 25  KnowledgeNetwork.Orchestration.IntegrationTests.Runs.BranchRecord.LockedFilesGuardTests.UnallowedAsync_AnAllowedChangeToTheModeAlone_IsNotHeldAgain

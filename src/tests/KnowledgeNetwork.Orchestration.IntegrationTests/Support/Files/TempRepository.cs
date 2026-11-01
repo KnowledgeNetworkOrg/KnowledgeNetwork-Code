@@ -44,10 +44,13 @@ internal sealed class TempRepository : ITestRepository, IDisposable
         await PrepareAsync(new TempFolder("kn-repo-"));
 
     /// <summary>Builds the start every real test needs in a folder the caller already made.</summary>
-    internal static async Task<TempRepository> PrepareAsync(TempFolder folder)
+    internal static Task<TempRepository> PrepareAsync(TempFolder folder) =>
+        PrepareAsync(folder, RealGitRunnerBuilder.Build());
+
+    /// <summary>Builds the start with the runner the caller gives it, so a fixture's build can run uncounted.</summary>
+    internal static async Task<TempRepository> PrepareAsync(TempFolder folder, IGitRunner git)
     {
         var directory = folder.Path;
-        var git = RealGitRunnerBuilder.Build();
 
         await git.RunAsync(directory, ["init", "--initial-branch=main"]);
         await git.RunAsync(directory, ["config", "user.name", "Step Commit Test"]);
@@ -64,7 +67,11 @@ internal sealed class TempRepository : ITestRepository, IDisposable
 
     /// <summary>Wraps a folder the fixture already made into a repository.</summary>
     internal static TempRepository Wrap(TempFolder folder) =>
-        new(folder.Path, RealGitRunnerBuilder.Build(), folder);
+        Wrap(folder, RealGitRunnerBuilder.Build());
+
+    /// <summary>Wraps it with the runner the caller gives it, so a fixture's build can run uncounted.</summary>
+    internal static TempRepository Wrap(TempFolder folder, IGitRunner git) =>
+        new(folder.Path, git, folder);
 
     public async Task WriteAsync(string relativePath, string contents)
     {
