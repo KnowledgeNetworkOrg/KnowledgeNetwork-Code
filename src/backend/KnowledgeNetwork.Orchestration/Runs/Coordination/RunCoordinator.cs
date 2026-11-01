@@ -71,8 +71,8 @@ public interface IRunCoordinator
     /// <summary>
     /// Forgets a run, undoes what it published, and deletes its working copy. Undoing what it
     /// published is skipped for a local-only discard. Where the undo closed the run's pull request,
-    /// or found the run had none, one line is left on the card's issue saying the run was discarded
-    /// and how it ended.
+    /// found it already closed, or found the run had none, one line is left on the card's issue
+    /// saying the run was discarded and how it ended.
     /// </summary>
     /// <remarks>
     /// Refused until the run has come to rest (#89), and refused while its pull request may still be
@@ -85,8 +85,8 @@ public interface IRunCoordinator
     /// The line is written by <see cref="DiscardNotePosting"/> once the undo has dealt with the pull
     /// request, just before the row goes. Nothing is written for a merge through the board, for a
     /// local-only discard, for a pull request a person merged on GitHub first or one GitHub no
-    /// longer has, for a discard that did not complete, or for a run with no card, which has no
-    /// issue to write on. A write GitHub refuses is logged and never stops the discard.
+    /// longer has, for a discard that did not complete, or for a run with no card number, which has
+    /// no issue to write on. A write GitHub refuses is logged and never stops the discard.
     /// </remarks>
     /// <param name="stopWaiting">Ends only the wait for a pass to unwind, before anything is undone.</param>
     /// <param name="localOnly">
