@@ -990,6 +990,11 @@ In this order, as the closing comment of `AGENTS.md` rule 2 is laid out:
   - the tool never approves or requests changes;
   - the comment is a copy, and the ledger is the record;
   - the description's quote of the last review (#100), which this does not shorten;
+    *(Changed 2026-11-01 by #748, so that a run's reviews are read in one place, the comment, and
+    not a second time in the description: once the comment is posted, the description names each
+    reviewer's verdict and links the comment instead of quoting the reviews. Until then, or if the
+    post failed or recorded no address, the description still quotes them, so a reader can always
+    find the reviews somewhere.)*
   - the owner still merges.
 
 ### Built today, and what waits
@@ -1025,6 +1030,10 @@ The judge's paragraph, its press included, is built by whichever of #421 and the
   - that it is kept on the run;
   - that it is posted as a quote.
 - **The description's quote of the last review stays as it is;** shortening it is a later change.
+  *(Changed 2026-11-01 by #748: that later change is made. Once the comment is posted, the
+  description points at it instead of quoting the reviews, because the comment already holds every
+  finding with a link to the reviewer's words; on #747 the quote was about 8,100 of the
+  description's 34,003 characters. A failed or unposted record leaves the quote as it is.)*
 - **A Retry posts nothing of its own.**
 
 ## Addendum, 2026-10-16 — the engine refactor comes first
