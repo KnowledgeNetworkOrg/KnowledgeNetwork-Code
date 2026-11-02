@@ -20,16 +20,16 @@ thin connector (ADR-012). It stays small, and breadth is only built as a connect
 
 - The agent edits files and nothing else. Git and GitHub are deterministic code.
 - An agent's decision arrives as a button it presses, never as a word in its reply, and a run
-  neither inherits the person's own setup nor leaves anything in it (ADR-010). Decided, not all
-  built: verdicts are still read from replies until #251, and runs are not yet isolated from the
-  person's setup.
+  neither inherits the person's own setup nor leaves anything in it (ADR-010). Built for a
+  Review's verdict, a Check's answer, each finding and a Fix's answers; the stuck question is
+  still a `FLAG:` line in the reply, and what opencode still loads is in ADR-010's "Still open".
 - A run's steps are a linear list a person authors, from fixed kinds, and no step has a condition;
   a Check and a Review of the change come only together, as one sealed review block (ADR-013 §1).
   Once a run starts, only the tool changes its list (ADR-004, addendum of 2026-09-27).
   A loop lives only inside a stage, and the tool runs it (ADR-008); which loops there are, what
-  ends them and who reviews are ADR-013, and the conflict judge that
-  watches each run is ADR-014. Each step is pushed as it finishes (once built, a review round's two
-  reviewers once both have), a step holding a locked file included, and a run is retried in place.
+  ends them and who reviews are ADR-013, and the conflict judge that watches each run is ADR-014.
+  Each step is pushed as it finishes (a review round's two reviewers once both have), a step
+  holding a locked file included, and a run is retried in place.
 - The Roslyn analyzers in `code-analysis/` (outside `src/` and the solution) stay parked; do not delete them.
   Generated files are compilation inputs, never graph nodes.
 - Do not reinstate deleted work, and do not start an unbuilt part, without saying so.
@@ -53,8 +53,8 @@ thin connector (ADR-012). It stays small, and breadth is only built as a connect
   (#444).
 - A run's reviews reach its pull request as one comment, posted once Land has published: a table
   of the findings ledger with links to each review's words, and a short paragraph from the conflict
-  judge (ADR-013, addendum of 2026-10-14 on posting reviews). Decided, not built: until #421, only
-  the description carries them.
+  judge (ADR-013, addendum of 2026-10-14 on posting reviews). Once it is posted, the description
+  links it instead of quoting the reviews (#748).
 - An ADR is never rewritten. A change to one is a dated mark beside the passage (Narrowed,
   Superseded, Amended, Reversed or Changed, with the date and the card or ADR) or a dated addendum
   at the end, and the old text stays; a rename is recorded the same way. A document too marked to
@@ -64,8 +64,9 @@ thin connector (ADR-012). It stays small, and breadth is only built as a connect
 
 ## Review rules
 
-An agent a person runs by hand follows the pull request review rules in `AGENTS.md`. Claude Code
-does not read that file by itself, so it is loaded here:
+The pull request review rules in `AGENTS.md` are a method a person invokes by hand, on a pull
+request they choose; an agent a person runs follows them when asked to. Claude Code does not read
+that file by itself, so it is loaded here:
 
 @AGENTS.md
 

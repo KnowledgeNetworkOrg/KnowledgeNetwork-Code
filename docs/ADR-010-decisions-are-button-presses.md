@@ -2,7 +2,10 @@
 
 Decided 2026-10-03 by the owner, after #217's run failed a good review and #241 made the reader
 forgiving. Status: **accepted. #251 builds the first button, the Review verdict, and the isolation
-in §6.**
+in §6.** *(Changed 2026-11-01, #552: #251 merged in pull request #537 with the Review verdict; the
+isolation in §6 moved to its own card, #439, merged in pull request #536. The Check's answer is
+a button since #420, and a finding is one since #213; the stuck question is still read from the
+reply.)*
 
 This record **narrows**:
 
@@ -10,7 +13,8 @@ This record **narrows**:
   written on the first line;
 - #217 and PR #241's `ReviewReply`: its verdict reading is retired;
 - the remarks on `ClaudeCodeHarness.IsolatedSettingsAsync` and on `OpencodeConfig`, which say a run
-  does not inherit the person's setup. It does today (§6).
+  does not inherit the person's setup. It does today (§6). *(Changed 2026-11-01, #552: mostly no
+  longer true since #439, pull request #536; what opencode still loads is under "Still open".)*
 
 It **keeps**:
 
@@ -20,6 +24,7 @@ It **keeps**:
   section, the step's words file;
 - no step has a condition (ADR-004, ADR-008). A press decides only what a loop already decides by
   today: a REVISE goes round, anything else moves on. *(Until levels are built: ADR-013 §2.)*
+  *(Changed 2026-11-01, #552: levels are built, #415; what a verdict sends round is ADR-013 §2.)*
 
 ## The problem
 
@@ -29,6 +34,10 @@ It **keeps**:
   - Check: `AgentStepRunner.CheckVerdictOf` takes any line that starts with the letters `PASS` or
     `FAIL`, so "Passing locally, but two tests fail" reads as a pass.
   - Stuck: `AgentStepRunner.FlagOf` looks for a `FLAG:` line.
+
+  *(Changed 2026-11-01, #552: the Review's and the Check's verdicts are presses now, and neither
+  is read from the reply. The stuck question is still a `FLAG:` line, now read by
+  `ReplyJudge.FlagOf`; the reading moved there from `AgentStepRunner`.)*
 - **Every way a model formats its reply is another edge case.** Run `aa6da262` failed a good
   review because its verdict sat on line 3 (#217). Making the reader forgiving took a 132-line
   reader (PR #241), and that PR's own reviewer still found three holes: a verdict in backticks, an
@@ -90,6 +99,8 @@ Decided by the owner (decision B of #251).
 The owner's requirement (2026-10-03): the tool's button server stays isolated. It holds both
 ways, for buttons and for everything else a run loads. *(Decided, not built yet: #251 builds it.
 What "the person's setup" covers, and where the tool may write, is the addendum of 2026-10-12.)*
+*(Changed 2026-11-01, #552: built by #439, pull request #536, which took it over from #251. What
+opencode still loads is under "Still open".)*
 
 - **Nothing left behind.** No file is written into the person's own settings or into the working
   copy. The tool keeps what it needs in its own folder (`%LocalAppData%\KnowledgeNetwork-Code`).
@@ -128,7 +139,8 @@ What "the person's setup" covers, and where the tool may write, is the addendum 
 
 Decided by the owner (decision C of #251).
 
-- #251 builds the Review verdict alone.
+- #251 builds the Review verdict alone. *(Changed 2026-11-01, #552: #251 merged, pull request
+  #537. The Check's button is built by #420 and the finding button by #213.)*
 - The Check's PASS or FAIL and the stuck question (`FLAG:`) become buttons in later cards, under
   this record. #101 (the tool runs the build itself) may make a Check button unnecessary. *(Since 2026-10-13 a
   Check presses each failure as a finding, ADR-013 §1.)* #213's
@@ -188,9 +200,18 @@ refused the first press on purpose.
 
 ## Still open
 
-- Whether to count missed presses, and at what rate to add asking again.
-- The Check and stuck buttons, and #213's finding button, each a card of its own.
+- Whether to count missed presses, and at what rate to add asking again. *(Changed 2026-11-01,
+  #552: settled by the addendum of 2026-10-23, one extra ask.)*
+- The Check and stuck buttons, and #213's finding button, each a card of its own. *(Changed
+  2026-11-01, #552: the finding button is built (#213) and the Check's (#420). The stuck button
+  is still open.)*
 - Whether the person's `~/.claude/rules` folder needs excluding too. The owner has none.
+- *(Added 2026-11-01, #552, from #439's review, pull request #536:)* opencode still loads a
+  `.opencode` folder in the home folder and a file named by `OPENCODE_CONFIG`, and probably one
+  named by `OPENCODE_CONFIG_DIR`. A relative `{file:}` reference in a person's own provider
+  settings stops every opencode run. The same review found that, in a fresh folder Claude Code had
+  not been told to trust, the repository's own `.claude/settings.json` did load in `-p` mode,
+  which the trust note in the addendum of 2026-10-12 does not expect.
 
 ## Addendum, 2026-10-12 — what "the person's setup" is, and where the tool writes
 
@@ -430,3 +451,19 @@ The tool still copies nothing else. For a chosen compaction point it may add or 
 `limit.context` on the model entry, and set `compaction.auto`, inside `OPENCODE_CONFIG_CONTENT`.
 That is the generated configuration handed to the launch, not a write to the person's own files,
 and it changes only that generated configuration.
+
+## Addendum, 2026-11-01 — a button card says what every combination of presses means
+
+Accepted by the owner on 2026-11-01, with #552; proposed on 2026-10-20 while #420 was reviewed.
+§7 settles a press against the reply's words ("the press wins"), and "the last press counts"
+settles one button pressed twice. Nothing settled one button's press against another's. #420
+found two such cases in the Check: PASS pressed with a failure also pressed, which is now refused,
+and FAIL with no failure pressed, which is now one unnamed failure.
+
+- **A card that adds a button, or offers an existing one to a new kind of step, says what happens
+  for each combination of that step's presses,** no press at all included, and which combinations
+  the tool refuses while the agent is still running.
+- **What it is for:** an undefined combination is decided by whoever writes the code, and a run
+  can then fail or pass on a guess. Settled in the card, it is reviewed before it is built.
+- **What stays:** §4 (no answer press, no verdict, as narrowed by the addendum of 2026-10-23),
+  §5 (no reading the reply), §7 (the last press counts, and the press beats the words).

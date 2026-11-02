@@ -656,6 +656,16 @@ the conflict judge's first card, and the levels with their pick are built.)*
 built by #416, #568, #569 and #570, the two reviewers running one after the other. Reviewers side
 by side (§5), and the second running when the first does not succeed, wait on #417.)*
 
+*(Changed 2026-11-01, #552, as milestone 2 closes: every row above is built except three. The
+always-kept cost total (#411) and the cost ceiling (#412) are parked with all cost work in #438.
+"Progress, not five Fixes" is not built but replaced: the review loop stops only at the person's
+limit, and §6's progress measure is not built (the addendum of 2026-10-28, #418). The review
+block is #431, the Check that only reports #420, and the Land loop's Fix, its repeat and its
+count #419. The levels are #415, and Exhaustive's Nits and the loop's pause #418. The second
+reviewer is #416, #568, #569 and #570, and reviewers side by side #417. The posted comment is
+#421, the Land loop's review under Exhaustive #422, and the conflict judge #432, #433 and #434.
+Levels exist, so the line below no longer applies.)*
+
 Until a level exists, every run behaves as today.
 
 ## Settled while writing this record
@@ -1088,6 +1098,9 @@ Decided by the owner on 2026-10-21, when #416 was split into #416, #568, #569 an
   that for reviewers one after the other would change how Retry goes back, how the walk skips a
   step that already succeeded, and how a run's state is read while its partner runs. #417 has to
   change all three for reviewers side by side anyway, so it is built once, there.
+  *(Changed 2026-11-01, #552: #417 has built it. The two reviewers run side by side; when one does
+  not succeed the other runs to its end and the run is Failed, and Retry runs again only the
+  reviewer that did not succeed, as §5 has it.)*
 - **"Clean" is read from the verdict and the ledger together** (§2, §4). A reviewer is clean when
   its verdict does not send the loop round at the run's level, none of its own findings is open
   in a bucket the level fixes, and none of the findings it re-raised in this review is. So a

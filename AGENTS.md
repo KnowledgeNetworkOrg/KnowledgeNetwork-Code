@@ -14,22 +14,27 @@ For any coding agent working in this repository, whichever one it is.
 
 ## Pull request review
 
-**Status: ON.** This process stands in until KnowledgeNetwork-Code, the tool this repository
-builds, is ready for use. Only the repository owner turns it off, by changing this line.
+**Status: ON REQUEST.** This process is a method a person invokes by hand, on any pull request
+they choose, a run's included; nothing requires a pull request to go through it. When invoked, it
+runs in full as written below, on the pull requests it is invoked on and on no others. Only the
+repository owner changes this line. *(Changed 2026-11-01 by the owner, #552: it was "ON",
+standing in until the tool was ready. Milestone 2 built the tool's own review, so a run that holds
+the review block reviews its own pull request.)*
 
 These rules are this repository's own. The other KnowledgeNetwork projects keep their own, which
 may differ.
 
-They are for the agents a person runs by hand, on any pull request, a run's included. An agent
-the tool starts for a run, a step's or the conflict judge, does not follow them: it is told
-never to run git or GitHub, which are the tool's (`CLAUDE.md`), and the tool runs that run's
-reviews (ADR-013). On a run's pull request, the agent a person runs takes the author's part in
-every rule below: it answers each point, runs the rounds and posts the closing comment.
+They are for the agents a person runs by hand, on any pull request the process is invoked on, a
+run's included. An agent the tool starts for a run, a step's or the conflict judge, does not
+follow them: it is told never to run git or GitHub, which are the tool's (`CLAUDE.md`), and the
+tool runs that run's reviews (ADR-013). On a run's pull request, the agent a person runs takes
+the author's part in every rule below: it answers each point, runs the rounds and posts the
+closing comment.
 
-1. **Every pull request is reviewed by two or more agents before it merges.** The agent that
-   wrote the change is one of them, and at least one other reviews it. A reviewer may be a
-   CLI coding tool or a desktop app. A separate session counts as another agent, even on the
-   same model. What matters is that the reviewer did not write the change.
+1. **Every pull request this process is invoked on is reviewed by two or more agents before it
+   merges.** The agent that wrote the change is one of them, and at least one other reviews it.
+   A reviewer may be a CLI coding tool or a desktop app. A separate session counts as another
+   agent, even on the same model. What matters is that the reviewer did not write the change.
 
 2. **The rounds (rule 4) stay with the author; the pull request gets one closing comment.**
    This keeps the thread short without losing what each round found. Reviewers report to the
@@ -50,8 +55,8 @@ every rule below: it answers each point, runs the rounds and posts the closing c
    Earlier rounds' full wording is not posted; each of their points lives on as a row of the
    table. If the comment does not fit in one GitHub comment (65,536 characters), the state and
    the table come first and the folded reviews go on in further comments. If rounds start
-   again after it, a new closing comment covers only the new rounds. The owner does not merge
-   until the latest closing comment is posted.
+   again after it, a new closing comment covers only the new rounds. On a pull request this
+   process was invoked on, the owner does not merge until the latest closing comment is posted.
 
 3. **Say who you are.** Every agent posts through the same GitHub account, so GitHub's author
    field tells nobody anything. Start every review, the closing comment and each comment that
@@ -107,4 +112,4 @@ reviewers agree. If the reviewer finds a question only the owner can answer, the
 the owner with that question instead of being signed off.
 
 This covers only a card's text before it is signed off. Once the card is implemented, its change
-is a pull request and is reviewed under the pull request rules above, unchanged.
+is a pull request, reviewed under the pull request rules above when a person invokes them.

@@ -299,6 +299,9 @@ The unit project's `TestRulesTests` also checks, once, what is not about one tes
 - a file of the run engine that uses an area above its own. The areas, and what each may use,
   are listed in the test;
 - a file of the orchestration project whose namespace is not its folder;
+- a file of the orchestration project, outside `Startup/`, that reads the computer's clock
+  (`DateTime.Now`, `DateTime.UtcNow`, `DateTimeOffset.Now` or `DateTimeOffset.UtcNow`) instead of
+  the clock service;
 - a file of a test project or of `TestSupport` that types its own give-up time (`.Wait(`,
   `.WaitAsync(` or `.WaitOne(` followed by `TimeSpan.From…`) instead of using
   `TestWaits.StuckAfter`.

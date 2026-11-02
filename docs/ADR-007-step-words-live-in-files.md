@@ -38,6 +38,9 @@ Every step that says something writes its words into `.kncode/runs/<runId>/`. Th
 exactly what the step's commit body holds today, verbatim — the agent's closing words, or the
 person's answer — so a prompt that quotes it quotes what was said. The tool writes it; the agent
 never does (`ADR-001` §8). A step that says nothing — prepare, land — writes no file.
+*(Amended 2026-11-01, #552, for #213, pull request #543: a step that pressed findings or answers
+has its file end with them, in a section the tool appends after the agent's words: a Review's or a
+Check's findings, a Fix's answers. A step that pressed none gets no section.)*
 
 ### 2. The name is the step's identity, its name, and its performer
 

@@ -5,6 +5,8 @@ found more edge cases than a record can settle by reasoning (quoted under "The o
 The rest was settled by the writer the same day, so the cards can be written; it is listed under
 "Settled while writing this record", and the owner may change any of it by an addendum. Status:
 **accepted once its pull request merges. Not built; its cards are filed after it merges.**
+*(Changed 2026-11-01, #552: accepted, merged in PR #425, and built by #432, #433 and #434, with
+#443 and #444; see "Built today, and what waits".)*
 
 ## In short
 
@@ -232,6 +234,12 @@ Nothing is built. The cards, filed after this merges:
 
 The first card comes early in milestone 2, so the counts exist before the rules they test are
 built.
+
+*(Changed 2026-11-01, #552, as milestone 2 closes: all three are built. The judge records is #432,
+the judge asks and the one pause that carries every concern is #433, and the ledger's rows are
+#434. Asking again until each concern is answered is #444, and a held locked file that only stops
+publishing is #443. The always-kept cost total (#411) was not waited for: it is parked with all
+cost work in #438.)*
 
 ## Settled while writing this record
 

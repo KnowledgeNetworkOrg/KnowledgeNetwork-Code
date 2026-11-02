@@ -178,19 +178,23 @@ once (ADR-013 §10).
   each linked to its line; ADR-013's addendum of that date on posting reviews.)*
 - **The conflict judge records before the rules it tests are built.** Its first card, after the button
   server (#251) and the always-kept cost total (#411), collects what goes wrong in today's runs, so
-  the counts exist before the fixed limits go (ADR-014).
+  the counts exist before the fixed limits go (ADR-014). *(Changed 2026-11-01, #552: it did not
+  wait for #411, which is parked with all cost work in #438.)*
 - **Progress is measured, and the cost ceiling built, before the round limits go.** Without a count
   of open findings that holds across rounds, nothing stops a loop whose every review finds something
   new; without a ceiling, nothing stops one that creeps (ADR-013 §6). *(Changed 2026-10-13: the
   round limits do not go. They are the person's settings, and a measure or a ceiling only adds to
-  them; ADR-013's addendum of that date on loop limits.)*
+  them; ADR-013's addendum of that date on loop limits.)* *(Changed 2026-11-01, #552: the
+  progress measure is not built; only the person's limit stops the review loop, ADR-013's addendum
+  of 2026-10-28, #418.)*
 - **Two reviewers one after the other before two side by side.** Running them together changes how
   a run walks its steps, so it comes once the second reviewer works, and runs alone.
 - **A run's cost is kept before a ceiling is checked against it.** Today cost is stored only where
   a diagnostics switch is on, so a running total that does not depend on it comes first, and the
   ceiling's default amount is set from real runs after it (ADR-013 §7). *(The ceiling is parked,
   2026-10-13. Whether the always-kept total (#411), which the conflict judge's first card waits
-  on, stays here or goes with the cost epic is still the owner's to say.)*
+  on, stays here or goes with the cost epic is still the owner's to say.)* *(Changed 2026-11-01,
+  #552: it went with the cost epic, #438, and carries the `parked` label.)*
 - **Smaller cards that only change what agents are told, or only what the pull request says,** run
   beside the rest.
 
@@ -322,6 +326,10 @@ sees a run as of its last change of state.
   later merge can undo that merge: #173's card would have reverted #219's Check rule, and review
   caught it before PR #258 merged. Compare dictated text with `main`.
 - A pull request opened by a run is reviewed by the house rule until milestone 2 automates it.
+  *(Changed 2026-11-01 by the owner, #552: milestone 2 has automated it. A run that holds the
+  review block reviews its own pull request. The house rules in `AGENTS.md` are now a method a
+  person invokes by hand, on any pull request they choose, a run's included; none is required to
+  go through them.)*
 
 ## Addendum, 2026-10-13 — the decisions of 2026-09-23 and 2026-09-24, out of the archive
 

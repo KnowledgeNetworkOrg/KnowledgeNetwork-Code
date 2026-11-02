@@ -569,6 +569,10 @@ progress, and it is built in this repository, in the tool's own code, as each ru
 Check, the review loop and its decisions, the Land loop and the merge button exist today
 (ADR-008); the sealed review block, the second reviewer and the conflict judge are decided and
 being built (ADR-013, ADR-014, milestone 2 of `IMPLEMENTATION_ORDER.md`).
+*(Changed 2026-11-01, #552: milestone 2 is closed. The sealed review block, the second reviewer,
+the strictness levels and the conflict judge exist today. The cost ceiling stays parked with all
+cost work (#438), and the progress measure was replaced by the person's round limit (ADR-013,
+addendum of 2026-10-28).)*
 
 - **This narrows** "What is undecided" in part two (it is built here, not moved or called across),
   and "candidates, not a schedule" in the MVP section (part two is scheduled; part three is not).

@@ -132,7 +132,9 @@ Everything else is refused. *(The `Waiting | Allow, Drop | Succeeded` row was re
 - **Pause and Resume move only a decision.** `Pause` and `Resume` are refused on any step that is
   not a Decide step the tool inserted, so a workflow's approve step cannot rest a run *(2026-10-06,
   #305)*.
-  *(ADR-013 §8, not built yet: also the Decide steps of the pauses outside a loop.)*
+  *(ADR-013 §8: also the Decide steps of the pauses outside a loop, built by #433 and #443; every
+  Approve step the tool inserted, not one from the workflow, is a decision
+  (`LoopRules.IsDecision`).)*
 - **Every decision takes the same answers** *(2026-10-13; changed 2026-10-23, #591; changed
   2026-10-24, #628)*. Every decision takes `ContinueWithFeedback`, `ContinueWithoutResolution` and
   `Pause`, with each held file's own Allow or Drop travelling beside the choice rather than as an
