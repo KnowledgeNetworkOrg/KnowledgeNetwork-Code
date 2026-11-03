@@ -695,6 +695,31 @@ test('A judge session that read an answer shows each question it found open as s
   await expect(dialog(page)).not.toContainText('still_open')
 })
 
+test('An opened card reads the conflict judge sessions newest first, and its sort mark flips them', async ({
+  page,
+  app,
+}) => {
+  app.runs = [finishedRun({ judge: { agent: 'claude', model: 'opus' } })]
+  app.answer('GET', '/api/runs/run-1/judge-sessions', { json: manyJudgeSessions() })
+  await app.open()
+  await openPopup(page)
+
+  const lines = dialog(page).locator('summary')
+
+  await expect(lines).toHaveCount(8)
+  await expect(lines.first()).toContainText('6 min ago')
+
+  await dialog(page)
+    .getByRole('button', { name: 'Newest first. Press to read them oldest first.' })
+    .click()
+  await expect(lines.first()).toContainText('10 min ago')
+
+  await dialog(page)
+    .getByRole('button', { name: 'Oldest first. Press to read them newest first.' })
+    .click()
+  await expect(lines.first()).toContainText('6 min ago')
+})
+
 for (const { width, layout } of [
   { width: 900, layout: 'wide' },
   { width: 650, layout: 'narrow' },
