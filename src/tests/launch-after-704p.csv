@@ -1,0 +1,28 @@
+# commit: 0acaa5e4
+# based on: d619fe528227760f14529aa73b1a49ab59e2f3b5
+# date: 2026-11-02
+# cpu average: 2.0
+# quiet: quiet
+# git version: git version 2.43.0.windows.1
+# other programs: only programs other than git started through the git runner; programs a test starts through its own process runner are not counted.
+# filter: FullyQualifiedName~Runs.StepRunning.AgentStepRunnerRunAsyncThreadTests|FullyQualifiedName~Runs.StepRunning.AgentStepRunnerRunAsyncPlanTests|FullyQualifiedName~Runs.StepRunning.AgentStepRunnerRunAsyncEditTests|FullyQualifiedName~Runs.StepRunning.AgentStepRunnerRunAsyncCommitTests|FullyQualifiedName~Runs.Coordination.RunCoordinatorRetryAsyncTests|FullyQualifiedName~Runs.PullRequestText.PullRequestWordsTests
+class,tests,git_launches,launches_per_test,other_programs,quiet_seconds
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorRetryAsyncTests,46,217,4.72,0,12.0
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.PullRequestText.PullRequestWordsTests,1,15,15.00,0,1.0
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncCommitTests,7,144,20.57,0,6.6
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncEditTests,6,86,14.33,0,4.4
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncPlanTests,5,55,11.00,0,2.5
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncThreadTests,3,0,0.00,0,0.2
+TOTAL,68,517,7.60,0,26.8
+# unattributed git launches: 27
+# costliest tests:
+# 79  KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncCommitTests.RunAsync_AStepEnds_PushesTheBranch
+# 64  KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorRetryAsyncTests.RetryAsync_ALaterFailedStep_LeavesAnEarlierHeldFileAndLandStillHoldsIt
+# 42  KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorRetryAsyncTests.RetryAsync_InterruptedEditWithAnUncommittedFile_CommitsItBeforeGoingBack
+# 42  KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorRetryAsyncTests.RetryAsync_RetryCommitFails_PutsTheFilesBackAndRetriesCleanlyNextTime
+# 37  KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorRetryAsyncTests.RetryAsync_FailedEdit_GoesBackToItsStartingPointAsAttemptTwo
+# 28  KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorRetryAsyncTests.RetryAsync_SecondReviewerStoppedWithItsPartnersWordsMoved_CommitsWhatItLeftWithoutThem
+# 17  KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncCommitTests.RunAsync_ACheckThatGoesRound_RecordCarriesNoSentence
+# 17  KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncCommitTests.RunAsync_CancelledAsTheAgentFinishes_StillCommitsTheStep
+# 17  KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncEditTests.RunAsync_EditChangesFiles_ReportsSize
+# 16  KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncCommitTests.RunAsync_APlanThatDoesNotEndTheRun_RecordCarriesNoSentence

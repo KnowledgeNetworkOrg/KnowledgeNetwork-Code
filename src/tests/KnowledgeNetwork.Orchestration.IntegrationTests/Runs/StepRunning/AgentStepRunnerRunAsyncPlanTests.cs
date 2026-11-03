@@ -13,7 +13,7 @@ public sealed class AgentStepRunnerRunAsyncPlanTests : AgentStepRunnerTestsBase
         // The plan is told to commit no files at all, and still carries the run's record forward,
         // because otherwise the branch on GitHub would be readable only from the step that happened
         // to edit something. What it wrote anyway stays out of the commit.
-        using var repository = await TempRepository.NewAsync();
+        using var repository = await TemplateRepository.NewAsync();
 
         var agent = ScriptedAgent.Saying("1. Read the card.\n2. Change the reader.\nAssumptions: none");
         var result = await Run(repository, agent, RunStepKind.Plan);
@@ -71,13 +71,13 @@ public sealed class AgentStepRunnerRunAsyncPlanTests : AgentStepRunnerTestsBase
         (await repository.Commits.AnythingChangedAsync(repository.Path)).ShouldBeTrue();
     }
 
-    [NeedsGitFact]
+    [Fact]
     public async Task RunAsync_EditStep_SendsThePlanStepsFile()
     {
         // The plan an edit step is handed is the nearest earlier agent step's file, read out of
         // that step's commit rather than carried in memory, so a run restarted between the two
         // still has it.
-        using var repository = await TempRepository.NewAsync();
+        using var repository = new SeededRepository();
         var run = RunBuilder.Usual().InDirectory(repository.Path).OnBranch(RunBranch).Build();
 
         var planner = ScriptedAgent.Saying("1. Buffer the reads.\nAssumptions: none");

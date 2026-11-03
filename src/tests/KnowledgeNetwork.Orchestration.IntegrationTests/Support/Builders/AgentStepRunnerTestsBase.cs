@@ -75,7 +75,7 @@ public abstract partial class AgentStepRunnerTestsBase
     /// answered gate before it carries on.
     /// </summary>
     private protected static async Task<Run> AnsweredAsync(
-        TempRepository repository,
+        ITestRepository repository,
         Run run,
         int position,
         string words,
@@ -184,37 +184,6 @@ public abstract partial class AgentStepRunnerTestsBase
             reviewRaisesFindings ? "Must fix:\n1. src/Reader.cs:2 does not buffer." : "Must fix: none.",
             verdict: ReviewVerdict.Revise,
             findings: reviewRaisesFindings ? new StepFindings { Reports = [Report("R0-1")] } : null);
-    }
-
-    /// <summary>
-    /// A run walked through a plan, a change and a review, so the Edit at position 4 has both the
-    /// plan and the review to be handed.
-    /// </summary>
-    private protected static async Task<Run> BeforeTheFixAsync(TempRepository repository, Run run)
-    {
-        var planner = ScriptedAgent.Saying("1. Buffer the reads.\nAssumptions: none");
-        var planned = await new AgentStepRunnerBuilder(new TestAgentRegistry(planner), repository.Commits)
-            .Build()
-            .RunAsync(run, 1, Brief);
-
-        planned.Succeeded.ShouldBeTrue();
-
-        var editor = ScriptedAgent.Editing("src/Reader.cs", "one\n", "Done.");
-        var edited = await new AgentStepRunnerBuilder(new TestAgentRegistry(editor), repository.Commits)
-            .Build()
-            .RunAsync(After(run, (1, planned)), 2, Brief);
-
-        edited.Succeeded.ShouldBeTrue();
-
-        var reviewer = ScriptedAgent.Reviewing(
-            AgentStepRunnerBuilder.Buttons, "REVISE", "Must fix:\n1. src/Reader.cs:2 does not buffer.");
-        var reviewed = await new AgentStepRunnerBuilder(new TestAgentRegistry(reviewer), repository.Commits)
-            .Build()
-            .RunAsync(After(run, (1, planned), (2, edited)), 3, Brief);
-
-        reviewed.Succeeded.ShouldBeTrue();
-
-        return After(run, (1, planned), (2, edited), (3, reviewed));
     }
 
     /// <summary>

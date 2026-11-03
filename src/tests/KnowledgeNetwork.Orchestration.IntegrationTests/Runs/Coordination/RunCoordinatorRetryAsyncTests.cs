@@ -86,18 +86,10 @@ public sealed class RunCoordinatorRetryAsyncTests : RunCoordinatorTestsBase
     public async Task RetryAsync_FailedEdit_GoesBackToItsStartingPointAsAttemptTwo()
     {
         // The branch reads starting point → failed commit → Retry commit, with nothing reset.
-        using var repository = await TempRepository.NewAsync();
+        using var repository = await TemplateRepository.NewAsync(TemplateRepository.Shape.FailedEditCommitted);
 
-        var start = await RevAsync(repository, "HEAD");
-
-        await repository.WriteAsync("src/Reader.cs", "half written\n");
-
-        var failed = await repository.Commits.WriteAsync(new StepCommitRequest
-        {
-            Directory = repository.Path,
-            Subject = "Failed to change #31 — The agent steps",
-            StageEverything = true,
-        });
+        var start = repository.BaseCommit;
+        var failed = repository.HeadCommit;
 
         var run = FailedEdit(repository, start, failed);
 
@@ -198,9 +190,9 @@ public sealed class RunCoordinatorRetryAsyncTests : RunCoordinatorTestsBase
     public async Task RetryAsync_InterruptedEditWithAnUncommittedFile_CommitsItBeforeGoingBack()
     {
         // What an interrupted attempt left is committed under its own outcome and attempt, never thrown away.
-        using var repository = await TempRepository.NewAsync();
+        using var repository = await TemplateRepository.NewAsync();
 
-        var start = await RevAsync(repository, "HEAD");
+        var start = repository.BaseCommit;
 
         var run = TempRun(repository) with { BaseCommit = start };
 
@@ -258,9 +250,9 @@ public sealed class RunCoordinatorRetryAsyncTests : RunCoordinatorTestsBase
     {
         // A commit that could not be written must stop the retry before the go-back resets the
         // working copy over what the ended attempt left.
-        using var repository = await TempRepository.NewAsync();
+        using var repository = await TemplateRepository.NewAsync();
 
-        var start = await RevAsync(repository, "HEAD");
+        var start = repository.BaseCommit;
 
         var run = TempRun(repository) with { BaseCommit = start };
 
@@ -286,7 +278,7 @@ public sealed class RunCoordinatorRetryAsyncTests : RunCoordinatorTestsBase
                 .WithCommits(commits)
                 .Build();
 
-            var head = await RevAsync(repository, "HEAD");
+            var head = repository.HeadCommit;
             var before = store.Moves(run.Id).Count;
 
             var refused = await coordinator.RetryAsync(run.Id);
@@ -308,7 +300,8 @@ public sealed class RunCoordinatorRetryAsyncTests : RunCoordinatorTestsBase
         // The tool stopped while the second reviewer ran: its partner's words file was moved out of the
         // working copy and the record rebuilt without the partner's ending. What the attempt left is
         // committed, and neither of those is part of it.
-        using var repository = await TempRepository.NewAsync();
+        using var repository = await TemplateRepository.NewAsync(
+            TemplateRepository.Shape.ReviewWordsAndRecordCommitted);
 
         var steps = RunBuilder.WithSteps(
                 StepBuilder.Prepare(),
@@ -325,16 +318,7 @@ public sealed class RunCoordinatorRetryAsyncTests : RunCoordinatorTestsBase
         var words = StepFiles.PathOf(run, run.Steps[3].Id, run.Steps[3]);
         var record = RunRecordFile.RelativePathOf(run);
 
-        await repository.WriteAsync(words, "the partner's words\n");
-        await repository.WriteAsync(record, "the whole page\n");
-        await repository.Commits.WriteAsync(new StepCommitRequest
-        {
-            Directory = repository.Path,
-            Subject = "Review #31",
-            StageEverything = true,
-        });
-
-        var start = await RevAsync(repository, "HEAD");
+        var start = repository.HeadCommit;
 
         run = (run with { BaseCommit = start })
             .Succeeded(0, "Copied the repository and cut a branch.")
@@ -347,6 +331,9 @@ public sealed class RunCoordinatorRetryAsyncTests : RunCoordinatorTestsBase
         await WithFreshStore(async store =>
         {
             StoredRuns.AddWithMoves(store, run);
+
+            File.Exists(GitPaths.OnDisk(repository.Path, words)).ShouldBeTrue();
+            File.Exists(GitPaths.OnDisk(repository.Path, record)).ShouldBeTrue();
 
             // What the stop left: the words file moved away, the page without the ending, and a file
             // the reviewer was writing.
@@ -1317,18 +1304,10 @@ public sealed class RunCoordinatorRetryAsyncTests : RunCoordinatorTestsBase
     public async Task RetryAsync_RetryCommitFails_PutsTheFilesBackAndRetriesCleanlyNextTime()
     {
         // A half-done go-back must not be committed by the next retry as the ended attempt's leftovers.
-        using var repository = await TempRepository.NewAsync();
+        using var repository = await TemplateRepository.NewAsync(TemplateRepository.Shape.FailedEditCommitted);
 
-        var start = await RevAsync(repository, "HEAD");
-
-        await repository.WriteAsync("src/Reader.cs", "half written\n");
-
-        var failed = await repository.Commits.WriteAsync(new StepCommitRequest
-        {
-            Directory = repository.Path,
-            Subject = "Failed to change #31 — The agent steps",
-            StageEverything = true,
-        });
+        var start = repository.BaseCommit;
+        var failed = repository.HeadCommit;
 
         var run = FailedEdit(repository, start, failed);
 
@@ -1515,30 +1494,12 @@ public sealed class RunCoordinatorRetryAsyncTests : RunCoordinatorTestsBase
     [NeedsGitFact]
     public async Task RetryAsync_ALaterFailedStep_LeavesAnEarlierHeldFileAndLandStillHoldsIt()
     {
-        using var repository = await TempRepository.NewAsync();
+        using var repository = await TemplateRepository.NewAsync(
+            TemplateRepository.Shape.ALaterStepFailedAfterAHeldChange);
 
-        await repository.WriteAsync(LockedFiles.ListPath, "[locked]\nCLAUDE.md\n");
-        await repository.WriteAsync("CLAUDE.md", "rules\n");
-        await repository.Git.RunAsync(repository.Path, ["add", "--all"]);
-        await repository.Git.RunAsync(repository.Path, ["commit", "--message", "The list"]);
-
-        var basis = await RevAsync(repository, "HEAD");
-
-        await repository.WriteAsync("CLAUDE.md", "rules, earlier\n");
-        var earlier = await repository.Commits.WriteAsync(new StepCommitRequest
-        {
-            Directory = repository.Path,
-            Subject = "An earlier change",
-            StageEverything = true,
-        });
-
-        await repository.WriteAsync("src/Later.cs", "the failed step's own file\n");
-        var failed = await repository.Commits.WriteAsync(new StepCommitRequest
-        {
-            Directory = repository.Path,
-            Subject = "The failed check's own change",
-            StageEverything = true,
-        });
+        var basis = repository.BaseCommit;
+        var earlier = repository.EarlierCommit!;
+        var failed = repository.HeadCommit;
 
         var run = TempRun(repository) with { BaseCommit = basis };
 
@@ -1585,7 +1546,7 @@ public sealed class RunCoordinatorRetryAsyncTests : RunCoordinatorTestsBase
 
             // The earlier step's change stays; only the failed step's own file is put back.
             (await File.ReadAllTextAsync(Path.Combine(repository.Path, "CLAUDE.md")))
-                .ShouldBe("rules, earlier\n");
+                .ShouldBe("rules, rewritten\n");
             File.Exists(Path.Combine(repository.Path, "src", "Later.cs")).ShouldBeFalse();
 
             await Cleared(coordinator, run.Id);
@@ -1675,7 +1636,7 @@ public sealed class RunCoordinatorRetryAsyncTests : RunCoordinatorTestsBase
             .WithStep(5, step => step with { StartedAt = DateTimeOffset.UtcNow, StartCommit = start });
 
     /// <summary>A run whose Edit failed, with a real working copy at the repository it was given.</summary>
-    private static Run FailedEdit(TempRepository repository, string start, string failed)
+    private static Run FailedEdit(ITestRepository repository, string start, string failed)
     {
         var run = TempRun(repository) with { BaseCommit = start };
 
@@ -1686,12 +1647,12 @@ public sealed class RunCoordinatorRetryAsyncTests : RunCoordinatorTestsBase
             .WithStep(2, step => step with { StartedAt = DateTimeOffset.UtcNow, StartCommit = start, Commit = failed });
     }
 
-    private static async Task<string> SubjectOfAsync(TempRepository repository, string revision) =>
+    private static async Task<string> SubjectOfAsync(TemplateRepository repository, string revision) =>
         (await repository.Git.RunAsync(repository.Path, ["log", "-1", "--format=%s", revision]))
             .StandardOutput.Trim();
 
     private static async Task<IReadOnlyDictionary<string, string>> TrailersOfAsync(
-        TempRepository repository, string revision)
+        TemplateRepository repository, string revision)
     {
         var result = await repository.Git.RunAsync(
             repository.Path,

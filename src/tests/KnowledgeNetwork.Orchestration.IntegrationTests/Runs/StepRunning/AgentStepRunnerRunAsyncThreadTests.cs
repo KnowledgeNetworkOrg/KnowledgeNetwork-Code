@@ -9,15 +9,14 @@ namespace KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning;
 
 public sealed class AgentStepRunnerRunAsyncThreadTests : AgentStepRunnerTestsBase
 {
-    [NeedsGitFact]
+    [Fact]
     public async Task RunAsync_SecondReview_SendsTheEarlierReviewsFile()
     {
         // A repeat review is handed the earlier review so it can restate what is still open
         // instead of raising everything again or silently dropping something.
         // The fit it proves: an agent step's sealed words file is read back out of its commit into a
         // later prompt.
-        using var repository = await TempRepository.NewAsync();
-        var baseCommit = await repository.Commits.HeadAsync(repository.Path);
+        using var repository = new SeededRepository();
         var run = RunBuilder.WithSteps(
                 StepBuilder.Prepare(),
                 StepBuilder.Plan(),
@@ -29,7 +28,6 @@ public sealed class AgentStepRunnerRunAsyncThreadTests : AgentStepRunnerTestsBas
                 StepBuilder.Land())
             .InDirectory(repository.Path)
             .OnBranch(RunBranch)
-            .CutFrom("main", baseCommit)
             .Build();
 
         var planner = ScriptedAgent.Saying("1. Buffer the reads.\nAssumptions: none");
@@ -69,13 +67,12 @@ public sealed class AgentStepRunnerRunAsyncThreadTests : AgentStepRunnerTestsBas
         prompt.ShouldContain("src/Reader.cs:2 does not buffer.", Case.Sensitive);
     }
 
-    [NeedsGitFact]
+    [Fact]
     public async Task RunAsync_AfterADecision_HandsThePersonsAnswerToTheFix()
     {
         // The fit it proves: a person's answer file, written by the real answer path, is read back
         // into a later prompt.
-        using var repository = await TempRepository.NewAsync();
-        var baseCommit = await repository.Commits.HeadAsync(repository.Path);
+        using var repository = new SeededRepository();
         var run = RunBuilder.WithSteps(
                 StepBuilder.Prepare(),
                 StepBuilder.Plan(),
@@ -86,12 +83,11 @@ public sealed class AgentStepRunnerRunAsyncThreadTests : AgentStepRunnerTestsBas
                 StepBuilder.Land())
             .InDirectory(repository.Path)
             .OnBranch(RunBranch)
-            .CutFrom("main", baseCommit)
             .Build()
             .WithStep(4, step => step with { Origin = RunStepOrigin.ReviewLoop, Round = 0 })
             .WithStep(5, step => step with { Origin = RunStepOrigin.ReviewLoop, Round = 1 });
 
-        var reviewed = await BeforeTheFixAsync(repository, run);
+        var reviewed = await BeforeTheFixSeededAsync(repository, run);
         var answer = "Keep going; the empty-file test can wait.";
         var decided = await AnsweredAsync(repository, reviewed, 4, answer);
 
@@ -104,12 +100,12 @@ public sealed class AgentStepRunnerRunAsyncThreadTests : AgentStepRunnerTestsBas
         fixer.Prompts.ShouldHaveSingleItem().ShouldContain(answer, Case.Sensitive);
     }
 
-    [NeedsGitFact]
+    [Fact]
     public async Task RunAsync_AnswerCannotBeRead_WarnsInTheRunnersLogAndRunsOnThePlanAlone()
     {
         // Reading never blocks a step. The fit it proves: the runner passes its own logger factory to
         // the prompt builder, so the warning reaches the real log instead of vanishing.
-        using var repository = await TempRepository.NewAsync();
+        using var repository = new SeededRepository();
         var run = RunBuilder.WithSteps(
                 StepBuilder.Prepare(),
                 StepBuilder.Plan(),
@@ -143,7 +139,7 @@ public sealed class AgentStepRunnerRunAsyncThreadTests : AgentStepRunnerTestsBas
             entry.Level == LogLevel.Warning && entry.Message.Contains("could not read the answer"));
     }
 
-    /// <summary>Real commits, except that a person's answer file cannot be read, so the log warning can be reached.</summary>
+    /// <summary>Commits, except that a person's answer file cannot be read, so the log warning can be reached.</summary>
     private sealed class CommitsThatCannotReadAnswers(IStepCommits real) : DelegatingStepCommits(real)
     {
         public override Task<string> FileAsync(

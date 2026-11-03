@@ -1218,7 +1218,7 @@ public abstract partial class RunCoordinatorTestsBase
     }
 
     /// <summary>A run in a real working copy whose Land started, failed and kept its starting point.</summary>
-    private protected static Run FailedLand(TempRepository repository, string start)
+    private protected static Run FailedLand(ITestRepository repository, string start)
     {
         var run = TempRun(repository) with { BaseCommit = start };
 
@@ -1232,7 +1232,7 @@ public abstract partial class RunCoordinatorTestsBase
             .WithStep(5, step => step with { StartedAt = DateTimeOffset.UtcNow, StartCommit = start });
     }
 
-    private protected static async Task<string> RevAsync(TempRepository repository, string revision) =>
+    private protected static async Task<string> RevAsync(TemplateRepository repository, string revision) =>
         (await repository.Git.RunAsync(repository.Path, ["rev-parse", revision])).StandardOutput.Trim();
 
     /// <summary>A judge that holds the session at one moment open until the test or a stopped token lets it go.</summary>
@@ -1468,7 +1468,7 @@ public abstract partial class RunCoordinatorTestsBase
     }
 
     /// <summary>A run in a real working copy, its branch cut from the repository it is given.</summary>
-    private protected static Run TempRun(TempRepository repository) => new()
+    private protected static Run TempRun(ITestRepository repository) => new()
     {
         Id = "aaaaaaaa",
         Repository = "someone/some-repo",

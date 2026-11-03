@@ -86,10 +86,12 @@ public sealed class AgentStepRunnerRunAsyncCommitTests : AgentStepRunnerTestsBas
         (await repository.TrailersOfHeadAsync())["Outcome"].ShouldBe("succeeded");
     }
 
-    [NeedsGitFact]
+    [Fact]
     public async Task RunAsync_TwoCheckSteps_CommitsEachPosition()
     {
-        using var repository = await TempRepository.NewAsync();
+        // The trailers the runner hands the store in each step's commit request; git's own trailer
+        // parsing is proven in StepSealTests.
+        using var repository = new SeededRepository();
 
         var agent = ScriptedAgent.Checking(AgentStepRunnerBuilder.Buttons, "PASS", "dotnet test");
         var runner = new AgentStepRunnerBuilder(new TestAgentRegistry(agent), repository.Commits).Build();
@@ -105,18 +107,21 @@ public sealed class AgentStepRunnerRunAsyncCommitTests : AgentStepRunnerTestsBas
             .Build();
 
         (await runner.RunAsync(run, 2, Brief)).Succeeded.ShouldBeTrue();
-        var first = await repository.TrailersOfHeadAsync();
+        var first = repository.Commits.Written[^1];
 
         (await runner.RunAsync(run, 3, Brief)).Succeeded.ShouldBeTrue();
-        var second = await repository.TrailersOfHeadAsync();
+        var second = repository.Commits.Written[^1];
 
-        first["Step"].ShouldBe("check");
-        first["Step-Id"].ShouldBe("3");
-        first["Step-Position"].ShouldBe("2");
-        second["Step"].ShouldBe("check");
-        second["Step-Id"].ShouldBe("4");
-        second["Step-Position"].ShouldBe("3");
+        Trailer(first, "Step").ShouldBe("check");
+        Trailer(first, "Step-Id").ShouldBe("3");
+        Trailer(first, "Step-Position").ShouldBe("2");
+        Trailer(second, "Step").ShouldBe("check");
+        Trailer(second, "Step-Id").ShouldBe("4");
+        Trailer(second, "Step-Position").ShouldBe("3");
     }
+
+    private static string Trailer(InMemoryStepCommits.WrittenStepCommit written, string key) =>
+        written.Request.Trailers.Single(pair => pair.Key == key).Value;
 
     [NeedsGitFact]
     public async Task RunAsync_APlanThatDoesNotEndTheRun_RecordCarriesNoSentence()

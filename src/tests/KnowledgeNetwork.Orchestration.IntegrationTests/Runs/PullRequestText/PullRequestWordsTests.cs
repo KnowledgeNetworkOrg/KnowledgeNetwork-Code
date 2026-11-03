@@ -14,20 +14,10 @@ public sealed partial class PullRequestWordsTests
     [NeedsGitFact]
     public async Task Body_AHeldLockedFile_IsNamedWhileUnansweredAndTheSectionGoesAfterAnAllow()
     {
-        using var repository = await TempRepository.NewAsync();
+        using var repository = await TemplateRepository.NewAsync(TemplateRepository.Shape.StepChangedTheLockedFile);
 
-        await repository.WriteAsync(LockedFiles.ListPath, "[locked]\nCLAUDE.md\n");
-        await repository.WriteAsync("CLAUDE.md", "rules\n");
-        await repository.Git.RunAsync(repository.Path, ["add", "--all"]);
-        await repository.Git.RunAsync(repository.Path, ["commit", "--message", "The list"]);
-
-        var basis = (await repository.Git.RunAsync(repository.Path, ["rev-parse", "HEAD"])).StandardOutput.Trim();
-
-        await repository.WriteAsync("CLAUDE.md", "rules, changed\n");
-        await repository.Git.RunAsync(repository.Path, ["add", "--all"]);
-        await repository.Git.RunAsync(repository.Path, ["commit", "--message", "A step's change"]);
-
-        var answer = (await repository.Git.RunAsync(repository.Path, ["rev-parse", "HEAD"])).StandardOutput.Trim();
+        var basis = repository.BaseCommit;
+        var answer = repository.HeadCommit;
 
         var run = BareRun(RunStepKind.Prepare, RunStepKind.Approve, RunStepKind.Land) with
         {

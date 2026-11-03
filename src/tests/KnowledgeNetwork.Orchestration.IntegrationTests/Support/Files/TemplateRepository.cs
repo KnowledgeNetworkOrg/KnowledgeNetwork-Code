@@ -46,6 +46,7 @@ internal sealed class TemplateRepository : ITestRepository, IDisposable
         _repository = repository;
         BaseCommit = prepared.BaseCommit;
         HeadCommit = prepared.HeadCommit;
+        EarlierCommit = prepared.EarlierCommit;
         AllowCommit = prepared.AllowCommit;
     }
 
@@ -78,6 +79,25 @@ internal sealed class TemplateRepository : ITestRepository, IDisposable
 
         /// <summary>A step's commit that changed <c>CLAUDE.md</c> and one free file.</summary>
         StepChangedTheLockedFileAndAFreeFile,
+
+        /// <summary>A failed edit committed: <c>src/Reader.cs</c> half written.</summary>
+        FailedEditCommitted,
+
+        /// <summary>
+        /// The run's record committed, for a step that only scribbles on it. The path is that of
+        /// <c>RunBuilder.Usual()</c>'s run, id <c>a3f21b9c</c>.
+        /// </summary>
+        RunRecordCommitted,
+
+        /// <summary>
+        /// The journey review's words and the run's record committed, as they stand before a second
+        /// reviewer runs. The paths are those of <c>TempRun</c>'s run, id <c>aaaaaaaa</c>, with the
+        /// review at step 4 by <c>claude</c>; the test checks both exist before it uses them.
+        /// </summary>
+        ReviewWordsAndRecordCommitted,
+
+        /// <summary>A step's change to <c>CLAUDE.md</c>, then a later step's own file committed.</summary>
+        ALaterStepFailedAfterAHeldChange,
 
         /// <summary>A step's commit that changed <c>CLAUDE.md</c> and added <c>docs/ADR-014.md</c>.</summary>
         StepChangedTheLockedFileAndAddedADR014,
@@ -121,6 +141,9 @@ internal sealed class TemplateRepository : ITestRepository, IDisposable
 
     /// <summary>The commit the shape's HEAD is on.</summary>
     public string HeadCommit { get; }
+
+    /// <summary>The earlier step's commit a later shape sits on top of.</summary>
+    public string? EarlierCommit { get; }
 
     /// <summary>The commit an Allow named, where a later commit sits on top of it.</summary>
     public string? AllowCommit { get; }
@@ -190,8 +213,11 @@ internal sealed class TemplateRepository : ITestRepository, IDisposable
     private static Shape ParentOf(Shape shape) => shape switch
     {
         Shape.StepsWords or Shape.RestorePoint or Shape.MergeInProgress or Shape.StagedRename
-            or Shape.Listed or Shape.AListThatNamesOnlyAFileAndAStepChangedIt => Shape.Base,
+            or Shape.Listed or Shape.AListThatNamesOnlyAFileAndAStepChangedIt
+            or Shape.FailedEditCommitted or Shape.RunRecordCommitted
+            or Shape.ReviewWordsAndRecordCommitted => Shape.Base,
         Shape.ChangedAfterAnAllow => Shape.Allowed,
+        Shape.ALaterStepFailedAfterAHeldChange => Shape.StepChangedTheLockedFile,
         _ => Shape.Listed,
     };
 
@@ -203,7 +229,7 @@ internal sealed class TemplateRepository : ITestRepository, IDisposable
 
         var template = await TempRepository.PrepareAsync(folder, RealGitRunnerBuilder.BuildUncounted());
         var head = await HeadAsync(template);
-        var prepared = new Prepared(template.Path, head, head, null);
+        var prepared = new Prepared(template.Path, head, head, null, null);
 
         Templates[Shape.Base] = prepared;
         Report(Shape.Base, head);
@@ -224,6 +250,7 @@ internal sealed class TemplateRepository : ITestRepository, IDisposable
         var baseCommit = parent.BaseCommit;
         var headCommit = parent.HeadCommit;
         string? allowCommit = null;
+        string? earlierCommit = null;
 
         switch (shape)
         {
@@ -319,6 +346,32 @@ internal sealed class TemplateRepository : ITestRepository, IDisposable
                 headCommit = await HeadAsync(template);
                 break;
 
+            case Shape.FailedEditCommitted:
+                await template.WriteAsync("src/Reader.cs", "half written\n");
+                await CommitAsync(template, "Failed to change #31 — The agent steps");
+                headCommit = await HeadAsync(template);
+                break;
+
+            case Shape.RunRecordCommitted:
+                await template.WriteAsync(".kncode/runs/a3f21b9c.md", "the whole page\n");
+                await CommitAsync(template, "The run's record");
+                headCommit = await HeadAsync(template);
+                break;
+
+            case Shape.ReviewWordsAndRecordCommitted:
+                await template.WriteAsync(".kncode/runs/aaaaaaaa/004-review-claude.md", "the partner's words\n");
+                await template.WriteAsync(".kncode/runs/aaaaaaaa.md", "the whole page\n");
+                await CommitAsync(template, "Review #31");
+                headCommit = await HeadAsync(template);
+                break;
+
+            case Shape.ALaterStepFailedAfterAHeldChange:
+                await template.WriteAsync("src/Later.cs", "the failed step's own file\n");
+                await CommitAsync(template, "The failed check's own change");
+                headCommit = await HeadAsync(template);
+                earlierCommit = parent.HeadCommit;
+                break;
+
             case Shape.StepChangedTheLockedFileAndAddedADR014:
                 await template.WriteAsync("CLAUDE.md", "rules, rewritten\n");
                 await template.WriteAsync("docs/ADR-014.md", "a new decision\n");
@@ -402,7 +455,7 @@ internal sealed class TemplateRepository : ITestRepository, IDisposable
                 break;
         }
 
-        var prepared = new Prepared(path, baseCommit, headCommit, allowCommit);
+        var prepared = new Prepared(path, baseCommit, headCommit, allowCommit, earlierCommit);
 
         Report(shape, headCommit);
 
@@ -475,5 +528,10 @@ internal sealed class TemplateRepository : ITestRepository, IDisposable
         }
     }
 
-    private sealed record Prepared(string Path, string BaseCommit, string HeadCommit, string? AllowCommit);
+    private sealed record Prepared(
+        string Path,
+        string BaseCommit,
+        string HeadCommit,
+        string? AllowCommit,
+        string? EarlierCommit);
 }

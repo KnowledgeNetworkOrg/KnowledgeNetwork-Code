@@ -68,11 +68,9 @@ public sealed class AgentStepRunnerRunAsyncEditTests : AgentStepRunnerTestsBase
         // the tool's own bookkeeping folder may ever count as work the run did — otherwise this run
         // would be judged a successful change and would go on to open a pull request with no
         // change in it.
-        using var repository = await TempRepository.NewAsync();
-
-        // A first step, so the record is on the branch and the damage below is a real modification
-        // rather than an untracked file.
-        (await Run(repository, ScriptedAgent.Saying("1. Read the card."), RunStepKind.Plan)).Succeeded.ShouldBeTrue();
+        // The record is already on the branch, so the damage below is a real modification rather
+        // than an untracked file.
+        using var repository = await TemplateRepository.NewAsync(TemplateRepository.Shape.RunRecordCommitted);
 
         var before = await repository.CommitCountAsync();
         var meddling = ScriptedAgent.Editing(
