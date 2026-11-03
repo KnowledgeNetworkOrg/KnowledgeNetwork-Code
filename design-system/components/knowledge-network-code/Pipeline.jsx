@@ -25,7 +25,8 @@ function useReducedMotion() {
  *  view from before. `stopMax` 200, CHOSEN (owner 2026-10-06): the widest a stop gets, so a short
  *  pipeline (the card alone, or the card and a few steps) sits at its natural size in the middle
  *  of the band instead of one stop stretching across it; six steps plus the card still fill a
- *  1200px popup's band edge to edge at ~165px each. */
+ *  1200px popup's band edge to edge at ~165px each. The mini picture wraps onto a further row when
+ *  its dots do not fit, a line staying with the dot after it. */
 export const PIPELINE_METRICS = { mark: 22, rail: 2, miniDot: 12, pulse: 4, stopMin: 112, stopMax: 200, scrollStep: 0.7 }
 
 /** the selected stop's held wash, and the hovered stop's lighter one. Translucent, so the rail
@@ -82,7 +83,8 @@ function Mark({ state, size, reduce, active = true }) {
  * quiet, and stillness says so. Links between stops are moss up to the last step that has started.
  *
  * `variant="mini"` draws dots only, no labels, no card stop and no clicks — the grown card's
- * picture of the same run.
+ * picture of the same run. It wraps onto a further row when its dots do not fit the card, a line
+ * staying with the dot after it.
  *
  * BEFORE A RUN (owner 2026-10-06, option A of `ideas/kn-code-norun-popup.html`): the host passes
  * the steps ▶ start WOULD run, read from the workflow as it stands now, every one `state: 'next'`.
@@ -102,12 +104,12 @@ export function Pipeline({ steps = [], selected, onSelect, variant = 'full', car
   const started = (s) => s && s !== 'next'
   if (variant === 'mini') {
     return (
-      <div role="img" aria-label={steps.map((s) => s.name + ' ' + (STEP_PAINT[s.state] || STEP_PAINT.next).label).join(', ')} style={{ display: 'flex', alignItems: 'center', ...style }}>
+      <div role="img" aria-label={steps.map((s) => s.name + ' ' + (STEP_PAINT[s.state] || STEP_PAINT.next).label).join(', ')} style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', rowGap: 8, ...style }}>
         {steps.map((s, i) => (
-          <React.Fragment key={s.key || i}>
-            {i ? <span style={{ flex: 1, height: 2, background: started(s.state) ? 'var(--accent-primary)' : 'var(--border-hair)' }} /> : null}
+          <span key={s.key || i} style={{ display: 'flex', alignItems: 'center', flex: i ? '1 0 auto' : 'none' }}>
+            {i ? <span style={{ flex: 1, minWidth: 4, height: 2, background: started(s.state) ? 'var(--accent-primary)' : 'var(--border-hair)' }} /> : null}
             <Mark state={s.state} size={M.miniDot} reduce={reduce} active={active} />
-          </React.Fragment>
+          </span>
         ))}
       </div>
     )

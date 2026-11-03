@@ -18,6 +18,7 @@ import {
   run,
   runDefaults,
   settings,
+  step,
   twoReviewerRun,
   workflow,
 } from './support/data'
@@ -517,6 +518,73 @@ test('A grown card with ten assignees shows three and "+7", keeping minimize ins
   const everyone = dialog(page).locator('[data-assignees]')
   await expect(everyone.locator('> *')).toHaveCount(10)
   await expect(everyone.locator('[data-assignees-more]')).toHaveCount(0)
+})
+
+test('A grown card whose run has forty steps wraps its dots onto more rows inside the card, in step order', async ({
+  page,
+  app,
+}) => {
+  // The picture's own box is always stretched to the card's column, so only a dot can show an overflow.
+  const forty = Array.from({ length: 40 }, (_, i) =>
+    i % 2 ? step('Fix', 'Edit', 'Implementation', 'Agent') : step('Check', 'Check', 'Implementation', 'Tool'),
+  )
+  app.board = board({ Ready: [], 'In progress': [card()], Done: [] })
+  app.runs = [run('Working', progress(forty, 39))]
+  await app.open()
+
+  await face(page).click()
+  const picture = grown(page).getByRole('img', { name: /Check/ })
+  const dots = picture.locator('svg')
+  await expect(dots).toHaveCount(40)
+  expect((await picture.getAttribute('aria-label'))?.split(', ')).toHaveLength(40)
+
+  const cardBox = await grown(page).boundingBox()
+  if (cardBox === null) throw new Error('the grown card is not on the page')
+  const boxes: { x: number; y: number; width: number; height: number }[] = []
+  for (let at = 0; at < 40; at += 1) {
+    const box = await dots.nth(at).boundingBox()
+    if (box === null) throw new Error('a dot is not on the page')
+    boxes.push(box)
+  }
+
+  for (const dot of boxes) expect(dot.x + dot.width).toBeLessThanOrEqual(cardBox.x + cardBox.width)
+  expect(boxes[39].y).toBeGreaterThan(boxes[0].y)
+  boxes.slice(1).forEach((dot, at) => {
+    const before = boxes[at]
+    expect(dot.x > before.x || dot.y > before.y).toBe(true)
+    // A line is at least 4px, so a dot on the same row starts at least 16px after the one before;
+    // 15.5 leaves half a pixel for rounding.
+    if (Math.abs(dot.y - before.y) < 1) expect(dot.x - before.x).toBeGreaterThanOrEqual(15.5)
+  })
+})
+
+test('A grown card whose run fits on one row keeps its dots on one row, evenly spaced', async ({ page, app }) => {
+  app.board = board({ Ready: [], 'In progress': [card()], Done: [] })
+  app.runs = [twoReviewerRun()]
+  await app.open()
+
+  await face(page).click()
+  const dots = grown(page).getByRole('img', { name: /Prepare/ }).locator('svg')
+  await expect(dots).toHaveCount(9)
+  const boxes: { x: number; y: number; width: number; height: number }[] = []
+  for (let at = 0; at < 9; at += 1) {
+    const box = await dots.nth(at).boundingBox()
+    if (box === null) throw new Error('a dot is not on the page')
+    boxes.push(box)
+  }
+
+  expect(new Set(boxes.map((box) => Math.round(box.y))).size).toBe(1)
+  // Every line grows by the same share; only the reviewer pair is closer: its marks are dots 6
+  // and 7, so the gap at index 6 is the 2px between them.
+  const gaps = boxes.slice(1).map((box, at) => box.x - boxes[at].x).filter((_, at) => at !== 6)
+  expect(Math.max(...gaps) - Math.min(...gaps)).toBeLessThanOrEqual(1)
+
+  // Today's row ends at the card's edge: a dot's svg reaches 4px past its drawn mark, and the
+  // card's 1px border and 12px padding keep that edge 9px inside the card's box.
+  const cardBox = await grown(page).boundingBox()
+  if (cardBox === null) throw new Error('the grown card is not on the page')
+  const last = boxes[8]
+  expect(Math.abs(last.x + last.width - (cardBox.x + cardBox.width - 9))).toBeLessThanOrEqual(1)
 })
 
 test('A click on a grown card’s text shrinks it to its face', async ({ page, app }) => {

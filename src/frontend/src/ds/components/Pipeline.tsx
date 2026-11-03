@@ -1,5 +1,5 @@
 /* eslint-disable react-refresh/only-export-components -- the port exports the design system's metrics beside the component, as its module does. */
-import { Fragment, useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import type { CSSProperties, ReactNode, SVGProps } from 'react'
 import { STEP_PAINT } from './StepStrip'
 import type { StepState } from './StepStrip'
@@ -33,7 +33,7 @@ export interface PipelineProps {
   /** the selected stop's key; `CARD_STOP` for the card */
   selected?: string
   onSelect?: (key: string) => void
-  /** `full` for the popup; `mini` for the grown card: dots only, no labels, no card stop, no clicks */
+  /** `full` for the popup; `mini` for the grown card: dots only, no labels, no card stop, no clicks. The mini picture wraps onto a further row when its dots do not fit, a line staying with the dot after it */
   variant?: 'full' | 'mini'
   /** draw the card as the first stop. Default true; ignored by `mini` */
   cardStop?: boolean
@@ -51,7 +51,9 @@ export interface PipelineProps {
  *  `stopMax` the widest, so a short pipeline sits centred instead of one stop stretching across
  *  the band; `scrollStep` makes an arrow click move 70% of the visible width, so one stop stays in view.
  *  A stop with two parts draws two `partMark`s with `partGap` between them, and two `miniDot`s with
- *  `miniPartGap`: the pair stays inside one stop's width, 14px marks at 1140px and 12px dots at 250px. */
+ *  `miniPartGap`: the pair stays inside one stop's width, 14px marks at 1140px and 12px dots at 250px.
+ *  The mini picture wraps onto a further row when its dots do not fit, and a line stays with the dot
+ *  after it. */
 export const PIPELINE_METRICS = { mark: 22, rail: 2, miniDot: 12, pulse: 4, stopMin: 112, stopMax: 200, scrollStep: 0.7, partMark: 14, partGap: 3, miniPartGap: 2 }
 
 /** The selected stop's held wash and the hovered stop's lighter one, translucent so the rail shows through. No rule under the selected stop. */
@@ -135,17 +137,19 @@ export function Pipeline({ steps = [], selected, onSelect, variant = 'full', car
   const M = PIPELINE_METRICS
   const started = (s: StopState) => !!s && s !== 'next'
   if (variant === 'mini') {
+    // Rows sit 8px apart because a running dot's pulse ring reaches 4px beyond it; a line's 4px
+    // floor keeps the dots on a full row from touching.
     return (
-      <div role="img" aria-label={steps.map(said).join(', ')} style={{ display: 'flex', alignItems: 'center', ...(style as CSSProperties) }}>
+      <div role="img" aria-label={steps.map(said).join(', ')} style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', rowGap: 8, ...(style as CSSProperties) }}>
         {steps.map((s, i) => (
-          <Fragment key={s.key || i}>
-            {i ? <span style={{ flex: 1, height: 2, background: started(s.state) ? 'var(--accent-primary)' : 'var(--border-hair)' }} /> : null}
+          <span key={s.key || i} style={{ display: 'flex', alignItems: 'center', flex: i ? '1 0 auto' : 'none' }}>
+            {i ? <span style={{ flex: 1, minWidth: 4, height: 2, background: started(s.state) ? 'var(--accent-primary)' : 'var(--border-hair)' }} /> : null}
             {s.parts && s.parts.length ? (
               <span style={{ display: 'flex', alignItems: 'center', gap: M.miniPartGap }}>
                 {s.parts.map((p) => <Mark key={p.key} state={p.state} size={M.miniDot} reduce={reduce} active={active} />)}
               </span>
             ) : <Mark state={s.state} size={M.miniDot} reduce={reduce} active={active} />}
-          </Fragment>
+          </span>
         ))}
       </div>
     )

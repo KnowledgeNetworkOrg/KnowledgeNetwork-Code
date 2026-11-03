@@ -4,7 +4,8 @@ import type { StepState } from './StepStrip'
  * A run as a pipeline: one stop per step, joined left to right — the spine of `CardPopup`. The
  * card itself is the FIRST stop (≡ "the card · what was asked"), so a long issue is read at full
  * width, not in a side column (owner, 2026-10-03). A running or asking stop pulses (an SVG ring,
- * still under reduced motion). `variant="mini"` draws dots only — the grown card's picture.
+ * still under reduced motion). `variant="mini"` draws dots only — the grown card's picture, wrapped
+ * onto a further row when its dots do not fit, a line staying with the dot after it.
  *
  * IT SCROLLS SIDEWAYS when its stops do not fit (owner 2026-10-04): stops share the width down to
  * `PIPELINE_METRICS.stopMin` (112px), then the row scrolls with no scrollbar. A round arrow button
@@ -57,7 +58,9 @@ export interface PipelineProps {
   /** the selected stop's key; `CARD_STOP` for the card */
   selected?: string
   onSelect?: (key: string) => void
-  /** `full` (default) for the popup; `mini` for the grown card — no labels, no card stop, no clicks */
+  /** `full` (default) for the popup; `mini` for the grown card — no labels, no card stop, no clicks.
+   *  The mini picture wraps onto a further row when its dots do not fit, a line staying with the dot
+   *  after it */
   variant?: 'full' | 'mini'
   /** draw the card as the first stop. Default true; ignored by `mini` */
   cardStop?: boolean
@@ -73,7 +76,8 @@ export function Pipeline(props: PipelineProps): JSX.Element
  *  The full pipeline is ONE continuous rail through every mark, labels centred beneath and free to
  *  wrap; there are no separate links any more (owner 2026-10-04). `stopMin` 112px, CHOSEN: below it
  *  the row scrolls. `stopMax` 200px, CHOSEN: no stop grows past it, so a short pipeline is centred.
- *  `scrollStep` 0.7, CHOSEN: an arrow click moves 70% of the visible width */
+ *  `scrollStep` 0.7, CHOSEN: an arrow click moves 70% of the visible width. The mini picture wraps
+ *  onto a further row when its dots do not fit, a line staying with the dot after it */
 export const PIPELINE_METRICS: { mark: number; rail: number; miniDot: number; pulse: number; stopMin: number; stopMax: number; scrollStep: number }
 /** `selected` --surface-press, held on the selected stop; `hover` --surface-hover. No rule under the selected stop */
 export const PIPELINE_WASH: { selected: string; hover: string }
