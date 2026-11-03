@@ -5,9 +5,12 @@ import { expect, test } from './support/test'
 const save = (page: Page) => page.getByRole('button', { name: 'Save', exact: true })
 const projectHeading = (page: Page, name: string) =>
   page.getByRole('heading', { name, exact: true })
+const tab = (page: Page, name: string) => page.getByRole('tab', { name, exact: true })
+const atProject = (path = 'C:/kn/one') =>
+  `/settings?${new URLSearchParams({ tab: 'project', path }).toString()}`
 
 test('A text field names itself and describes its hint once', async ({ page, app }) => {
-  await app.open('/settings')
+  await app.open('/settings?tab=computer')
 
   const name = page.getByRole('textbox', { name: 'Name', exact: true })
   await expect(name).toHaveAccessibleName('Name')
@@ -15,7 +18,7 @@ test('A text field names itself and describes its hint once', async ({ page, app
 })
 
 test('The projects are read-only and name the file their board comes from', async ({ page, app }) => {
-  await app.open('/settings')
+  await app.open(atProject())
 
   await expect(projectHeading(page, 'acme / A project (#1)')).toBeVisible()
   await expect(page.getByText('C:/kn/one/.kncode/settings.json')).toBeVisible()
@@ -42,7 +45,7 @@ test('A board that cannot be read is headed by its owner and number', async ({ p
   ]
   app.answer('GET', '/api/settings', { json: view })
 
-  await app.open('/settings')
+  await app.open(atProject())
 
   await expect(projectHeading(page, 'beta #7')).toBeVisible()
   await expect(page.getByText('beta cannot be reached')).toBeVisible()
@@ -67,7 +70,7 @@ test('Switching a project’s profile shows the new name and its rows', async ({
   app.answer('PUT', '/api/projects/acme/1/active-profile', { json: chosen })
   app.answer('GET', '/api/projects/acme/1', { json: chosen })
 
-  await app.open('/settings')
+  await app.open(atProject())
 
   const menu = page.getByLabel('Active profile for acme #1')
   await expect(menu).toHaveValue('team')
@@ -99,7 +102,7 @@ test('Use the team’s default removes the person’s choice', async ({ page, ap
   app.answer('DELETE', '/api/projects/acme/1/active-profile', { json: cleared })
   app.answer('GET', '/api/projects/acme/1', { json: cleared })
 
-  await app.open('/settings')
+  await app.open(atProject())
 
   await page.getByLabel('Active profile for acme #1').selectOption('')
 
@@ -109,15 +112,18 @@ test('Use the team’s default removes the person’s choice', async ({ page, ap
 })
 
 test('Adding a project path and saving shows a second block', async ({ page, app }) => {
-  await app.open('/settings')
+  await app.open(atProject())
 
   await expect(projectHeading(page, 'acme / A project (#1)')).toBeVisible()
 
+  await tab(page, 'This computer').click()
   await page.getByRole('button', { name: 'Add a project' }).click()
   await page.getByRole('textbox', { name: 'Project 2 checkout' }).fill('C:/kn/two')
   await save(page).click()
 
   await expect(page.getByText('Saved at')).toBeVisible()
+
+  await tab(page, 'acme / A project (#2)').click()
   await expect(projectHeading(page, 'acme / A project (#2)')).toBeVisible()
 
   const sent = app.sent('PUT', '/api/settings')
@@ -129,7 +135,7 @@ test('Adding a project path and saving shows a second block', async ({ page, app
 })
 
 test('The branch picker narrows the list and takes a pick from the keyboard', async ({ page, app }) => {
-  await app.open('/settings')
+  await app.open(atProject())
 
   await page.getByRole('button', { name: 'main (default)' }).click()
 
@@ -158,7 +164,7 @@ test('A branch list GitHub cut short ends by asking to type more', async ({ page
   app.answer('GET', '/api/settings/branches', {
     json: { defaultBranch: 'main', branches: ['main', 'release'], more: true },
   })
-  await app.open('/settings')
+  await app.open(atProject())
 
   await page.getByRole('button', { name: 'main (default)' }).click()
   await page.clock.runFor(300)
@@ -172,7 +178,7 @@ test('Picking the default branch over a saved pick shows the default at once', a
   view.settings.computer.pickedBranches = [{ path: 'C:/kn/one', branch: 'release' }]
   view.projects[0] = { ...view.projects[0], branch: 'release' }
   app.answer('GET', '/api/settings', { json: view })
-  await app.open('/settings')
+  await app.open(atProject())
 
   await page.getByRole('button', { name: 'release' }).click()
   await page.clock.runFor(300)
@@ -183,7 +189,7 @@ test('Picking the default branch over a saved pick shows the default at once', a
 })
 
 test('A compaction point is saved against the agent it belongs to', async ({ page, app }) => {
-  await app.open('/settings')
+  await app.open('/settings?tab=agents')
 
   const claude = page.getByLabel('Claude Code compaction point')
   await expect(claude).toHaveValue('0')
@@ -214,7 +220,7 @@ test('Choosing Auto removes a saved compaction point', async ({ page, app }) => 
   view.settings.harnesses.compactAt = { claude: 200000 }
   app.answer('GET', '/api/settings', { json: view })
 
-  await app.open('/settings')
+  await app.open('/settings?tab=agents')
 
   const claude = page.getByLabel('Claude Code compaction point')
   await expect(claude).toHaveValue('200000')
@@ -238,7 +244,7 @@ test('A saved compaction point the page does not offer is still shown', async ({
   view.settings.harnesses.compactAt = { claude: 300000 }
   app.answer('GET', '/api/settings', { json: view })
 
-  await app.open('/settings')
+  await app.open('/settings?tab=agents')
 
   const claude = page.getByLabel('Claude Code compaction point')
   await expect(claude).toHaveValue('300000')
@@ -248,6 +254,7 @@ test('A saved compaction point the page does not offer is still shown', async ({
   )
   expect(points).toEqual(['0', '100000', '200000', '300000', '400000', '600000', '1000000'])
 
+  await tab(page, 'This computer').click()
   await page.getByRole('textbox', { name: 'Name', exact: true }).fill('proof')
   await save(page).click()
   await expect(page.getByText('Saved at')).toBeVisible()
@@ -266,7 +273,7 @@ test('A saved compaction point written in another case is one agent row and keep
   view.settings.harnesses.compactAt = { Claude: 200000, opencode: 400000 }
   app.answer('GET', '/api/settings', { json: view })
 
-  await app.open('/settings')
+  await app.open('/settings?tab=agents')
 
   const claude = page.getByLabel('Claude Code compaction point')
 
@@ -299,7 +306,7 @@ test('When the agents cannot be read, the usual rows and saved points remain', a
   app.answer('GET', '/api/settings', { json: view })
   app.answer('GET', '/api/agents', { status: 500, json: { error: 'agents are unavailable' } })
 
-  await app.open('/settings')
+  await app.open('/settings?tab=agents')
 
   await expect(page.getByText('The agents could not be read.')).toBeVisible()
   await expect(page.getByLabel('Claude Code compaction point')).toHaveValue('0')
@@ -315,7 +322,7 @@ test('A saved point with no agent says no agent reads it', async ({ page, app })
   view.settings.harnesses.compactAt = { third: 400000 }
   app.answer('GET', '/api/settings', { json: view })
 
-  await app.open('/settings')
+  await app.open('/settings?tab=agents')
 
   await expect(page.getByLabel('third compaction point')).toHaveAccessibleDescription(
     /No agent this tool knows reads this point\./,
@@ -332,7 +339,7 @@ test('An unavailable agent is marked beside its compaction point', async ({ page
   }
   app.answer('GET', '/api/agents', { json: entries })
 
-  await app.open('/settings')
+  await app.open('/settings?tab=agents')
 
   await expect(page.getByLabel('opencode compaction point')).toHaveAccessibleDescription(
     /Not available: opencode is not installed\./,
@@ -351,11 +358,188 @@ test('The first-start panel shows an old board with its file text', async ({ pag
   ]
   app.answer('GET', '/api/settings', { json: view })
 
-  await app.open('/settings')
+  await app.open(atProject())
 
   await expect(
     page.getByRole('heading', { name: 'Boards from your old settings file', exact: true }),
   ).toBeVisible()
   await expect(page.getByRole('heading', { name: 'acme #1', exact: true })).toBeVisible()
   await expect(page.getByText('{ "Board": { "Owner": "acme", "ProjectNumber": 1 } }')).toBeVisible()
+})
+
+test('The settings tabs are This computer, Agents, You, then each project', async ({ page, app }) => {
+  await app.open('/settings?tab=computer')
+
+  await expect(page.getByRole('tab')).toHaveText([
+    'This computer',
+    'Agents',
+    'You',
+    'acme / A project (#1)',
+  ])
+})
+
+test('Each listed project gets its own tab', async ({ page, app }) => {
+  const view = settings()
+  view.projects = [
+    readBoard(),
+    readBoard({ path: 'C:/kn/two', number: 2, title: 'Second' }),
+  ]
+  app.answer('GET', '/api/settings', { json: view })
+
+  await app.open('/settings?tab=computer')
+
+  await expect(page.getByRole('tab')).toHaveText([
+    'This computer',
+    'Agents',
+    'You',
+    'acme / A project (#1)',
+    'acme / Second (#2)',
+  ])
+})
+
+test('The arrow keys move and select the settings tabs', async ({ page, app }) => {
+  await app.open('/settings?tab=computer')
+
+  const computer = tab(page, 'This computer')
+  await computer.focus()
+  await computer.press('ArrowRight')
+
+  await expect(tab(page, 'Agents')).toBeFocused()
+  await expect(tab(page, 'Agents')).toHaveAttribute('aria-selected', 'true')
+
+  await tab(page, 'Agents').press('End')
+
+  await expect(tab(page, 'acme / A project (#1)')).toBeFocused()
+  await expect(tab(page, 'acme / A project (#1)')).toHaveAttribute('aria-selected', 'true')
+
+  await tab(page, 'acme / A project (#1)').press('Home')
+
+  await expect(computer).toBeFocused()
+  await expect(computer).toHaveAttribute('aria-selected', 'true')
+})
+
+test('A reload lands on the tab in the address', async ({ page, app }) => {
+  await app.open('/settings?tab=you')
+
+  await expect(tab(page, 'You')).toHaveAttribute('aria-selected', 'true')
+
+  await page.reload()
+
+  await expect(tab(page, 'You')).toHaveAttribute('aria-selected', 'true')
+  await expect(
+    page.getByRole('textbox', { name: 'Say so after this many silent minutes' }),
+  ).toBeVisible()
+})
+
+test('A tab for a project no longer listed falls back to This computer', async ({ page, app }) => {
+  const gone = new URLSearchParams({ tab: 'project', path: 'C:/kn/gone' }).toString()
+  await app.open(`/settings?${gone}`)
+
+  await expect(tab(page, 'This computer')).toHaveAttribute('aria-selected', 'true')
+  await expect(page).toHaveURL(/\?tab=computer$/)
+})
+
+test('A caret opens the value a person’s own value hides, and only there', async ({ page, app }) => {
+  const view = settings()
+  view.projects[0] = {
+    ...view.projects[0],
+    profile: projectProfile({
+      values: [
+        {
+          key: 'Writer',
+          value: 'claude / claude-opus-5-5 / xhigh',
+          source: 'Override',
+          profileValue: 'opencode / opencode/big-pickle',
+          profileValueSource: 'Profile',
+        },
+        { key: 'Level', value: 'Balanced', source: 'Profile', profileValue: null },
+      ],
+    }),
+  }
+  app.answer('GET', '/api/settings', { json: view })
+
+  await app.open(atProject())
+
+  const writer = page.getByRole('button', { name: 'Writer: the value your own value hides' })
+  await expect(writer).toHaveAttribute('aria-expanded', 'false')
+  await expect(page.getByRole('button', { name: /^Level:/ })).toHaveCount(0)
+
+  await writer.click()
+
+  await expect(writer).toHaveAttribute('aria-expanded', 'true')
+  await expect(
+    page.getByText(
+      "opencode / opencode/big-pickle is from the profile 'team' at abc1234.",
+    ),
+  ).toBeVisible()
+})
+
+test('A change in one tab is still unsaved after a visit to another, and Save sends it', async ({
+  page,
+  app,
+}) => {
+  await app.open('/settings?tab=computer')
+
+  await page.getByRole('textbox', { name: 'Name', exact: true }).fill('workshop')
+  await tab(page, 'You').click()
+
+  await expect(save(page)).toBeEnabled()
+  await save(page).click()
+  await expect(page.getByText('Saved at')).toBeVisible()
+
+  const sent = app.sent('PUT', '/api/settings')
+  expect(sent).toHaveLength(1)
+  expect((sent[0].body as { computer: { name: string } }).computer.name).toBe('workshop')
+})
+
+test('A project checkout with a space still names its panel by its tab', async ({ page, app }) => {
+  const view = settings()
+  view.settings.computer.homeRepositories = ['C:/kn/my repo']
+  view.projects = [readBoard({ path: 'C:/kn/my repo' })]
+  app.answer('GET', '/api/settings', { json: view })
+
+  await app.open(
+    `/settings?${new URLSearchParams({ tab: 'project', path: 'C:/kn/my repo' }).toString()}`,
+  )
+
+  const project = tab(page, 'acme / A project (#1)')
+  await expect(project).toHaveAttribute('aria-controls', 'settings-panel')
+  await expect(page.getByRole('tabpanel')).toHaveAccessibleName('acme / A project (#1)')
+})
+
+test('Save stays on screen while a project tab is taller than the page', async ({ page, app }) => {
+  const view = settings()
+  view.projects[0] = {
+    ...view.projects[0],
+    profile: projectProfile({
+      unread: Array.from({ length: 40 }, (_, index) => ({
+        key: `unread-${index}`,
+        file: 'C:/kn/one/.kncode/settings.json',
+      })),
+    }),
+  }
+  app.answer('GET', '/api/settings', { json: view })
+
+  await app.open(atProject())
+
+  await expect(page.getByText('unread-0')).toBeVisible()
+  await expect(page.getByText('unread-39')).not.toBeInViewport()
+  await expect(page.getByRole('button', { name: 'Saved', exact: true })).toBeInViewport()
+})
+
+test('A save that removes the open project falls back to This computer', async ({ page, app }) => {
+  const after = settings()
+  after.settings.computer.homeRepositories = ['C:/kn/two']
+  after.projects = [readBoard({ path: 'C:/kn/two', number: 2, title: 'Second' })]
+  app.answer('PUT', '/api/settings', { json: after })
+
+  await app.open(atProject())
+
+  await page.getByRole('button', { name: 'main (default)' }).click()
+  await page.clock.runFor(300)
+  await page.getByRole('option', { name: 'release' }).click()
+  await save(page).click()
+
+  await expect(tab(page, 'This computer')).toHaveAttribute('aria-selected', 'true')
+  await expect(page).toHaveURL(/\?tab=computer$/)
 })
