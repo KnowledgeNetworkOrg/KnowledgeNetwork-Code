@@ -310,11 +310,13 @@ export function BoardPage({
     return sort !== undefined && sort !== 'own'
   }
 
-  // Focus waits for the render that puts its target on the page. A popup that closed has already
-  // given focus back to what had it when it opened, inside the card: the open pill, or the grown
-  // card after a double-click on the face. A double-click on the grown card opened it from the face
-  // its first click shrank it to, and that face is gone, so focus is put on the card here.
-  useEffect(() => {
+  // Focus waits for the render that puts its target on the page. A popup that closed gives focus
+  // back inside the card it opened from: the open pill, or the grown card after a double-click on
+  // the face. A double-click on the grown card opened it from the face its first click shrank it
+  // to, and the render replaces that face, so focus is put on the card here. Before paint, so a
+  // key pressed between a commit and its passive effects cannot spend the request on the face the
+  // next render replaces.
+  useLayoutEffect(() => {
     const itemId = focusNext.current
     if (itemId === null) return
     if (!document.activeElement?.closest(`[data-open="${CSS.escape(itemId)}"]`)) {
@@ -961,7 +963,7 @@ export function BoardPage({
     }
   }
 
-  // Before paint, so an event between a render and its passive effects cannot read the last one.
+  // Before paint, so an event between a commit and its passive effects cannot read the last one.
   useLayoutEffect(() => {
     now.current = { drop, gapAt, cancel: cancelHold }
   })
