@@ -305,7 +305,9 @@ public sealed class RunCoordinatorAnswerAsyncLockedFilesTests : RunCoordinatorTe
                 started.Id, "", DecideAnswer.ContinueWithoutResolution);
 
             refused!.Succeeded.ShouldBeFalse();
-            refused.Detail.ShouldContain("`CLAUDE.md`");
+            refused.Detail.ShouldBe(
+                "Continue anyway is refused while `CLAUDE.md` has neither Allow nor Drop: "
+                    + "a held file is never published unanswered.");
             store.Find(started.Id)!.CurrentPosition.ShouldBe(waiting.CurrentPosition);
 
             await Cleared(coordinator, started.Id);

@@ -725,7 +725,7 @@ public sealed class RunCoordinatorAnswerAsyncTests : RunCoordinatorTestsBase
 
             finished.State.ShouldBe(RunState.Finished);
 
-            Step(finished, "Decide").Detail.ShouldBe("scope: Is this too broad? — Continued without resolution.");
+            Step(finished, "Decide").Detail.ShouldBe("scope: Is this too broad? — Continued anyway.");
 
             var pause = finished.Pauses.ShouldHaveSingleItem();
             pause.Reason.ShouldBe("scope: Is this too broad?");

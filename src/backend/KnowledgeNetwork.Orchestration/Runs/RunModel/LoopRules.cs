@@ -415,7 +415,10 @@ public static class LoopRules
     public const string ContinueWithFeedbackEnding = " — Continued with feedback.";
 
     /// <inheritdoc cref="ContinueWithFeedbackEnding"/>
-    public const string ContinueWithoutResolutionEnding = " — Continued without resolution.";
+    public const string ContinueWithoutResolutionEnding = " — Continued anyway.";
+
+    /// <summary>The ending older stored decisions carry; kept so their reason still reads back alone.</summary>
+    private const string ContinueWithoutResolutionEndingStoredEarlier = " — Continued without resolution.";
 
     /// <summary>The reason a Check blocked by something outside the change asks the person with.</summary>
     public const string CheckBlockedReason =
@@ -830,7 +833,20 @@ public static class LoopRules
                     ? PauseConcernKind.ReviewerQuestion
                     : PauseConcernKind.LoopReason;
 
-    private static string ReasonOf(RunStep step) => TrimEnding(step.Detail ?? "", EndingOf(AnswerAt(step)));
+    private static string ReasonOf(RunStep step)
+    {
+        var answer = AnswerAt(step);
+        var sentence = step.Detail ?? "";
+        var ending = EndingOf(answer);
+
+        if (answer == DecideAnswer.ContinueWithoutResolution
+            && !sentence.EndsWith(ending, StringComparison.Ordinal))
+        {
+            ending = ContinueWithoutResolutionEndingStoredEarlier;
+        }
+
+        return TrimEnding(sentence, ending);
+    }
 
     private static string TrimEnding(string sentence, string ending) =>
         ending.Length > 0 && sentence.EndsWith(ending, StringComparison.Ordinal)

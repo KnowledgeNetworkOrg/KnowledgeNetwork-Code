@@ -179,7 +179,7 @@ function reasonOf(sentence: string, answer: DecideAnswer | null): string {
     answer === 'ContinueWithFeedback'
       ? ' — Continued with feedback.'
       : answer === 'ContinueWithoutResolution'
-        ? ' — Continued without resolution.'
+        ? ' — Continued anyway.'
         : null
 
   return ending !== null && sentence.endsWith(ending) ? sentence.slice(0, -ending.length) : sentence

@@ -21,7 +21,7 @@ Must fix:
 
 ## Where the run asked the person
 
-- Pause 5 (review loop): continued without resolution
+- Pause 5 (review loop): continued anyway
   - 5.1 (the loop's reason):
 
 ## What the agent assumed

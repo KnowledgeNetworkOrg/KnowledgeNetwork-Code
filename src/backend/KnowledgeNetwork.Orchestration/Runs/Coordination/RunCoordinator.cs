@@ -930,14 +930,14 @@ public sealed class RunCoordinator(
         if (deciding && answer == DecideAnswer.ContinueWithoutResolution && unanswered.Count > 0)
         {
             return PersonActionResult.Refused(
-                $"Continue without resolution is refused while `{unanswered[0].File}` has neither "
+                $"Continue anyway is refused while `{unanswered[0].File}` has neither "
                     + "Allow nor Drop: a held file is never published unanswered.");
         }
 
         if (deciding && answer == DecideAnswer.ContinueWithoutResolution && openCards.Count > 0 && cardAnswer is null)
         {
             return PersonActionResult.Refused(
-                "Continue without resolution is refused while the card written by someone outside the "
+                "Continue anyway is refused while the card written by someone outside the "
                     + "repository has neither Allow nor Drop: it is never run unanswered.");
         }
 

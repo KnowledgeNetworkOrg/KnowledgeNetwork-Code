@@ -1566,14 +1566,15 @@ public sealed partial class LoopRulesTests
         passed.Waiting.ShouldBeFalse();
     }
 
-    [Fact]
-    public void PausesOf_AnsweredDecision_CarriesItsAnswerAndKeepsTheReason()
+    [Theory]
+    [InlineData("Three rounds of review did not reach a clean review." + LoopRules.ContinueWithoutResolutionEnding)]
+    [InlineData("Three rounds of review did not reach a clean review. — Continued without resolution.")]
+    public void PausesOf_AnsweredDecisionWithEitherEnding_CarriesItsAnswerAndKeepsTheReason(string detail)
     {
         // The reason is read apart from the choice, so a reader never repeats the choice.
         var run = Run(Decision(RL, 0, RunStage.Review, DecideAnswer.ContinueWithoutResolution) with
         {
-            Detail = LoopRules.AnsweredSentence(
-                "Three rounds of review did not reach a clean review.", DecideAnswer.ContinueWithoutResolution),
+            Detail = detail,
         });
 
         var pause = LoopRules.PausesOf(run).ShouldHaveSingleItem();
@@ -1611,9 +1612,9 @@ public sealed partial class LoopRulesTests
     }
 
     [Fact]
-    public void AnsweredSentence_ContinueWithoutResolution_AppendsItsEnding()
+    public void AnsweredSentence_ContinueWithoutResolution_SaysContinuedAnyway()
     {
-        LoopRules.AnsweredSentence("A flag.", DecideAnswer.ContinueWithoutResolution).ShouldBe("A flag. — Continued without resolution.");
+        LoopRules.AnsweredSentence("A flag.", DecideAnswer.ContinueWithoutResolution).ShouldBe("A flag. — Continued anyway.");
     }
 
     [Fact]

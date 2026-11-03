@@ -1287,7 +1287,7 @@ public sealed class PullRequestWords(
     private static string AnswerWord(DecideAnswer? answer) => answer switch
     {
         DecideAnswer.ContinueWithFeedback => "continued with feedback",
-        DecideAnswer.ContinueWithoutResolution => "continued without resolution",
+        DecideAnswer.ContinueWithoutResolution => "continued anyway",
         DecideAnswer.Allow => "allowed",
         DecideAnswer.Drop => "dropped",
         DecideAnswer.Pause => "paused",

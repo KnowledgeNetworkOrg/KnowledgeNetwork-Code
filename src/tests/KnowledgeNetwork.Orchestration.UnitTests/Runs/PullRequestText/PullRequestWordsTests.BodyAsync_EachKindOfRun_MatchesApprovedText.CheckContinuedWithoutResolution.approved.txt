@@ -17,7 +17,7 @@ A person chose to land this change although its last check did not pass. This is
 
 ## Where the run asked the person
 
-- Pause 5 (review block's tests): continued without resolution
+- Pause 5 (review block's tests): continued anyway
   - 5.1 (the loop's reason):
 
 ## What the agent assumed

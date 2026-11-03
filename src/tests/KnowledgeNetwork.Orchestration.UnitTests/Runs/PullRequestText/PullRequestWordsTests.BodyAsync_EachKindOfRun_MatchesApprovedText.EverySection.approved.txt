@@ -69,13 +69,13 @@ A person chose to land without merging main in. This pull request conflicts with
 
 ## Where the run asked the person
 
-- Pause 5 (review block's tests): continued without resolution
+- Pause 5 (review block's tests): continued anyway
   - 5.1 (the loop's reason): 
-- Pause 9 (review loop): continued without resolution
+- Pause 9 (review loop): continued anyway
   - 9.1 (the loop's reason): 
 - Pause 10 (conflict judge): continued with feedback
   - 10.1 (the judge's question): Is this allowed? It saw: The change ignores the card.
-- Pause 11 (Land loop): continued without resolution
+- Pause 11 (Land loop): continued anyway
   - 11.1 (the loop's reason):
 
 ## Changed after the last review

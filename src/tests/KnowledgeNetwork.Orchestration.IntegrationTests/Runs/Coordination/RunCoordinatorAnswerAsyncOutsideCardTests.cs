@@ -234,7 +234,7 @@ public sealed class RunCoordinatorAnswerAsyncOutsideCardTests : RunCoordinatorTe
 
     [Theory]
     [InlineData(DecideAnswer.ContinueWithoutResolution, null,
-        "Continue without resolution is refused while the card written by someone outside the "
+        "Continue anyway is refused while the card written by someone outside the "
             + "repository has neither Allow nor Drop: it is never run unanswered.")]
     [InlineData(DecideAnswer.ContinueWithFeedback, DecideAnswer.ContinueWithFeedback,
         "A card written by someone outside the repository may only be allowed or dropped.")]

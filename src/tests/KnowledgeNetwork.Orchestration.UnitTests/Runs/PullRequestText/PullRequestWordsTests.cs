@@ -919,7 +919,7 @@ public sealed partial class PullRequestWordsTests
 
         var body = await words.BodyAsync(run, DiffSize.Nothing);
 
-        body.ShouldContain("- Pause 5 (review block's tests): continued without resolution", Case.Sensitive);
+        body.ShouldContain("- Pause 5 (review block's tests): continued anyway", Case.Sensitive);
         body.ShouldNotContain("(review loop)", Case.Sensitive);
     }
 
@@ -1221,7 +1221,7 @@ public sealed partial class PullRequestWordsTests
         var body = await BodyWithSessions(RunAskingAgain(DecideAnswer.ContinueWithoutResolution));
 
         body.Split("**5.1**").Length.ShouldBe(2);
-        body.ShouldContain("Answer: continued without resolution — left open", Case.Sensitive);
+        body.ShouldContain("Answer: continued anyway — left open", Case.Sensitive);
     }
 
     [Fact]
