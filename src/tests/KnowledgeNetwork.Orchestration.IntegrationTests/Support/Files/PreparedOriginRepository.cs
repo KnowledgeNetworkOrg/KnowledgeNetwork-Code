@@ -11,10 +11,10 @@ namespace KnowledgeNetwork.Orchestration.IntegrationTests.Support.Files;
 /// named shapes, so a test spends git only on the verbs its assertion names.
 /// </summary>
 /// <remarks>
-/// Every shape starts the same way: a bare origin with a first commit, a clone of it on the run
-/// branch with one commit of the run's own, and the origin's <c>main</c> one commit further on
-/// than the copy remembers, so the test's own <c>fetch</c> brings real objects. No merge is open;
-/// opening it is what the tests that use this are about.
+/// Every shape starts from <see cref="Shape.BaseOnTheRunBranch"/>: a bare origin with one commit
+/// and a working copy on the run branch at it. A shape that needs the origin to have moved adds
+/// those commits itself, so a test that fetches brings real objects. No shape leaves a merge open;
+/// <see cref="Shape.TheRunMergedTheBase"/> arrives with its merge already committed.
 /// <para>
 /// The working copy is a plain clone rather than a worktree: a worktree's <c>.git</c> is a file
 /// naming an absolute path in a shared clone, which a recursive copy breaks, and neither
@@ -50,20 +50,25 @@ internal sealed class PreparedOriginRepository : ITestRepository, IDisposable
     private readonly TempFolder _folder;
 
     private PreparedOriginRepository(
-        TempFolder folder, string directory, IGitRunner git, string baseCommit, string? allowCommit)
+        TempFolder folder, string directory, string origin, IGitRunner git, string baseCommit, string? allowCommit)
     {
         _folder = folder;
         Directory = directory;
+        Origin = origin;
         Git = git;
         BaseCommit = baseCommit;
         AllowCommit = allowCommit;
     }
 
     /// <summary>
-    /// The starts the Resolve, base-merge and locked-files tests need beyond a plain first commit.
+    /// The starts the landing, step, resolve, base-merge and locked-files tests need: a first commit
+    /// on the run branch, and what a test's own verbs would otherwise have to arrange.
     /// </summary>
     internal enum Shape
     {
+        /// <summary>The first commit, with a working copy on the run branch and nothing else.</summary>
+        BaseOnTheRunBranch,
+
         /// <summary>Both sides changed <c>README.md</c>, so the merge conflicts.</summary>
         BaseChangedTheSameLine,
 
@@ -109,10 +114,25 @@ internal sealed class PreparedOriginRepository : ITestRepository, IDisposable
         /// locked file, merged.
         /// </summary>
         TheBaseBroughtALockedFileInCleanly,
+
+        /// <summary>The run's plan committed empty, then its change to <c>Landing.cs</c>.</summary>
+        TheRunChangedAFile,
+
+        /// <summary>That, then the run's record and its plan words committed as plain files.</summary>
+        TheRunKeptItsRecordAndPlanWords,
+
+        /// <summary>The run's change, then the base moved and merged into the run's branch.</summary>
+        TheRunMergedTheBase,
+
+        /// <summary>The list and <c>CLAUDE.md</c> "one, two, three", then the run changed <c>CLAUDE.md</c>.</summary>
+        TheRunChangedTheLockedFile,
     }
 
     /// <summary>The working copy a run would have been given.</summary>
     public string Directory { get; }
+
+    /// <summary>The bare repository the copy pushes to.</summary>
+    public string Origin { get; }
 
     public string Path => Directory;
 
@@ -141,6 +161,7 @@ internal sealed class PreparedOriginRepository : ITestRepository, IDisposable
         return new PreparedOriginRepository(
             folder,
             System.IO.Path.Combine(folder.Path, "work"),
+            System.IO.Path.Combine(folder.Path, "origin.git"),
             RealGitRunnerBuilder.Build(),
             prepared.BaseCommit,
             prepared.AllowCommit);
@@ -149,6 +170,22 @@ internal sealed class PreparedOriginRepository : ITestRepository, IDisposable
     public async Task WriteAsync(string relativePath, string contents)
     {
         await WriteFileAsync(Directory, relativePath, contents);
+    }
+
+    /// <summary>Whether the branch has arrived at the far end.</summary>
+    public async Task<bool> OriginHasBranchAsync(string branch)
+    {
+        var found = await Git.TryRunAsync(Origin, ["rev-parse", "--verify", $"refs/heads/{branch}"]);
+
+        return found.Succeeded;
+    }
+
+    /// <summary>The paths one commit touched, which is how "and nothing else" is checked.</summary>
+    public async Task<string> FilesInHeadAsync()
+    {
+        var result = await Git.RunAsync(Directory, ["show", "--name-only", "--format=", "HEAD"]);
+
+        return result.StandardOutput.Trim();
     }
 
     public void Dispose() => _folder.Dispose();
@@ -174,11 +211,12 @@ internal sealed class PreparedOriginRepository : ITestRepository, IDisposable
             return ready;
         }
 
-        _base ??= await BuildBaseAsync();
+        if (shape == Shape.BaseOnTheRunBranch)
+        {
+            return _base ??= await BuildBaseAsync();
+        }
 
-        var parent = ParentOf(shape) is { } parentShape
-            ? await PreparedUnderLockAsync(parentShape)
-            : _base;
+        var parent = await PreparedUnderLockAsync(ParentOf(shape)!.Value);
 
         var prepared = await BuildAsync(shape, parent);
 
@@ -190,12 +228,16 @@ internal sealed class PreparedOriginRepository : ITestRepository, IDisposable
     /// <summary>The shape each one is copied from, before its own tail is arranged; null for the base.</summary>
     private static Shape? ParentOf(Shape shape) => shape switch
     {
-        Shape.AllowedThenTheBaseChangedAnotherLine
+        Shape.BaseOnTheRunBranch => null,
+        Shape.TheRunKeptItsRecordAndPlanWords
+            or Shape.TheRunMergedTheBase => Shape.TheRunChangedAFile,
+        Shape.TheRunChangedTheLockedFile
+            or Shape.AllowedThenTheBaseChangedAnotherLine
             or Shape.AllowedThenTheBaseChangedTheSameLine
             or Shape.ResolvedTheRunsChangeIntoTheBase
             or Shape.AllowedWithTheModeAndALaterStep
             or Shape.AllowedThenTheBaseMadeItExecutable => Shape.ListAndClaudeMarkedOneTwoThree,
-        _ => null,
+        _ => Shape.BaseOnTheRunBranch,
     };
 
     private static async Task<Prepared> BuildBaseAsync()
@@ -222,9 +264,18 @@ internal sealed class PreparedOriginRepository : ITestRepository, IDisposable
         await git.RunAsync(seed.Path, ["push", "origin", "main"]);
 
         var head = await HeadAsync(git, seed.Path);
+        var directory = System.IO.Path.Combine(folder.Path, "work");
+
+        await git.RunAsync(folder.Path, ["clone", origin, directory]);
+        await ConfigureAsync(git, directory);
+        await git.RunAsync(directory, ["checkout", "-b", BranchName]);
+
+        // A copy rewrites this to its own origin, so the template names no reachable one.
+        await git.RunAsync(directory, ["remote", "set-url", "origin", OriginPlaceholder]);
+
         var prepared = new Prepared(folder.Path, head, null);
 
-        Report("Base", head);
+        Report(Shape.BaseOnTheRunBranch.ToString(), head);
 
         return prepared;
     }
@@ -240,23 +291,40 @@ internal sealed class PreparedOriginRepository : ITestRepository, IDisposable
         var origin = System.IO.Path.Combine(folder.Path, "origin.git");
         var directory = System.IO.Path.Combine(folder.Path, "work");
 
-        if (System.IO.Directory.Exists(directory))
-        {
-            // A copy of an earlier shape already holds its working copy, so the tail continues in it
-            // and only the remote has to name this copy's origin.
-            await git.RunAsync(directory, ["remote", "set-url", "origin", origin]);
-        }
-        else
-        {
-            await git.RunAsync(folder.Path, ["clone", origin, directory]);
-            await ConfigureAsync(git, directory);
-            await git.RunAsync(directory, ["checkout", "-b", BranchName]);
-        }
+        // A copy of the shape it extends already holds a working copy, so the tail continues in it
+        // and only the remote has to name this copy's origin.
+        await git.RunAsync(directory, ["remote", "set-url", "origin", origin]);
 
         string? allowCommit = null;
 
         switch (shape)
         {
+            case Shape.TheRunChangedAFile:
+                await git.RunAsync(
+                    directory,
+                    ["commit", "--allow-empty", "--message", "Plan #35 — Land a finished run as a pull request"]);
+                await WriteFileAsync(directory, "Landing.cs", "// the change\n");
+                await CommitAllAsync(git, directory, "Change #35 — Land a finished run as a pull request");
+                break;
+
+            case Shape.TheRunKeptItsRecordAndPlanWords:
+                await WriteFileAsync(directory, ".kncode/runs/0badcafe.md", "# The run\n");
+                await WriteFileAsync(directory, ".kncode/runs/0badcafe/002-plan-claude.md", "1. The plan.\n");
+                await CommitAllAsync(git, directory, "Plan #35 — Land a finished run as a pull request");
+                break;
+
+            case Shape.TheRunMergedTheBase:
+                await MoveBaseAsync(git, origin, ("theirs.txt", "one\ntwo\nthree\nfour\nfive\n"));
+                await git.RunAsync(directory, ["fetch", "origin"]);
+                await git.RunAsync(
+                    directory, ["merge", "--no-ff", "origin/main", "--message", "Merge the base"]);
+                break;
+
+            case Shape.TheRunChangedTheLockedFile:
+                await WriteFileAsync(directory, "CLAUDE.md", "rules, changed\n");
+                await CommitAllAsync(git, directory, "Change #35");
+                break;
+
             case Shape.BaseChangedTheSameLine:
                 await WriteFileAsync(directory, "README.md", "ours\n");
                 await CommitAllAsync(git, directory, "Change #31");

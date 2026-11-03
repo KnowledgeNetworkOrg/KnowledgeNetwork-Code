@@ -10,12 +10,14 @@ namespace KnowledgeNetwork.Orchestration.IntegrationTests.Support.Conditions;
 /// Git otherwise reads the machine's system config and the person's own global config: a
 /// <c>commit.gpgsign</c>, a credential helper, a <c>core.hooksPath</c>, <c>core.autocrlf</c> or a
 /// maintenance setting there can make a test fail on one machine and pass on another. The process
-/// points git at an empty global file of its own and turns the system file off, then sets what the
-/// suite needs. A test repository still sets its name, email and line endings locally, which these
+/// points git at a global file of its own and turns the system file off, then sets what the suite
+/// needs. A test repository still sets its name, email and line endings locally, which these
 /// overrides leave alone.
 /// <para>
 /// After a commit, merge, fetch or clone, git otherwise starts a second program to see whether it
-/// should tidy up. <c>gc.auto=0</c> is not enough: the second program still starts with it.
+/// should tidy up. <c>gc.auto=0</c> is not enough: the second program still starts with it. A
+/// local push is received by a git program that is not given the <c>GIT_CONFIG_*</c> settings, so
+/// its own autogc is turned off in the global file instead.
 /// </para>
 /// <para>
 /// <c>core.longpaths</c> stays on because Windows' system config usually sets it and the suite's
@@ -37,7 +39,7 @@ internal static class GitSettingsOff
         try
         {
             Directory.CreateDirectory(hooks);
-            File.WriteAllText(global, string.Empty);
+            File.WriteAllText(global, "[receive]\n\tautogc = false\n");
 
             Environment.SetEnvironmentVariable("GIT_CONFIG_GLOBAL", global);
 

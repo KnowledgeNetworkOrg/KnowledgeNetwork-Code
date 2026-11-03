@@ -1,0 +1,45 @@
+# commit: 54dc9c9d
+# based on: d619fe528227760f14529aa73b1a49ab59e2f3b5
+# date: 2026-11-02
+# cpu average: 1.4
+# quiet: quiet
+# git version: git version 2.43.0.windows.1
+# filter: FullyQualifiedName~Runs.StepRunning.LandingStepTests|FullyQualifiedName~Runs.StepRunning.AgentStepRunnerRunAsyncCommitTests|FullyQualifiedName~Runs.StepRunning.AgentStepRunnerRunAsyncLockedFilesTests|FullyQualifiedName~Workspaces.WorkspaceProviderTests
+# attributed git launches: 425
+# launches in these rows: 425
+# unattributed git launches: 103
+# verbs: the git program each launch started, read from git's own trace; a program git starts for itself appears under its own verb, and (unknown) means the trace named no verb this script could read.
+class,test,launches,verbs
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncCommitTests,RunAsync_AStepEnds_PushesTheBranch,31,rev-parse:6 add:5 commit:2 diff:2 for-each-ref:2 interpret-trailers:2 pack-objects:2 push:2 receive-pack:2 rev-list:2 status:2 unpack-objects:2
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncLockedFilesTests,RunAsync_AnEarlierStepsHeldListEdit_UnlocksNothingForALaterStep,29,add:6 diff:4 rev-parse:4 status:4 cat-file:3 ls-tree:3 commit:2 interpret-trailers:2 show:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncCommitTests,RunAsync_TwoCheckSteps_CommitsEachPosition,28,add:5 rev-parse:4 status:4 commit:3 config:3 diff:2 interpret-trailers:2 log:2 push:2 init:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncLockedFilesTests,RunAsync_EditChangesALockedFile_HoldsItInTheCommitAndPushes,21,add:3 rev-parse:3 diff:2 status:2 cat-file:1 commit:1 for-each-ref:1 interpret-trailers:1 log:1 ls-tree:1 pack-objects:1 push:1 receive-pack:1 rev-list:1 unpack-objects:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncLockedFilesTests,RunAsync_EditChangesOnlyFreeFiles_HoldsNothingAndPushes,20,add:3 rev-parse:3 diff:2 status:2 cat-file:1 commit:1 for-each-ref:1 interpret-trailers:1 ls-tree:1 pack-objects:1 push:1 receive-pack:1 rev-list:1 unpack-objects:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.LandingStepTests,RunAsync_RunChangedFiles_PushesAndOpensLinkedPullRequest,20,add:2 for-each-ref:2 pack-objects:2 push:2 receive-pack:2 rev-list:2 rev-parse:2 unpack-objects:2 commit:1 diff:1 interpret-trailers:1 merge-base:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.LandingStepTests,RunAsync_RunHasStepFiles_ClearsThemWithTheRecord,20,add:2 for-each-ref:2 pack-objects:2 push:2 receive-pack:2 rev-list:2 unpack-objects:2 commit:1 diff:1 interpret-trailers:1 merge-base:1 rev-parse:1 show:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Workspaces.WorkspaceProviderTests,SweepAsync_OneFolderCannotBeRemoved_StillRemovesTheOthers,20,worktree:6 branch:3 reset:3 symbolic-ref:3 config:2 add:1 commit:1 init:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.LandingStepTests,RunAsync_BranchCarriesAMergeOfTheBase_MeasuresOnlyThisRunsChange,19,add:2 for-each-ref:2 pack-objects:2 push:2 receive-pack:2 rev-list:2 unpack-objects:2 commit:1 diff:1 interpret-trailers:1 merge-base:1 rev-parse:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Workspaces.WorkspaceProviderTests,ReleaseAsync_LockedWorktree_RemovesItAndDeletesItsUntouchedBranch,18,worktree:6 branch:3 config:2 rev-parse:2 add:1 commit:1 init:1 reset:1 symbolic-ref:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Workspaces.WorkspaceProviderTests,SweepAsync_OneOwnedAndOneUnownedWorktree_RemovesOnlyTheUnowned,18,worktree:6 branch:3 config:2 reset:2 symbolic-ref:2 add:1 commit:1 init:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncCommitTests,RunAsync_ACheckThatGoesRound_RecordCarriesNoSentence,17,add:3 config:3 commit:2 rev-parse:2 status:2 diff:1 init:1 interpret-trailers:1 push:1 show:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncCommitTests,RunAsync_CancelledAsTheAgentFinishes_StillCommitsTheStep,17,add:3 config:3 rev-parse:3 commit:2 diff:1 init:1 interpret-trailers:1 log:1 push:1 status:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncCommitTests,RunAsync_APlanThatDoesNotEndTheRun_RecordCarriesNoSentence,16,add:3 config:3 commit:2 rev-parse:2 diff:1 init:1 interpret-trailers:1 push:1 show:1 status:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncCommitTests,RunAsync_PushFails_SucceedsAndLogsWarning,15,add:3 config:3 commit:2 rev-parse:2 diff:1 init:1 interpret-trailers:1 push:1 status:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Workspaces.WorkspaceProviderTests,SweepAsync_LockedWorktree_RemovesItAndKeepsItsBranch,15,worktree:6 branch:2 config:2 add:1 commit:1 init:1 reset:1 symbolic-ref:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Workspaces.WorkspaceProviderTests,SweepAsync_GitRefusesToRemove_DeletesTheFolderAndKeepsItsBranch,13,worktree:4 branch:2 config:2 add:1 commit:1 init:1 reset:1 symbolic-ref:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Workspaces.WorkspaceProviderTests,ReleaseAsync_LockNotHeld_ThrowsAndLeavesTheFolder,10,config:2 add:1 branch:1 commit:1 init:1 reset:1 rev-parse:1 symbolic-ref:1 worktree:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.LandingStepTests,RunAsync_LockedFileDiffersFromAllowed_PublishesNothingAndNamesIt,9,ls-tree:3 merge-base:3 cat-file:1 diff:1 rev-parse:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Workspaces.WorkspaceProviderTests,CreateAsync_LeftoverFromACutOffClone_ClonesAfresh,9,worktree:2 branch:1 clone:1 init:1 reset:1 rev-parse:1 symbolic-ref:1 upload-pack:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Workspaces.WorkspaceProviderTests,SweepAsync_FolderNamedOnlyByADamagedRow_KeepsIt,9,config:2 add:1 branch:1 commit:1 init:1 reset:1 symbolic-ref:1 worktree:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Workspaces.WorkspaceProviderTests,SweepAsync_FolderNamingAnotherCopysClone_DeletesItWithoutGit,9,config:2 add:1 branch:1 commit:1 init:1 reset:1 symbolic-ref:1 worktree:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Workspaces.WorkspaceProviderTests,SweepAsync_LockNotHeld_LeavesEveryFolder,9,config:2 add:1 branch:1 commit:1 init:1 reset:1 symbolic-ref:1 worktree:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Workspaces.WorkspaceProviderTests,SweepAsync_OwnedPathDiffersInCaseAndTrailingSeparator_KeepsTheFolder,9,config:2 add:1 branch:1 commit:1 init:1 reset:1 symbolic-ref:1 worktree:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Workspaces.WorkspaceProviderTests,SweepAsync_SecondCopyHoldsAnotherDataFolder_LeavesFirstCopysFolders,9,config:2 add:1 branch:1 commit:1 init:1 reset:1 symbolic-ref:1 worktree:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.LandingStepTests,RunAsync_PushFails_ReportsItAndPublishesNothing,5,diff:1 merge-base:1 push:1 receive-pack:1 remote:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Workspaces.WorkspaceProviderTests,SweepAsync_FolderWithNoGitFile_DeletesIt,5,config:2 add:1 commit:1 init:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Workspaces.WorkspaceProviderTests,SweepAsync_RunsFolderEmpty_DoesNothing,5,config:2 add:1 commit:1 init:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Workspaces.WorkspaceProviderTests,CreateAsync_GateHeldPastTheLimit_GivesUpWithASentence,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Workspaces.WorkspaceProviderTests,Rebuild_Always_FindsSharedCloneWhereCreateAsyncPutIt,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Workspaces.WorkspaceProviderTests,Rebuild_FolderInAnotherDataFolder_Throws,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Workspaces.WorkspaceProviderTests,Rebuild_InvalidRepositoryName_Throws,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Workspaces.WorkspaceProviderTests,SweepAsync_RunsFolderMissing_DoesNothing,0,

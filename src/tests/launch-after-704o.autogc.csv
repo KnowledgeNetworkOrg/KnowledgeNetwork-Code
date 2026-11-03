@@ -1,0 +1,26 @@
+# commit: d619fe52
+# based on: d619fe528227760f14529aa73b1a49ab59e2f3b5
+# date: 2026-11-02
+# cpu average: 1.6
+# quiet: quiet
+# git version: git version 2.43.0.windows.1
+# other programs: only programs other than git started through the git runner; programs a test starts through its own process runner are not counted.
+# filter: FullyQualifiedName~Runs.StepRunning.LandingStepTests|FullyQualifiedName~Runs.StepRunning.AgentStepRunnerRunAsyncCommitTests|FullyQualifiedName~Runs.StepRunning.AgentStepRunnerRunAsyncLockedFilesTests|FullyQualifiedName~Workspaces.WorkspaceProviderTests
+class,tests,git_launches,launches_per_test,other_programs,quiet_seconds
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncCommitTests,7,168,24.00,0,7.8
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncLockedFilesTests,3,155,51.67,0,7.1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.LandingStepTests,5,255,51.00,0,11.6
+KnowledgeNetwork.Orchestration.IntegrationTests.Workspaces.WorkspaceProviderTests,22,180,8.18,0,8.2
+TOTAL,37,758,20.49,0,34.7
+# unattributed git launches: 2
+# costliest tests:
+# 75  KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncCommitTests.RunAsync_AStepEnds_PushesTheBranch
+# 66  KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncLockedFilesTests.RunAsync_AnEarlierStepsHeldListEdit_UnlocksNothingForALaterStep
+# 64  KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.LandingStepTests.RunAsync_LockedFileDiffersFromAllowed_PublishesNothingAndNamesIt
+# 63  KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.LandingStepTests.RunAsync_BranchCarriesAMergeOfTheBase_MeasuresOnlyThisRunsChange
+# 51  KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.LandingStepTests.RunAsync_RunHasStepFiles_ClearsThemWithTheRecord
+# 47  KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.LandingStepTests.RunAsync_RunChangedFiles_PushesAndOpensLinkedPullRequest
+# 45  KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncLockedFilesTests.RunAsync_EditChangesALockedFile_HoldsItInTheCommitAndPushes
+# 44  KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncLockedFilesTests.RunAsync_EditChangesOnlyFreeFiles_HoldsNothingAndPushes
+# 31  KnowledgeNetwork.Orchestration.IntegrationTests.Workspaces.WorkspaceProviderTests.CreateAsync_LeftoverFromACutOffClone_ClonesAfresh
+# 30  KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.LandingStepTests.RunAsync_PushFails_ReportsItAndPublishesNothing

@@ -1,5 +1,4 @@
 using KnowledgeNetwork.Orchestration.Runs.BranchRecord;
-using Microsoft.Extensions.Logging.Abstractions;
 using Shouldly;
 
 namespace KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning;
@@ -10,13 +9,8 @@ public sealed class AgentStepRunnerRunAsyncLockedFilesTests : AgentStepRunnerTes
     public async Task RunAsync_EditChangesALockedFile_HoldsItInTheCommitAndPushes()
     {
         // The held change reaches the run's branch, and Land is the gate that keeps it unpublished.
-        using var repository = await TempOriginRepository.NewAsync(RunBranch);
-
-        await File.WriteAllTextAsync(Path.Combine(repository.Directory, "CLAUDE.md"), "rules\n");
-        Directory.CreateDirectory(Path.Combine(repository.Directory, ".kncode"));
-        await File.WriteAllTextAsync(Path.Combine(repository.Directory, LockedFiles.ListPath), "[locked]\nCLAUDE.md\n");
-        await repository.Git.RunAsync(repository.Directory, ["add", "--all"]);
-        await repository.Git.RunAsync(repository.Directory, ["commit", "--message", "The list"]);
+        using var repository = await PreparedOriginRepository.NewAsync(
+            PreparedOriginRepository.Shape.ListAndClaudeMarkedOneTwoThree);
 
         var agent = ScriptedAgent.Editing("CLAUDE.md", "rules, rewritten\n", "Changed the rules.\nAssumptions: none");
         var runner = new AgentStepRunnerBuilder(new TestAgentRegistry(agent), repository.Commits)
@@ -39,16 +33,9 @@ public sealed class AgentStepRunnerRunAsyncLockedFilesTests : AgentStepRunnerTes
     [NeedsGitFact]
     public async Task RunAsync_AnEarlierStepsHeldListEdit_UnlocksNothingForALaterStep()
     {
-        using var repository = await TempOriginRepository.NewAsync(RunBranch);
+        using var repository = await TemplateRepository.NewAsync(TemplateRepository.Shape.Listed);
 
-        Directory.CreateDirectory(Path.Combine(repository.Directory, ".kncode"));
-        await File.WriteAllTextAsync(Path.Combine(repository.Directory, LockedFiles.ListPath), "[locked]\nCLAUDE.md\n");
-        await File.WriteAllTextAsync(Path.Combine(repository.Directory, "CLAUDE.md"), "rules\n");
-        await repository.Git.RunAsync(repository.Directory, ["add", "--all"]);
-        await repository.Git.RunAsync(repository.Directory, ["commit", "--message", "The list"]);
-
-        var basis = (await repository.Git.RunAsync(repository.Directory, ["rev-parse", "HEAD"]))
-            .StandardOutput.Trim();
+        var basis = repository.BaseCommit;
 
         var run = RunBuilder.WithSteps(
                 StepBuilder.Prepare(),
@@ -56,8 +43,7 @@ public sealed class AgentStepRunnerRunAsyncLockedFilesTests : AgentStepRunnerTes
                 StepBuilder.Edit(),
                 StepBuilder.Edit(),
                 StepBuilder.Land())
-            .InDirectory(repository.Directory)
-            .OnBranch(repository.Branch)
+            .InDirectory(repository.Path)
             .CutFrom(null!, basis)
             .Build();
 
@@ -73,10 +59,10 @@ public sealed class AgentStepRunnerRunAsyncLockedFilesTests : AgentStepRunnerTes
         var afterListing = After(run, (2, listed));
 
         var allowedList = await new LockedFilesGuard(repository.Git).AllowedVersionAsync(
-            repository.Directory, afterListing, LockedFiles.ListPath);
+            repository.Path, afterListing, LockedFiles.ListPath);
 
-        (await repository.Git.RunAsync(repository.Directory, ["cat-file", "blob", allowedList.ObjectId!]))
-            .StandardOutput.ShouldBe("[locked]\nCLAUDE.md\n");
+        (await repository.Git.RunAsync(repository.Path, ["cat-file", "blob", allowedList.ObjectId!]))
+            .StandardOutput.ShouldBe(LockedFilesList.Text);
 
         var editing = ScriptedAgent.Editing("CLAUDE.md", "rules, rewritten\n", "Changed the rules.\nAssumptions: none");
         var result = await new AgentStepRunnerBuilder(new TestAgentRegistry(editing), repository.Commits)
@@ -91,12 +77,8 @@ public sealed class AgentStepRunnerRunAsyncLockedFilesTests : AgentStepRunnerTes
     [NeedsGitFact]
     public async Task RunAsync_EditChangesOnlyFreeFiles_HoldsNothingAndPushes()
     {
-        using var repository = await TempOriginRepository.NewAsync(RunBranch);
-
-        Directory.CreateDirectory(Path.Combine(repository.Directory, ".kncode"));
-        await File.WriteAllTextAsync(Path.Combine(repository.Directory, LockedFiles.ListPath), "[locked]\nCLAUDE.md\n");
-        await repository.Git.RunAsync(repository.Directory, ["add", "--all"]);
-        await repository.Git.RunAsync(repository.Directory, ["commit", "--message", "The list"]);
+        using var repository = await PreparedOriginRepository.NewAsync(
+            PreparedOriginRepository.Shape.ListAndClaudeMarkedOneTwoThree);
 
         var agent = ScriptedAgent.Editing("src/reader.cs", "code\n", "Changed the reader.\nAssumptions: none");
         var runner = new AgentStepRunnerBuilder(new TestAgentRegistry(agent), repository.Commits)

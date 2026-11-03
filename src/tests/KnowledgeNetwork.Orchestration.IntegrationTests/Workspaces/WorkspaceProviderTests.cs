@@ -111,7 +111,8 @@ public sealed class WorkspaceProviderTests
     {
         // A clone cut off partway leaves the sibling it was made in behind, with a .git in it. The
         // next run must clear it away and clone again.
-        using var origin = await TempOriginRepository.NewAsync("run/33-abcdef12");
+        using var origin = await PreparedOriginRepository.NewAsync(
+            PreparedOriginRepository.Shape.BaseOnTheRunBranch);
         using var root = new TempFolder("kn-clone-");
 
         var cache = Path.Combine(root.Path, "repos", "someone", "some-repo");

@@ -17,7 +17,8 @@ public sealed class AgentStepRunnerRunAsyncCommitTests : AgentStepRunnerTestsBas
     {
         // Whether the step succeeded or failed, the branch on GitHub is never more than one step
         // behind the working copy.
-        using var repository = await TempOriginRepository.NewAsync(RunBranch);
+        using var repository = await PreparedOriginRepository.NewAsync(
+            PreparedOriginRepository.Shape.BaseOnTheRunBranch);
 
         var agent = succeeds
             ? ScriptedAgent.Saying("1. Read the card.\nAssumptions: none")

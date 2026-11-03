@@ -20,6 +20,13 @@ namespace KnowledgeNetwork.Orchestration.IntegrationTests.Support.Files;
 /// rather than in itself, so "can this directory push?" is a genuinely different question there,
 /// and it is the question that matters.
 /// </para>
+/// <para>
+/// That question is still proved by
+/// <c>AgentStepRunnerRunAsyncReviewTests.RunAsync_ReviewChangesALockedFile_HoldsItInTheCommitApartAndPushes</c>,
+/// <c>AgentStepRunnerRunAsyncReviewTests.CommitRoundApartAsync_FilesLeftByTheRound_CommitsAndPushesThemApartOnce</c>
+/// and <c>AgentStepRunnerRunAsyncCheckTests.RunAsync_CheckChangesTheLockedList_CommitsItApartAndHoldsIt</c>;
+/// a card that moves any of them must keep one here.
+/// </para>
 /// </remarks>
 internal sealed class TempOriginRepository : IDisposable
 {
