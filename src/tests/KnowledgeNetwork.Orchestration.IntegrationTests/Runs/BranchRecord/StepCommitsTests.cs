@@ -366,19 +366,8 @@ public sealed class StepCommitsTests : StepCommitsContract
     {
         // A Resolve's commit is a merge: the reviewers must see what the resolution wrote, not the
         // base branch's own commits that the merge brought in.
-        using var repository = await TemplateRepository.NewAsync();
-
-        await repository.Git.RunAsync(repository.Path, ["checkout", "-b", "side"]);
-        await repository.WriteAsync("README.md", "side\n");
-        await repository.Git.RunAsync(repository.Path, ["commit", "--all", "--message", "Side"]);
-        await repository.Git.RunAsync(repository.Path, ["checkout", "main"]);
-        await repository.WriteAsync("README.md", "main\n");
-        await repository.Git.RunAsync(repository.Path, ["commit", "--all", "--message", "Main"]);
-
-        var merge = await repository.Git.TryRunAsync(
-            repository.Path, ["merge", "--no-commit", "--no-ff", "side"]);
-
-        merge.Succeeded.ShouldBeFalse("the two branches were expected to conflict");
+        using var repository =
+            await TemplateRepository.NewAsync(TemplateRepository.Shape.MergeLeftTheReadmeInConflict);
 
         await repository.WriteAsync("README.md", "both\n");
 
@@ -392,8 +381,8 @@ public sealed class StepCommitsTests : StepCommitsContract
         var change = await repository.Commits.CommitChangeAsync(repository.Path, commit);
 
         change.ShouldContain("both", Case.Sensitive);
-        change.ShouldNotContain("+side", Case.Sensitive);
-        change.ShouldNotContain("+main", Case.Sensitive);
+        change.ShouldNotContain("+base", Case.Sensitive);
+        change.ShouldNotContain("+run", Case.Sensitive);
     }
 
     [NeedsGitFact]
@@ -401,19 +390,8 @@ public sealed class StepCommitsTests : StepCommitsContract
     {
         // Git's combined diff is empty for a resolution that keeps one side whole, so a reviewer
         // would see nothing and be told the merge was clean. This is the read that shows the drop.
-        using var repository = await TemplateRepository.NewAsync();
-
-        await repository.Git.RunAsync(repository.Path, ["checkout", "-b", "side"]);
-        await repository.WriteAsync("README.md", "base\n");
-        await repository.Git.RunAsync(repository.Path, ["commit", "--all", "--message", "Base"]);
-        await repository.Git.RunAsync(repository.Path, ["checkout", "main"]);
-        await repository.WriteAsync("README.md", "run\n");
-        await repository.Git.RunAsync(repository.Path, ["commit", "--all", "--message", "Run"]);
-
-        var merge = await repository.Git.TryRunAsync(
-            repository.Path, ["merge", "--no-commit", "--no-ff", "side"]);
-
-        merge.Succeeded.ShouldBeFalse("the two branches were expected to conflict");
+        using var repository =
+            await TemplateRepository.NewAsync(TemplateRepository.Shape.MergeLeftTheReadmeInConflict);
 
         await repository.WriteAsync("README.md", "run\n");
 

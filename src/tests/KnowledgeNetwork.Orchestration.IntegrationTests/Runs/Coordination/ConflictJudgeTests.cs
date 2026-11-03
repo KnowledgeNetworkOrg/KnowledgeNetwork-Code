@@ -644,9 +644,8 @@ public sealed class ConflictJudgeTests : IDisposable
     [Fact]
     public async Task RunAsync_ABlockRun_HandsTheJudgeTheReturnsToTheTestsInBothFiles()
     {
-        // A block run's numbers come from the ledger: the Check's failure keeps one open at its
-        // round end, and the Review's finding makes the open count two by the last step. The second
-        // Check after the Review is the block's one return to its tests.
+        // The counting rules are FindingsLedger's and BlockReturns'; this proves the judge asks them
+        // at a moment outside a round and writes the answers into both its files.
         var folder = NewFolder();
         string? written = null;
         var (judge, store, _, _) = Make(folder, _ => new ScriptedAgent(request =>

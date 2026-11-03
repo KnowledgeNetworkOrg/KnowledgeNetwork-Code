@@ -1,5 +1,6 @@
 using KnowledgeNetwork.Orchestration.Git;
 using KnowledgeNetwork.Orchestration.Runs.BranchRecord;
+using Shouldly;
 
 namespace KnowledgeNetwork.Orchestration.IntegrationTests.Support.Files;
 
@@ -60,6 +61,13 @@ internal sealed class TemplateRepository : ITestRepository, IDisposable
         StepsWords,
         RestorePoint,
         MergeInProgress,
+
+        /// <summary>
+        /// A merge left open on <c>README.md</c>, with the base's side on the branch merged in and
+        /// the run's on <c>main</c>.
+        /// </summary>
+        MergeLeftTheReadmeInConflict,
+
         StagedRename,
 
         /// <summary>The list and <c>CLAUDE.md</c> committed, nothing more.</summary>
@@ -213,6 +221,7 @@ internal sealed class TemplateRepository : ITestRepository, IDisposable
     private static Shape ParentOf(Shape shape) => shape switch
     {
         Shape.StepsWords or Shape.RestorePoint or Shape.MergeInProgress or Shape.StagedRename
+            or Shape.MergeLeftTheReadmeInConflict
             or Shape.Listed or Shape.AListThatNamesOnlyAFileAndAStepChangedIt
             or Shape.FailedEditCommitted or Shape.RunRecordCommitted
             or Shape.ReviewWordsAndRecordCommitted => Shape.Base,
@@ -286,6 +295,26 @@ internal sealed class TemplateRepository : ITestRepository, IDisposable
                 headCommit = await HeadAsync(template);
 
                 await git.RunAsync(path, ["merge", "--no-commit", "--no-ff", "side"]);
+                break;
+
+            case Shape.MergeLeftTheReadmeInConflict:
+                await git.RunAsync(path, ["checkout", "-b", "side"]);
+                await template.WriteAsync("README.md", "base\n");
+                await CommitAsync(template, "Base");
+
+                await git.RunAsync(path, ["checkout", "main"]);
+                await template.WriteAsync("README.md", "run\n");
+                await CommitAsync(template, "Run");
+                headCommit = await HeadAsync(template);
+
+                var conflict = await git.TryRunAsync(path, ["merge", "--no-commit", "--no-ff", "side"]);
+
+                conflict.Succeeded.ShouldBeFalse("the two branches were expected to conflict");
+                // A merge that failed for any other reason also exits non-zero, and the tests that
+                // start here would then run on an ordinary commit and read the wrong thing quietly.
+                var unmerged = await git.RunAsync(path, ["ls-files", "--unmerged", "README.md"]);
+
+                unmerged.StandardOutput.ShouldContain("README.md");
                 break;
 
             case Shape.StagedRename:

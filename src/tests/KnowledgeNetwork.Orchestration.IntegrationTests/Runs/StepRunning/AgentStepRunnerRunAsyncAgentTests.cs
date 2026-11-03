@@ -6,7 +6,7 @@ namespace KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning;
 
 public sealed class AgentStepRunnerRunAsyncAgentTests : AgentStepRunnerTestsBase
 {
-    [NeedsGitFactTheory]
+    [Theory]
     [InlineData("opencode", null, "opencode")]
     [InlineData("claude", "opencode", "opencode")]
     [InlineData("opencode", "claude", "claude")]
@@ -15,7 +15,7 @@ public sealed class AgentStepRunnerRunAsyncAgentTests : AgentStepRunnerTestsBase
         string? stepAgent,
         string chosen)
     {
-        using var repository = await TempRepository.NewAsync();
+        using var repository = new SeededRepository();
 
         var claude = ScriptedAgent.Saying("1. Read the card.\nAssumptions: none");
         var opencode = ScriptedAgent.Saying("1. Read the card.\nAssumptions: none");
@@ -48,7 +48,7 @@ public sealed class AgentStepRunnerRunAsyncAgentTests : AgentStepRunnerTestsBase
         notSent.Prompts.ShouldBeEmpty();
     }
 
-    [NeedsGitFactTheory]
+    [Theory]
     [InlineData("opus", null, null, null, "opus", null, "opus", null)]
     [InlineData(null, "max", "announced-model", null, null, "max", "announced-model", "max")]
     [InlineData(null, null, "claude-sonnet-5", "xhigh", null, null, "claude-sonnet-5", "xhigh")]
@@ -64,7 +64,7 @@ public sealed class AgentStepRunnerRunAsyncAgentTests : AgentStepRunnerTestsBase
         string? recordedModel,
         string? recordedEffort)
     {
-        using var repository = await TempRepository.NewAsync();
+        using var repository = new SeededRepository();
 
         var agent = Announcing(announcedModel, agentEffort);
         var runner = new AgentStepRunnerBuilder(new TestAgentRegistry(agent), repository.Commits).Build();
@@ -105,13 +105,13 @@ public sealed class AgentStepRunnerRunAsyncAgentTests : AgentStepRunnerTestsBase
         });
     }
 
-    [NeedsGitFactTheory]
+    [Theory]
     [InlineData(null)]
     [InlineData(0)]
     [InlineData(200_000)]
     public async Task RunAsync_StepCompactAt_ReachesTheRequest(int? compactAt)
     {
-        using var repository = await TempRepository.NewAsync();
+        using var repository = new SeededRepository();
 
         var agent = Announcing(null, null);
         var runner = new AgentStepRunnerBuilder(new TestAgentRegistry(agent), repository.Commits).Build();

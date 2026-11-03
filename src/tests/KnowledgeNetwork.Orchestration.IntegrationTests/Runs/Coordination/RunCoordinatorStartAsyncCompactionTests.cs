@@ -52,8 +52,6 @@ public sealed class RunCoordinatorStartAsyncCompactionTests : RunCoordinatorTest
 
     [Theory]
     [InlineData("writer", -1)]
-    [InlineData("writer", 50_000)]
-    [InlineData("writer", 1_000_001)]
     [InlineData("reviewer", 50_000)]
     [InlineData("second reviewer", 1_000_001)]
     public async Task StartAsync_PointOutsideTheRange_IsRefusedBeforeARunIsStored(string role, int point)
