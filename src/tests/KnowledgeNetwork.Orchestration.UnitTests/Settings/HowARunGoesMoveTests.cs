@@ -131,6 +131,61 @@ public sealed class HowARunGoesMoveTests
     }
 
     [Fact]
+    public void RunOnce_APersonalFileWithOtherKeys_KeepsThemAll()
+    {
+        using var folder = new TempFolder();
+        var user = UserFolder.Resolve(folder.Path);
+        Directory.CreateDirectory(user.Path);
+        File.WriteAllText(user.SettingsFile, """{ "Runs": { "Level": "Strict" } }""");
+
+        var project = Project(folder, "one");
+        File.WriteAllText(
+            project.PersonalFile,
+            """
+            {
+              "ActiveProfile": "mine",
+              "SomethingElse": true,
+              "Overrides": { "ReviewRounds": 5, "Unknown": 1 }
+            }
+            """);
+
+        Move(user, project).RunOnce();
+
+        var root = JsonDocument.Parse(File.ReadAllText(project.PersonalFile)).RootElement;
+        var overrides = root.GetProperty("Overrides");
+
+        overrides.GetProperty("Level").GetString().ShouldBe("Strict");
+        overrides.GetProperty("ReviewRounds").GetInt32().ShouldBe(5);
+        overrides.GetProperty("Unknown").GetInt32().ShouldBe(1);
+        root.GetProperty("ActiveProfile").GetString().ShouldBe("mine");
+        root.GetProperty("SomethingElse").GetBoolean().ShouldBeTrue();
+    }
+
+    [Fact]
+    public void RunOnce_AFolderThatIsNotACheckout_IsLeftAloneAndKeepsTheValuesInTheUserFile()
+    {
+        using var folder = new TempFolder();
+        var user = UserFolder.Resolve(folder.Path);
+        Directory.CreateDirectory(user.Path);
+        File.WriteAllText(user.SettingsFile, """{ "Runs": { "Level": "Strict" } }""");
+
+        // Project() always makes .git, so this folder is made here without one.
+        var path = System.IO.Path.Combine(folder.Path, "plain");
+        Directory.CreateDirectory(path);
+
+        Move(user, new ListedProject
+        {
+            Path = path,
+            SharedFile = System.IO.Path.Combine(path, ".kncode", "settings.json"),
+            PersonalFile = System.IO.Path.Combine(path, ".kncode", "settings.local.json"),
+        }).RunOnce();
+
+        Directory.EnumerateFileSystemEntries(path).ShouldBeEmpty();
+        JsonDocument.Parse(File.ReadAllText(user.SettingsFile)).RootElement
+            .GetProperty("Runs").GetProperty("Level").GetString().ShouldBe("Strict");
+    }
+
+    [Fact]
     public void RunOnce_AValueEqualToTheShippedDefault_IsNotWrittenButLeavesTheUserFile()
     {
         using var folder = new TempFolder();

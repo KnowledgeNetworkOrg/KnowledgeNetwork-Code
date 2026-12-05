@@ -803,6 +803,22 @@ public sealed class ListedProjectsTests
     }
 
     [Fact]
+    public void All_APersonalFileWithOnlyTheActiveProfile_ReadsItWithNoOverrides()
+    {
+        using var folder = new TempFolder();
+        var a = Checkout(folder, "a", Board("a", 2));
+        Personal(a, """{ "ActiveProfile": "mine" }""");
+
+        var projects = New(folder, computer: Computer(a));
+        var project = projects.All.ShouldHaveSingleItem();
+
+        project.ActiveProfile.ShouldBe("mine");
+        project.Overrides.ShouldBeNull();
+        project.OverrideUnreadKeys.ShouldBeEmpty();
+        project.OverridesProblem.ShouldBeNull();
+    }
+
+    [Fact]
     public async Task SetActiveProfileAsync_APersonalFileWithOtherKeys_KeepsThemAll()
     {
         using var folder = new TempFolder();

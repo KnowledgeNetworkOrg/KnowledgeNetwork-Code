@@ -424,6 +424,55 @@ public sealed class SettingsControllerTests : IDisposable
     }
 
     [Fact]
+    public async Task SetActiveProfile_TheFileCannotBeWritten_AnswersFiveHundred()
+    {
+        var project = ListedBoardsBuilder.Project(ListedBoardsBuilder.Entry("acme", 1), "C:/one") with
+        {
+            Branch = "main",
+        };
+        var built = NewController(project);
+        built.Listed.RepositoryAsync(Arg.Any<ListedProject>(), Arg.Any<CancellationToken>())
+            .Returns(new ProjectRepository("acme/one", null));
+        built.Files.FolderAsync("acme/one", "abc1234", ".kncode/profiles", Arg.Any<CancellationToken>())
+            .Returns(Task.FromResult<IReadOnlyList<RepositoryFolderEntry>?>(
+                [new RepositoryFolderEntry("team", true, null)]));
+        var failure = new SettingsWriteException(project.PersonalFile, new IOException());
+        built.Listed.SetActiveProfileAsync(Arg.Any<ListedProject>(), "team", Arg.Any<CancellationToken>())
+            .ThrowsAsync(failure);
+
+        var result = await built.Controller.SetActiveProfile(
+            "acme", 1, new ActiveProfileRequest("team"), CancellationToken.None);
+
+        var answer = result.Result.ShouldBeOfType<ObjectResult>();
+
+        answer.StatusCode.ShouldBe(500);
+        answer.Value!.GetType().GetProperty("error")!.GetValue(answer.Value).ShouldBe(
+            $"Could not write {project.PersonalFile}. {failure.Message}");
+    }
+
+    [Fact]
+    public async Task ClearActiveProfile_TheFileCannotBeWritten_AnswersFiveHundred()
+    {
+        var project = ListedBoardsBuilder.Project(ListedBoardsBuilder.Entry("acme", 1), "C:/one") with
+        {
+            Branch = "main",
+            ActiveProfile = "mine",
+        };
+        var built = NewController(project);
+        var failure = new SettingsWriteException(project.PersonalFile, new IOException());
+        built.Listed.SetActiveProfileAsync(Arg.Any<ListedProject>(), null, Arg.Any<CancellationToken>())
+            .ThrowsAsync(failure);
+
+        var result = await built.Controller.ClearActiveProfile("acme", 1, CancellationToken.None);
+
+        var answer = result.Result.ShouldBeOfType<ObjectResult>();
+
+        answer.StatusCode.ShouldBe(500);
+        answer.Value!.GetType().GetProperty("error")!.GetValue(answer.Value).ShouldBe(
+            $"Could not write {project.PersonalFile}. {failure.Message}");
+    }
+
+    [Fact]
     public async Task SetActiveProfile_AProjectWithNoGitHubRepository_RefusesWithTheNoRemoteSentence()
     {
         var project = ListedBoardsBuilder.Project(ListedBoardsBuilder.Entry("acme", 1), "C:/one");
