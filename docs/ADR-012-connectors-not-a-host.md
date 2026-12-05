@@ -210,6 +210,9 @@ between profiles on top of those files. `.kncode/` already holds each run's reco
   *(Narrowed 2026-10-22 by the addendum of that date: how a run goes, each role's pick, the level
   and the loop limits, can be set from the tool, as a person's own or, through a pull request the
   tool opens, as the team's default.)*
+  *(Changed 2026-12-05 by the addendum of that date: personal profiles are built now. A person keeps
+  named profiles of their own on this computer, edited from the tool, and marks one as their
+  default. The per-value override and the team-default pull request are withdrawn.)*
 - **The settings page switches profiles.** The active profile is the one named in the personal
   file, else the shared file's default, else the shipped default profile; both files are the home
   repository's. If the named profile is
@@ -223,6 +226,8 @@ between profiles on top of those files. `.kncode/` already holds each run's reco
   complete answer.
   *(Narrowed 2026-10-22 by the addendum of that date: a person's override sits on top of the
   profile, and a run records each value with where it came from.)*
+  *(Changed 2026-12-05 by the addendum of that date: the override is withdrawn. A person's own
+  profile is used whole, as a team profile is.)*
 - **A run reads the files when it starts and copies the active profile**, its workflow and its
   Markdown included. It records the profile's name and the commit it was read at with its steps, so
   its pull request says which one ran (ADR-011). A change to the files, or a switch, changes the
@@ -352,6 +357,8 @@ candidate; another harness is one more agent connector (§2).
   person's private repository (§5) is the obvious place.
   *(Narrowed 2026-10-22 by the addendum of that date: a person's override of how a run goes is
   answered there. Whole personal profiles stay open.)*
+  *(Answered 2026-12-05 by the addendum of that date: whole personal profiles, kept on this
+  computer in the person's own file. Keeping them in a private repository stays with #358.)*
 - **Switching between the team's setup and a personal one** (owner, 2026-10-10, #359): a person works either as part of the team (the team's home repository, its board and
   shared profiles) or on their own (their own setup), and switches between the two from the tool.
   Open: what "their own" holds (only profiles and settings, or a board of their own too) and
@@ -406,9 +413,13 @@ this addendum leaves are in:
    limits as well as each role's pick (owner, confirmed 2026-10-22). It narrows ADR-013's addendum
    of 2026-10-13, which made the loop limits the person's setting: they still are, now over a team
    default.
+   *(Changed 2026-12-05 by the addendum of that date: a person's own values are whole profiles of
+   their own, not overrides of single values.)*
 6. **Setting a team default from the page opens a pull request.** The tool writes the change in a
    working copy of its own and opens the pull request; it never writes in the person's checkout.
    The change applies once the pull request merges.
+   *(Withdrawn 2026-12-05 by the addendum of that date, for now: team profiles are changed by a
+   pull request written by hand, as before this addendum.)*
 7. **A run that failed or was cancelled is still drawn on other computers, while it is kept**, so
    they can see that the card is stuck, and with whom.
 
@@ -631,3 +642,42 @@ of the two holds the run. That is accepted.
 
 This computer's name stays one of the values that describe it (*What stays on this computer*). It
 is no longer sent anywhere; a later decision may still use it on this computer's own pages.
+
+## Addendum, 2026-12-05 - a person's own run profiles, one of them their default
+
+The owner's decision of 2026-12-05. Setting each role for each run had become the common case:
+this repository commits no profile, so every run started from the shipped default plus two
+overrides, and the person changed the rest in the Run choices, run after run. The owner asked to
+turn that around: **the person's default applies, and changing one run is the exception.** It
+answers *Personal profiles* under *Still open*, and changes §5 and decisions 5 and 6 of the
+2026-10-22 addendum, each marked where it stands.
+
+### Decided
+
+1. **A person keeps run profiles of their own.** Each is named by the person and holds how a run
+   goes: each role's agent, model and effort (writer, reviewer, second reviewer, judge), the review
+   level and the three loop limits. It holds nothing a team profile holds beyond those: no flags,
+   no workflow, no Markdown, which stay the team's and are reviewed like code (§5).
+2. **They are kept on this computer, in the person's own file** (`~/.kncode/settings.json`), and
+   serve every project on the computer. Nothing is committed and no pull request is needed. Keeping
+   them in a private repository stays with #358.
+3. **One of them is marked as the person's default.** A run that names no profile uses, in order:
+   the profile picked for this project (the personal file's `ActiveProfile`, which may name a team
+   profile or one of the person's own), else the person's default, else the project's
+   `DefaultProfile`, else `default`. A name is looked up among the person's own profiles first,
+   then the team's, as §5 orders them.
+4. **A profile is still used whole.** A person's own profile is not mixed with a team profile: a
+   value it leaves out is the shipped default profile's, as for a team profile.
+5. **The per-value override is withdrawn.** On first start, each project's `Overrides` become a
+   profile of the person's own, and the override is no longer read. Team profiles stay as they
+   are: switched, not edited, from the tool. They are listed beside the person's own, and can be
+   copied into one to start from.
+6. **Start uses the default in one press.** The Run choices are still there for one run, folded
+   away behind the profile the run will use. A start may name another profile for that run only.
+   A start with no choices, from any caller, gets the person's default.
+7. **Opening a pull request from the page for a team default is withdrawn for now.** A later card
+   may share one of the person's own profiles with the team as a pull request.
+
+A run records the profile it used and whether it was the person's own or the team's, so "which
+profile ran this" stays a complete answer. A person's own profile is not shared: other people see
+only what a run that used it records in its pull request.
