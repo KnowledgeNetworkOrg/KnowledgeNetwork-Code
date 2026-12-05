@@ -17,6 +17,8 @@ docs/IMPLEMENTATION_ORDER.md
 docs/archive/
 .claude/
 design-system/
+# The job that publishes main to the public repository, and its email check.
+.github/
 
 src/backend/KnowledgeNetwork.Orchestration/Runs/BranchRecord/LockedFiles.cs
 src/backend/KnowledgeNetwork.Orchestration/Runs/BranchRecord/LockedFilesGuard.cs

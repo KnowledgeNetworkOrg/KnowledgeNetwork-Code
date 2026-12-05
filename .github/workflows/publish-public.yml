@@ -1,0 +1,82 @@
+# Copies this private repository's main branch to the public, code-only repository
+# KnowledgeNetworkOrg/KnowledgeNetwork-Code, every time main moves.
+#
+# Only main is published: never issues, pull requests or other branches. Before anything is
+# sent, every new commit's author and committer email must be a GitHub noreply address; if
+# one is not, nothing is published and the job fails, so a personal address never goes public.
+#
+# The public repository only ever receives commits from here. Never commit to it directly: if
+# its main gains a commit this repository does not have, the job refuses rather than overwrite.
+#
+# The write key is the PUBLIC_DEPLOY_KEY secret: the private half of a deploy key that can
+# write to the public repository and nothing else.
+
+name: Publish main to the public repository
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# One publish at a time; a newer push waits rather than racing an older one.
+concurrency:
+  group: publish-public
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  PUBLIC_REPOSITORY: KnowledgeNetworkOrg/KnowledgeNetwork-Code
+
+jobs:
+  publish:
+    # This file is published too; this line keeps it from running in the public copy.
+    if: github.repository == 'KnowledgeNetworkOrg/KnowledgeNetwork-Code-dev'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out main with its whole history
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Fetch what the public repository already has
+        run: git fetch --no-tags "https://github.com/${PUBLIC_REPOSITORY}.git" main:refs/remotes/public/main
+
+      - name: Refuse if the public repository has commits this one does not
+        run: |
+          if ! git merge-base --is-ancestor refs/remotes/public/main HEAD; then
+            echo "::error::The public repository's main has commits that are not in this repository's main. Nothing was published. Bring those changes in here first."
+            exit 1
+          fi
+
+      - name: Refuse any commit whose email is not a GitHub noreply address
+        run: |
+          # Only the commits the public repository does not have yet are checked.
+          # The addresses themselves are never printed, only the commit ids.
+          bad=""
+          while read -r commit author committer; do
+            for email in "$author" "$committer"; do
+              case "$email" in
+                *@users.noreply.github.com|noreply@github.com) ;;
+                *) bad="$bad $commit"; break ;;
+              esac
+            done
+          done < <(git log --format='%H %ae %ce' refs/remotes/public/main..HEAD)
+          if [ -n "$bad" ]; then
+            echo "::error::Nothing was published. These commits carry an email that is not a GitHub noreply address:$bad"
+            exit 1
+          fi
+          echo "$(git rev-list --count refs/remotes/public/main..HEAD) new commit(s), all with noreply addresses."
+
+      - name: Publish main
+        env:
+          PUBLIC_DEPLOY_KEY: ${{ secrets.PUBLIC_DEPLOY_KEY }}
+        run: |
+          key="$RUNNER_TEMP/public_deploy_key"
+          printf '%s\n' "$PUBLIC_DEPLOY_KEY" > "$key"
+          chmod 600 "$key"
+          export GIT_SSH_COMMAND="ssh -i $key -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new"
+          git push "git@github.com:${PUBLIC_REPOSITORY}.git" HEAD:refs/heads/main
+          rm -f "$key"
