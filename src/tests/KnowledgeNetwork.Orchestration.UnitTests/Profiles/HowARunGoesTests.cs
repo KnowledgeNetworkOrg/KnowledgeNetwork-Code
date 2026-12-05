@@ -64,6 +64,16 @@ public sealed class HowARunGoesTests
     }
 
     [Fact]
+    public void Parse_ARoleWithAnEffort_ReadsIt()
+    {
+        var (value, unread) = HowARunGoes.Parse(
+            """{ "Writer": { "Agent": "claude", "Model": "opus", "Effort": "high" } }""");
+
+        value.Writer.ShouldBe(new RolePick { Agent = "claude", Model = "opus", Effort = "high" });
+        unread.ShouldBeEmpty();
+    }
+
+    [Fact]
     public void Parse_AnUnknownKey_HandsItBack()
     {
         var (_, unread) = HowARunGoes.Parse("""{ "Writer": { "Agent": "claude", "Flags": "x" }, "Future": 1 }""");

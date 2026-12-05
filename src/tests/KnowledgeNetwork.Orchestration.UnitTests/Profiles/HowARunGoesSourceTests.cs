@@ -13,6 +13,7 @@ namespace KnowledgeNetwork.Orchestration.UnitTests.Profiles;
 public sealed class HowARunGoesSourceTests
 {
     private const string Team = """{ "Writer": { "Agent": "claude", "Model": "opus" }, "Level": "Strict" }""";
+    private const string PersonalFile = "C:/one/.kncode/settings.local.json";
 
     [Fact]
     public async Task FindAsync_ABoardNoProjectNames_Refuses()
@@ -61,6 +62,19 @@ public sealed class HowARunGoesSourceTests
     }
 
     [Fact]
+    public async Task FindAsync_TheBoardOwnerInAnotherCase_FindsItsProject()
+    {
+        // Both boards are number 2, so only the owner tells them apart.
+        using var folder = new TempFolder();
+        var first = Project(folder, "one", "acme", 2);
+        var second = Project(folder, "two", "beta", 2);
+
+        var found = await Source(Listed([first, second])).FindAsync("beta/shop", "BETA", 2);
+
+        found.PersonalFile.ShouldBe(second.PersonalFile);
+    }
+
+    [Fact]
     public async Task FindAsync_AnUnreadablePersonalFile_Refuses()
     {
         using var folder = new TempFolder();
@@ -75,6 +89,36 @@ public sealed class HowARunGoesSourceTests
             () => source.FindAsync("acme/shop", "acme", 1));
 
         refused.Message.ShouldBe("PROBLEM");
+    }
+
+    [Theory]
+    [InlineData(
+        """{ "CheckFixes": 0 }""",
+        Team,
+        "CheckFixes must be a whole number of 1 or more. (from your own setting in " + PersonalFile + ")")]
+    [InlineData(
+        null,
+        """{ "ReviewRounds": 0 }""",
+        "ReviewRounds must be a whole number of 1 or more. (from the profile 'team' in acme/shop at c1)")]
+    public async Task FindAsync_ABadValue_RefusesNamingWhereItCameFrom(
+        string? overrides, string profile, string sentence)
+    {
+        // A zero limit is refused by nothing else on the way to a run, so only this check can.
+        using var folder = new TempFolder();
+        var project = Project(folder, "one", "acme", 1) with
+        {
+            ActiveProfile = "team",
+            Overrides = overrides is null ? null : HowARunGoes.Parse(overrides).Value,
+            PersonalFile = PersonalFile,
+        };
+        var files = Files();
+        ServeHead(files, "acme/shop", null, "c1");
+        ServeProfile(files, "acme/shop", "c1", "team", profile);
+
+        var refused = await Should.ThrowAsync<ArgumentException>(
+            () => Source(Listed([project]), files).FindAsync("acme/shop", "acme", 1));
+
+        refused.Message.ShouldBe(sentence);
     }
 
     [Fact]
@@ -130,6 +174,21 @@ public sealed class HowARunGoesSourceTests
         found.Profile.Used.AskedFor.ShouldBe("team");
         found.Fallback.ShouldBe(
             "'team' was not found in acme/shop or acme/home on GitHub, so 'default' is used.");
+    }
+
+    [Fact]
+    public async Task FindAsync_TheAskedProfileIsFound_SaysNoFallback()
+    {
+        using var folder = new TempFolder();
+        var project = Project(folder, "one", "acme", 1) with { ActiveProfile = "team" };
+        var files = Files();
+        ServeHead(files, "acme/shop", null, "c1");
+        ServeProfile(files, "acme/shop", "c1", "team", Team);
+
+        var found = await Source(Listed([project]), files).FindAsync("acme/shop", "acme", 1);
+
+        found.Profile.Used.Name.ShouldBe("team");
+        found.Fallback.ShouldBeNull();
     }
 
     [Fact]

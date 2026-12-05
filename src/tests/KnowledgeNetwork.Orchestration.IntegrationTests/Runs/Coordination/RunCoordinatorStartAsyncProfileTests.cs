@@ -53,6 +53,45 @@ public sealed class RunCoordinatorStartAsyncProfileTests : RunCoordinatorTestsBa
     }
 
     [Fact]
+    public async Task StartAsync_AProfileWithAJudgeAndLimits_RecordsWhereEachCameFrom()
+    {
+        var found = new HowARunGoesFound(
+            new FoundProfile(
+                new ProfileUsed
+                {
+                    Name = "team",
+                    Repository = "acme/shop",
+                    Commit = "abc1234",
+                    AskedFor = "team",
+                },
+                new HowARunGoes
+                {
+                    Judge = new RolePick { Agent = "claude", Model = "haiku" },
+                    ReviewRounds = 7,
+                },
+                []),
+            new HowARunGoes { CheckFixes = 2 },
+            null,
+            null,
+            "C:/one/.kncode/settings.local.json");
+
+        var source = Substitute.For<IHowARunGoesSource>();
+        source.FindAsync(
+                Arg.Any<string>(),
+                Arg.Any<string?>(),
+                Arg.Any<int?>(),
+                Arg.Any<CancellationToken>())
+            .Returns(found);
+
+        var run = await RunToCompletion(new PretendSteps(PretendSteps.Fine), howARunGoes: source);
+
+        run.Picks!.JudgeFrom.ShouldBe(ValueSource.Profile);
+        run.Picks.ReviewRoundsFrom.ShouldBe(ValueSource.Profile);
+        run.Picks.CheckFixesFrom.ShouldBe(ValueSource.Override);
+        run.Picks.ConflictRoundsFrom.ShouldBe(ValueSource.ShippedProfile);
+    }
+
+    [Fact]
     public async Task StartAsync_AProfileValueTheToolCannotRun_RefusesWithTheProfileNamed()
     {
         var found = new HowARunGoesFound(

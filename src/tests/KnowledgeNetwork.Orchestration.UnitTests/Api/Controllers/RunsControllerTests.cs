@@ -101,6 +101,23 @@ public sealed class RunsControllerTests
             Arg.Any<CancellationToken>());
     }
 
+    [Theory]
+    [InlineData("beta", null)]
+    [InlineData(null, 2)]
+    public async Task Start_ItemIdAndHalfABoard_TakesTheWholeBoardFromTheCard(string? owner, int? number)
+    {
+        var (controller, runs, client) = New(refusing: false);
+        var request = Request("PVTI_card") with { BoardOwner = owner, BoardNumber = number };
+
+        await controller.Start(request, CancellationToken.None);
+
+        await client.Received(1)
+            .ResolveProjectAsync(PretendBoardWriter.UsualProject, Arg.Any<CancellationToken>());
+        await runs.Received(1).StartAsync(
+            Arg.Is<StartRunRequest>(sent => sent.BoardOwner == "acme" && sent.BoardNumber == 1),
+            Arg.Any<CancellationToken>());
+    }
+
     [Fact]
     public async Task Start_BoardAlreadySent_DoesNotAskGitHubForIt()
     {

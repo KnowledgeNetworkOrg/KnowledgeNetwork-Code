@@ -1,6 +1,8 @@
+using KnowledgeNetwork.Orchestration.Agents;
 using KnowledgeNetwork.Orchestration.Profiles;
 using KnowledgeNetwork.Orchestration.Runs.Coordination;
 using KnowledgeNetwork.Orchestration.Runs.RunModel;
+using NSubstitute;
 using Shouldly;
 
 namespace KnowledgeNetwork.Orchestration.UnitTests.Runs.Coordination;
@@ -190,6 +192,54 @@ public sealed class RunValuesTests
         values.Level(null).Source.ShouldBe(ValueSource.ShippedProfile);
         values.Limit("ReviewRounds").Source.ShouldBe(ValueSource.ShippedProfile);
         values.SourceWords(writer.Source).ShouldBe(" (from the tool's default profile)");
+    }
+
+    [Fact]
+    public async Task ForPanelAsync_NoReviewerNamed_PicksTheOtherAgentAndAThirdModel()
+    {
+        var models = Substitute.For<IAgentModels>();
+        models.ListAsync(Arg.Any<CancellationToken>()).Returns(Task.FromResult<IReadOnlyList<AgentEntry>>(
+        [
+            new AgentEntry
+            {
+                Name = "claude",
+                Available = true,
+                Models = ["sonnet", "opus"],
+                DefaultModel = "sonnet",
+                Efforts = ["high"],
+                DefaultEffort = "high",
+            },
+            new AgentEntry
+            {
+                Name = "opencode",
+                Available = true,
+                Models = ["big-pickle"],
+                DefaultModel = "big-pickle",
+                Efforts = [],
+                DefaultEffort = "",
+            },
+        ]));
+
+        var found = new HowARunGoesFound(
+            new FoundProfile(
+                new ProfileUsed
+                {
+                    Name = "team",
+                    Repository = "owner/home",
+                    Commit = "abc1234",
+                    AskedFor = "team",
+                },
+                new HowARunGoes { Writer = new RolePick { Agent = "claude", Model = "sonnet" } },
+                []),
+            new HowARunGoes(),
+            null,
+            null,
+            PersonalFile);
+
+        var panel = await RunValues.ForPanelAsync(found, models);
+
+        panel.Reviewer.ShouldBe(new PanelRole("opencode", "big-pickle", null, ValueSource.Automatic));
+        panel.SecondReviewer.ShouldBe(new PanelRole("claude", "opus", "high", ValueSource.Automatic));
     }
 
     private static HowARunGoes LimitOf(string key, int value) => key switch
