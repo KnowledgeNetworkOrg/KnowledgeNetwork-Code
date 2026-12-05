@@ -55,6 +55,7 @@ to the archived file (owner, 2026-10-13; `archive/README.md`).
 | [013](ADR-013-reviews-run-to-agreement-and-loops-end-on-progress.md) | Reviews run to agreement, and loops end on progress | 2026-10-13 |
 | [014](ADR-014-a-conflict-judge-watches-each-run.md) | A conflict judge watches each run, records what goes wrong, and may ask a person | 2026-10-13 |
 | [015](ADR-015-the-test-stack.md) | The C# tests use xUnit v3, Shouldly, NSubstitute, Verify and a fake clock *(snapshots are Shouldly's, not Verify, since its addendum of 2026-10-16)* | 2026-10-14 |
+| [016](ADR-016-an-ai-reaches-the-tool-through-one-mcp-server.md) | An AI reaches the tool through one MCP server, and the tool's own chat runs on the person's agents | 2026-12-05 |
 
 Where the current rule is read today, when an older ADR's text has been replaced:
 

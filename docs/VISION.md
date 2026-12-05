@@ -283,6 +283,9 @@ rules:
   general picture of the code is exactly what this repository pivoted away from. The
   pictures that have survived in practice — a commit graph, red and green test results,
   a diff — are all glued to a decision someone had to make anyway.
+  *(Noted 2026-12-05.)* `ADR-016-an-ai-reaches-the-tool-through-one-mcp-server.md` keeps this for
+  pictures of the code, and adds pictures of what the tool itself holds (runs, steps, cards,
+  spending), which need not answer that one question.
 
 People will still have to learn to read the pictures. That is accepted. Programmers
 learned to read commit graphs.
@@ -328,6 +331,11 @@ What none of them offer is a tool that runs **local models** on **hardware its o
 controls**, watched from **a picture rather than a transcript**. That is the position
 this is for. It is not a better version of what they do; it is the case they have no
 reason to serve, because their incentives run the other way.
+
+*(Noted 2026-12-05.)* `ADR-016-an-ai-reaches-the-tool-through-one-mcp-server.md` narrows "a
+picture rather than a transcript": the picture stays, a conversation is added beside it, and an
+AI the person is talking to may change which picture is on the screen. The tool still draws every
+picture itself. Whether the conversation later becomes the main screen is not decided.
 
 **Why this is consistent with "not a product", and not a softening of it.** The scope
 rule added 2026-09-08 still holds in full: one person, one machine, no accounts, no

@@ -98,10 +98,15 @@ breaking us:
   §6). What it did is read from the working copy, with git, never from the agent's own account of
   it. The tool's decisions come from buttons the agent presses (ADR-010), never from parsing its
   output.
+  *(Narrowed 2026-12-05 by ADR-016 §5: an agent connector has a second use, holding a
+  conversation for the tool's own chat.)*
 - **A connector's live output is shown, not translated.** The board may show an agent's transcript
   as the agent writes it, but nothing in the tool decides anything from it, and the tool keeps no
   common vocabulary for every agent's tool calls and thinking. A change to an agent's output
   format can then break a view, never a run.
+  *(Narrowed 2026-12-05 by ADR-016 §5: for the chat, the tool reads the reply text, the sign that
+  it has ended, the spending and the session's name out of the output. Still no tool calls, no
+  thinking, and nothing decided from the reply.)*
 - **Each connector has a contract test** that runs against the tool's installed version and checks
   exactly the surface above. The versions a connector is known to work with are written down
   beside it. An upstream change then shows up as one failing test, not as a run that breaks on
