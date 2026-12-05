@@ -320,14 +320,31 @@ describe('afterServedDefaults', () => {
     expect(next.writing).toEqual(pick('claude', 'sonnet'))
   })
 
-  it('afterServedDefaults_AValueTheProfileServes_KeepsThePointThePersonChose', () => {
+  it.each([
+    { context: 'AValueTheProfileServes', role: 'writing', served: defaults(), agent: 'opencode' },
+    {
+      context: 'AReviewerTheProfileServes',
+      role: 'reviewing',
+      served: defaults({ reviewer: { agent: 'claude', model: 'opus', effort: 'high', from: 'Profile' } }),
+      agent: 'claude',
+    },
+    {
+      context: 'ASecondReviewerTheProfileServes',
+      role: 'secondReviewing',
+      served: defaults({
+        secondReviewer: { agent: 'opencode', model: 'opencode/big-pickle', effort: '', from: 'Profile' },
+      }),
+      agent: 'opencode',
+    },
+  ] as const)('afterServedDefaults_$context_KeepsThePointThePersonChose', ({ role, served, agent }) => {
     const first = defaultChoice([claude, opencode], levels, team)
-    const held: RunChoice = { ...first, writing: { ...first.writing, compactAt: 200_000 } }
+    const held: RunChoice = { ...first, [role]: { ...first[role], compactAt: 200_000 } }
 
-    const next = afterServedDefaults(held, levels, defaults())
+    const next = afterServedDefaults(held, levels, served)
 
-    expect(next.writing.agent).toBe('opencode')
-    expect(next.writing.compactAt).toBe(200_000)
+    expect(first[role].agent).not.toBe(agent)
+    expect(next[role].agent).toBe(agent)
+    expect(next[role].compactAt).toBe(200_000)
   })
 
   it('afterServedDefaults_TheLevelThePersonLeftAlone_FollowsTheServedProfile', () => {

@@ -1,8 +1,11 @@
 import type { Page } from '@playwright/test'
+import { face, openProjectMenu, projectRow } from './support/board'
 import { agents, projectProfile, readBoard, settings } from './support/data'
 import { expect, test } from './support/test'
 
 const save = (page: Page) => page.getByRole('button', { name: 'Save', exact: true })
+const settingsHeading = (page: Page) => page.getByRole('heading', { name: 'Settings', exact: true })
+const toSettings = (page: Page) => page.getByRole('link', { name: 'Settings', exact: true }).click()
 const projectHeading = (page: Page, name: string) =>
   page.getByRole('heading', { name, exact: true })
 const tab = (page: Page, name: string) => page.getByRole('tab', { name, exact: true })
@@ -109,6 +112,55 @@ test('Use the team’s default removes the person’s choice', async ({ page, ap
   await expect(page.getByText(/Active profile:/)).toContainText('team')
   await expect(page.getByText("— the team's default")).toBeVisible()
   expect(app.sent('DELETE', '/api/projects/acme/1/active-profile')).toHaveLength(1)
+})
+
+test('A profile switched in the header shows on the Settings page, and one switched there shows in the header', async ({
+  page,
+  app,
+}) => {
+  let active = 'team'
+  const profiles = ['team', 'mine', 'default']
+  const profile = () => projectProfile({ activeProfile: active, profiles })
+
+  app.answer('GET', '/api/projects/acme/1', () => ({ json: profile() }))
+  app.answer('PUT', '/api/projects/acme/1/active-profile', (call) => {
+    active = (call.body as { name: string }).name
+    return { json: profile() }
+  })
+  app.answer('GET', '/api/settings', () => {
+    const view = settings()
+    view.projects[0] = { ...view.projects[0], profile: profile() }
+    return { json: view }
+  })
+
+  // The header shows the profile of the board last drawn, so the board comes first.
+  await app.open()
+
+  const header = page.getByLabel('Active profile', { exact: true })
+  await expect(header).toHaveValue('team')
+
+  await toSettings(page)
+  await tab(page, 'acme / A project (#1)').click()
+
+  const onSettings = page.getByLabel('Active profile for acme #1', { exact: true })
+  await expect(onSettings).toHaveValue('team')
+
+  await header.selectOption('mine')
+  await expect(onSettings).toHaveValue('mine')
+
+  await onSettings.selectOption('default')
+  await expect(header).toHaveValue('default')
+})
+
+test('A profile that cannot be switched has no menu on the Settings page', async ({ page, app }) => {
+  const view = settings()
+  view.projects[0] = { ...view.projects[0], profile: projectProfile({ canSwitch: false }) }
+  app.answer('GET', '/api/settings', { json: view })
+
+  await app.open(atProject())
+
+  await expect(page.getByText(/Active profile:/)).toContainText('team')
+  await expect(page.getByLabel('Active profile for acme #1', { exact: true })).toHaveCount(0)
 })
 
 test('Adding a project path and saving shows a second block', async ({ page, app }) => {
@@ -542,4 +594,33 @@ test('A save that removes the open project falls back to This computer', async (
 
   await expect(tab(page, 'This computer')).toHaveAttribute('aria-selected', 'true')
   await expect(page).toHaveURL(/\?tab=computer$/)
+})
+
+test('The ✕ on the Settings page goes back to the board', async ({ page, app }) => {
+  await app.open('/settings?tab=computer')
+  await expect(settingsHeading(page)).toBeVisible()
+
+  await page.getByRole('button', { name: 'Back to the board', exact: true }).click()
+
+  await expect(face(page)).toBeVisible()
+  await expect(settingsHeading(page)).toHaveCount(0)
+})
+
+test('Picking the board you are on in the side menu, from Settings, goes back to the board', async ({
+  page,
+  app,
+}) => {
+  // Reached from the board, so the board picked is the one it last drew.
+  await app.open()
+  await expect(face(page)).toBeVisible()
+  await toSettings(page)
+  await expect(settingsHeading(page)).toBeVisible()
+
+  await openProjectMenu(page)
+  const row = projectRow(page, 'Shop board')
+  await expect(row).toHaveAttribute('aria-checked', 'true')
+  await row.click()
+
+  await expect(face(page)).toBeVisible()
+  await expect(settingsHeading(page)).toHaveCount(0)
 })

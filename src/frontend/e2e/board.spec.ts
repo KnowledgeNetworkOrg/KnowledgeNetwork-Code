@@ -1,5 +1,15 @@
 import type { Page } from '@playwright/test'
-import { REFRESH_MS, UNDO_MS, column, dialog, face, grown, openButton, openPopup } from './support/board'
+import {
+  REFRESH_MS,
+  UNDO_MS,
+  column,
+  dialog,
+  face,
+  grown,
+  openButton,
+  openPopup,
+  pickProject,
+} from './support/board'
 import {
   askingRun,
   board,
@@ -54,6 +64,64 @@ test('The header shows the shown board’s active profile and switches it', asyn
 
   await expect(menu).toHaveValue('mine')
   expect(app.sent('PUT', '/api/projects/acme/1/active-profile')[0].body).toEqual({ name: 'mine' })
+})
+
+test('The header says Profile unavailable when the profile cannot be read, and nothing on a board with no profile', async ({
+  page,
+  app,
+}) => {
+  // A board that is no project's key has no profile, so only a read that failed is worth a word.
+  const sentence = 'GitHub could not be reached.'
+  const beta = board(
+    {
+      Ready: [
+        card({
+          itemId: 'card-b',
+          number: 7,
+          title: 'A card on the beta board',
+          boardOwner: 'beta',
+          boardNumber: 7,
+          repository: 'beta/web',
+        }),
+      ],
+      'In progress': [],
+      Done: [],
+    },
+    { projectId: 'project-7', title: 'Beta board', owner: 'beta', number: 7 },
+  )
+  app.answer('GET', '/api/board/projects', {
+    json: [
+      { id: 'project-1', title: 'Shop board', owner: 'acme', layout: 'board', repository: 'acme/shop', open: 1 },
+      { id: 'project-7', title: 'Beta board', owner: 'beta', layout: 'board', repository: 'beta/web', open: 1 },
+    ],
+  })
+  app.answer('GET', '/api/board', (call) => ({
+    json: new URLSearchParams(call.query).get('project') === 'project-7' ? beta : app.board,
+  }))
+  app.answer('GET', '/api/projects/acme/1', { status: 500, json: { error: sentence } })
+  app.answer('GET', '/api/projects/beta/7', { status: 404, json: { error: 'beta #7 is no project’s board.' } })
+
+  await app.open()
+
+  const unavailable = page.getByText('Profile unavailable', { exact: true })
+  await expect(unavailable).toHaveAttribute('title', sentence)
+
+  // Ends on the board with no profile, so the line going away is a change to wait for.
+  await pickProject(page, 'Beta board')
+
+  await expect(page.getByRole('button', { name: 'A card on the beta board' })).toBeVisible()
+  await expect(unavailable).toHaveCount(0)
+  await expect(page.getByLabel('Active profile', { exact: true })).toHaveCount(0)
+})
+
+test('A profile that cannot be switched shows its menu in the header, disabled', async ({ page, app }) => {
+  app.answer('GET', '/api/projects/acme/1', { json: projectProfile({ canSwitch: false }) })
+
+  await app.open()
+
+  const menu = page.getByLabel('Active profile', { exact: true })
+  await expect(menu).toHaveValue('team')
+  await expect(menu).toBeDisabled()
 })
 
 test('Pressing ▶ run shows the undo notice, and undo inside the five seconds sends no start', async ({
@@ -259,6 +327,46 @@ test('The Run panel says where each role and the level came from, and why it fel
     "from the tool's default profile",
   )
   await expect(page.getByText(/was not found in acme\/shop/)).toBeVisible()
+})
+
+test('A profile switched in the header refills the open Run panel from the new profile', async ({
+  page,
+  app,
+}) => {
+  let active = 'team'
+  const profiles = ['team', 'mine', 'default']
+
+  app.answer('GET', '/api/projects/acme/1', () => ({
+    json: projectProfile({ activeProfile: active, profiles }),
+  }))
+  app.answer('PUT', '/api/projects/acme/1/active-profile', (call) => {
+    active = (call.body as { name: string }).name
+    return { json: projectProfile({ activeProfile: active, profiles }) }
+  })
+  app.answer('GET', '/api/runs/defaults', () => ({
+    json: runDefaults({
+      profile: active,
+      writer: {
+        agent: 'claude',
+        model: active === 'mine' ? 'claude-opus-5-5' : 'claude-sonnet-5-5',
+        effort: 'xhigh',
+        from: 'Profile',
+      },
+    }),
+  }))
+
+  await app.open()
+  await page.getByRole('button', { name: CARD_TITLE }).click()
+  await grown(page).getByRole('button', { name: /run/ }).click()
+
+  const agentModel = page.getByLabel('Agent model', { exact: true })
+  await expect(agentModel).toHaveValue('claude-sonnet-5-5')
+  expect(app.sent('GET', '/api/runs/defaults')).toHaveLength(1)
+
+  await page.getByLabel('Active profile', { exact: true }).selectOption('mine')
+
+  await expect(agentModel).toHaveValue('claude-opus-5-5')
+  expect(app.sent('GET', '/api/runs/defaults')).toHaveLength(2)
 })
 
 test('The second reviewer follows a change to the Reviewer until it is picked', async ({ page, app }) => {

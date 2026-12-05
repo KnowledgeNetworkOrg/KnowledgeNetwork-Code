@@ -1,5 +1,6 @@
 /**
- * Finding things on the board, and getting a card's popup open the way a keyboard does it.
+ * Finding things on the board, getting a card's popup open the way a keyboard does it, and picking
+ * a board in the header's side menu.
  */
 import { expect, type Locator, type Page } from '@playwright/test'
 import { CARD_TITLE } from './data'
@@ -25,6 +26,23 @@ export const dialog = (page: Page) => page.getByRole('dialog')
 
 export const column = (page: Page, name: string) =>
   page.locator('section').filter({ has: page.getByRole('heading', { name }) })
+
+/** A board's row in the header's side menu. */
+export const projectRow = (page: Page, name: string) => page.getByRole('menuitemradio', { name })
+
+/**
+ * Opens the header's side menu. Its panel takes no clicks until its slide starts, two animation
+ * frames after it opens, and those frames wait on the stopped clock.
+ */
+export async function openProjectMenu(page: Page) {
+  await page.getByRole('button', { name: /Switch project$/ }).click()
+  await page.clock.runFor(100)
+}
+
+export async function pickProject(page: Page, name: string) {
+  await openProjectMenu(page)
+  await projectRow(page, name).click()
+}
 
 /** The same element when it, or something in it, has focus; nothing otherwise. */
 export const holdsFocus = (page: Page, element: Locator) => element.and(page.locator(':focus-within'))
