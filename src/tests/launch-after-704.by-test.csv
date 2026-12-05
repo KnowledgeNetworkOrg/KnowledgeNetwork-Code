@@ -1,0 +1,930 @@
+# commit: a363d17
+# based on: 29325bbdfc138de19589b88bc705d79171c276d5
+# date: 2026-12-05
+# cpu average: 3.2
+# quiet: quiet
+# git version: git version 2.43.0.windows.1
+# attributed git launches: 2620
+# launches in these rows: 2620
+# unattributed git launches: 446
+# verbs: the git program each launch started, read from git's own trace; a program git starts for itself appears under its own verb, and (unknown) means the trace named no verb this script could read.
+class,test,launches,verbs
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncSecondReviewerTests,RunAsync_SecondReviewer_RunsWithoutItsPartnersWordsFileAndPutsItBack,89,rev-parse:19 add:16 commit:14 show:10 config:9 diff:5 status:5 log:4 init:3 interpret-trailers:2 push:2
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorRetryAsyncTests,RetryAsync_ALaterFailedStep_LeavesAnEarlierHeldFileAndLandStillHoldsIt,64,ls-tree:16 merge-base:16 diff:9 show:7 cat-file:5 rev-parse:3 add:1 clean:1 commit:1 interpret-trailers:1 merge:1 push:1 read-tree:1 status:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncReviewTests,RunAsync_ReviewChangesALockedFile_HoldsItInTheCommitApartAndPushes,50,rev-parse:6 add:5 commit:4 config:4 status:3 clone:2 diff:2 for-each-ref:2 interpret-trailers:2 pack-objects:2 push:2 receive-pack:2 rev-list:2 unpack-objects:2 upload-pack:2 branch:1 cat-file:1 init:1 log:1 ls-tree:1 reset:1 symbolic-ref:1 worktree:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncCheckTests,RunAsync_CheckChangesTheLockedList_CommitsItApartAndHoldsIt,49,add:5 rev-parse:5 commit:4 config:4 status:3 clone:2 diff:2 for-each-ref:2 interpret-trailers:2 pack-objects:2 push:2 receive-pack:2 rev-list:2 unpack-objects:2 upload-pack:2 branch:1 cat-file:1 init:1 ls-tree:1 reset:1 show:1 symbolic-ref:1 worktree:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorRetryAsyncTests,RetryAsync_InterruptedEditWithAnUncommittedFile_CommitsItBeforeGoingBack,42,show:13 rev-parse:9 diff:4 log:4 add:2 commit:2 interpret-trailers:2 push:2 clean:1 merge:1 read-tree:1 status:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorRetryAsyncTests,RetryAsync_RetryCommitFails_PutsTheFilesBackAndRetriesCleanlyNextTime,42,show:13 rev-parse:9 diff:4 clean:3 merge:3 read-tree:3 status:3 add:1 commit:1 interpret-trailers:1 push:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorRetryAsyncTests,RetryAsync_FailedEdit_GoesBackToItsStartingPointAsAttemptTwo,37,show:13 rev-parse:11 diff:4 add:1 clean:1 commit:1 interpret-trailers:1 merge:1 merge-base:1 push:1 read-tree:1 status:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncReviewTests,CommitRoundApartAsync_FilesLeftByTheRound_CommitsAndPushesThemApartOnce,37,config:4 rev-parse:4 add:2 clone:2 commit:2 for-each-ref:2 log:2 pack-objects:2 push:2 receive-pack:2 rev-list:2 unpack-objects:2 upload-pack:2 branch:1 init:1 interpret-trailers:1 reset:1 status:1 symbolic-ref:1 worktree:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncReviewTests,RunAsync_ReviewWritesFiles_CommitsThemApartWithTheStepsTrailers,36,add:6 rev-parse:6 commit:4 status:4 config:3 interpret-trailers:3 show:3 diff:2 log:2 push:2 init:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.PersonStepRunnerTests,AnswerAsync_AllowAndDropAtAJoinedPause_TheRealGuardHoldsNeitherFileAgain,36,ls-tree:11 add:5 commit:4 rev-parse:4 cat-file:3 config:3 diff:2 interpret-trailers:2 init:1 restore:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncAskedAgainTests,RunAsync_AskedAgain_KeepsTheFirstRunsWordsAndDropsTheSecondsClosingWords,34,add:6 config:6 commit:4 rev-parse:4 status:4 diff:2 init:2 interpret-trailers:2 push:2 show:2
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncSecondReviewerTests,RunReviewAsync_BothReviewersRunning_WritesNothingUntilItsDraftIsSealed,34,rev-parse:9 add:6 commit:5 show:4 config:3 diff:2 status:2 init:1 interpret-trailers:1 push:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncResolveTests,RunAsync_ResolveAgentFails_ClosesTheMergeBeforeItsCommit,33,rev-parse:8 rev-list:4 add:3 diff:2 merge:2 pack-objects:2 unpack-objects:2 commit:1 fetch:1 for-each-ref:1 interpret-trailers:1 log:1 push:1 receive-pack:1 stash:1 status:1 upload-pack:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncResolveTests,RunAsync_ResolveLeavesAMarker_FailsAndUndoesTheMerge,33,rev-parse:8 rev-list:4 add:3 diff:2 merge:2 pack-objects:2 unpack-objects:2 commit:1 fetch:1 for-each-ref:1 interpret-trailers:1 log:1 push:1 receive-pack:1 stash:1 status:1 upload-pack:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.BranchRecord.LockedFilesGuardTests,RestoreAllowedAsync_AMergedAllowedVersionWithTheAllowMode_IsWrittenAndStaged,32,cat-file:8 hash-object:8 ls-tree:6 merge-base:4 merge-file:2 checkout-index:1 diff:1 ls-files:1 update-index:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncSessionTests,RunAsync_EachAttempt_WritesTheAttemptAndItsCauseInItsCommit,32,add:6 config:6 commit:4 rev-parse:4 diff:2 init:2 interpret-trailers:2 log:2 push:2 status:2
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncCommitTests,RunAsync_AStepEnds_PushesTheBranch,31,rev-parse:6 add:5 commit:2 diff:2 for-each-ref:2 interpret-trailers:2 pack-objects:2 push:2 receive-pack:2 rev-list:2 status:2 unpack-objects:2
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncFixTests,RunAsync_FixAfterCheckWritesAFlagLine_RaisesNoFlag,29,add:8 commit:6 rev-parse:6 config:3 diff:1 init:1 interpret-trailers:1 push:1 show:1 status:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncLockedFilesTests,RunAsync_AnEarlierStepsHeldListEdit_UnlocksNothingForALaterStep,29,add:6 diff:4 rev-parse:4 status:4 cat-file:3 ls-tree:3 commit:2 interpret-trailers:2 show:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncResolveTests,RunAsync_Resolve_HandsTheAgentTheConflictedFiles,29,rev-parse:5 rev-list:4 add:3 diff:2 pack-objects:2 unpack-objects:2 commit:1 fetch:1 for-each-ref:1 interpret-trailers:1 log:1 merge:1 push:1 receive-pack:1 stash:1 status:1 upload-pack:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorRetryAsyncTests,RetryAsync_SecondReviewerStoppedWithItsPartnersWordsMoved_CommitsWhatItLeftWithoutThem,28,rev-parse:6 show:5 add:2 checkout:2 commit:2 diff:2 interpret-trailers:2 push:2 clean:1 log:1 merge:1 read-tree:1 status:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncFixTests,RunAsync_FixChangesNoFiles_SucceedsWithNothingToFix,28,add:7 commit:5 rev-parse:5 config:3 show:2 diff:1 init:1 interpret-trailers:1 log:1 push:1 status:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncSecondReviewerTests,RecordCancelAsync_SecondReviewerStoppedWithItsPartnersWordsMoved_CommitsNoRemovalOfThem,27,rev-parse:7 add:6 commit:5 config:3 checkout:2 init:1 interpret-trailers:1 push:1 show:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.PersonStepRunnerTests,AnswerAsync_ACauseStopsTheAnswer_RefusesAndLeavesTheRunWaiting,27,config:9 add:5 commit:4 init:3 rev-parse:3 rev-list:2 interpret-trailers:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.PersonStepRunnerTests,AnswerAsync_DropAfterAnAllowAndALaterChange_RestoresTheAllowedContent,26,add:6 commit:5 rev-parse:5 config:3 ls-tree:3 cat-file:1 init:1 interpret-trailers:1 restore:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.PersonStepRunnerTests,AnswerAsync_DropAfterAReviewsCommitApart_PutsTheReviewsOwnVersionBack,24,rev-parse:6 add:5 commit:5 config:3 interpret-trailers:2 init:1 ls-tree:1 restore:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncCheckTests,RunAsync_CheckWritesFiles_CommitsThemApartUnderTheCheck,23,add:4 commit:3 config:3 rev-parse:3 interpret-trailers:2 show:2 status:2 diff:1 init:1 log:1 push:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncResolveTests,RunAsync_ResolveBaseNowMergesCleanly_CommitsWithoutTheAgent,23,add:3 rev-list:3 rev-parse:3 pack-objects:2 unpack-objects:2 commit:1 diff:1 fetch:1 for-each-ref:1 interpret-trailers:1 merge:1 push:1 receive-pack:1 stash:1 upload-pack:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncReviewTests,RunAsync_ReviewDoesNotFinish_CommitsItsFilesApartToo,22,add:4 commit:3 config:3 rev-parse:3 interpret-trailers:2 log:2 status:2 diff:1 init:1 push:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.PersonStepRunnerTests,AnswerAsync_AllowForOneHeldFileAndDropForAnother_RestoresOnlyTheDroppedOne,22,add:5 commit:4 rev-parse:4 config:3 interpret-trailers:2 init:1 ls-tree:1 restore:1 show:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncLockedFilesTests,RunAsync_EditChangesALockedFile_HoldsItInTheCommitAndPushes,21,add:3 rev-parse:3 diff:2 status:2 cat-file:1 commit:1 for-each-ref:1 interpret-trailers:1 log:1 ls-tree:1 pack-objects:1 push:1 receive-pack:1 rev-list:1 unpack-objects:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncLockedFilesTests,RunAsync_EditChangesOnlyFreeFiles_HoldsNothingAndPushes,20,add:3 rev-parse:3 diff:2 status:2 cat-file:1 commit:1 for-each-ref:1 interpret-trailers:1 ls-tree:1 pack-objects:1 push:1 receive-pack:1 rev-list:1 unpack-objects:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncReviewTests,RunAsync_ReviewWordsFileCannotBeWritten_FailsAndCommitsAsFailed,20,add:3 config:3 rev-parse:3 commit:2 diff:2 log:2 status:2 init:1 interpret-trailers:1 push:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.BaseMergeTests,StartAsync_MergeLeftOpen_ClosesItFirst,20,rev-parse:4 merge:3 diff:2 fetch:2 rev-list:2 stash:2 upload-pack:2 add:1 pack-objects:1 unpack-objects:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.LandingStepTests,RunAsync_RunChangedFiles_PushesAndOpensLinkedPullRequest,20,add:2 for-each-ref:2 pack-objects:2 push:2 receive-pack:2 rev-list:2 rev-parse:2 unpack-objects:2 commit:1 diff:1 interpret-trailers:1 merge-base:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.LandingStepTests,RunAsync_RunHasStepFiles_ClearsThemWithTheRecord,20,add:2 for-each-ref:2 pack-objects:2 push:2 receive-pack:2 rev-list:2 unpack-objects:2 commit:1 diff:1 interpret-trailers:1 merge-base:1 rev-parse:1 show:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Workspaces.WorkspaceProviderTests,SweepAsync_OneFolderCannotBeRemoved_StillRemovesTheOthers,20,worktree:6 branch:3 reset:3 symbolic-ref:3 config:2 add:1 commit:1 init:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncReviewTests,RunAsync_ReviewChangesNothing_MakesOneCommit,19,add:3 config:3 commit:2 rev-list:2 rev-parse:2 status:2 diff:1 init:1 interpret-trailers:1 log:1 push:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncSessionTests,RunAsync_OutOfAllowance_CommitsAndRecordsItAsInterrupted,19,add:4 config:3 commit:2 log:2 rev-parse:2 diff:1 init:1 interpret-trailers:1 push:1 show:1 status:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.LandingStepTests,RunAsync_BranchCarriesAMergeOfTheBase_MeasuresOnlyThisRunsChange,19,add:2 for-each-ref:2 pack-objects:2 push:2 receive-pack:2 rev-list:2 unpack-objects:2 commit:1 diff:1 interpret-trailers:1 merge-base:1 rev-parse:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Storage.RunsDatabaseWipeTests,WipeAsync_RealWorktree_LeavesNoStaleEntryInTheSharedClone,19,worktree:6 rev-parse:4 branch:3 symbolic-ref:2 commit:1 init:1 reset:1 status:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncAskedAgainTests,RunAsync_CheckPressesOnTheSecondAsk_EndsWithItsAnswerAndSaysSo,18,add:3 config:3 commit:2 log:2 rev-parse:2 status:2 diff:1 init:1 interpret-trailers:1 push:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncCheckTests,RunAsync_CheckWordsFileCannotBeWritten_FailsAndReturnsNoCheckVerdict,18,add:3 config:3 commit:2 log:2 rev-parse:2 status:2 diff:1 init:1 interpret-trailers:1 push:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncResolveTests,RunAsync_ResolveWhoseCommitCannotBeWritten_FailsAndClosesTheMerge,18,rev-parse:6 merge:2 rev-list:2 diff:1 fetch:1 log:1 pack-objects:1 stash:1 status:1 unpack-objects:1 upload-pack:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Workspaces.WorkspaceProviderTests,ReleaseAsync_LockedWorktree_RemovesItAndDeletesItsUntouchedBranch,18,worktree:6 branch:3 config:2 rev-parse:2 add:1 commit:1 init:1 reset:1 symbolic-ref:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Workspaces.WorkspaceProviderTests,SweepAsync_OneOwnedAndOneUnownedWorktree_RemovesOnlyTheUnowned,18,worktree:6 branch:3 config:2 reset:2 symbolic-ref:2 add:1 commit:1 init:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.BranchRecord.StepCommitsTests,FileAsync_LaterCommitChangedTheFile_StillReturnsTheOlderText,17,add:4 show:4 commit:3 config:3 rev-parse:2 init:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRecordCancelAsyncTests,RecordCancelAsync_AgentLeftAChange_CommitsItCancelledAndAsksForAPush,17,add:3 config:3 rev-parse:3 commit:2 log:2 init:1 interpret-trailers:1 show:1 status:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncCheckTests,RunAsync_CheckAgentFailsAfterPressingFail_ReturnsNoVerdict,17,add:3 config:3 commit:2 rev-parse:2 status:2 diff:1 init:1 interpret-trailers:1 push:1 show:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncCheckTests,RunAsync_CheckPressesBlocked_ReturnsBlockedAndTheSubjectSaysBlocked,17,add:3 config:3 commit:2 rev-parse:2 status:2 diff:1 init:1 interpret-trailers:1 log:1 push:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncCheckTests,RunAsync_CheckPressesFailWithNoFailure_StoresOneUnnamedFailureNumberedInItsWordsFile,17,add:3 config:3 commit:2 rev-parse:2 status:2 diff:1 init:1 interpret-trailers:1 push:1 show:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncCommitTests,RunAsync_ACheckThatGoesRound_RecordCarriesNoSentence,17,add:3 config:3 commit:2 rev-parse:2 status:2 diff:1 init:1 interpret-trailers:1 push:1 show:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncCommitTests,RunAsync_CancelledAsTheAgentFinishes_StillCommitsTheStep,17,add:3 config:3 rev-parse:3 commit:2 diff:1 init:1 interpret-trailers:1 log:1 push:1 status:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncEditTests,RunAsync_EditChangesFiles_ReportsSize,17,add:4 config:3 commit:2 rev-parse:2 status:2 diff:1 init:1 interpret-trailers:1 push:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncFixTests,RunAsync_CheckFailsWithTheLoopUnused_CommitsItsRecordAsFixRequested,17,add:3 config:3 commit:2 rev-parse:2 status:2 diff:1 init:1 interpret-trailers:1 push:1 show:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.BranchRecord.LockedFilesGuardTests,UnallowedAsync_AllowedFileLeftAsAllowed_IsNotHeldAndChangedAgainIs,16,ls-tree:10 cat-file:4 diff:2
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncCommitTests,RunAsync_APlanThatDoesNotEndTheRun_RecordCarriesNoSentence,16,add:3 config:3 commit:2 rev-parse:2 diff:1 init:1 interpret-trailers:1 push:1 show:1 status:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncEditTests,RunAsync_AgentAnnouncesModelAndEffort_NamesItsFileByThem,16,add:3 config:3 commit:2 rev-parse:2 diff:1 init:1 interpret-trailers:1 push:1 show:1 status:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncEditTests,RunAsync_AgentSaysNothing_WritesThePlaceholderToItsFile,16,add:3 config:3 commit:2 rev-parse:2 diff:1 init:1 interpret-trailers:1 push:1 show:1 status:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncPlanTests,RunAsync_PlanStepRenamed_CommitsUnderItsOwnName,16,add:3 config:3 commit:2 rev-parse:2 diff:1 init:1 interpret-trailers:1 log:1 push:1 status:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncPlanTests,RunAsync_PlanStepWritesFiles_LeavesThemUncommitted,16,add:3 config:3 commit:2 rev-parse:2 status:2 diff:1 init:1 interpret-trailers:1 push:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncSessionTests,RunAsync_NoSessionId_OmitsSessionTrailer,16,add:3 config:3 commit:2 rev-parse:2 diff:1 init:1 interpret-trailers:1 log:1 push:1 status:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncSessionTests,RunAsync_WithAClock_StampsTheStepAndItsCostFromIt,16,add:3 config:3 commit:2 rev-parse:2 diff:1 init:1 interpret-trailers:1 push:1 show:1 status:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.PersonStepRunnerTests,AnswerAsync_WaitingPersonStep_SealsTheWordsInTheStepFile,16,add:3 config:3 commit:2 log:2 rev-parse:2 show:2 init:1 interpret-trailers:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.BranchRecord.LockedFilesGuardTests,AllowedVersionAsync_ANewerBaseMadeTheFileExecutable_KeepsTheBasesModeInTheMergedVersion,15,cat-file:5 hash-object:4 ls-tree:3 merge-base:2 merge-file:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.BranchRecord.LockedFilesGuardTests,AllowedVersionAsync_NewerBaseChangedElsewhere_KeepsTheAllowedChange,15,cat-file:5 hash-object:4 ls-tree:3 merge-base:2 merge-file:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.BranchRecord.StepSealTests,CommitAsync_RecordAndWordsFile_AreBothInTheCommitGitReads,15,add:3 config:3 commit:2 log:2 rev-parse:2 init:1 interpret-trailers:1 show:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.PullRequestText.PullRequestWordsTests,Body_AHeldLockedFile_IsNamedWhileUnansweredAndTheSectionGoesAfterAnAllow,15,ls-tree:8 cat-file:3 diff:2 show:2
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncCommitTests,RunAsync_PushFails_SucceedsAndLogsWarning,15,add:3 config:3 commit:2 rev-parse:2 diff:1 init:1 interpret-trailers:1 push:1 status:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncEditTests,RunAsync_WordsFileCannotBeWritten_SaysSoAndStillSucceeds,15,add:3 config:3 commit:2 rev-parse:2 diff:1 init:1 interpret-trailers:1 push:1 status:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncLimitsTests,RunAsync_AgentTakesLongerThanTheLimit_IsNotCutShort,15,add:3 config:3 commit:2 rev-parse:2 diff:1 init:1 interpret-trailers:1 push:1 status:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncPlanTests,RunAsync_PlanStepFinishes_CommitsTheRecordAndItsWordsFileOnly,15,show:3 add:2 log:2 rev-parse:2 commit:1 diff:1 interpret-trailers:1 push:1 rev-list:1 status:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.BaseMergeTests,AbortAsync_AbortRefusedWithMarkersLeft_PutsTheFilesBackAsHeadHasThem,15,rev-parse:4 merge:3 diff:1 fetch:1 pack-objects:1 read-tree:1 rev-list:1 stash:1 unpack-objects:1 upload-pack:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Workspaces.WorkspaceProviderTests,SweepAsync_LockedWorktree_RemovesItAndKeepsItsBranch,15,worktree:6 branch:2 config:2 add:1 commit:1 init:1 reset:1 symbolic-ref:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.BranchRecord.LockedFilesGuardTests,AllowedVersionAsync_AllowedChangeDoesNotApply_IsTheNewerBaseAndSaysSo,14,cat-file:5 hash-object:3 ls-tree:3 merge-base:2 merge-file:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.BranchRecord.StepCommitsTests,MergeSideChangesAsync_APathWithABracket_ReadsOnlyThatFile,14,add:3 commit:3 config:3 rev-parse:2 diff:1 init:1 show:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.BranchRecord.StepCommitsTests,RestoreFilesAsync_MissingAndChangedFiles_PutsBackOnlyThoseNamed,14,checkout:3 config:3 rev-parse:3 add:2 commit:2 init:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.BranchRecord.StepCommitsTests,WriteAsync_AlsoStagedPathDeleted_NextCommitDoesNotHoldIt,14,add:3 commit:3 config:3 rev-parse:2 show:2 init:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncEditTests,RunAsync_EditOnlyTouchesRecord_FailsAsNoChange,14,add:3 log:2 rev-list:2 rev-parse:2 commit:1 diff:1 interpret-trailers:1 push:1 status:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.BaseMergeTests,AbortAsync_AbortRefused_ForgetsTheMerge,14,merge:3 rev-parse:3 diff:1 fetch:1 pack-objects:1 read-tree:1 rev-list:1 stash:1 unpack-objects:1 upload-pack:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.PersonStepRunnerTests,AnswerAsync_ACauseStopsADrop_RefusesAndKeepsTheHeldFile,14,config:6 add:2 commit:2 init:2 rev-parse:2
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.PersonStepRunnerTests,AnswerAsync_Always_WritesEveryTrailerButAgent,14,add:3 config:3 rev-parse:3 commit:2 init:1 interpret-trailers:1 log:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.PersonStepRunnerTests,AnswerAsync_WorkingCopyAlreadyChanged_LeavesThoseFilesAlone,14,add:3 config:3 commit:2 rev-parse:2 init:1 interpret-trailers:1 show:1 status:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncResolveTests,RunAsync_ResolveBaseNowMergesCleanlyButCannotCommit_FailsAndClosesTheMerge,13,rev-parse:4 merge:2 diff:1 fetch:1 pack-objects:1 rev-list:1 stash:1 unpack-objects:1 upload-pack:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.BaseMergeTests,TrialAsync_BaseChangedTheSameLine_NamesTheFileAndLeavesNoMergeOpen,13,rev-parse:4 merge:2 diff:1 fetch:1 pack-objects:1 rev-list:1 stash:1 unpack-objects:1 upload-pack:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.ReviewerIsolationTests,RestoreAsync_ThePartnersFileAndThePageWereLeftChanged_PutsBothBackFromTheLastCommit,13,config:3 add:2 checkout:2 commit:2 rev-parse:2 init:1 status:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Workspaces.WorkspaceProviderTests,SweepAsync_GitRefusesToRemove_DeletesTheFolderAndKeepsItsBranch,13,worktree:4 branch:2 config:2 add:1 commit:1 init:1 reset:1 symbolic-ref:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.BranchRecord.LockedFilesGuardTests,AllowedVersionAsync_AllowedFileWithAByteOrderMark_StaysAllowed,12,ls-tree:8 cat-file:3 diff:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.BranchRecord.LockedFilesGuardTests,RestoreAllowedAsync_AFileThatIsNotUtf8Text_ComesBackByteForByte,12,ls-tree:5 cat-file:2 diff:2 add:1 commit:1 restore:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.BranchRecord.LockedFilesGuardTests,UnallowedAsync_AnAllowedChangeToTheModeAlone_IsNotHeldAgain,12,ls-tree:8 cat-file:3 diff:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.BranchRecord.StepCommitsTests,WriteAsync_AlsoStageWithEverythingOff_CommitsOnlyThatPath,12,config:3 show:3 add:2 commit:2 init:1 rev-parse:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.BranchRecord.StepCommitsTests,WriteAsync_StageEverythingOn_CommitsWorkingCopy,12,config:3 add:2 commit:2 show:2 init:1 rev-parse:1 status:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.BranchRecord.StepSealTests,CommitAsync_EveryOptionalTrailer_KeepsTheOrderGitReads,12,config:3 add:2 commit:2 rev-parse:2 init:1 interpret-trailers:1 log:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.BaseMergeTests,TrialAsync_BaseMovedElsewhere_ReturnsNoConflictAndLeavesHeadUnchanged,12,rev-parse:3 merge:2 diff:1 fetch:1 pack-objects:1 rev-list:1 stash:1 unpack-objects:1 upload-pack:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Settings.PersonalFileExclusionTests,EnsureAsync_AWorktree_AddsTheLineToTheWorktreesOwnExclude,12,config:3 rev-parse:2 add:1 branch:1 commit:1 init:1 reset:1 symbolic-ref:1 worktree:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.BranchRecord.StepCommitsTests,MergeHistoryAsync_AMergeOpenOnAConflict_ReadsHeadAndMergeHeadAsTheRunAndBaseSides,11,commit:3 add:2 checkout:2 log:1 merge:1 rev-list:1 stash:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.BranchRecord.StepCommitsTests,MergeSideChangesAsync_ACommitWithOneParent_ReturnsThatParentsDiffOfTheNamedPaths,11,config:3 add:2 commit:2 diff:1 init:1 rev-parse:1 show:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.BranchRecord.StepCommitsTests,WriteAsync_AlsoStagePathMissing_CommitsAndDoesNotHoldIt,11,config:3 add:2 commit:2 rev-parse:2 init:1 show:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.BranchRecord.StepCommitsTests,WriteAsync_StageEverythingOff_LeavesWorkingCopyAlone,11,config:3 commit:2 show:2 add:1 init:1 rev-parse:1 status:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.ConflictJudgeTests,RunAsync_AHeldFilesChange_IsWrittenUnderItsOwnPath,11,config:3 add:2 commit:2 diff:1 hash-object:1 init:1 rev-parse:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.BaseMergeTests,StartAsync_BaseChangedTheSameLine_LeavesTheMarkersInTheFile,11,rev-parse:3 diff:1 fetch:1 merge:1 pack-objects:1 rev-list:1 stash:1 unpack-objects:1 upload-pack:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.BranchRecord.StepCommitsTests,ChangedPathsAsync_CommittedFileChanged_NamesIt,10,config:3 add:2 commit:2 init:1 rev-parse:1 status:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.BranchRecord.StepCommitsTests,CommitChangeAsync_ACommitThatChangedAFile_ReturnsItsDiffAndNoBookkeeping,10,config:3 add:2 commit:2 init:1 rev-parse:1 show:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.BranchRecord.StepCommitsTests,FileAsync_CommittedFile_ReturnsItsText,10,config:3 add:2 commit:2 init:1 rev-parse:1 show:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.BranchRecord.StepCommitsTests,WriteAsync_NothingChanged_StillCommits,10,config:3 rev-parse:3 commit:2 add:1 init:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.ConflictJudgeTests,RunAsync_AHeldFileWhoseModeAloneChanged_SaysSoInsteadOfAnEmptyChange,10,config:3 add:2 commit:2 hash-object:1 init:1 rev-parse:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorWordsAsyncTests,WordsAsync_AStepInsertedInFront_StillFindsTheFirstStepsWords,10,config:3 add:2 commit:2 init:1 rev-parse:1 show:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Workspaces.WorkspaceProviderTests,ReleaseAsync_LockNotHeld_ThrowsAndLeavesTheFolder,10,config:2 add:1 branch:1 commit:1 init:1 reset:1 rev-parse:1 symbolic-ref:1 worktree:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.BranchRecord.LockedFilesGuardTests,UnallowedAsync_AnAllowWhoseCommitIsGone_NoLongerAppliesAndTheFileIsAskedAgain,9,cat-file:4 ls-tree:4 diff:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.BranchRecord.StepCommitsTests,MergeHistoryAsync_BothSidesTheSameCommit_ListsNothing,9,config:3 add:1 commit:1 init:1 log:1 rev-list:1 rev-parse:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.LandingStepTests,RunAsync_LockedFileDiffersFromAllowed_PublishesNothingAndNamesIt,9,ls-tree:3 merge-base:3 cat-file:1 diff:1 rev-parse:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Workspaces.WorkspaceProviderTests,CreateAsync_LeftoverFromACutOffClone_ClonesAfresh,9,worktree:2 branch:1 clone:1 init:1 reset:1 rev-parse:1 symbolic-ref:1 upload-pack:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Workspaces.WorkspaceProviderTests,SweepAsync_FolderNamedOnlyByADamagedRow_KeepsIt,9,config:2 add:1 branch:1 commit:1 init:1 reset:1 symbolic-ref:1 worktree:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Workspaces.WorkspaceProviderTests,SweepAsync_FolderNamingAnotherCopysClone_DeletesItWithoutGit,9,config:2 add:1 branch:1 commit:1 init:1 reset:1 symbolic-ref:1 worktree:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Workspaces.WorkspaceProviderTests,SweepAsync_LockNotHeld_LeavesEveryFolder,9,config:2 add:1 branch:1 commit:1 init:1 reset:1 symbolic-ref:1 worktree:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Workspaces.WorkspaceProviderTests,SweepAsync_OwnedPathDiffersInCaseAndTrailingSeparator_KeepsTheFolder,9,config:2 add:1 branch:1 commit:1 init:1 reset:1 symbolic-ref:1 worktree:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Workspaces.WorkspaceProviderTests,SweepAsync_SecondCopyHoldsAnotherDataFolder_LeavesFirstCopysFolders,9,config:2 add:1 branch:1 commit:1 init:1 reset:1 symbolic-ref:1 worktree:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.BranchRecord.StepCommitsTests,AnythingChangedAsync_CleanThenUntrackedFile_FalseThenTrue,8,config:3 status:2 add:1 commit:1 init:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.BranchRecord.StepCommitsTests,ChangedPathsAsync_CommittedFileDeleted_NamesIt,8,config:3 status:2 add:1 commit:1 init:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.BranchRecord.StepCommitsTests,ChangedPathsAsync_UnusualNamesNewFolderAndDeletion_NamesEachAsOnDiskAndStagesThem,8,add:4 status:2 commit:1 rev-parse:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.BranchRecord.StepCommitsTests,FileAsync_PathNotInCommit_ReturnsEmpty,8,config:3 add:1 commit:1 init:1 rev-parse:1 show:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.BranchRecord.StepCommitsTests,PushAsync_NoRemote_ReportsFailure,8,config:3 add:1 commit:1 init:1 push:1 receive-pack:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.BranchRecord.StepCommitsTests,PushOrThrowAsync_NoRemote_Throws,8,config:3 add:1 commit:1 init:1 push:1 receive-pack:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncEditTests,RunAsync_EditCommitCannotBeWritten_StillSucceeds,8,config:3 add:1 commit:1 init:1 rev-parse:1 status:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncLimitsTests,RunAsync_WorkAfterTheAgentRunsOutOfTime_FailsTheStep,8,config:3 add:1 commit:1 init:1 rev-parse:1 status:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncPlanTests,RunAsync_PlanCommitCannotBeWritten_StillSucceeds,8,config:3 add:1 commit:1 init:1 rev-parse:1 status:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Settings.ListedProjectsTests,RepositoryAsync_HttpsOrigin_GivesOwnerAndName,8,config:3 remote:2 add:1 commit:1 init:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Settings.PersonalFileExclusionTests,EnsureAsync_ACheckout_AddsTheLineOnce,8,config:3 rev-parse:2 add:1 commit:1 init:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.BranchRecord.StepCommitsTests,AnythingChangedAsync_CommittedFileChanged_ReturnsTrue,7,config:3 add:1 commit:1 init:1 status:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.BranchRecord.StepCommitsTests,AnythingChangedAsync_OnlyBookkeepingChanged_ReturnsFalse,7,config:3 add:1 commit:1 init:1 status:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.BranchRecord.StepCommitsTests,ChangedPathsAsync_RunRecordAndLockedList_LeavesOutOnlyTheRecord,7,config:3 add:1 commit:1 init:1 status:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.BranchRecord.StepCommitsTests,FileAsync_CommitNotInRepository_ReturnsEmpty,7,config:3 add:1 commit:1 init:1 show:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.BranchRecord.StepCommitsTests,FileAsync_NotARepository_ReturnsEmpty,7,config:3 add:1 commit:1 init:1 show:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.BranchRecord.StepCommitsTests,HeadAsync_NotARepository_Throws,7,config:3 add:1 commit:1 init:1 rev-parse:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.BranchRecord.StepCommitsTests,WriteAsync_NotARepository_Throws,7,config:3 commit:2 add:1 init:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Settings.ListedProjectsTests,RepositoryAsync_NoOrigin_GivesNullAndTheSentence,7,config:3 add:1 commit:1 init:1 remote:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Settings.PersonalFileExclusionTests,EnsureAsync_AlreadyPresent_ChangesNothing,7,config:3 add:1 commit:1 init:1 rev-parse:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Settings.PersonalFileExclusionTests,EnsureAsync_ExcludeFileCannotBeWritten_LogsAndDoesNotThrow,7,config:3 add:1 commit:1 init:1 rev-parse:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Settings.PersonalFileExclusionTests,EnsureAsync_TheToolsOwnClone_AddsTheLine,7,config:3 add:1 commit:1 init:1 rev-parse:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.BranchRecord.StepCommitsTests,MergeSideChangesAsync_AMergeResolvedByTakingTheRunSide_ShowsTheBaseSideItDropped,6,diff:2 add:1 commit:1 rev-parse:1 show:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorWordsAsyncTests,WordsAsync_WorkingCopyGone_ReturnsEmpty,6,config:3 add:1 commit:1 init:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.BranchRecord.LockedFilesGuardTests,AllowedVersionAsync_AfterAnAllow_IsTheContentAtTheAnswer,5,ls-tree:3 cat-file:2
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.BranchRecord.LockedFilesGuardTests,HeldByAsync_CommitWithHeldTrailers_ReadsEachPath,5,add:1 commit:1 interpret-trailers:1 log:1 rev-parse:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.BranchRecord.LockedFilesGuardTests,RestoreAllowedAsync_MixedFiles_WritesOrRemovesThem,5,ls-tree:2 diff:1 restore:1 rm:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.BranchRecord.LockedFilesGuardTests,UnallowedAsync_AChangeToALockedFilesModeAlone_IsHeld,5,ls-tree:3 cat-file:1 diff:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.BranchRecord.LockedFilesGuardTests,UnallowedAsync_AFileThatDiffersOnlyWhereTextDecodingHidesIt_IsHeld,5,ls-tree:3 cat-file:1 diff:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.BranchRecord.LockedFilesGuardTests,UnallowedAsync_BaseMergeBroughtALockedFileIn_IsNotHeld,5,merge-base:2 cat-file:1 diff:1 ls-tree:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.BranchRecord.LockedFilesGuardTests,UnallowedAsync_LockedFileChangedByAnyCommit_IsHeld,5,ls-tree:3 cat-file:1 diff:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.LandingStepTests,RunAsync_PushFails_ReportsItAndPublishesNothing,5,diff:1 merge-base:1 push:1 receive-pack:1 remote:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Workspaces.WorkspaceProviderTests,SweepAsync_FolderWithNoGitFile_DeletesIt,5,config:2 add:1 commit:1 init:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Workspaces.WorkspaceProviderTests,SweepAsync_RunsFolderEmpty_DoesNothing,5,config:2 add:1 commit:1 init:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.BranchRecord.LockedFilesGuardTests,HeldAsync_BaseMergeBringsLockedFilesInCleanly_HoldsNothing,4,cat-file:1 diff:1 ls-tree:1 status:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.BranchRecord.LockedFilesGuardTests,HeldAsync_FileTheCardNames_KeepsIt,4,cat-file:1 diff:1 ls-tree:1 status:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.BranchRecord.LockedFilesGuardTests,HeldAsync_ListItselfChanged_HoldsIt,4,cat-file:1 diff:1 ls-tree:1 status:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.BranchRecord.LockedFilesGuardTests,HeldAsync_LockedFileLeftInConflict_HoldsWhatTheAgentWrote,4,cat-file:1 diff:1 ls-tree:1 status:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.BranchRecord.LockedFilesGuardTests,HeldAsync_LockedFilesChangedAndAdded_HoldsThemAndNotTheRest,4,cat-file:1 diff:1 ls-tree:1 status:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.BranchRecord.StepCommitsTests,CommitChangeAsync_AMergeResolvedDifferentlyFromBothParents_ShowsOnlyTheResolution,4,add:1 commit:1 rev-parse:1 show:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.BranchRecord.StepCommitsTests,DiffAsync_CommittedChange_NamesTheFileAndWhatChanged,4,add:1 commit:1 diff:1 rev-parse:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.BranchRecord.StepCommitsTests,DiffAsync_OnlyBookkeepingCommitted_ReturnsEmpty,4,add:1 commit:1 diff:1 rev-parse:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.BranchRecord.StepCommitsTests,MeasureAsync_AddedFile_CountsFilesAndLines,4,add:1 commit:1 diff:1 rev-parse:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.BranchRecord.StepCommitsTests,MeasureAsync_OnlyBookkeepingCommitted_MeasuresNothing,4,add:1 commit:1 diff:1 rev-parse:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.BranchRecord.StepCommitsTests,RestoreAsync_ChangedAndAddedFiles_MatchesTheCommitAndLeavesHeadAlone,4,clean:1 merge:1 read-tree:1 rev-parse:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.BranchRecord.StepCommitsTests,RestoreAsync_MergeInProgress_LeavesNoMergeOpen,4,clean:1 merge:1 read-tree:1 rev-parse:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.BranchRecord.StepCommitsTests,WriteAsync_AlsoStageDeletedFolder_CommitsEveryFileInItsDeletion,4,add:1 commit:1 rev-parse:1 status:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.BranchRecord.StepCommitsTests,WriteAsync_AlsoStageNameWithBrackets_CommitsOnlyThatFile,4,add:1 commit:1 rev-parse:1 show:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.BranchRecord.StepCommitsTests,WriteAsync_AlsoStagePathMissing_CommitsAndLogsWarning,4,add:1 commit:1 rev-list:1 rev-parse:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.BranchRecord.StepCommitsTests,WriteAsync_Always_WritesTrailersGitCanRead,4,commit:1 interpret-trailers:1 log:1 rev-parse:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.BranchRecord.StepCommitsTests,WriteAsync_MarkdownBody_KeepsItIntact,4,commit:1 interpret-trailers:1 log:1 rev-parse:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.BranchRecord.StepCommitsTests,WriteAsync_MergeInProgress_WritesAMergeCommit,4,add:1 commit:1 rev-list:1 rev-parse:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorRetryAsyncTests,RetryAsync_LeftBehindCommitRefusedByGit_RefusesTheRetryAndKeepsWhatWasLeft,4,rev-parse:2 status:2
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.BranchRecord.LockedFilesGuardTests,RestoreAllowedAsync_AChangeToTheModeAlone_PutsTheAllowedModeBack,3,ls-files:1 ls-tree:1 restore:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.BranchRecord.LockedFilesGuardTests,RestoreAllowedAsync_FileAResolveLeftInConflict_KeepsTheBasesChange,3,ls-tree:1 merge-base:1 restore:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.BranchRecord.LockedFilesGuardTests,UnallowedAsync_FileNamedByTheCard_IsNotHeld,3,cat-file:1 diff:1 ls-tree:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.BranchRecord.LockedFilesGuardTests,AllowedVersionAsync_NoAllow_IsTheBasesVersion,2,cat-file:1 ls-tree:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.BranchRecord.LockedFilesGuardTests,HeldAsync_NoListInTheCommit_HoldsNothing,2,ls-tree:1 status:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.BranchRecord.LockedFilesGuardTests,PutBackAsync_ChangedAndAddedFiles_MatchTheParentAndStageIt,2,diff:1 restore:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.BranchRecord.LockedFilesGuardTests,AllowedVersionAsync_ABaseGitCannotFind_ThrowsInsteadOfSayingTheFileIsAbsent,1,ls-tree:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.BranchRecord.LockedFilesGuardTests,AllowedVersionAsync_AFileTheBaseLacks_IsAllowedToBeAbsent,1,ls-tree:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.BranchRecord.LockedFilesGuardTests,UnallowedAsync_ABaseGitCannotFind_ThrowsInsteadOfHoldingNothing,1,diff:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.BranchRecord.StepCommitsTests,AnythingChangedAsync_LockedFilesChanged_ReturnsTrue,1,status:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.BranchRecord.StepCommitsTests,AnythingChangedAsync_ProfileChanged_ReturnsTrue,1,status:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.BranchRecord.StepCommitsTests,AnythingChangedAsync_SettingsFileChanged_ReturnsTrue,1,status:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.BranchRecord.StepCommitsTests,ChangedPathsAsync_StagedRename_NamesBothSides,1,status:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.BranchRecord.StepCommitsTests,DiffAsync_NothingChanged_ReturnsEmpty,1,diff:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Settings.PersonalFileExclusionTests,EnsureAsync_NotACheckout_LogsAndDoesNotThrow,1,rev-parse:1
+KnowledgeNetwork.Orchestration.IntegrationTests.Processes.ProcessRunnerTests,RunAsync_CallerCancels_KillsTheProgramAndThrows,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Processes.ProcessRunnerTests,RunAsync_NpmBatchFileInAnotherDirectory_StartsIt,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Processes.ProcessRunnerTests,RunAsync_TimeLimitReached_KillsTheProgramAndSaysSo,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Processes.StreamingProcessRunnerTests,StreamAsync_Always_EndsWithOneEndedEvent,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Processes.StreamingProcessRunnerTests,StreamAsync_Always_StartsWithStartedEvent,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Processes.StreamingProcessRunnerTests,StreamAsync_BlankLines_EmitsNothing,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Processes.StreamingProcessRunnerTests,StreamAsync_CallerCancels_Throws,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Processes.StreamingProcessRunnerTests,StreamAsync_CallerWalksAway_KillsProgram,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Processes.StreamingProcessRunnerTests,StreamAsync_FinalLineWithoutNewline_EmitsIt,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Processes.StreamingProcessRunnerTests,StreamAsync_NonZeroExit_ReportsExitCode,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Processes.StreamingProcessRunnerTests,StreamAsync_NotJson_ReportsMalformed,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Processes.StreamingProcessRunnerTests,StreamAsync_NoWorkingDirectory_Throws,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Processes.StreamingProcessRunnerTests,StreamAsync_ProgramCannotStart_Throws,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Processes.StreamingProcessRunnerTests,StreamAsync_ProgramStillRunning_HandsOverOutputBeforeItEnds,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Processes.StreamingProcessRunnerTests,StreamAsync_RecordLargerThanOneRead_Reassembles,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Processes.StreamingProcessRunnerTests,StreamAsync_RecordWrittenInHalves_Reassembles,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Processes.StreamingProcessRunnerTests,StreamAsync_StandardError_CarriedOnEndedEvent,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Processes.StreamingProcessRunnerTests,StreamAsync_StandardError_KeptApartFromOutput,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Processes.StreamingProcessRunnerTests,StreamAsync_StandardInputGiven_WritesThenCloses,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Processes.StreamingProcessRunnerTests,StreamAsync_TimeLimitReached_EndsWithTimedOut,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.BranchRecord.StepCommitsTests,PushAsync_NetworkTimeoutSet_PushesWithIt,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.ConflictJudgeTests,ReadAnswerAsync_Always_HandsTheJudgeTheQuestionsAndTheChoice,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.ConflictJudgeTests,ReadAnswerAsync_AnAnswerAlreadyRead_DoesNotRunAgainAndReturnsWhatItStored,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.ConflictJudgeTests,ReadAnswerAsync_APressForAQuestion_ReturnsItWithWhatIsMissing,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.ConflictJudgeTests,ReadAnswerAsync_APressItStores_IsNoQuestionAskedInItsSession,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.ConflictJudgeTests,ReadAnswerAsync_ARunWithNoJudge_ReadsNothing,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.ConflictJudgeTests,ReadAnswerAsync_ASessionStoppedByTheToken_IsDroppedAndNotRead,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.ConflictJudgeTests,ReadAnswerAsync_ASessionThatFails_IsNotReadAndKeepsTheDidNotRunReport,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.ConflictJudgeTests,ReadAnswerAsync_ASessionThatNeverPressedDone_IsNotReadWhateverItPressed,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.ConflictJudgeTests,ReadAnswerAsync_ASessionThatNeverPressedDone_KeepsNoPressInItsDidNotRunReport,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.ConflictJudgeTests,ReadAnswerAsync_ASessionThatTimesOut_IsNotRead,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.ConflictJudgeTests,ReadAnswerAsync_NothingPressed_ReadsWithNothingOpenAndWritesNoReport,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.ConflictJudgeTests,RunAsync_ABeforeLandSessionForTheSameStepAndAttempt_DoesNotRunAgain,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.ConflictJudgeTests,RunAsync_ABeforeLandSessionThatWritesAParagraph_KeepsItWithTheSession,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.ConflictJudgeTests,RunAsync_ABlockRun_HandsTheJudgeTheReturnsToTheTestsInBothFiles,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.ConflictJudgeTests,RunAsync_AClosingEventWithUsage_RecordsEveryCostField,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.ConflictJudgeTests,RunAsync_ACompletedReport_HoldsEverySectionOfTheSchema,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.ConflictJudgeTests,RunAsync_AFailedStepLeftFiles_TakesOnlyWhatTheSessionLeftAsTheJudges,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.ConflictJudgeTests,RunAsync_AFileOnlyTheCardNames_IsPutBackAndNothingIsCommitted,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.ConflictJudgeTests,RunAsync_AfterTheRunSucceeded_OnlyRecordsTheChange,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.ConflictJudgeTests,RunAsync_ALaunchedSession_IsGivenTheFolderPromptModelTimeLimitAndButtons,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.ConflictJudgeTests,RunAsync_ALockedFileOnly_IsPutBackAndNothingIsCommitted,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.ConflictJudgeTests,RunAsync_AMomentOtherThanARound_LeavesEveryNumberNull,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.ConflictJudgeTests,RunAsync_AnAsk_RecordsItAndReturnsItToTheWalk,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.ConflictJudgeTests,RunAsync_AnEffortTheAgentLists_IsAskedOtherwiseTheConfiguredOneIsRecorded,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.ConflictJudgeTests,RunAsync_APickWithoutAnEffort_RecordsTheLaunchersConfiguredEffort,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.ConflictJudgeTests,RunAsync_AQuestionAskedTwiceAndStillWaiting_IsNotAnsweredYet,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.ConflictJudgeTests,RunAsync_AQuestionAskedTwiceThenAnswered_IsOneEntryWithBothAskings,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.ConflictJudgeTests,RunAsync_AQuestionAskedTwiceThenEnded_IsLeftOpen,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.ConflictJudgeTests,RunAsync_ARound_HandsTheJudgeTheRoundsSinceTheLastDecision,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.ConflictJudgeTests,RunAsync_ARoundThatEndsAtTheTrialMerge_RecordsTheLandLoop,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.ConflictJudgeTests,RunAsync_ARunWithFindings_HandsTheJudgeTheFindingsFile,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.ConflictJudgeTests,RunAsync_ARunWithPicks_NamesItsLevelAndSecondReviewer,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.ConflictJudgeTests,RunAsync_ASecondSession_IsHandedTheFirstQuestionAndAnswer,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.ConflictJudgeTests,RunAsync_ASecondSession_NeverChangesTheFirstReport,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.ConflictJudgeTests,RunAsync_ASessionAlreadyRun_DoesNotRunAgain,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.ConflictJudgeTests,RunAsync_ASessionAskedButNoPauseCarriedIt_IsListedAfterTheCarriedQuestions,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.ConflictJudgeTests,RunAsync_ASessionDone_WritesAReportFileAndCompletesItsRow,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.ConflictJudgeTests,RunAsync_ASessionDroppedForTheSameMomentStepAndAttempt_DoesNotRunAgain,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.ConflictJudgeTests,RunAsync_ASessionThatFails_WritesTheReason,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.ConflictJudgeTests,RunAsync_ASessionThatNamedNothing_StillWritesAFile,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.ConflictJudgeTests,RunAsync_BlockCheck_RecordsTheReviewLoop,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.ConflictJudgeTests,RunAsync_ListingTheAgentsWithAStoppedToken_BeginsNoSession,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.ConflictJudgeTests,RunAsync_NoCostFigureWhileTheCountIsEmpty_IsNotRecorded,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.ConflictJudgeTests,RunAsync_OutsideCardEditedAfterAllow_HandsTheJudgeNoCardText,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.ConflictJudgeTests,RunAsync_SessionStopped_IsDroppedWithNoReportAndStillTakesWhatItLeft,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.ConflictJudgeTests,RunAsync_SessionThatLeavesFiles_CommitsThemApartAndNamesTheLockedOne,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.ConflictJudgeTests,RunAsync_SessionThatNeverPressedDone_KeepsWhatItPressedAndWritesDidNotRun,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.ConflictJudgeTests,RunAsync_TheJudgeFolder_HoldsEachHeldFileStillUnanswered,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.ConflictJudgeTests,RunAsync_TheJudgeFolder_HoldsThePageWordsCardAndChangeAndIsRemoved,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.ConflictJudgeTests,RunAsync_TheNumbersFile_HoldsAllSixFields,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.ConflictJudgeTests,RunAsync_TwoReportsAndDone_WritesBothSituationsAndMarksThemUnasked,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorAnswerAsyncLockedFilesTests,AnswerAsync_AllowForAHeldFileAtItsPause_CarriesOnAndLands,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorAnswerAsyncLockedFilesTests,AnswerAsync_AllowForOneHeldFileAndDropForAnother_DropsOnlyTheDroppedFile,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorAnswerAsyncLockedFilesTests,AnswerAsync_ALockedFileHeldAtARoundEnd_AsksInThatPauseAndPublishesNothing,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorAnswerAsyncLockedFilesTests,AnswerAsync_AnEarlierAllowNoLongerApplies_SaysSoOnItsConcern,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorAnswerAsyncLockedFilesTests,AnswerAsync_AnUnknownOrRepeatedHeldFile_IsRefusedBeforeAnythingIsCommitted,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorAnswerAsyncLockedFilesTests,AnswerAsync_AStepThatHoldsALockedFile_PushesItAndDoesNotStopAfterTheStep,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorAnswerAsyncLockedFilesTests,AnswerAsync_ContinueWithFeedbackWithAHeldFileUnanswered_AsksItAgainDirectlyAfter,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorAnswerAsyncLockedFilesTests,AnswerAsync_ContinueWithoutResolutionWithAHeldFileUnanswered_RefusesAndNamesIt,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorAnswerAsyncLockedFilesTests,AnswerAsync_DropOfAHeldFile_RestoresItInTheAnswersCommitAndThenLands,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorAnswerAsyncLockedFilesTests,AnswerAsync_LockedFileChecksAfterTheWalk_SeeTheCardsWordsNotOnlyItsTitle,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorAnswerAsyncLockedFilesTests,AnswerAsync_PauseAtAPauseCarryingOnlyHeldFiles_KeepsTheFilesUnansweredUntilResume,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorAnswerAsyncLockedFilesTests,AnswerAsync_TheDraftRebuiltAfterAnAnswer_SeesTheCardsWordsNotOnlyItsTitle,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorAnswerAsyncLockedFilesTests,StartAsync_AllowedVersionUnreadableForAGitReason_StillAsksForTheFile,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorAnswerAsyncLockedFilesTests,StartAsync_AllowedVersionUnreadableForAnotherReason_StopsAtLandWithTheSentence,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorAnswerAsyncLockedFilesTests,StartAsync_LockedFilesReadThrowsSomethingElseBeforeLand_StopsAtLandWithTheSentence,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorAnswerAsyncLockedFilesTests,StartAsync_LockedFilesUnreadableAtTheEndOfARound_PausesWithoutThemAndLandStillStops,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorAnswerAsyncLockedFilesTests,StartAsync_LockedFilesUnreadableBeforeTheTrialMerge_StopsAtLandWithoutTryingTheMerge,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorAnswerAsyncLockedFilesTests,StartAsync_TheDraftRefreshedWhenAStepStops_SeesTheCardsWordsNotOnlyItsTitle,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorAnswerAsyncOutsideCardTests,AnswerAsync_AllowOnAnOutsideCard_OpensTheDraftAfterTheAnswer,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorAnswerAsyncOutsideCardTests,AnswerAsync_AllowOnAnOutsideCard_RecordsTheVersionAndRunsTheFirstStep,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorAnswerAsyncOutsideCardTests,AnswerAsync_AnOutsideCardEditedAfterAllow_AsksAgainAndStartsNoAgent,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorAnswerAsyncOutsideCardTests,AnswerAsync_AnOutsideCardWithNoAllowOrDrop_IsRefusedAndTheRunKeepsWaiting,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorAnswerAsyncOutsideCardTests,AnswerAsync_CardAnswerOnADecisionWithNoOutsideCard_IsRefused,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorAnswerAsyncOutsideCardTests,AnswerAsync_ContinueWithFeedbackWithNoCardAnswer_AsksAgainWithTheSameConcernId,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorAnswerAsyncOutsideCardTests,AnswerAsync_DropOnAnOutsideCard_FailsTheNextStepWithTheDropSentenceAndStartsNoAgent,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorAnswerAsyncOutsideCardTests,AnswerAsync_DropOnAnOutsideCard_OpensNoDraftPullRequest,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorAnswerAsyncOutsideCardTests,AnswerAsync_PauseOnAnOutsideCard_RestsTheRunAndRecordsNoAnswer,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorAnswerAsyncReadingTests,AnswerAsync_ADecisionWithOnlyALoopsReason_ReadsNothing,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorAnswerAsyncReadingTests,AnswerAsync_ADecisionWithOnlyHeldFiles_ReadsNothing,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorAnswerAsyncReadingTests,AnswerAsync_AnOpenQuestionAndAnUnansweredHeldFile_AreAskedInOnePauseDirectlyAfter,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorAnswerAsyncReadingTests,AnswerAsync_AnotherAnswerDuringTheReading_IsRefusedAsNotWaiting,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorAnswerAsyncReadingTests,AnswerAsync_AnUnreadAnswerWithAnUnansweredHeldFile_StillAsksTheFileAgain,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorAnswerAsyncReadingTests,AnswerAsync_AReadingThatEndsUnreadWithAnUnansweredHeldFile_AsksTheFileAgainAndPublishesNothing,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorAnswerAsyncReadingTests,AnswerAsync_AReadingThatIsNotRead_AddsNoPauseAndTheRunFinishes,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorAnswerAsyncReadingTests,AnswerAsync_AReadingThatLeavesAQuestionOpen_AsksItAgainInOnePauseDirectlyAfter,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorAnswerAsyncReadingTests,AnswerAsync_AReadingThatPressesNothing_AddsNoPause,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorAnswerAsyncReadingTests,AnswerAsync_AReadingThatPressesOneOfTwoQuestions_AsksOnlyThatOneAgain,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorAnswerAsyncReadingTests,AnswerAsync_AReadingThatPressesOneOfTwoReviewersQuestions_AsksOnlyThatOneAgain,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorAnswerAsyncReadingTests,AnswerAsync_AReadingThatThrows_AddsNoPauseAndTheRunFinishes,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorAnswerAsyncReadingTests,AnswerAsync_ARunWithNoJudge_ReadsNothingAndCountsEveryQuestionAnswered,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorAnswerAsyncReadingTests,AnswerAsync_ContinueWithFeedbackAtEveryPauseAskedAgain_ReadsEachAnswerWithNoLimit,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorAnswerAsyncReadingTests,AnswerAsync_ContinueWithFeedbackToAJudgesQuestion_ReadsTheAnswerBeforeTheNextStepStarts,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorAnswerAsyncReadingTests,AnswerAsync_ContinueWithFeedbackToAReviewersQuestion_ReadsTheAnswerBeforeTheNextStepStarts,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorAnswerAsyncReadingTests,AnswerAsync_ContinueWithFeedbackToARoundOfTwoReviewersQuestions_ReadsTheAnswerBeforeTheNextStepStarts,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorAnswerAsyncReadingTests,AnswerAsync_ContinueWithoutResolutionAtAPauseAskedAgainWithAHeldFileUnanswered_RefusesAndNamesIt,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorAnswerAsyncReadingTests,AnswerAsync_ContinueWithoutResolutionToAReviewersQuestion_ReadsNothing,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorAnswerAsyncReadingTests,AnswerAsync_PauseAtAPauseAskedAgainThenResume_BringsTheSamePauseBack,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorAnswerAsyncReadingTests,AnswerAsync_PauseAtAReviewersQuestion_ReadsNothing,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorAnswerAsyncReadingTests,AnswerAsync_TheToolStoppingDuringTheReading_AsksTheHeldFileAtTheRestartAndDropsTheReading,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorAnswerAsyncReadingTests,CancelAsync_DuringTheReading_WritesNoPause,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorAnswerAsyncTests,AnswerAsync_AfterRestart_StillAnswersTheWaitingRun,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorAnswerAsyncTests,AnswerAsync_AfterTheRestartClosedTheTranscript_ReopensItBeforeTheNextPass,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorAnswerAsyncTests,AnswerAsync_AnsweredGate_RefreshesTheDraftDescription,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorAnswerAsyncTests,AnswerAsync_AtADecide_RecordsTheAnswerItself,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorAnswerAsyncTests,AnswerAsync_AtAnOrdinaryGate_KeepsTheCarriesOnSentence,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorAnswerAsyncTests,AnswerAsync_AtAWorkflowStepNamedDecide_IsAnOrdinaryAnswer,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorAnswerAsyncTests,AnswerAsync_BeforeTheLastPassHasUnwound_StillHoldsOnePlace,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorAnswerAsyncTests,AnswerAsync_BriefThrowsBeforeTheNextPersonsStep_RecordsFailFromWaitingOnIt,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorAnswerAsyncTests,AnswerAsync_ContinueWithFeedback_CarriesOnWithAFixAndReview,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorAnswerAsyncTests,AnswerAsync_ContinueWithFeedback_KeepsCountingRounds,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorAnswerAsyncTests,AnswerAsync_ContinueWithFeedback_RestartsTheBoundCount,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorAnswerAsyncTests,AnswerAsync_ContinueWithFeedbackAfterABlockedCheckThatThenFails_GetsThreeFixes,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorAnswerAsyncTests,AnswerAsync_ContinueWithFeedbackAtACheckDecision_RestartsTheBoundCount,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorAnswerAsyncTests,AnswerAsync_ContinueWithFeedbackAtAReviewDecision_KeepsTheReasonThenTheChoice,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorAnswerAsyncTests,AnswerAsync_ContinueWithFeedbackAtAReviewDecision_RecordsTheAnswerOnTheDecision,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorAnswerAsyncTests,AnswerAsync_ContinueWithFeedbackWithNoReviewBeforeTheDecision_WalksOn,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorAnswerAsyncTests,AnswerAsync_ContinueWithoutResolution_EndsTheLoopAndNotesOpenFindings,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorAnswerAsyncTests,AnswerAsync_ContinueWithoutResolutionAfterABlockedCheck_Lands,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorAnswerAsyncTests,AnswerAsync_ContinueWithoutResolutionAtACheckDecision_Lands,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorAnswerAsyncTests,AnswerAsync_ContinueWithoutResolutionAtAFixersFlag_ChecksTheFixAndEndsTheReviews,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorAnswerAsyncTests,AnswerAsync_ContinueWithoutResolutionAtAReviewDecision_KeepsTheReasonThenTheChoice,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorAnswerAsyncTests,AnswerAsync_ContinueWithoutResolutionAtTheFirstReview_EndsTheReviewsAndLands,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorAnswerAsyncTests,AnswerAsync_ContinueWithoutResolutionDropsTheWaitingReview_KeepsItAndEveryEarlierMove,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorAnswerAsyncTests,AnswerAsync_DecisionRetriedAfterAPauseAndACancel_TakesEachChoice,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorAnswerAsyncTests,AnswerAsync_DecisionWithoutAChoice_RefusesAndKeepsWaiting,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorAnswerAsyncTests,AnswerAsync_DraftRebuildIsSlow_DoesNotHoldTheAnswerOpen,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorAnswerAsyncTests,AnswerAsync_FromAFixersFlag_ContinueWithFeedbackInsertsAFixBeforeTheWaitingReview,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorAnswerAsyncTests,AnswerAsync_FromAFixersFlag_ContinueWithFeedbackMarksTheNewFixAndTheWaitingReviewAsTheNextRound,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorAnswerAsyncTests,AnswerAsync_FromAFixersFlag_ContinueWithoutResolutionSkipsToCheck,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorAnswerAsyncTests,AnswerAsync_LimitReached_CarriesOnAnyway,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorAnswerAsyncTests,AnswerAsync_NextGateNotReachedYet_Refused,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorAnswerAsyncTests,AnswerAsync_NoSuchRun_ReturnsNull,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorAnswerAsyncTests,AnswerAsync_Pause_RestsTheRunWithoutCancellingIt,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorAnswerAsyncTests,AnswerAsync_PauseAtACheckDecision_RestsTheRunWithoutCancellingIt,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorAnswerAsyncTests,AnswerAsync_PausedRun_Refuses,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorAnswerAsyncTests,AnswerAsync_PauseThenResume_WaitsAtTheDecisionAgain,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorAnswerAsyncTests,AnswerAsync_PersonsStepRetriedAfterACancel_AnswersIt,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorAnswerAsyncTests,AnswerAsync_PersonStepThrows_RefusesAndLeavesTheRunWaiting,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorAnswerAsyncTests,AnswerAsync_RunNotWaitingAtAPerson_Refused,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorAnswerAsyncTests,AnswerAsync_WaitingAtAnApprove_RecordsAnswer,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorAnswerAsyncTests,AnswerAsync_WaitingPersonStep_SealsTheAnswerAndCarriesOnToLand,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorCancelAsyncTests,CancelAsync_AfterTheAgentFinished_KeepsTheStepsResultAndCancelsTheNextStep,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorCancelAsyncTests,CancelAsync_BetweenTwoSteps_RecordsCancelFromWaiting,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorCancelAsyncTests,CancelAsync_CancelAlreadyUnderWay_RefusesTheSecond,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorCancelAsyncTests,CancelAsync_CancelledAtTheFirstPushedStep_OpensTheDraftThenClosesIt,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorCancelAsyncTests,CancelAsync_CancelledBeforeTheFirstPushedStep_OpensNoDraft,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorCancelAsyncTests,CancelAsync_DraftCannotBeClosedInTime_StillCancels,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorCancelAsyncTests,CancelAsync_DraftOpen_ClosesIt,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorCancelAsyncTests,CancelAsync_DuringAStepAfterAnAnswer_EndsThatStepsAgent,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorCancelAsyncTests,CancelAsync_DuringEdit_CancelsEditAndLeavesTheRestWaiting,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorCancelAsyncTests,CancelAsync_DuringEdit_CancelsTheStepsOwnToken,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorCancelAsyncTests,CancelAsync_DuringEdit_CommitsWhatTheAgentLeftBeforeTheRowRecordsIt,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorCancelAsyncTests,CancelAsync_DuringEdit_RecordsOnlyOnceTheWorkIsAtRest,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorCancelAsyncTests,CancelAsync_DuringEdit_ReportsNoMoment,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorCancelAsyncTests,CancelAsync_DuringPrepare_LetsTheCopyFinishThenCancelsBeforePlan,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorCancelAsyncTests,CancelAsync_FinishedRun_Refused,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorCancelAsyncTests,CancelAsync_LandStarted_Refused,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorCancelAsyncTests,CancelAsync_NoSuchRun_ReturnsNull,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorCancelAsyncTests,CancelAsync_PausedRun_CancelsFromPausedAndClosesTheDraft,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorCancelAsyncTests,CancelAsync_QueuedRun_NeverStartsIt,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorCancelAsyncTests,CancelAsync_ResolveInFrontOfAResumedLand_FindsTheUnrecordedPullRequestAndClosesIt,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorCancelAsyncTests,CancelAsync_ResumedLandAndTheLookupRefused_CancelsAndSaysItCouldNotCheck,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorCancelAsyncTests,CancelAsync_ResumedLandWaitingAtItsTrial_CancelsAndClosesThePullRequest,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorCancelAsyncTests,CancelAsync_ResumedLandWithAnUnrecordedPullRequest_FindsItByBranchAndClosesIt,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorCancelAsyncTests,CancelAsync_RunStuckBetweenSteps_EndsItSoItCanBeDiscarded,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorCancelAsyncTests,CancelAsync_StepFailsWhileTheCancelWaits_RefusedAndKeepsTheFailure,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorCancelAsyncTests,CancelAsync_WaitingAtADecide_CancelsTheRun,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorCancelAsyncTests,CancelAsync_WaitingAtAnApprove_CancelsTheGate,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorCancelAsyncTests,CancelAsync_WaitingAtAnApprove_RecordsCancelFromWaiting,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorCancelAsyncTests,CancelAsync_WhileACancelIsFinishing_RefusesTheSecond,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorCancelAsyncTests,CancelAsync_WhileAnAllowedVersionIsReadAtTheEndOfARound_CancelsWithoutCallingItUnreadable,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorCancelAsyncTests,CancelAsync_WhileLockedFilesAreReadAtTheEndOfARound_LogsNoError,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorCancelAsyncTests,CancelAsync_WhileTheDraftOpens_LetsItOpenThenClosesIt,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorCancelAsyncTests,CancelAsync_WorkStillRunningAfterTheWait_AnswersAtOnceAndCancelsLater,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorCancelAsyncTests,RetryAsync_WhileACancelIsFinishing_Refuses,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorDiscardAsyncTests,DiscardAsync_ACancelHoldsTheSlot_Refuses,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorDiscardAsyncTests,DiscardAsync_AfterRestart_ReleasesStoredWorkingCopy,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorDiscardAsyncTests,DiscardAsync_AMergeHoldsTheSlot_Refuses,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorDiscardAsyncTests,DiscardAsync_AnAnswerHoldsTheSlot_Refuses,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorDiscardAsyncTests,DiscardAsync_AnotherRunOfTheCardEnded_StillMovesTheCard,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorDiscardAsyncTests,DiscardAsync_AnotherRunOfTheCardUnderWay_LeavesTheCard,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorDiscardAsyncTests,DiscardAsync_AStandInThrows_CarriesOnAndForgets,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorDiscardAsyncTests,DiscardAsync_CardGitHubNoLongerHas_MovesNothingAndForgets,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorDiscardAsyncTests,DiscardAsync_CardOnAnotherBoard_MovesItBackOnThatBoard,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorDiscardAsyncTests,DiscardAsync_CardRefusesTheLine_StillForgetsTheRun,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorDiscardAsyncTests,DiscardAsync_CardWithNoIssue_WritesNoLine,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorDiscardAsyncTests,DiscardAsync_CloseFails_KeepsTheRun,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorDiscardAsyncTests,DiscardAsync_FailedRunWithNoPullRequest_DeletesTheBranchAndAsksNoPullRequest,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorDiscardAsyncTests,DiscardAsync_FailureRecordedButPassUnwinding_WaitsForThePass,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorDiscardAsyncTests,DiscardAsync_FinishedRun_ForgetsEventHub,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorDiscardAsyncTests,DiscardAsync_FinishedRunWithAnOpenPullRequest_ClosesDeletesMovesAndForgets,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorDiscardAsyncTests,DiscardAsync_HostUnreachable_KeepsTheRun,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorDiscardAsyncTests,DiscardAsync_LocalOnly_ForgetsTheRunAndLeavesGitHubAlone,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorDiscardAsyncTests,DiscardAsync_MergedPullRequest_TouchesNothingPublishedAndStillForgets,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorDiscardAsyncTests,DiscardAsync_NoCardOrNoStartingColumn_NeverMovesTheBoard,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorDiscardAsyncTests,DiscardAsync_NoWorkingCopy_ReleasesNothing,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorDiscardAsyncTests,DiscardAsync_PullRequestAlreadyClosed_DeletesAndMovesWithoutClosing,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorDiscardAsyncTests,DiscardAsync_PullRequestGoneFromGitHub_ClearsTheRun,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorDiscardAsyncTests,DiscardAsync_RunHoldingTheQueue_StartsTheQueuedRun,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorDiscardAsyncTests,DiscardAsync_StateUnreadable_UndoesNothingAndKeepsTheRun,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorDiscardAsyncTests,DiscardAsync_ToolStopsDuringTheUndo_KeepsTheRun,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorDiscardAsyncTests,DiscardAsync_WaitingAtAPersonsStep_RefusesAndKeepsTheRun,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorDiscardAsyncTests,DiscardAsync_WorkingAtCheck_RefusesAndKeepsTheRun,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorDisposeTests,Dispose_JustAfterLanding_RecordsTheLandingAndItsPullRequest,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorDisposeTests,Dispose_LandingInFlight_InterruptsRunWithoutReportingIt,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorDisposeTests,Dispose_StepFinishesAfterIt_InterruptsTheNextBeforeItBegins,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorDisposeTests,Dispose_StepInFlight_InterruptsRunWithoutReportingIt,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorDisposeTests,Dispose_StepWaitingOnItsToken_InterruptsWithTheStoppingSentence,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorDisposeTests,Dispose_TrialInFlight_InterruptsLandWithoutReportingIt,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorDisposeTests,Dispose_TrialInFlight_RetryRunsTheTrialAgainAndLands,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorDisposeTests,Dispose_WhileADecisionIsAnswered_AppliesTheChoiceAndInterruptsTheNextStep,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorDisposeTests,Dispose_WhilePrepareCopies_RecordsInterruptOnThePrepareStep,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorDisposeTests,Dispose_WhileTheBriefIsBuiltBeforeAnAgentsStep_InterruptsItBeforeItBegan,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorDisposeTests,Dispose_WhileTheBriefIsBuiltBeforeAPersonsStep_MarksItReachedAndAnswerable,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorDisposeTests,Dispose_WhileTheStartingPointIsRead_InterruptsTheStepBeforeItBegan,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorEndInterruptedRunsAsyncTests,EndInterruptedRunsAsync_Always_ClosesEveryTranscript,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorEndInterruptedRunsAsyncTests,EndInterruptedRunsAsync_Always_SweepsAllButTheStoredFolders,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorEndInterruptedRunsAsyncTests,EndInterruptedRunsAsync_EmptyStore_DoesNothing,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorEndInterruptedRunsAsyncTests,EndInterruptedRunsAsync_FinishedRun_LeavesItUnchanged,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorEndInterruptedRunsAsyncTests,EndInterruptedRunsAsync_GitHubSlow_ReturnsBeforeTheRebuildEnds,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorEndInterruptedRunsAsyncTests,EndInterruptedRunsAsync_JudgeThatThrowsWhileRemovingFolders_StillEndsTheRuns,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorEndInterruptedRunsAsyncTests,EndInterruptedRunsAsync_PausedRun_LeavesItPausedAndStartsNothing,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorEndInterruptedRunsAsyncTests,EndInterruptedRunsAsync_PersonsStep_IsLeftWaitingAndReachedWithNoMove,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorEndInterruptedRunsAsyncTests,EndInterruptedRunsAsync_PrepareFailed_KeepsItsSentence,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorEndInterruptedRunsAsyncTests,EndInterruptedRunsAsync_QueuedRunAndHeldQueue_LeavesItQueued,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorEndInterruptedRunsAsyncTests,EndInterruptedRunsAsync_QueuedRunWithRoom_StartsIt,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorEndInterruptedRunsAsyncTests,EndInterruptedRunsAsync_QueuedRunWithRoom_SweepsBeforeStartingIt,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorEndInterruptedRunsAsyncTests,EndInterruptedRunsAsync_RefusedStart_InterruptsTheWaitingStep,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorEndInterruptedRunsAsyncTests,EndInterruptedRunsAsync_RunHoldingADraft_LeavesItOpenAndRebuildsItAsInterrupted,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorEndInterruptedRunsAsyncTests,EndInterruptedRunsAsync_RunTwice_ChangesNothingTheSecondTimeAndStartsNoStep,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorEndInterruptedRunsAsyncTests,EndInterruptedRunsAsync_RunWaitingForAPersonAndAQueuedRun_LeavesItQueued,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorEndInterruptedRunsAsyncTests,EndInterruptedRunsAsync_StepRunning_InterruptsItAndLeavesTheRestWaiting,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorEndInterruptedRunsAsyncTests,EndInterruptedRunsAsync_StoppedBeforeALoopsDecide_MarksItReachedAndItCanBeAnswered,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorEndInterruptedRunsAsyncTests,EndInterruptedRunsAsync_StoppedBeforeLand_InterruptsItAndRetryRunsTheTrialAgain,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorEndInterruptedRunsAsyncTests,EndInterruptedRunsAsync_StoppedBetweenTwoSteps_InterruptsTheNextStep,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorEndInterruptedRunsAsyncTests,EndInterruptedRunsAsync_SweepPastTheLimit_GoesOn,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorEndInterruptedRunsAsyncTests,EndInterruptedRunsAsync_SweepThrows_StillStartsQueuedRuns,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorEndInterruptedRunsAsyncTests,EndInterruptedRunsAsync_UnfinishedJudgeSession_DropsItAndRemovesLeftoverFolders,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorJudgeTests,CancelAsync_DuringAnAfterSuccessSession_IsRefused,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorJudgeTests,CancelAsync_DuringARoundSession_StopsTheSessionAndCancelsTheRun,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorJudgeTests,DiscardAsync_DuringAnAfterSuccessSession_StopsItAndDiscards,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorJudgeTests,MergeAsync_DuringAnAfterSuccessSession_StopsItAndMerges,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorJudgeTests,RetryAsync_DuringAnAfterFailureSession_StopsItAndRetries,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorJudgeTests,StartAsync_AllowanceEnding_RunsNoJudgeSession,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorJudgeTests,StartAsync_AnAgentThisToolCannotRun_StoresNoJudgeAndStillStarts,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorJudgeTests,StartAsync_AnAnsweredPauseBeforeLand_RunsTheBeforeLandSessionAgain,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorJudgeTests,StartAsync_AskPersonPauseThenResume_BringsTheSamePauseBack,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorJudgeTests,StartAsync_AtLandAConflictingTrialAQuestionAndAHeldFile_AreOnePause,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorJudgeTests,StartAsync_CancelledRun_RunsNoJudgeSession,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorJudgeTests,StartAsync_CheckAsksForAFix_RunsOneSessionBeforeTheFix,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorJudgeTests,StartAsync_ConflictingTrial_RunsOneLandRoundSessionAfterItsChangeIsWritten,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorJudgeTests,StartAsync_DiscardedRun_RunsNoEndOfRunJudgeSession,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorJudgeTests,StartAsync_FailureAtPrepare_RunsNoJudgeSession,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorJudgeTests,StartAsync_InterruptedRun_RunsNoJudgeSession,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorJudgeTests,StartAsync_JudgeDecisionOverAReviewFix_ContinueWithoutResolutionNamesTheLeftFindings,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorJudgeTests,StartAsync_JudgeThatFails_StillPausesForAHeldFile,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorJudgeTests,StartAsync_JudgeThatThrows_TheRunStillFinishes,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorJudgeTests,StartAsync_JudgeThatThrowsAtEachMoment_TheRunCarriesOnAsWithoutAJudge,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorJudgeTests,StartAsync_LandContinuedWithoutResolution_RunsOneBeforeLandSessionAndNoTrial,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorJudgeTests,StartAsync_LandCouldNotPublish_RunsOneAfterFailureSession,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorJudgeTests,StartAsync_LockedFileHeldBeforeLand_RunsNoBeforeLandSessionUntilAllowed,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorJudgeTests,StartAsync_PlanEditAndPlanReviewWithoutABound_RunNoSessionAfterARound,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorJudgeTests,StartAsync_ReviewAsksForAnotherRound_RunsOneSessionBeforeTheFix,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorJudgeTests,StartAsync_ReviewAsksThePerson_RunsOneSessionBeforeTheDecisionIsReached,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorJudgeTests,StartAsync_ReviewHeldALockedFileAndAsked_ContinueWithoutResolutionEndsTheReviewLoop,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorJudgeTests,StartAsync_ReviewPassesDirectlyBeforeLand_RunsNoRoundSessionAfterItAndOneBeforeLand,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorJudgeTests,StartAsync_RunWithAJudge_RecordsThePickAndJudgesAtLandAndSuccess,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorJudgeTests,StartAsync_RunWithAJudgeEffort_StoresTheEffortOnTheRun,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorJudgeTests,StartAsync_RunWithNoJudgePick_RunsNoJudgeSession,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorJudgeTests,StartAsync_SilentStepStopped_RunsNoJudgeSession,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorJudgeTests,StartAsync_StepFails_RunsOneAfterFailureSession,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorMergeAsyncTests,MergeAsync_ADiscardHoldsTheSlot_Refuses,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorMergeAsyncTests,MergeAsync_AlreadyMergedOnGitHub_FinishesWithoutMergingAgain,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorMergeAsyncTests,MergeAsync_FinishedRun_MergesReportsAndDiscards,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorMergeAsyncTests,MergeAsync_FinishedRunWithACard_DiscardsWithoutUndoingAnything,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorMergeAsyncTests,MergeAsync_GitHubRefuses_LeavesRunAlone,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorMergeAsyncTests,MergeAsync_GitHubRefusesForAConflict_SaysSo,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorMergeAsyncTests,MergeAsync_GitHubRefusesForAnotherReason_DoesNotCallItAConflict,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorMergeAsyncTests,MergeAsync_NoSuchRun_ReturnsNull,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorMergeAsyncTests,MergeAsync_PassStillUnwinding_WaitsForItThenMerges,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorMergeAsyncTests,MergeAsync_PassStillUnwindingAfterTheWait_RefusesAndMergesNothing,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorMergeAsyncTests,MergeAsync_Refusals_ReturnsItsSentenceAndKeepsTheRun,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorMergeAsyncTests,MergeAsync_ReporterReturnsASentence_CarriesItAsTheNotice,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorMergeAsyncTests,MergeAsync_WaitGivenUp_RefusesAtOnceAndMergesNothing,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorOneWriteTests,AnswerAsync_AnswerThatCannotBeApplied_LeavesTheRunWaiting,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorOneWriteTests,AnswerAsync_CheckAnswerAndItsSteps_AreOneWrite,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorOneWriteTests,AnswerAsync_LandAnswerAndItsSteps_AreOneWrite,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorOneWriteTests,AnswerAsync_ReviewAnswerAndItsSteps_AreOneWrite,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorOneWriteTests,StartAsync_CheckEndingAndItsFix_AreOneWrite,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorOneWriteTests,StartAsync_CheckEndingThatCannotBeApplied_FailsWithoutAHalfMove,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorOneWriteTests,StartAsync_ResolveEndingAndItsCheck_AreOneWrite,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorOneWriteTests,StartAsync_ReviewEndingAndItsFix_AreOneWrite,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorOneWriteTests,StartAsync_TrialMergeChangeThatCannotBeApplied_FailsAtLand,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorPicksTests,StartAsync_AfterADecisionAndARetry_KeepsTheStoredPicks,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorPicksTests,StartAsync_SignedIn_StoresTheLogin,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorPicksTests,StartAsync_SignInUnreadable_StartsWithNoLogin,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorQueueTests,Queue_LookedAtAgain_ReadsAnInterruptedRunsMovesOnce,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorQueueTests,Queue_RunPausedAtADecision_KeepsItsPlace,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorQueueTests,ReleaseQueue_Always_StampsTheReleaseFromTheCoordinatorsClock,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorQueueTests,ReleaseQueue_AnotherRunRunsOutAfterIt_HoldsTheQueueAgain,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorQueueTests,ReleaseQueue_HeldQueue_StartsTheQueuedRun,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorQueueTests,ReleaseQueue_NothingHeld_ReturnsFalse,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorQueueTests,ReleaseQueue_SameRunRunsOutAgainAfterARetry_HoldsTheQueueAgain,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorQueueTests,StartAsync_Always_StampsTheRunFromTheCoordinatorsClock,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorResumeAsyncTests,ResumeAsync_NotPaused_Refuses,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorResumeAsyncTests,ResumeAsync_RefusedResumeMove_RefusesAndStaysPaused,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorResumeAsyncTests,ResumeAsync_RunPausedAtADecision_RepeatsNoJudgeSession,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorResumeAsyncTests,ResumeAsync_UnknownRun_ReturnsNull,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorResumeAsyncTests,ResumeAsync_WaitingAtADecision_Refuses,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorRetryAsyncTests,RetryAsync_CancelledDecision_WaitsForAnAnswerAgain,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorRetryAsyncTests,RetryAsync_EarlierReviewerSucceededAndLaterFailed_GoesBackToTheRoundsLastCommit,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorRetryAsyncTests,RetryAsync_EndedRun_ReportsStartedAndReopensTheTranscript,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorRetryAsyncTests,RetryAsync_EveryPlaceTaken_StartsAnyway,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorRetryAsyncTests,RetryAsync_FailedCheck_RetriesAtTheCheckAndLeavesTheEditAlone,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorRetryAsyncTests,RetryAsync_FailedFixTheReviewLoopAdded_KeepsItsOriginAndRound,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorRetryAsyncTests,RetryAsync_FailedLand_LandsWithoutRunningAnAgentStep,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorRetryAsyncTests,RetryAsync_FailedLandThatStarted_TriesTheTrialAndLands,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorRetryAsyncTests,RetryAsync_FailedLandThatStartedAndConflicts_InsertsAResolveWithLandsMovesReadBack,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorRetryAsyncTests,RetryAsync_FailedLandWhoseTrialCouldNotFetch_TriesTheTrialAgain,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorRetryAsyncTests,RetryAsync_FailedLandWhoseTrialCouldNotFetchTwice_StillTriesTheTrialAgain,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorRetryAsyncTests,RetryAsync_FailedLandWithAPullRequest_HandsTheSameNumberToLand,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorRetryAsyncTests,RetryAsync_FailurePassStillUnwinding_WaitsForItThenRetries,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorRetryAsyncTests,RetryAsync_FirstStepAfterPrepare_OpensNoDraft,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorRetryAsyncTests,RetryAsync_FolderLeftWithoutGit_RefusesAsGone,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorRetryAsyncTests,RetryAsync_LandCouldNotPublishAgain_RunsNoSecondBeforeLandAndASecondAfterFailure,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorRetryAsyncTests,RetryAsync_LaterStepAfterAPush_OpensTheDraft,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorRetryAsyncTests,RetryAsync_OutsideCardEditedSinceItWasAllowed_StopsWithTheRunTheCardAgainSentence,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorRetryAsyncTests,RetryAsync_OutsideCardEndedByDrop_StopsTheSameWayAndAsksNothing,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorRetryAsyncTests,RetryAsync_PassStillUnwindingAfterTheWait_RefusesWithTheStillStoppingSentence,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorRetryAsyncTests,RetryAsync_PausedRun_Refuses,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorRetryAsyncTests,RetryAsync_ReadingHeadFails_RefusesWithoutMoving,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorRetryAsyncTests,RetryAsync_Refusals_ReturnsItsSentence,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorRetryAsyncTests,RetryAsync_RefusedRetryMove_RefusesWithoutRetrying,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorRetryAsyncTests,RetryAsync_ReopenRefused_RetriesAnyway,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorRetryAsyncTests,RetryAsync_RetriedReviewAtTheBound_AddsTheDecisionAsIfItNeverStopped,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorRetryAsyncTests,RetryAsync_RunCancelledWhilePaused_ReturnsToItsDecision,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorRetryAsyncTests,RetryAsync_RunCancelledWithAHeldFile_ClosesItsDraftAndPublishesNothing,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorRetryAsyncTests,RetryAsync_RunWithAPullRequest_ReopensIt,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorRetryAsyncTests,RetryAsync_RunWithoutAPullRequest_ReopensNothing,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorRetryAsyncTests,RetryAsync_StepCancelledBeforeItBegan_RunsItWithoutGoingBack,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorRetryAsyncTests,RetryAsync_StepThatHoldsAFileAndFails_PushesItAndClosesTheDraft,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorRetryAsyncTests,RetryAsync_UnknownRun_ReturnsNull,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorRetryAsyncTests,RetryAsync_WaitGivenUp_RefusesAtOnceAndRetriesNothing,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorReviewCommentTests,RetryAsync_AfterTheCommentFailed_PostsNoSecondComment,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorReviewCommentTests,RetryAsync_AfterTheCommentPosted_PostsNoSecondComment,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorReviewCommentTests,RetryAsync_ALandRunAgainWithARecord_PostsNoSecondComment,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorReviewCommentTests,StartAsync_ACancelledRun_PostsNothing,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorReviewCommentTests,StartAsync_AFailedRun_PostsNothing,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorReviewCommentTests,StartAsync_ARunLandToldThereWasNothingToPublish_PostsNothing,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorReviewCommentTests,StartAsync_ARunWhoseCommentPostedOrWasRefused_LeavesItsLastDescriptionPointingOrQuoting,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorReviewCommentTests,StartAsync_ARunWithABlock_PostsOneCommentWithARowPerFinding,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorReviewCommentTests,StartAsync_ARunWithNoReviewBlock_PostsNothing,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorStartAsyncAgentsTests,StartAsync_ChosenEfforts_StampedOnEveryWritingAndReviewingStep,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorStartAsyncAgentsTests,StartAsync_JudgeAgentThisToolCannotRun_LogsAWarningAndStartsWithoutAJudge,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorStartAsyncAgentsTests,StartAsync_NoReviewerNamedAndASecondReviewerNamed_StoresTheOtherAgentAndTheNamedSecond,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorStartAsyncAllowanceTests,StartAsync_StepRunsOutOfAllowance_RecordsItAndDoesNotTellTheBoard,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorStartAsyncAllowanceTests,StartAsync_StepRunsOutOfAllowanceAfterTheDraftOpened_LeavesItOpenAndSaysSo,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorStartAsyncBlockCheckTests,StartAsync_CheckLeavesFiles_StoresThemOnItsStep,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorStartAsyncBlockCheckTests,StartAsync_CheckPauseBeforeTheFirstReview_RebuildsTheDraftWithTheReason,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorStartAsyncBlockCheckTests,StartAsync_CheckSaysBlocked_WaitsAtADecideWithoutAFix,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorStartAsyncBlockCheckTests,StartAsync_StepFailsLeavingFiles_StoresThemOnItsStep,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorStartAsyncCompactionTests,StartAsync_ChosenPoints_StampedOnWriterAndReviewerSteps,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorStartAsyncCompactionTests,StartAsync_NoPointsChosen_LeavesTheHarnessSettingOnEveryStepAndPick,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorStartAsyncCompactionTests,StartAsync_PointOutsideTheRange_IsRefusedBeforeARunIsStored,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorStartAsyncDraftTests,StartAsync_CloseRefusedAfterTheReviewFailed_StillRebuildsTheDescription,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorStartAsyncDraftTests,StartAsync_DraftAlreadyOpen_AdoptsItInsteadOfOpeningAnother,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorStartAsyncDraftTests,StartAsync_DraftAlreadyOpenAndBodyUpdateRefused_StillHoldsItsNumber,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorStartAsyncDraftTests,StartAsync_DraftOpenRefused_RunCarriesOnAndTriesAgain,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorStartAsyncDraftTests,StartAsync_FirstPushedStepFailsWithACommit_OpensTheDraftThenClosesItAsFailed,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorStartAsyncDraftTests,StartAsync_FirstStepFailsWithNoCommit_OpensNoDraftAndLogsNoWarning,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorStartAsyncDraftTests,StartAsync_FixFailsAfterARevise_KeepsTheReviewInTheDescription,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorStartAsyncDraftTests,StartAsync_LandingFailsAfterTheDraftOpened_LeavesTheDraftOpen,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorStartAsyncDraftTests,StartAsync_LandingFailsAfterTheDraftOpened_RebuildsTheDescriptionAsFailed,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorStartAsyncDraftTests,StartAsync_LookingForADraftRefused_OpensNoneAndCarriesOn,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorStartAsyncDraftTests,StartAsync_ReviewFailsAfterTheDraftOpened_RebuildsTheDescriptionWithItsSentence,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorStartAsyncDraftTests,StartAsync_RunWithAnApprove_OpensADraftAndKeepsItWhileItWaits,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorStartAsyncDraftTests,StartAsync_RunWithAReview_OpensTheDraftAfterItsFirstStep,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorStartAsyncDraftTests,StartAsync_RunWithNoReviewOrApprove_OpensTheDraftAfterItsFirstStepAndFinishesTheRun,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorStartAsyncDraftTests,StartAsync_StepFailsAfterTheDraftOpened_ClosesItAndSaysSo,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorStartAsyncDraftTests,StartAsync_StepFailsBeforeTheDraftOpened_OpensNothing,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorStartAsyncDraftTests,StartAsync_StepFailsWhileTheToolStops_LeavesTheDescriptionAlone,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorStartAsyncDraftTests,StartAsync_StepsAfterTheDraft_RefreshItsDescription,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorStartAsyncDraftTests,StartAsync_ToolStopsAfterTheDraftOpened_SaysItWasLeftOpen,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorStartAsyncLandTests,StartAsync_ALandReviewerWithAFinding_RunsOneFixAndACheckThenLandsWithoutASecondReview,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorStartAsyncLandTests,StartAsync_ConflictAfterThreeResolves_WaitsAtADecideBeforeLand,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorStartAsyncLandTests,StartAsync_ExhaustiveResolveWithACleanTrial_RunsTheLandReviewersSideBySideThenLands,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorStartAsyncLandTests,StartAsync_LandedRun_RebuildsTheRunBlockWithTheLandingStepDone,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorStartAsyncLandTests,StartAsync_LandFailsHoldingAPullRequest_KeepsItsNumber,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorStartAsyncLandTests,StartAsync_NothingToPublishWithADraft_RebuildsTheClosedDraftAsFinished,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorStartAsyncLevelTests,StartAsync_LevelGivenOrNot_KeepsTheLevelThePersonPicked,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorStartAsyncLevelTests,StartAsync_LevelThroughADecisionAndARetry_KeepsIt,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorStartAsyncLevelTests,StartAsync_UnknownLevel_IsRefused,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorStartAsyncLimitsTests,StartAsync_DraftUpkeepRunsOutOfTime_TheWalkGoesOn,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorStartAsyncLimitsTests,StartAsync_LimitSetBelowOne_UsesTheDefault,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorStartAsyncLimitsTests,StartAsync_PrepareRunsOutOfTime_FailsItWithASentence,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorStartAsyncMovesTests,StartAsync_BriefThrowsWhileTheToolRuns_RecordsFailFromWaiting,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorStartAsyncMovesTests,StartAsync_CheckFailsWithNoRoundsLeft_RecordsRequestFixAndWaitsAtADecide,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorStartAsyncMovesTests,StartAsync_CheckFailsWithRoundsLeft_RecordsRequestFix,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorStartAsyncMovesTests,StartAsync_EarlierRunsOfTheCardOnTheBoard_KeepsTheEarliestStartingColumn,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorStartAsyncMovesTests,StartAsync_EveryStepSucceeds_RecordsEveryMoveInOrder,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorStartAsyncMovesTests,StartAsync_LandedCommitCannotBeRead_RecordsTheLandingWithoutIt,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorStartAsyncMovesTests,StartAsync_PrepareFails_RecordsFailOnTheRunningPrepare,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorStartAsyncMovesTests,StartAsync_ReviewAsksForFixes_RecordsFinish,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorStartAsyncMovesTests,StartAsync_StepEndsBadly_RecordsStartThenFail,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorStartAsyncOutsideCardTests,StartAsync_DraftCard_AsksNothing,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorStartAsyncOutsideCardTests,StartAsync_OutsideWrittenCard_StoresTheTextAgentsAreHanded,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorStartAsyncOutsideCardTests,StartAsync_OutsideWrittenCard_WaitsAtAnOutsideCardPauseAndStartsNoAgentOrJudge,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorStartAsyncOutsideCardTests,StartAsync_OutsideWrittenCardAllowed_FirstStepsBriefHasTheStoredText,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorStartAsyncOutsideCardTests,StartAsync_TrustedWriter_AsksNothing,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorStartAsyncPowerTests,StartAsync_MachineSleptDuringAStep_SaysSoInItsSentence,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorStartAsyncPowerTests,StartAsync_MachineSleptThroughTheSilence_DoesNotStop,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorStartAsyncPowerTests,StartAsync_StepFailsAfterTheMachineSlept_SaysSoInItsSentence,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorStartAsyncProfileTests,StartAsync_AProfileChangedAfterStart_KeepsTheRunsValuesThroughItsRetry,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorStartAsyncProfileTests,StartAsync_AProfileValueTheToolCannotRun_RefusesWithTheProfileNamed,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorStartAsyncProfileTests,StartAsync_AProfileWithAJudgeAndLimits_RecordsWhereEachCameFrom,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorStartAsyncProfileTests,StartAsync_ATeamProfileWithAnOverride_StoresTheProfileAndEachSource,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorStartAsyncQueueTests,StartAsync_FirstRunEnds_StartsTheQueuedRun,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorStartAsyncQueueTests,StartAsync_LimitRaisedWhileRunsWait_StartsThem,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorStartAsyncQueueTests,StartAsync_LimitReached_RecordsTheRunAsQueued,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorStartAsyncQueueTests,StartAsync_ManyAtOnceWithShortSteps_NeverGoesOverTheLimitAndStrandsNone,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorStartAsyncQueueTests,StartAsync_ManyAtOnceWithStepsHeld_StartsTheLimitAndQueuesTheRest,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorStartAsyncQueueTests,StartAsync_QueuedRunBesideFreeSlots_StartsBothRatherThanWaitingForARunToEnd,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorStartAsyncQueueTests,StartAsync_QueueHeld_QueuesEvenWithRoom,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorStartAsyncQueueTests,StartAsync_RoomToStart_StartsAtOnce,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorStartAsyncQueueTests,StartAsync_RunWaitingForAPersonIsCancelled_StartsTheQueuedRun,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorStartAsyncQueueTests,StartAsync_StepFails_StartsTheQueuedRun,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorStartAsyncQueueTests,StartAsync_StepRunsOutOfAllowance_HoldsTheQueue,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorStartAsyncQueueTests,StartAsync_TwoRunsQueued_ListsAndStartsTheLongestWaitingFirst,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorStartAsyncReviewLoopTests,StartAsync_FirstReviewRaisesAFlag_WaitsAtADecideAtRoundZero,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorStartAsyncReviewLoopTests,StartAsync_LoopLimitsInTheSettings_AreCopiedOntoTheRunsSteps,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorStartAsyncReviewLoopTests,StartAsync_ReviewFinishes_StoresItsVerdictOnTheStep,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorStartAsyncReviewLoopTests,StartAsync_ReviewFixReview_LedgerFollowsEachAnswerAcrossARestart,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorStartAsyncReviewLoopTests,StartAsync_ReviewRaisesAFlag_InsertsADecideAndWaits,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorStartAsyncReviewPairTests,CancelAsync_WhileBothReviewersRun_CancelsBoth,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorStartAsyncReviewPairTests,Dispose_OneReviewerHasEndedWhileTheOtherRuns_InterruptsBothWithoutSealingItsWords,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorStartAsyncReviewPairTests,EndInterruptedRunsAsync_BothReviewersRan_InterruptsBothInOneWrite,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorStartAsyncReviewPairTests,RetryAsync_APairThatSucceeds_RunsOneJudgeSessionAfterThePairWrite,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorStartAsyncReviewPairTests,RetryAsync_AReviewerGoesSilent_TheOtherRunsToItsEndAndBothAreRecorded,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorStartAsyncReviewPairTests,RetryAsync_AReviewerLeftAFile_TheRoundCommitsItApartOnItsLaterReviewerOnce,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorStartAsyncReviewPairTests,RetryAsync_BothReviewersFlag_OneDecisionCarriesBothQuestions,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorStartAsyncReviewPairTests,RetryAsync_OneFailsAndTheOtherFlags_RetryReachesTheFlagsDecision,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorStartAsyncReviewPairTests,RetryAsync_OneReviewerEndsWhileTheOtherRuns_StaysRunningWithNoEndingWritten,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorStartAsyncReviewPairTests,RetryAsync_OneReviewerFails_RunsOnlyTheFailedOneAgain,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorStartAsyncReviewPairTests,RetryAsync_StoppedBeforeThePairStarted_RetriesTheInterruptedReviewerAndStartsItsPartner,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorStartAsyncReviewPairTests,RetryAsync_TheEarlierReviewerRunsOutOfAllowance_HoldsTheQueue,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorStartAsyncReviewPairTests,RetryAsync_TheFirstReviewerFlags_ItsDecisionWaitsUntilTheSecondHasEnded,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorStartAsyncReviewPairTests,RetryAsync_TheLaterReviewerRunsOutOfAllowance_HoldsTheQueue,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorStartAsyncReviewPairTests,RetryAsync_TwoReviewers_BothRunBeforeEitherEnds,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorStartAsyncSecondReviewerTests,StartAsync_OnlyTheSecondReviewerFlags_AsksOneQuestionThatNamesIt,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorStartAsyncSilenceTests,StartAsync_AgentSilentPastTheNote_NotesItAndSpeakingClearsIt,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorStartAsyncSilenceTests,StartAsync_AgentSilentPastTheStop_InterruptsTheStep,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorStartAsyncSilenceTests,StartAsync_SilenceWatchOff_NeverStops,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorStartAsyncSilenceTests,StartAsync_SilentStepStopped_StartsTheQueuedRun,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorStartAsyncSilenceTests,StartAsync_StepThrowsAfterASilence_KeepsItsFailureSentence,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorStartAsyncValidationTests,StartAsync_AgentThatCannotRun_RefusedBeforeAnyAgentIsAsked,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorStartAsyncValidationTests,StartAsync_FirstGateRightAfterPrepare_RefusedBeforeStoring,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorStartAsyncValidationTests,StartAsync_ListWithAReviewBeforeTheCheck_RunsTheBlockCheckFirst,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorStartAsyncValidationTests,StartAsync_StartRefusedOnALiveRun_LogsAnErrorAndClosesTheTranscript,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorStartAsyncWalkTests,AnswerAsync_AtALandDecision_LogsWhatTheAnswerDid,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorStartAsyncWalkTests,StartAsync_DefaultWorkflow_CarriesDefaultList,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorStartAsyncWalkTests,StartAsync_EachEnding_TellsTheBoardItsMoments,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorStartAsyncWalkTests,StartAsync_EveryStepSucceeds_FinishesWithPullRequest,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorStartAsyncWalkTests,StartAsync_ExplicitChoice_StampedAsGiven,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorStartAsyncWalkTests,StartAsync_LandingFails_FailsRun,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorStartAsyncWalkTests,StartAsync_ListWithAnApprove_StopsThereWaitingAndIdle,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorStartAsyncWalkTests,StartAsync_RequestNamesTheStartingColumn_CopiesItOntoTheRun,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorStartAsyncWalkTests,StartAsync_RunEnds_ClosesEventHub,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorStartAsyncWalkTests,StartAsync_StepEnds_RecordsItsCommitAndSession,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorStartAsyncWalkTests,StartAsync_WorkThrowsAfterAReviseIsWritten_RetryRunsTheFix,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorStartAsyncWalkTests,StartAsync_WorkThrowsOutsideAStep_FailsTheStepItRestsOn,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorWordsAsyncTests,WordsAsync_CommitWithoutFile_SkipsTheStep,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorWordsAsyncTests,WordsAsync_NoSuchRun_ReturnsNull,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorWordsAsyncTests,WordsAsync_OneReadFails_LosesOnlyItsStep,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorWordsAsyncTests,WordsAsync_RunWithoutWorkingCopy_ReturnsEmpty,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorWordsAsyncTests,WordsAsync_StepsWithFiles_ReturnsEachStepsWordsInOrder,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorWriterSlotTests,WithWriterSlotAsync_EachButtonWhileAnAnswerHoldsTheRun_SaysTheOneBusySentence,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorWriterSlotTests,WithWriterSlotAsync_EveryButtonOnTheCoordinator_IsInTheBusyTheory,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncAgentTests,RunAsync_RunAndStepChooseAnAgent_SendsTheChosenOneThePrompt,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncAgentTests,RunAsync_StepChoice_ReachesTheRequestAndTheRecord,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncAgentTests,RunAsync_StepCompactAt_ReachesTheRequest,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncAskedAgainTests,RunAsync_CheckAskedAgain_LogsTheAskAndHowItEnded,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncAskedAgainTests,RunAsync_CheckAskedAgain_PublishesBothRunsUnderTheSameStep,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncAskedAgainTests,RunAsync_CheckAskedAgain_RecordsOneCostWithTheSumOfBothRuns,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncAskedAgainTests,RunAsync_CheckCancelledAsItFinishes_IsNotAskedAgain,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncAskedAgainTests,RunAsync_CheckFailsOrIsBlockedOnTheSecondAsk_KeepsThatAnswerAndSaysSo,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncAskedAgainTests,RunAsync_CheckPressedAFailureButNoAnswer_KeepsTheFailureWhenTheAnswerComesOnTheSecondAsk,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncAskedAgainTests,RunAsync_CheckPressesThenEndsFailedOrTimedOutOnTheSecondAsk_StaysFailed,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncAskedAgainTests,RunAsync_EndsWithoutItsAnswerAndCannotBeAsked_IsNotAskedAgain,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncAskedAgainTests,RunAsync_PlanEditOrFixThatPressesNothing_IsNeverAskedAgain,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncAskedAgainTests,RunAsync_PressesNothingOnTheSecondAskEither_FailsAfterTwoRequests,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncAskedAgainTests,RunAsync_ReviewAskedAgain_SendsTheSamePointOnBothLaunches,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncAskedAgainTests,RunAsync_ReviewPressedBeforeItEnded_IsNotAskedAgain,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncAskedAgainTests,RunAsync_ReviewPressesOnTheSecondAsk_EndsWithItsVerdictAndSaysSo,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncAskedAgainTests,RunAsync_ReviewTheLoopOwns_FindingsWithoutAVerdictAreNotTheAnswer,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncCheckTests,RunAsync_CheckCommitCannotBeWritten_Fails,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncCheckTests,RunAsync_CheckGivesAVerdict_ReturnsIt,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncCheckTests,RunAsync_CheckGivesNoVerdict_ReturnsNone,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncCheckTests,RunAsync_CheckLeftNoWords_FailsWithoutAskingTheAgent,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncCheckTests,RunAsync_CheckPassesWithAVerifyLine_SaysItBesideThePass,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncCheckTests,RunAsync_CheckPressesFailAndCommitCannotBeWritten_ReturnsNoCheckVerdict,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncCheckTests,RunAsync_CheckPressesFailAndTwoFailures_StoresBothAndTheLedgerHoldsBoth,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncCheckTests,RunAsync_CheckWhoseCommitFails_HandsNoFindingsAndItsFileCarriesThem,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncCheckTests,RunAsync_CheckWithoutButtons_DoesNotRunTheAgent,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncCommitTests,RunAsync_TwoCheckSteps_CommitsEachPosition,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncFixTests,RunAsync_EditAfterAPlanReview_OffersNoFindingButtons,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncFixTests,RunAsync_FixAfterACheck_OffersAnswerFinding,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncFixTests,RunAsync_FixAnswers_HandsThemBack,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncFixTests,RunAsync_FixWhoseWordsCannotBeWritten_StillHandsItsAnswersToTheStore,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncFixTests,RunAsync_FixWithoutButtons_DoesNotRunTheAgent,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncPlanTests,RunAsync_EditStep_SendsThePlanStepsFile,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncResolveTests,RunAsync_LandFixAfterACheck_RunsAsAFixWithoutOpeningTheBaseMerge,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncResolveTests,RunAsync_ResolveAfterAReviewWritesAFlagLine_RaisesNoFlag,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncResolveTests,RunAsync_ResolveAgentThrows_ClosesTheMergeAndRethrows,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncResolveTests,RunAsync_ResolveRunsOutOfTimeAfterTheAgent_ClosesTheMerge,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncReviewTests,RunAsync_ReviewBeforeTheEngineAddressIsKnown_DoesNotRunTheAgent,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncReviewTests,RunAsync_ReviewCommitCannotBeWritten_Fails,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncReviewTests,RunAsync_ReviewFinished_ClosesItsButtons,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncReviewTests,RunAsync_ReviewFinishesWithoutAVerdict_CommitsNoFindings,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncReviewTests,RunAsync_ReviewGivesAVerdict_ReturnsIt,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncReviewTests,RunAsync_ReviewGivesNoVerdict_RecordCarriesTheReason,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncReviewTests,RunAsync_ReviewLeftNoWords_FailsWithoutAskingTheAgent,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncReviewTests,RunAsync_ReviewPressedFindingsThenTimedOut_HandsBackNone,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncReviewTests,RunAsync_ReviewPressedThenTimedOut_Fails,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncReviewTests,RunAsync_ReviewPressesFindings_CommitsThemNumberedInItsWordsFile,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncReviewTests,RunAsync_ReviewPressesFindings_HandsThemBack,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncReviewTests,RunAsync_ReviewRaisesAFlag_ReturnsTheCategoryAndQuestion,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncReviewTests,RunAsync_ReviewWithoutButtons_DoesNotRunTheAgent,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncSecondReviewerTests,RunAsync_SecondReviewer_SeesItsPartnerEndedAndTheCommitShowsBoth,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncSessionTests,RunAsync_AgentCannotStart_PublishesTrouble,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncSessionTests,RunAsync_AgentCannotStart_StillRecordsProgram,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncSessionTests,RunAsync_AgentEvents_PublishedToHub,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncSessionTests,RunAsync_CostCannotBeWritten_LogsOneWarningAndKeepsTheOutcome,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncSessionTests,RunAsync_NoWorkingCopy_CouldNotRun,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncSessionTests,RunAsync_SwitchOn_RecordsTheStepsCost,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncSessionTests,RunAsync_TheCostGate_RecordsOnlyAStartedAgentWhenTheSwitchIsOn,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncThreadTests,RunAsync_AfterADecision_HandsThePersonsAnswerToTheFix,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncThreadTests,RunAsync_AnswerCannotBeRead_WarnsInTheRunnersLogAndRunsOnThePlanAlone,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncThreadTests,RunAsync_SecondReview_SendsTheEarlierReviewsFile,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.BaseMergeTests,MarkersIn_FileContent_NamesOnlyAConflictMarker,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.BaseMergeTests,TrialAsync_NetworkTimeoutSet_FetchesWithIt,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.PersonStepRunnerTests,AnswerAsync_Always_StampsTheFinishedStepFromTheRunnersClock,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.PersonStepRunnerTests,AnswerAsync_NoWorkingCopy_Refuses,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Storage.RunsDatabaseWipeTests,PreviewAsync_CleanFolderNoRunLists_IsNotNamed,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Storage.RunsDatabaseWipeTests,PreviewAsync_CopyOnNoBranch_NamesIt,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Storage.RunsDatabaseWipeTests,PreviewAsync_CopySwitchedToAnotherBranch_NamesIt,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Storage.RunsDatabaseWipeTests,PreviewAsync_FolderAListedRunOwns_IsNotAlsoNamedAsUnlisted,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Storage.RunsDatabaseWipeTests,PreviewAsync_FolderNoRunListsAndGitCannotAnswer_NamesIt,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Storage.RunsDatabaseWipeTests,PreviewAsync_FolderNoRunListsButWithUncommittedChanges_NamesIt,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Storage.RunsDatabaseWipeTests,PreviewAsync_FolderNoRunListsWithCommitsNoRemoteHas_NamesIt,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Storage.RunsDatabaseWipeTests,PreviewAsync_GitCannotAnswer_NamesIt,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Storage.RunsDatabaseWipeTests,PreviewAsync_GitThrows_NamesTheRunAndTheUnlistedFolder,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Storage.RunsDatabaseWipeTests,PreviewAsync_OneGitQuestionFailsWhileTheRestAnswerCleanly_NamesIt,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Storage.RunsDatabaseWipeTests,PreviewAsync_RunWhoseCommitsAreAllPushed_DoesNotNameIt,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Storage.RunsDatabaseWipeTests,PreviewAsync_RunWhoseFolderIsGone_IsNotNamedBecauseThereIsNothingToLose,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Storage.RunsDatabaseWipeTests,PreviewAsync_RunWithAnUnpushedCommit_NamesIt,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Storage.RunsDatabaseWipeTests,PreviewAsync_RunWithNoCopyOnGitHubButANewCommit_NamesIt,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Storage.RunsDatabaseWipeTests,PreviewAsync_UnreadableListWithAFolderHoldingWork_StillNamesTheFolder,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Storage.RunsDatabaseWipeTests,WipeAsync_CopyIsStillOnDiskAfterRelease_IsReportedNotReleased,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Storage.RunsDatabaseWipeTests,WipeAsync_DatabaseHeldOpen_ReportsItAndReleasesNothing,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Storage.RunsDatabaseWipeTests,WipeAsync_FileWhoseRunsCannotBeRead_RemovesTheFilesAloneAndSaysTheListWasUnreadable,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Storage.RunsDatabaseWipeTests,WipeAsync_LockNotHeld_ThrowsAndDeletesNothing,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Storage.RunsDatabaseWipeTests,WipeAsync_OneCopyWillNotRelease_ReportsItAndStillReleasesTheRestAndWipes,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Storage.RunsDatabaseWipeTests,WipeAsync_RunsWithNoPendingWork_ReleasesEachAndRemovesTheThreeFiles,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Storage.RunsDatabaseWipeTests,WipeAsync_RunWhoseCopyIsOutsideTheRunsFolder_IsNeitherReleasedNorDeleted,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Storage.RunsDatabaseWipeTests,WipeAsync_RunWhoseCopyIsTheRunsFolderItself_IsNotReleased,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Storage.RunsDatabaseWipeTests,WipeAsync_RunWhoseFolderIsGone_StillReleasesItAndRemovesTheFile,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Storage.RunsDatabaseWipeTests,WipeAsync_RunWithUncommittedChanges_NamesItAndReleasesIt,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Storage.RunsDatabaseWipeTests,WipeAsync_SideFileHeldOpen_LeavesTheDatabaseInPlaceToo,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Storage.RunsDatabaseWipeTests,WipeAsync_VersionSevenFile_LetsTheStoreOpenAfreshAfterwards,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Storage.SqliteRunStoreTests,Add_Always_StoresStepWordsNotNumbers,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Storage.SqliteRunStoreTests,Add_Always_StoresTheMovesWordsNotNumbers,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Storage.SqliteRunStoreTests,Add_Always_StoresTheOriginByNameAndNeverAsANumber,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Storage.SqliteRunStoreTests,Add_AQuestionAskedAgain_ReadsWhatWasMissingBack,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Storage.SqliteRunStoreTests,Add_FirstStepIsAPersons_Throws,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Storage.SqliteRunStoreTests,Add_LandLoopStepsWithTheNewFields_ReadsThemBack,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Storage.SqliteRunStoreTests,Add_NewRun_StartsPrepareAndRecordsTheFirstMove,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Storage.SqliteRunStoreTests,Add_NotStarted_LeavesEveryStepWaitingAndRecordsNoMove,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Storage.SqliteRunStoreTests,Add_PauseConcernsAndEndedLoop_ReadThemBack,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Storage.SqliteRunStoreTests,Add_RunWithDroppedSteps_Throws,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Storage.SqliteRunStoreTests,Add_StepCheckVerdict_RoundTripsIt,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Storage.SqliteRunStoreTests,Add_StepDecision_RoundTripsItByName,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Storage.SqliteRunStoreTests,Add_StepNotWaiting_Throws,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Storage.SqliteRunStoreTests,Add_StepReviewerRole_RoundTripsIt,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Storage.SqliteRunStoreTests,Add_StepReviewVerdict_RoundTripsIt,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Storage.SqliteRunStoreTests,Add_StepsOfTheReviewBlock_ReadTheirPartsBack,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Storage.SqliteRunStoreTests,All_CorruptSteps_SkipsRowAndReturnsRest,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Storage.SqliteRunStoreTests,All_StepsWithoutStage_SkipsTheRow,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Storage.SqliteRunStoreTests,All_TwoRuns_ReturnsNewestFirst,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Storage.SqliteRunStoreTests,Begin_EachRun_NumbersItsSessionsFromOne,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Storage.SqliteRunStoreTests,Complete_APressOfAReading_ReadsBackAsStillOpen,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Storage.SqliteRunStoreTests,Complete_ASessionWithAParagraph_ReadsItBack,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Storage.SqliteRunStoreTests,Complete_Twice_IsRefusedByTheDatabase,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Storage.SqliteRunStoreTests,Constructor_ConnectionsLetGoByFolder_FileCanBeDeleted,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Storage.SqliteRunStoreTests,Constructor_NewFile_CreatesTheCurrentVersionWithItsTables,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Storage.SqliteRunStoreTests,Constructor_NewFile_RefusesToChangeACostRow,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Storage.SqliteRunStoreTests,Constructor_NewFile_RefusesToChangeAMoveRow,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Storage.SqliteRunStoreTests,Constructor_NewFile_RefusesToDeleteALiveRunsHistory,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Storage.SqliteRunStoreTests,Constructor_PreviousVersionFile_IsRefusedAsOlder,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Storage.SqliteRunStoreTests,Constructor_PreviousVersionFileWithRows_LeavesItIntactAfterTheRefusal,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Storage.SqliteRunStoreTests,Constructor_UserVersionAboveTheCurrent_Throws,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Storage.SqliteRunStoreTests,Constructor_VersionedFileWhoseRunsTableIsAnotherProgramsOwn_IsLeftAlone,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Storage.SqliteRunStoreTests,Constructor_VersionedFileWithNoRunsTable_IsAnotherProgramsAndLeftAlone,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Storage.SqliteRunStoreTests,Constructor_VersionZeroFileWithTables_IsRefusedAndLeftAlone,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Storage.SqliteRunStoreTests,Directories_RunWithNoDirectory_OmitsIt,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Storage.SqliteRunStoreTests,Directories_StepsBroken_StillReturnsTheDirectory,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Storage.SqliteRunStoreTests,Find_AddedRun_ReturnsEveryField,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Storage.SqliteRunStoreTests,Find_AfterARetryACancelAndARestart_KeepsEveryStepsId,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Storage.SqliteRunStoreTests,Find_AfterRestart_KeepsTheReviewsBound,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Storage.SqliteRunStoreTests,Find_ARunWithAPostedReviewComment_ReadsItsRecordBack,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Storage.SqliteRunStoreTests,Find_CheckStepWithVerdictAndPresses_ReadsThemBackTheSame,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Storage.SqliteRunStoreTests,Find_CorruptSteps_ReturnsNull,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Storage.SqliteRunStoreTests,Find_EveryRunFieldSet_ReadsEachBack,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Storage.SqliteRunStoreTests,Find_EveryStepFieldSet_ReadsEachBack,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Storage.SqliteRunStoreTests,Find_IdInOtherCase_FindsRun,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Storage.SqliteRunStoreTests,Find_NewStoreInstance_ReadsBackIdentically,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Storage.SqliteRunStoreTests,Find_PicksStoredBeforeProfiles_LoadsWithoutProfileOrSources,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Storage.SqliteRunStoreTests,Find_PicksStoredWithoutAStarter_ReadsItAsNull,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Storage.SqliteRunStoreTests,Find_RowWithAStepOfARemovedOrigin_SkipsTheRun,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Storage.SqliteRunStoreTests,Find_RunStoredWithNoLevel_ReadsAsMinimal,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Storage.SqliteRunStoreTests,Find_RunWithNoJudge_KeepsItNull,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Storage.SqliteRunStoreTests,Find_StepsAsVersion11WroteThem_ReadBackTheSame,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Storage.SqliteRunStoreTests,Find_StepsStoredWithOriginAndRound_ReadThemBack,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Storage.SqliteRunStoreTests,Find_StepsStoredWithoutACheckVerdict_ReadItAsNull,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Storage.SqliteRunStoreTests,Find_StepsStoredWithoutAFlagOrACutoff_ReadThemAsNoFlagAndNoCutoff,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Storage.SqliteRunStoreTests,Find_StepsStoredWithoutAgentModelOrEffort_ReadBackAsNull,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Storage.SqliteRunStoreTests,Find_StepsStoredWithoutAReviewerRole_ReadTheJourneyReviewer,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Storage.SqliteRunStoreTests,Find_StepsStoredWithoutAReviewVerdict_ReadItAsNull,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Storage.SqliteRunStoreTests,Find_StepsStoredWithoutAttemptOrStartCommit_ReadAsAttemptOneWithNone,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Storage.SqliteRunStoreTests,Find_StepsStoredWithoutFilesCommittedApart_ReadThemAsNone,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Storage.SqliteRunStoreTests,Find_StepsStoredWithoutOriginOrRound_ReadAsWorkflowWithNoRound,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Storage.SqliteRunStoreTests,Find_StepStoredWithoutFindings_ReadsAsNone,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Storage.SqliteRunStoreTests,Find_StepsWithoutAnIdentity_SkipsTheRow,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Storage.SqliteRunStoreTests,Find_StepsWithoutStage_SkipsTheRow,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Storage.SqliteRunStoreTests,Find_StepsWithStages_KeepsStages,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Storage.SqliteRunStoreTests,Find_StepWithFindings_ReadsThemBack,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Storage.SqliteRunStoreTests,Has_SessionInAnyOutcome_FindsIt,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Storage.SqliteRunStoreTests,Move_AllowedMove_WritesTheStateAndTheNextMove,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Storage.SqliteRunStoreTests,Move_Always_StampsTheStepAndTheMoveWithTheStoresClock,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Storage.SqliteRunStoreTests,Move_AnAnswerThatDropsItsLoopsWaitingSteps_OnlyAppendsHistoryRows,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Storage.SqliteRunStoreTests,Move_AnEndingAndTheStepsItsLoopAdded_AreOneMove,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Storage.SqliteRunStoreTests,Move_BackToWaitingAndAddingInFrontOfTheMovedStep_ThrowsAndWritesNothing,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Storage.SqliteRunStoreTests,Move_BeginBeforeTheStepAheadIsDone_RefusesAndWritesNothing,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Storage.SqliteRunStoreTests,Move_FailAfterARetryWithNoCommit_RecordsNoCommit,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Storage.SqliteRunStoreTests,Move_FinishAndCancelRace_WritesExactlyOne,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Storage.SqliteRunStoreTests,Move_FinishRecordingACommit_WritesItToTheMove,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Storage.SqliteRunStoreTests,Move_Interrupt_EndsTheStepAndLeavesTheRestWaiting,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Storage.SqliteRunStoreTests,Move_NoStepAtThePosition_Refuses,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Storage.SqliteRunStoreTests,Move_OtherChangesAddDirectlyAfterTheMovedStep_Succeeds,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Storage.SqliteRunStoreTests,Move_OtherChangesChangeAState_ThrowsAndWritesNothing,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Storage.SqliteRunStoreTests,Move_OtherChangesDropAnotherLoopsStepAfterADecision_ThrowsAndWritesNothing,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Storage.SqliteRunStoreTests,Move_PauseAtADecision_RestsTheStepAndSurvivesARestart,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Storage.SqliteRunStoreTests,Move_RefusedMove_WritesNothingAndReturnsTheState,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Storage.SqliteRunStoreTests,Move_RemovedRun_ReturnsNoSuchRun,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Storage.SqliteRunStoreTests,Move_RequestFix_EndsTheCheckWithTheSentence,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Storage.SqliteRunStoreTests,Move_ResumeOfAPausedDecision_PutsItBackToWaitingAndSurvivesARestart,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Storage.SqliteRunStoreTests,Move_RetryFromFailed_PutsAPersonsStepBackToWaiting,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Storage.SqliteRunStoreTests,Move_RetryFromInterrupted_ClearsTheFilesCommittedApart,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Storage.SqliteRunStoreTests,Move_RetryFromInterrupted_KeepsForACheckAndConflictedFiles,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Storage.SqliteRunStoreTests,Move_RetryFromInterrupted_RunsTheAgentsStepAsAttemptTwo,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Storage.SqliteRunStoreTests,Move_RetryOfACancelledDecision_PutsBackWhatItWasAsking,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Storage.SqliteRunStoreTests,Move_RetryOfAReviewThatFlagged_KeepsNoFlagOrCutoffFromTheEarlierAttempt,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Storage.SqliteRunStoreTests,Move_RetryOfAStepALoopAdded_KeepsItsOriginAndRound,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Storage.SqliteRunStoreTests,Move_SecondReviewerOfARound_StartsWhileItsPartnerRuns,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Storage.SqliteRunStoreTests,Move_StartWithAStartCommit_WritesItToTheStepAndTheMove,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Storage.SqliteRunStoreTests,MoveAll_FinishBothReviewers_RecordsEachMovesOwnCommit,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Storage.SqliteRunStoreTests,MoveAll_TwoReviewersOfARound_StartsBothInOneWrite,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Storage.SqliteRunStoreTests,Moves_AfterARunOutOfAllowance_ReadsTheEventBack,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Storage.SqliteRunStoreTests,Moves_RunWithNone_IsEmpty,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Storage.SqliteRunStoreTests,Moves_UnreadableRow_SkipsItAndReturnsTheRest,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Storage.SqliteRunStoreTests,Of_EverySessionFieldSet_ReadsEachBack,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Storage.SqliteRunStoreTests,Record_CostWithNoUsage_LeavesTheUsageColumnsNull,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Storage.SqliteRunStoreTests,Record_StepCost_WritesEveryColumn,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Storage.SqliteRunStoreTests,Record_TwoRuns_NumbersEachRunsCostsFromOne,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Storage.SqliteRunStoreTests,Remove_Always_DeletesAndReportsWhetherFound,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Storage.SqliteRunStoreTests,Remove_Always_RemovesTheRunsMoves,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Storage.SqliteRunStoreTests,Remove_Always_RemovesTheRunsStepCosts,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Storage.SqliteRunStoreTests,Remove_ASessionOfAStoredRun_IsRefusedUntilTheRunGoes,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Storage.SqliteRunStoreTests,Update_ChangesAStartedStepsOtherFields_Succeeds,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Storage.SqliteRunStoreTests,Update_ChangesAState_ThrowsAndWritesNothing,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Storage.SqliteRunStoreTests,Update_DropsAStepThatHasRecordedHistory_KeepsItAndItsRows,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Storage.SqliteRunStoreTests,Update_InsertedAndDroppedSteps_NeverReuseAnIdentity,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Storage.SqliteRunStoreTests,Update_InsertsInFrontOfAStepThatHasHistory_KeepsEveryRowAsWritten,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Storage.SqliteRunStoreTests,Update_InsertsWaitingStepsAfterTheStepThatJustFinished_Succeeds,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Storage.SqliteRunStoreTests,Update_MarksAStepReached_Succeeds,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Storage.SqliteRunStoreTests,Update_NoSuchRun_ReturnsNull,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Storage.SqliteRunStoreTests,Update_PicksWithAStarter_KeepsItAcrossAWriteAndARead,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Storage.SqliteRunStoreTests,Update_RunExists_AppliesAndReturnsStoredRun,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Startup.AddressProbeTests,AnswersAsync_NothingListening_ReturnsFalse,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Startup.AddressProbeTests,AnswersAsync_ServerReplies_ReturnsTrue,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Startup.AddressProbeTests,AnswersAsync_ServerRepliesWithError_ReturnsTrue,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Startup.PageServerTests,AddressAsync_BoardAnswers_ReportsServing,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Startup.PageServerTests,AddressAsync_NothingStarting_ReportsAbsent,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Startup.PageServerTests,AddressAsync_StartFinished_ReportsAbsent,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Startup.PageServerTests,AddressAsync_StartUnderWay_ReportsStarting,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.TestRulesTests,BaseClassesOfTests_Always_SitInSupportHoldNoTestsAndStandAlone,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.TestRulesTests,Coordinators_Always_MadeByTheirBuilder,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.TestRulesTests,HelperTypes_Always_SitInAFolderOfSupport,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.TestRulesTests,StepRunners_Always_MadeByTheirBuilder,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.TestRulesTests,TestClasses_Always_MirrorTheNamespaceOfTheirClass,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.TestRulesTests,TestClasses_Always_NamedAfterClassUnderTest,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.TestRulesTests,TestFiles_Always_HoldOneTypeNamedAfterTheFile,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.TestRulesTests,TestFiles_Always_SitInTheFolderOfTheirNamespace,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.TestRulesTests,TestFiles_DottedFileHoldsNonPartialType_ReportsIt,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.TestRulesTests,TestFiles_DottedFileHoldsTypeOfAnotherName_ReportsIt,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.TestRulesTests,TestFiles_Never_UsePlainAssert,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.TestRulesTests,TestMethods_Always_NamedMemberContextExpectedResult,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.TestRulesTests,TestMethods_Always_StartWithMemberOfClassUnderTest,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Workspaces.WorkspaceProviderTests,CreateAsync_GateHeldPastTheLimit_GivesUpWithASentence,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Workspaces.WorkspaceProviderTests,Rebuild_Always_FindsSharedCloneWhereCreateAsyncPutIt,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Workspaces.WorkspaceProviderTests,Rebuild_FolderInAnotherDataFolder_Throws,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Workspaces.WorkspaceProviderTests,Rebuild_InvalidRepositoryName_Throws,0,
+KnowledgeNetwork.Orchestration.IntegrationTests.Workspaces.WorkspaceProviderTests,SweepAsync_RunsFolderMissing_DoesNothing,0,
