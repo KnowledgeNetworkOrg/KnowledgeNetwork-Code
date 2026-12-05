@@ -14,7 +14,7 @@ namespace KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination;
 public sealed class RunCoordinatorStartAsyncReviewPairTests : RunCoordinatorTestsBase
 {
     [Fact]
-    public async Task StartAsync_TwoReviewers_BothRunBeforeEitherEnds()
+    public async Task RetryAsync_TwoReviewers_BothRunBeforeEitherEnds()
     {
         using var folder = new TempFolder("kn-pair-");
         var run = StoppedBeforeStart(folder);
@@ -78,7 +78,7 @@ public sealed class RunCoordinatorStartAsyncReviewPairTests : RunCoordinatorTest
     }
 
     [Fact]
-    public async Task StartAsync_OneReviewerEndsWhileTheOtherRuns_StaysRunningWithNoEndingWritten()
+    public async Task RetryAsync_OneReviewerEndsWhileTheOtherRuns_StaysRunningWithNoEndingWritten()
     {
         using var folder = new TempFolder("kn-pair-");
         var run = StoppedBeforeStart(folder);
@@ -138,7 +138,7 @@ public sealed class RunCoordinatorStartAsyncReviewPairTests : RunCoordinatorTest
     }
 
     [Fact]
-    public async Task StartAsync_TheFirstReviewerFlags_ItsDecisionWaitsUntilTheSecondHasEnded()
+    public async Task RetryAsync_TheFirstReviewerFlags_ItsDecisionWaitsUntilTheSecondHasEnded()
     {
         // The flag is held with the ending until the partner ends, so no decision is written while
         // the partner still runs (ADR-013 §5).
@@ -212,8 +212,10 @@ public sealed class RunCoordinatorStartAsyncReviewPairTests : RunCoordinatorTest
         });
     }
 
-    [Fact]
-    public async Task StartAsync_TheEarlierReviewerFails_RetryRunsOnlyTheFailedOne()
+    [Theory]
+    [InlineData(ReviewerRole.Journey)]
+    [InlineData(ReviewerRole.Second)]
+    public async Task RetryAsync_OneReviewerFails_RunsOnlyTheFailedOneAgain(ReviewerRole failing)
     {
         using var folder = new TempFolder("kn-pair-");
         var run = StoppedBeforeStart(folder);
@@ -222,70 +224,7 @@ public sealed class RunCoordinatorStartAsyncReviewPairTests : RunCoordinatorTest
         {
             StoredRuns.AddWithMoves(store, run);
 
-            var journeyAttempts = 0;
-
-            var steps = new PairSteps((run, position, _) =>
-            {
-                var step = run.Steps[position];
-
-                if (step.Kind != RunStepKind.Review)
-                {
-                    return Task.FromResult(PretendSteps.Fine(step.Name));
-                }
-
-                if ((step.ReviewerRole ?? ReviewerRole.Journey) == ReviewerRole.Journey
-                    && Interlocked.Increment(ref journeyAttempts) == 1)
-                {
-                    return Task.FromResult(new AgentStepResult
-                    {
-                        Succeeded = false,
-                        Detail = "The reviewer failed.",
-                        Outcome = AgentOutcome.Failed,
-                    });
-                }
-
-                return Task.FromResult(PretendSteps.Fine(step.Name) with { Verdict = ReviewVerdict.Pass });
-            });
-
-            using var coordinator = new RunCoordinatorBuilder(store)
-                .WithAgentSteps(steps)
-                .Build();
-
-            (await coordinator.RetryAsync(run.Id))!.Succeeded.ShouldBeTrue();
-
-            var failed = await WaitForEnd(store, run.Id);
-            var pair = Reviewers(failed);
-
-            failed.State.ShouldBe(RunState.Failed);
-            failed.Steps[pair.First].State.ShouldBe(RunStepState.Failed);
-            failed.Steps[pair.Second].State.ShouldBe(RunStepState.Succeeded);
-            steps.RanAt.Count(at => at == pair.Second).ShouldBe(1);
-
-            (await coordinator.RetryAsync(run.Id))!.Succeeded.ShouldBeTrue();
-
-            var finished = await WaitForEnd(store, run.Id);
-
-            finished.State.ShouldBe(RunState.Finished);
-            steps.RanAt.Count(at => at == pair.First).ShouldBe(2);
-            steps.RanAt.Count(at => at == pair.Second).ShouldBe(1);
-
-            await Cleared(coordinator, run.Id);
-        });
-    }
-
-    [Fact]
-    public async Task StartAsync_TheLaterReviewerFails_RetryRunsOnlyTheFailedOne()
-    {
-        // The other direction from the test above: when the partner that fails is the later one,
-        // a Retry must still leave the succeeded first reviewer alone.
-        using var folder = new TempFolder("kn-pair-");
-        var run = StoppedBeforeStart(folder);
-
-        await WithFreshStore(async store =>
-        {
-            StoredRuns.AddWithMoves(store, run);
-
-            var secondAttempts = 0;
+            var failingAttempts = 0;
 
             var steps = new PairSteps((current, position, _) =>
             {
@@ -296,8 +235,8 @@ public sealed class RunCoordinatorStartAsyncReviewPairTests : RunCoordinatorTest
                     return Task.FromResult(PretendSteps.Fine(step.Name));
                 }
 
-                if ((step.ReviewerRole ?? ReviewerRole.Journey) == ReviewerRole.Second
-                    && Interlocked.Increment(ref secondAttempts) == 1)
+                if ((step.ReviewerRole ?? ReviewerRole.Journey) == failing
+                    && Interlocked.Increment(ref failingAttempts) == 1)
                 {
                     return Task.FromResult(new AgentStepResult
                     {
@@ -318,27 +257,28 @@ public sealed class RunCoordinatorStartAsyncReviewPairTests : RunCoordinatorTest
 
             var failed = await WaitForEnd(store, run.Id);
             var pair = Reviewers(failed);
+            var (failedAt, otherAt) = failing == ReviewerRole.Journey ? pair : (pair.Second, pair.First);
 
             failed.State.ShouldBe(RunState.Failed);
-            failed.Steps[pair.First].State.ShouldBe(RunStepState.Succeeded);
-            failed.Steps[pair.Second].State.ShouldBe(RunStepState.Failed);
-            steps.RanAt.Count(at => at == pair.First).ShouldBe(1);
-            steps.RanAt.Count(at => at == pair.Second).ShouldBe(1);
+            failed.Steps[failedAt].State.ShouldBe(RunStepState.Failed);
+            failed.Steps[otherAt].State.ShouldBe(RunStepState.Succeeded);
+            steps.RanAt.Count(at => at == failedAt).ShouldBe(1);
+            steps.RanAt.Count(at => at == otherAt).ShouldBe(1);
 
             (await coordinator.RetryAsync(run.Id))!.Succeeded.ShouldBeTrue();
 
             var finished = await WaitForEnd(store, run.Id);
 
             finished.State.ShouldBe(RunState.Finished);
-            steps.RanAt.Count(at => at == pair.First).ShouldBe(1);
-            steps.RanAt.Count(at => at == pair.Second).ShouldBe(2);
+            steps.RanAt.Count(at => at == failedAt).ShouldBe(2);
+            steps.RanAt.Count(at => at == otherAt).ShouldBe(1);
 
             await Cleared(coordinator, run.Id);
         });
     }
 
     [Fact]
-    public async Task StartAsync_AReviewerGoesSilent_TheOtherRunsToItsEndAndBothAreRecorded()
+    public async Task RetryAsync_AReviewerGoesSilent_TheOtherRunsToItsEndAndBothAreRecorded()
     {
         using var folder = new TempFolder("kn-pair-");
         var run = StoppedBeforeStart(folder);
@@ -401,47 +341,7 @@ public sealed class RunCoordinatorStartAsyncReviewPairTests : RunCoordinatorTest
     }
 
     [Fact]
-    public async Task StartAsync_AReviewerRunsOutOfAllowance_TheOtherRunsToItsEndAndBothAreRecorded()
-    {
-        using var folder = new TempFolder("kn-pair-");
-        var run = StoppedBeforeStart(folder);
-
-        await WithFreshStore(async store =>
-        {
-            StoredRuns.AddWithMoves(store, run);
-
-            var steps = new PairSteps((run, position, _) =>
-            {
-                var step = run.Steps[position];
-
-                if (step.Kind == RunStepKind.Review
-                    && (step.ReviewerRole ?? ReviewerRole.Journey) == ReviewerRole.Journey)
-                {
-                    return Task.FromResult(RanOutOfAllowance());
-                }
-
-                return Task.FromResult(PretendSteps.Fine(step.Name) with { Verdict = ReviewVerdict.Pass });
-            });
-
-            using var coordinator = new RunCoordinatorBuilder(store)
-                .WithAgentSteps(steps)
-                .Build();
-
-            (await coordinator.RetryAsync(run.Id))!.Succeeded.ShouldBeTrue();
-
-            var stopped = await WaitForEnd(store, run.Id);
-            var pair = Reviewers(stopped);
-
-            stopped.State.ShouldBe(RunState.Interrupted);
-            stopped.Steps[pair.First].State.ShouldBe(RunStepState.Interrupted);
-            stopped.Steps[pair.Second].State.ShouldBe(RunStepState.Succeeded);
-
-            await Cleared(coordinator, run.Id);
-        });
-    }
-
-    [Fact]
-    public async Task StartAsync_TheEarlierReviewerRunsOutOfAllowance_HoldsTheQueue()
+    public async Task RetryAsync_TheEarlierReviewerRunsOutOfAllowance_HoldsTheQueue()
     {
         // The pair's later reviewer writes its move after the one that stopped for allowance, so
         // the hold has to read the blocking reviewer's move, not the run's last one.
@@ -484,7 +384,7 @@ public sealed class RunCoordinatorStartAsyncReviewPairTests : RunCoordinatorTest
     }
 
     [Fact]
-    public async Task StartAsync_TheLaterReviewerRunsOutOfAllowance_HoldsTheQueue()
+    public async Task RetryAsync_TheLaterReviewerRunsOutOfAllowance_HoldsTheQueue()
     {
         // The run's state is the earlier reviewer's failure, so the hold has to read the round's
         // partner too: the later reviewer's allowance ending is what holds the queue.
@@ -533,7 +433,7 @@ public sealed class RunCoordinatorStartAsyncReviewPairTests : RunCoordinatorTest
     }
 
     [Fact]
-    public async Task StartAsync_BothReviewersFlag_OneDecisionCarriesBothQuestions()
+    public async Task RetryAsync_BothReviewersFlag_OneDecisionCarriesBothQuestions()
     {
         using var folder = new TempFolder("kn-pair-");
         var run = StoppedBeforeStart(folder);
@@ -566,7 +466,7 @@ public sealed class RunCoordinatorStartAsyncReviewPairTests : RunCoordinatorTest
     }
 
     [Fact]
-    public async Task StartAsync_OneFailsAndTheOtherFlags_RetryReachesTheFlagsDecision()
+    public async Task RetryAsync_OneFailsAndTheOtherFlags_RetryReachesTheFlagsDecision()
     {
         using var folder = new TempFolder("kn-pair-");
         var run = StoppedBeforeStart(folder);
@@ -668,7 +568,7 @@ public sealed class RunCoordinatorStartAsyncReviewPairTests : RunCoordinatorTest
     }
 
     [Fact]
-    public async Task StartAsync_APairThatSucceeds_RunsOneJudgeSessionAfterThePairWrite()
+    public async Task RetryAsync_APairThatSucceeds_RunsOneJudgeSessionAfterThePairWrite()
     {
         using var folder = new TempFolder("kn-pair-");
         var run = (PairRunWithCheck() with
@@ -892,7 +792,7 @@ public sealed class RunCoordinatorStartAsyncReviewPairTests : RunCoordinatorTest
     }
 
     [Fact]
-    public async Task StartAsync_AReviewerLeftAFile_TheRoundCommitsItApartOnItsLaterReviewerOnce()
+    public async Task RetryAsync_AReviewerLeftAFile_TheRoundCommitsItApartOnItsLaterReviewerOnce()
     {
         // The round's stray files are one commit of its own, made after both words files, and the
         // later reviewer carries it whichever reviewer sealed last (ADR-013 §5, §10).

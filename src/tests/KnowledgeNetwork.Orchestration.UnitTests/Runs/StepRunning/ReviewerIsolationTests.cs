@@ -121,6 +121,24 @@ public sealed class ReviewerIsolationTests
     }
 
     [Fact]
+    public async Task BeginAsync_BothReviewersRunningWithOldWords_MovesThePartnersWordsAside()
+    {
+        // A retry can leave both reviewers running with the previous attempt's words still in the
+        // working copy, so the partner's file is moved aside then too.
+        using var folder = new TempFolder();
+
+        var run = AfterThePartner(folder.Path).Starting(3).Starting(4);
+
+        await StepFiles.WriteAsync(folder.Path, WordsOf(run), "the partner's words", CancellationToken.None);
+
+        await using var isolation = await ReviewerIsolation.BeginAsync(
+            run, 4, folder.Path, Record, NullLogger.Instance, CancellationToken.None);
+
+        isolation.ShouldNotBeNull();
+        File.Exists(GitPaths.OnDisk(folder.Path, WordsOf(run))).ShouldBeFalse();
+    }
+
+    [Fact]
     public async Task BeginAsync_PartnerHasNoWordsFile_RebuildsThePageAndMovesNothing()
     {
         using var folder = new TempFolder();

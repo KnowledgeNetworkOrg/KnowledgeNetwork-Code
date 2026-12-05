@@ -65,7 +65,7 @@ public sealed partial class TestRulesTests
             "Lets a wrong stop land on the watch's own thread before the check; it proves an absence."),
         (
             "KnowledgeNetwork.Orchestration.IntegrationTests/Runs/Coordination/RunCoordinatorStartAsyncReviewPairTests.cs",
-            "StartAsync_AReviewerGoesSilent_TheOtherRunsToItsEndAndBothAreRecorded",
+            "RetryAsync_AReviewerGoesSilent_TheOtherRunsToItsEndAndBothAreRecorded",
             "A stand-in reviewer that holds until the test's silence watch cancels it; the wait is unbounded on purpose."),
         (
             "KnowledgeNetwork.Orchestration.IntegrationTests/Runs/Coordination/RunCoordinatorStartAsyncReviewPairTests.cs",
