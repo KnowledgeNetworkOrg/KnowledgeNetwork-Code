@@ -114,6 +114,11 @@ Read and Act are expected to reuse web calls the page already makes; that is con
 card, not assumed. Show is new: the page has to tell the backend which view it is showing, and
 accept a request to change it. With several tabs open, the one the person used last counts.
 
+*(Changed 2026-12-06 by the owner, #821: Read and Act reuse the services underneath the page's
+web calls, not the web calls themselves. The MCP server and the page's web addresses sit side by
+side over one catalogue of commands in the backend, and the MCP server does not call the tool's
+own web addresses.)*
+
 The MCP server, a command-line mode and the chat can do nothing to runs, cards or the screen
 except through these commands. None of them gets a private way in.
 
