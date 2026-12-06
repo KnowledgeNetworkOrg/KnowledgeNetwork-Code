@@ -1873,6 +1873,28 @@ test('With GitHub unreachable the popup holds back retry and discard', async ({ 
   await expect(dialog(page).getByRole('button', { name: 'discard' })).toBeDisabled()
 })
 
+test('With GitHub unreachable the popup holds back continue anyway at a waiting decision', async ({ page, app }) => {
+  // Its answer sets the run pushing, and GitHub cannot be reached to take the push.
+  const deciding = decidingRun()
+  app.board = backlogBoard()
+  app.runs = [
+    {
+      ...deciding,
+      pauses: deciding.pauses.map((pause) => ({
+        ...pause,
+        ifContinuedWithoutResolution: 'The review ends here, and the pull request is left as it is.',
+      })),
+    },
+  ]
+  await app.open()
+  await goOffline(page, app)
+
+  await openPopup(page)
+  const ending = dialog(page).getByRole('button', { name: 'continue anyway', exact: true })
+  await expect(ending).toBeDisabled()
+  await expect(ending).toHaveAttribute('title', 'GitHub can’t be reached')
+})
+
 test('GitHub coming back while the popup shows gives retry and discard back', async ({ page, app }) => {
   // The board keeps reading behind the popup, so its word on GitHub does not go stale.
   app.board = backlogBoard()

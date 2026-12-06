@@ -239,6 +239,7 @@ describe('remoteCurrentStop', () => {
       'step-fix-1',
     ],
     ['EveryStepDone', 'TheLastStep', [['plan', 'done'], ['edit', 'done'], ['check', 'done'], ['review', 'done'], ['land', 'done']], 'step-land-1'],
+    ['RunEndedBetweenSteps', 'TheLastStep', [['plan', 'done'], ['edit', 'done'], ['check', 'skipped'], ['land', 'skipped']], 'step-land-1'],
     ['NoSteps', 'TheCardStop', [], CARD_STOP],
   ] as [string, string, [string, RunBlockStepState][], string][])('remoteCurrentStop_%s_Is%s', (_context, _result, steps, expected) => {
     expect(remoteCurrentStop(blockOf(steps))).toBe(expected)

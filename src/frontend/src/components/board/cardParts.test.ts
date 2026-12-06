@@ -124,6 +124,11 @@ describe('cardRemoteRun', () => {
   it('draws no steps when the pull request carries no block', () => {
     expect(cardRemoteRun(remote({ block: undefined }))?.steps).toEqual([])
   })
+
+  it('cardRemoteRun_StateIsConstructor_DrawsNothing', () => {
+    // 'constructor' is the one word every object inherits, so an ordinary unknown word would not test the own-key guard.
+    expect(cardRemoteRun(remote({ state: 'constructor' as never }))).toBeUndefined()
+  })
 })
 
 describe('remoteRunLine', () => {
@@ -153,6 +158,12 @@ describe('remoteRunLine', () => {
 
     expect(line).not.toContain('DESK')
     expect(line).toContain('another computer')
+  })
+
+  it('remoteRunLine_StateNotKnown_SaysRunningOnAnotherComputer', () => {
+    expect(remoteRunLine(remote({ state: 'resting' as never }))).toBe(
+      'Running on another computer, started by cookc.',
+    )
   })
 })
 

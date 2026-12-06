@@ -120,6 +120,37 @@ test('With the start sheet open, Esc on an open section of the card text closes 
   await expect(dialog(page)).toBeVisible()
 })
 
+test('In a short popup the start sheet scrolls inside the popup, with its top edge still in view', async ({
+  page,
+  app,
+}) => {
+  // The popup clips what leaves its box, so a sheet taller than the popup lost its top edge where no scroll reached it.
+  await page.setViewportSize({ width: 1000, height: 420 })
+  app.runs = [finishedRun()]
+  await app.open()
+  await openPopup(page)
+
+  await dialog(page).getByRole('button', { name: /run again/ }).click()
+  await expect(dialog(page).getByText('Asking the agents which models they offer…')).toHaveCount(0)
+
+  // `startSheet` is the outermost box with a cancel button, so the sheet's own box is found by its scroll.
+  const sheet = await dialog(page)
+    .getByRole('button', { name: 'cancel', exact: true })
+    .evaluate((button) => {
+      let box = button.parentElement
+      while (box !== null && getComputedStyle(box).overflowY !== 'auto') box = box.parentElement
+      if (box === null) return null
+
+      return { top: box.getBoundingClientRect().top, scrollHeight: box.scrollHeight, clientHeight: box.clientHeight }
+    })
+  const popup = await dialog(page).boundingBox()
+  if (popup === null) throw new Error('the popup is not on the page')
+  if (sheet === null) throw new Error('the start sheet does not scroll')
+
+  expect(sheet.top).toBeGreaterThanOrEqual(popup.y)
+  expect(sheet.scrollHeight).toBeGreaterThan(sheet.clientHeight)
+})
+
 test('Esc in an answer box with words in it keeps the words and the popup; in the empty box it closes the popup', async ({
   page,
   app,
@@ -1079,6 +1110,29 @@ test('A card merged from its popup offers no discard for the run the server has 
   await expect(dialog(page).getByRole('button', { name: 'discard', exact: true })).toHaveCount(0)
 })
 
+test('A merge from the popup whose card could not be moved is merged and says why the card stayed', async ({
+  page,
+  app,
+}) => {
+  // The popup draws this notice through its own line, apart from the board card's merge.
+  const sentence = 'gone is not a branch of acme/shop on GitHub. Pick another branch.'
+  app.runs = [mergeableRun()]
+  app.answer('POST', '/api/runs/run-1/merge', () => {
+    app.runs = []
+    return { status: 200, json: { notice: sentence } }
+  })
+  await app.open()
+  await openPopup(page)
+
+  await dialog(page).getByRole('button', { name: /merge PR #12/ }).click()
+  await page.getByRole('alertdialog').getByRole('button', { name: /merge PR #12/ }).click()
+
+  await expect(page.getByText('The pull request was merged, but its card was not moved')).toBeVisible()
+  await expect(page.getByText(sentence)).toBeVisible()
+  await expect(page.getByText('Could not merge the pull request')).toHaveCount(0)
+  expect(app.sent('POST', '/api/runs/run-1/merge')).toHaveLength(1)
+})
+
 test('A done card’s run still working offers cancel run and no discard', async ({ page, app }) => {
   app.board = board({ Ready: [], 'In progress': [], Done: [card({ status: 'Done', state: 'CLOSED' })] })
   app.runs = [decidingRun()]
@@ -1099,6 +1153,38 @@ test('An open card’s discard still sends the whole undo', async ({ page, app }
 
   await expect.poll(() => app.sent('DELETE', '/api/runs/run-1')).toHaveLength(1)
   expect(app.sent('DELETE', '/api/runs/run-1')[0].query).toBe('')
+})
+
+test('A discard from the popup reads the card’s issue again, so what the discard changed shows', async ({
+  page,
+  app,
+}) => {
+  // The server writes the line a discard leaves before it answers, so the thread is read once more.
+  let reads = 0
+  app.runs = [failedRun()]
+  app.answer('GET', '/api/board/issues/acme/shop/101', () => {
+    reads += 1
+
+    return {
+      json: {
+        body: 'The card’s text.',
+        author: reads === 1 ? 'first-reader' : 'second-reader',
+        createdAt: '2026-10-05T09:00:00Z',
+        commentCount: 0,
+        comments: [],
+      },
+    }
+  })
+  await app.open()
+  await openPopup(page)
+  await expect.poll(() => app.sent('GET', '/api/board/issues/acme/shop/101')).toHaveLength(1)
+  await expect(dialog(page)).toContainText('first-reader')
+
+  await dialog(page).getByRole('button', { name: 'discard', exact: true }).click()
+  await page.getByRole('alertdialog').getByRole('button', { name: 'discard' }).click()
+
+  await expect.poll(() => app.sent('GET', '/api/board/issues/acme/shop/101')).toHaveLength(2)
+  await expect(dialog(page)).toContainText('second-reader')
 })
 
 for (const { word, ended } of [
