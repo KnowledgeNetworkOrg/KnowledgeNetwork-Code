@@ -411,6 +411,52 @@ public sealed class ReviewCommentWordsTests
     }
 
     [Fact]
+    public async Task PartsAsync_JudgeTextWithAMentionAndALink_PostsItCleanedAndCut()
+    {
+        var sessions = Substitute.For<IJudgeSessionList>();
+        var run = BlockRun();
+
+        // An agent wrote this: a mention, an issue link, a cell boundary, a line break, a code span
+        // it never closed, a bare address, and far more than the paragraph may carry.
+        var written = "Ask @someone about #12 | the split.\nSee https://example.com/page and `open "
+            + string.Join(' ', Enumerable.Repeat("word", 400));
+
+        sessions.Of(run.Id).Returns([
+            new JudgeSessionSummary
+            {
+                Number = 1,
+                StepId = 1,
+                Moment = JudgeMoment.BeforeLand,
+                Outcome = JudgeSessionOutcome.Done,
+                Model = "opus",
+                Effort = "high",
+                Summary = written,
+            },
+        ]);
+
+        var comment = (await Words(sessions).PartsAsync(run))[0];
+
+        comment.ShouldNotContain("@someone", Case.Sensitive);
+        comment.ShouldNotContain("#12", Case.Sensitive);
+
+        // The signature line, the empty quoted line, then the paragraph, which is one line.
+        var quoted = comment.Split(Environment.NewLine).Where(line => line.StartsWith('>')).ToList();
+
+        quoted.Count.ShouldBe(3);
+
+        var paragraph = quoted[2][2..];
+
+        paragraph.ShouldStartWith(
+            "Ask &#64;someone about &#35;12 \\| the split. See https://example.com/page and `open word word",
+            Case.Sensitive);
+        paragraph.Count(character => character == '`').ShouldBe(2);
+        paragraph.ShouldEndWith("word`…", Case.Sensitive);
+        // The cut keeps room for the ellipsis and a closing backtick, then backs up to a space; a
+        // range here would let the limit move a few characters unseen.
+        paragraph.Length.ShouldBe(1_495);
+    }
+
+    [Fact]
     public async Task PartsAsync_AFindingWithPipesLineBreaksOrMentions_KeepsItsRowWholeAndMentionsNoOne()
     {
         var run = WithFindings(
@@ -423,6 +469,57 @@ public sealed class ReviewCommentWordsTests
         comment.ShouldContain("It failed \\| badly and &#64;someone", Case.Sensitive);
         comment.ShouldNotContain("@someone", Case.Sensitive);
         comment.ShouldNotContain("and @someone", Case.Sensitive);
+    }
+
+    [Theory]
+    [InlineData("see #12", "see &#35;12")]
+    [InlineData("the `#region` word and #12", "the `#region` word and &#35;12")]
+    public async Task PartsAsync_AFindingNamingAnIssueOutsideCode_EscapesTheHashSoItLinksNoIssue(
+        string what,
+        string expected)
+    {
+        var run = WithFindings(BlockRun(), review: true, what: what);
+
+        var comment = (await Words().PartsAsync(run))[0];
+
+        comment.ShouldContain($"| {expected} |", Case.Sensitive);
+        comment.ShouldNotContain("#12", Case.Sensitive);
+    }
+
+    [Theory]
+    [InlineData("Dropped")]
+    [InlineData("Still open")]
+    public async Task PartsAsync_ADroppedOrStillOpenReasonWithAMentionAndALink_PostsItCleanedAndCut(string ending)
+    {
+        // An agent wrote the reason: a mention, an issue link, a cell boundary, and far more than a
+        // table cell may carry. It has no full stop, so the first sentence is all of it.
+        var reason = "ask @someone about #12 | " + string.Join(' ', Enumerable.Repeat("because", 60));
+        var run = ending == "Dropped"
+            ? WithDrop(WithFindings(BlockRun(), review: true), reason)
+            : WithFix(WithFindings(BlockRun(), review: true), FindingAnswerKind.NotFixed, "fixcommit", reason);
+
+        var comment = (await Words().PartsAsync(run))[0];
+
+        comment.ShouldNotContain("@someone", Case.Sensitive);
+        comment.ShouldNotContain("#12", Case.Sensitive);
+
+        var row = comment
+            .Split(Environment.NewLine)
+            .Single(line => line.StartsWith("| R1-1 ·", StringComparison.Ordinal));
+
+        // The row keeps its five cells: the reason's own pipe is escaped, so it is not a boundary.
+        row.Replace("\\|", "", StringComparison.Ordinal).Count(character => character == '|').ShouldBe(6);
+
+        var start = row.IndexOf($"| {ending}: ", StringComparison.Ordinal);
+
+        start.ShouldBeGreaterThan(-1);
+
+        // The cell is cut to the finding limit and ends in an ellipsis before the row's own " |".
+        var cell = row[(start + 2)..^2];
+
+        cell.ShouldStartWith($"{ending}: ask &#64;someone about &#35;12 \\| because because", Case.Sensitive);
+        cell.ShouldEndWith("because…", Case.Sensitive);
+        (cell.Length - ending.Length - 2).ShouldBe(194);
     }
 
     [Fact]
@@ -639,6 +736,35 @@ public sealed class ReviewCommentWordsTests
                 })
                 .ToList(),
         };
+    }
+
+    /// <summary>A later Review by the same reviewer that drops the first finding, saying why.</summary>
+    private static Run WithDrop(Run run, string because)
+    {
+        var drop = new RunStep
+        {
+            Id = 32,
+            Name = "Review",
+            Kind = RunStepKind.Review,
+            Performer = RunPerformer.Agent,
+            Stage = RunStage.Review,
+            Origin = RunStepOrigin.ReviewLoop,
+            Round = 2,
+            BlockPart = RunStepBlockPart.Reviews,
+            State = RunStepState.Succeeded,
+            Commit = "reviewdrop",
+            RanWith = RanWith,
+            ReviewVerdict = ReviewVerdict.Pass,
+            Findings = new StepFindings
+            {
+                Answers =
+                [
+                    new FindingAnswer { Id = "R1-1", Answer = FindingAnswerKind.Dropped, Because = because },
+                ],
+            },
+        };
+
+        return run with { Steps = [.. run.Steps.Take(run.Steps.Count - 1), drop, run.Steps[^1]] };
     }
 
     private static Run WithFix(

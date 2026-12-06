@@ -21,6 +21,17 @@ public sealed class DiscardedRunNoteTests
             + "\n<!-- kn-code-discarded-run:a3f21b9c -->");
     }
 
+    // The time's own offset gives another day than UTC does in both rows.
+    [Theory]
+    [InlineData("2026-10-30T23:30:00-05:00", "2026-10-31")]
+    [InlineData("2026-10-31T01:30:00+05:00", "2026-10-30")]
+    public void Words_ADiscardLateInTheEveningElsewhere_NamesTheUtcDate(string at, string utcDate)
+    {
+        var note = DiscardedRunNote.Words(FailedAtEdit(), DateTimeOffset.Parse(at));
+
+        note.ShouldContain($"was discarded on {utcDate}.", Case.Sensitive);
+    }
+
     [Fact]
     public void Words_ARunThatNeverOpenedAPullRequest_SaysThisLineIsWhatIsLeft()
     {
