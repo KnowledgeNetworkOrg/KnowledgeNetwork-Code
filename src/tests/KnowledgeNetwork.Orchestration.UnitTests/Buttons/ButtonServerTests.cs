@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using KnowledgeNetwork.Orchestration.Buttons;
+using KnowledgeNetwork.Orchestration.Mcp;
 using KnowledgeNetwork.Orchestration.Runs.RunModel;
 using Microsoft.Extensions.Logging.Abstractions;
 using Shouldly;
@@ -19,7 +20,7 @@ public sealed class ButtonServerTests
     private static string PressJudge(string name, object arguments, int id = 1) =>
         Message("tools/call", id, JsonSerializer.Serialize(new { name, arguments }));
 
-    private static IReadOnlyList<string> ToolsOf(ButtonReply reply) =>
+    private static IReadOnlyList<string> ToolsOf(McpReply reply) =>
         [.. JsonNode.Parse(reply.Body!)!["result"]!["tools"]!.AsArray()
             .Select(tool => tool!["name"]!.GetValue<string>())];
 
@@ -31,6 +32,17 @@ public sealed class ButtonServerTests
     private static string Press(string verdict, int id = 1) =>
         Message("tools/call", id, JsonSerializer.Serialize(
             new { name = VerdictButton.Name, arguments = new { verdict } }));
+
+    private static string Press2026(string verdict, int id = 1) =>
+        Message("tools/call", id, JsonSerializer.Serialize(new
+        {
+            name = VerdictButton.Name,
+            arguments = new { verdict },
+            _meta = new Dictionary<string, string>
+            {
+                ["io.modelcontextprotocol/protocolVersion"] = "2026-07-28",
+            },
+        }));
 
     private static string PressTool(string name, int id = 1) =>
         Message("tools/call", id, JsonSerializer.Serialize(
@@ -82,50 +94,6 @@ public sealed class ButtonServerTests
     }
 
     [Fact]
-    public void Answer_Initialize_EchoesTheClientsProtocolVersion()
-    {
-        var server = Server();
-        var buttons = server.Open("run", 1);
-
-        var reply = server.Answer(
-            TokenOf(buttons), Message("initialize", @params: """{"protocolVersion":"2024-11-05"}"""));
-
-        reply.Status.ShouldBe(200);
-
-        var result = JsonNode.Parse(reply.Body!)!["result"]!;
-
-        result["protocolVersion"]!.GetValue<string>().ShouldBe("2024-11-05");
-        result["serverInfo"]!["name"]!.GetValue<string>().ShouldBe("knowledge-network-code");
-    }
-
-    [Fact]
-    public void Answer_InitializeParamsNotAnObject_UsesTheDefaultProtocolVersion()
-    {
-        var server = Server();
-        var buttons = server.Open("run", 1);
-
-        var reply = server.Answer(
-            TokenOf(buttons),
-            """{"jsonrpc":"2.0","id":1,"method":"initialize","params":"not an object"}""");
-
-        JsonNode.Parse(reply.Body!)!["result"]!["protocolVersion"]!.GetValue<string>()
-            .ShouldBe("2025-06-18");
-    }
-
-    [Fact]
-    public void Answer_MethodNotText_ReturnsMethodNotFound()
-    {
-        var server = Server();
-        var buttons = server.Open("run", 1);
-
-        var reply = server.Answer(
-            TokenOf(buttons), """{"jsonrpc":"2.0","id":1,"method":1}""");
-
-        reply.Status.ShouldBe(200);
-        JsonNode.Parse(reply.Body!)!["error"]!["code"]!.GetValue<int>().ShouldBe(-32601);
-    }
-
-    [Fact]
     public void Answer_ToolsList_OffersTheVerdictButtonWithItsThreeValues()
     {
         var server = Server();
@@ -155,6 +123,33 @@ public sealed class ButtonServerTests
         Text(reply).ShouldContain("Recorded: REVISE");
         buttons.Verdict.ShouldBe(ReviewVerdict.Revise);
         buttons.Presses.ShouldBe(1);
+    }
+
+    [Fact]
+    public void Answer_PressByThe2026Rules_RecordsTheVerdict()
+    {
+        var server = Server();
+        var buttons = server.Open("run", 1);
+
+        var reply = server.Answer(
+            TokenOf(buttons),
+            new McpRequest(Press2026("REVISE"), "2026-07-28", "tools/call", VerdictButton.Name));
+
+        reply.Status.ShouldBe(200);
+        Text(reply).ShouldContain("Recorded: REVISE");
+        buttons.Verdict.ShouldBe(ReviewVerdict.Revise);
+    }
+
+    [Fact]
+    public void Answer_Initialize_NamesTheServer()
+    {
+        var server = Server();
+        var buttons = server.Open("run", 1);
+
+        var reply = server.Answer(TokenOf(buttons), Message("initialize"));
+
+        JsonNode.Parse(reply.Body!)!["result"]!["serverInfo"]!["name"]!.GetValue<string>()
+            .ShouldBe("knowledge-network-code");
     }
 
     [Fact]
@@ -216,45 +211,6 @@ public sealed class ButtonServerTests
 
         buttons.Verdict.ShouldBe(ReviewVerdict.Minor);
         buttons.Presses.ShouldBe(2);
-    }
-
-    [Fact]
-    public void Answer_Notification_Returns202WithNoBody()
-    {
-        var server = Server();
-        var buttons = server.Open("run", 1);
-
-        var reply = server.Answer(TokenOf(buttons), """{"jsonrpc":"2.0","method":"ping"}""");
-
-        reply.Status.ShouldBe(202);
-        reply.Body.ShouldBeNull();
-    }
-
-    [Fact]
-    public void Answer_BatchOfTwo_AnswersBoth()
-    {
-        var server = Server();
-        var buttons = server.Open("run", 1);
-
-        var reply = server.Answer(
-            TokenOf(buttons),
-            $"[{Message("initialize", id: 1)}, {Message("ping", id: 2)}]");
-
-        reply.Status.ShouldBe(200);
-        JsonNode.Parse(reply.Body!)!.AsArray().Count.ShouldBe(2);
-    }
-
-    [Fact]
-    public void Answer_UnknownMethod_ReturnsMethodNotFound()
-    {
-        var server = Server();
-        var buttons = server.Open("run", 1);
-
-        var reply = server.Answer(TokenOf(buttons), Message("something-else"));
-        var error = JsonNode.Parse(reply.Body!)!["error"]!;
-
-        error["code"]!.GetValue<int>().ShouldBe(-32601);
-        error["message"]!.GetValue<string>().ShouldBe("Method not found: something-else");
     }
 
     [Fact]
@@ -779,10 +735,10 @@ public sealed class ButtonServerTests
         }
     }
 
-    private static string Text(ButtonReply reply) =>
+    private static string Text(McpReply reply) =>
         JsonNode.Parse(reply.Body!)!["result"]!["content"]![0]!["text"]!.GetValue<string>();
 
-    private static JsonNode Result(ButtonReply reply) =>
+    private static JsonNode Result(McpReply reply) =>
         JsonNode.Parse(reply.Body!)!["result"]!;
 
     private static string PressWith(string name, object arguments, int id = 1) =>
@@ -816,7 +772,7 @@ public sealed class ButtonServerTests
         return new FindingsHanded(known, toAnswer, toAnswer, raisable, known);
     }
 
-    private static IReadOnlyList<string> ToolNames(ButtonReply reply) =>
+    private static IReadOnlyList<string> ToolNames(McpReply reply) =>
         JsonNode.Parse(reply.Body!)!["result"]!["tools"]!.AsArray()
             .Select(tool => tool!["name"]!.GetValue<string>())
             .ToList();

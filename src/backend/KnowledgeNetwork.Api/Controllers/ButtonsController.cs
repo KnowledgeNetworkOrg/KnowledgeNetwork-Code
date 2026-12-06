@@ -1,4 +1,5 @@
 using KnowledgeNetwork.Orchestration.Buttons;
+using KnowledgeNetwork.Orchestration.Mcp;
 using Microsoft.AspNetCore.Mvc;
 
 namespace KnowledgeNetwork.Api.Controllers;
@@ -19,7 +20,14 @@ public class ButtonsController(ButtonServer buttons) : ControllerBase
         using var reader = new StreamReader(Request.Body);
         var body = await reader.ReadToEndAsync(cancellationToken);
 
-        var reply = buttons.Answer(token, body);
+        string? Header(string name) =>
+            Request.Headers.TryGetValue(name, out var values) ? values.ToString() : null;
+
+        var reply = buttons.Answer(token, new McpRequest(
+            body,
+            Header("MCP-Protocol-Version"),
+            Header("Mcp-Method"),
+            Header("Mcp-Name")));
 
         return reply.Body is null
             ? StatusCode(reply.Status)

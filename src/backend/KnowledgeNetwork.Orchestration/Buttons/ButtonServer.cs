@@ -1,13 +1,10 @@
 using System.Security.Cryptography;
-using System.Text.Json;
 using System.Text.Json.Nodes;
+using KnowledgeNetwork.Orchestration.Mcp;
 using KnowledgeNetwork.Orchestration.Runs.RunModel;
 using Microsoft.Extensions.Logging;
 
 namespace KnowledgeNetwork.Orchestration.Buttons;
-
-/// <summary>A web server's answer to one request to a step's buttons: a status and an optional body.</summary>
-public sealed record ButtonReply(int Status, string? Body);
 
 /// <summary>
 /// Every open step's buttons, answered over MCP's JSON-RPC. One instance for the process, because
@@ -148,7 +145,10 @@ public sealed class ButtonServer(ILogger<ButtonServer> logger)
     }
 
     /// <summary>Answers one request to a step's buttons, or refuses it.</summary>
-    public ButtonReply Answer(string token, string body)
+    public McpReply Answer(string token, string body) => Answer(token, new McpRequest(body));
+
+    /// <summary>Answers one request to a step's buttons, with the headers it carried.</summary>
+    public McpReply Answer(string token, McpRequest request)
     {
         object buttons;
 
@@ -156,25 +156,14 @@ public sealed class ButtonServer(ILogger<ButtonServer> logger)
         {
             if (!_open.TryGetValue(token, out var found))
             {
-                return new ButtonReply(404, null);
+                return new McpReply(404, null);
             }
 
             buttons = found;
         }
 
-        JsonNode? root;
-
-        try
-        {
-            root = JsonNode.Parse(body);
-        }
-        catch (JsonException)
-        {
-            return new ButtonReply(400, null);
-        }
-
         IReadOnlyList<OfferedButton> offered;
-        Func<string, JsonNode?, (string Text, bool Refused)> press;
+        Func<string, JsonNode?, McpToolResult> press;
 
         if (buttons is StepButtons step)
         {
@@ -188,103 +177,13 @@ public sealed class ButtonServer(ILogger<ButtonServer> logger)
             press = (name, arguments) => CallJudge(judge, name, arguments, offered);
         }
 
-        if (root is JsonArray batch)
-        {
-            var answers = new JsonArray();
+        IReadOnlyList<McpTool> tools =
+            [.. offered.Select(button => new McpTool(button.Name, button.Description, button.Schema))];
 
-            foreach (var message in batch)
-            {
-                if (message is JsonObject request && request.ContainsKey("id"))
-                {
-                    answers.Add(Handle(request, offered, press));
-                }
-            }
-
-            return answers.Count == 0
-                ? new ButtonReply(202, null)
-                : new ButtonReply(200, answers.ToJsonString());
-        }
-
-        if (root is JsonObject single)
-        {
-            return single.ContainsKey("id")
-                ? new ButtonReply(200, Handle(single, offered, press).ToJsonString())
-                : new ButtonReply(202, null);
-        }
-
-        return new ButtonReply(400, null);
+        return McpProtocol.Answer(request, ServerName, ServerVersion, tools, press);
     }
 
-    private JsonObject Handle(
-        JsonObject request,
-        IReadOnlyList<OfferedButton> offered,
-        Func<string, JsonNode?, (string Text, bool Refused)> press)
-    {
-        var id = request["id"]?.DeepClone();
-        var method = TextOf(Member(request, "method"));
-
-        JsonObject Answer(JsonNode result) =>
-            new() { ["jsonrpc"] = "2.0", ["id"] = id, ["result"] = result };
-
-        JsonObject Error(int code, string message) =>
-            new()
-            {
-                ["jsonrpc"] = "2.0",
-                ["id"] = id,
-                ["error"] = new JsonObject { ["code"] = code, ["message"] = message },
-            };
-
-        switch (method)
-        {
-            case "initialize":
-                return Answer(new JsonObject
-                {
-                    ["protocolVersion"] =
-                        TextOf(Member(Member(request, "params"), "protocolVersion")) ?? "2025-06-18",
-                    ["capabilities"] = new JsonObject { ["tools"] = new JsonObject() },
-                    ["serverInfo"] = new JsonObject
-                    {
-                        ["name"] = ServerName,
-                        ["version"] = ServerVersion,
-                    },
-                });
-
-            case "ping":
-                return Answer(new JsonObject());
-
-            case "tools/list":
-                return Answer(new JsonObject { ["tools"] = Tools(offered) });
-
-            case "tools/call":
-                var name = TextOf(Member(Member(request, "params"), "name")) ?? "";
-                var arguments = Member(Member(request, "params"), "arguments");
-                var (text, refused) = press(name, arguments);
-                var result = new JsonObject
-                {
-                    ["content"] = new JsonArray(new JsonObject { ["type"] = "text", ["text"] = text }),
-                };
-
-                if (refused)
-                {
-                    result["isError"] = true;
-                }
-
-                return Answer(result);
-
-            default:
-                return Error(-32601, $"Method not found: {method}");
-        }
-    }
-
-    private static JsonArray Tools(IReadOnlyList<OfferedButton> offered) =>
-        new([.. offered.Select(button => (JsonNode)new JsonObject
-        {
-            ["name"] = button.Name,
-            ["description"] = button.Description,
-            ["inputSchema"] = JsonNode.Parse(button.Schema),
-        })]);
-
-    private (string Text, bool Refused) Call(
+    private McpToolResult Call(
         StepButtons buttons,
         string name,
         JsonNode? arguments,
@@ -406,10 +305,10 @@ public sealed class ButtonServer(ILogger<ButtonServer> logger)
             "Run {RunId} step {StepId} pressed {Button}: {Outcome}",
             buttons.RunId, buttons.StepId, name, logged ?? text);
 
-        return (text, refused);
+        return new McpToolResult(text, refused);
     }
 
-    private (string Text, bool Refused) CallJudge(
+    private McpToolResult CallJudge(
         JudgeSessionButtons buttons,
         string name,
         JsonNode? arguments,
@@ -470,7 +369,7 @@ public sealed class ButtonServer(ILogger<ButtonServer> logger)
             "Run {RunId} judge session {Session} pressed {Button}: {Outcome}",
             buttons.RunId, buttons.Session, name, text);
 
-        return (text, refused);
+        return new McpToolResult(text, refused);
     }
 
     private static JsonNode? Member(JsonNode? node, string name) =>
