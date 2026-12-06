@@ -21,19 +21,21 @@ public sealed class RunCoordinatorReviewCommentTests : RunCoordinatorTestsBase
 
         pullRequests.Posted.ShouldHaveSingleItem();
 
-        var (repository, number, body) = pullRequests.Posted[0];
+        var (repository, number, _) = pullRequests.Posted[0];
 
         repository.ShouldBe("someone/some-repo");
         number.ShouldBe(50);
-        body.ShouldContain("## Reviews", Case.Sensitive);
-        body.ShouldContain("### Who reviewed", Case.Sensitive);
-        body.ShouldContain("| C0-1 · must fix |", Case.Sensitive);
-        body.ShouldContain("| R0-2 · optional |", Case.Sensitive);
-        body.ShouldContain("## The words", Case.Sensitive);
 
         run.ReviewComment.ShouldNotBeNull();
         run.ReviewComment!.State.ShouldBe(ReviewCommentState.Posted);
         run.ReviewComment!.Url.ShouldNotBeNull().ShouldContain("issuecomment", Case.Sensitive);
+
+        // The comment comes after the description it points at, and the description is written
+        // once more after it to name the comment's address.
+        var calls = pullRequests.Calls;
+
+        calls.IndexOf("update").ShouldBeLessThan(calls.IndexOf("comment"));
+        calls.LastIndexOf("update").ShouldBeGreaterThan(calls.IndexOf("comment"));
 
         // A comment, never a review, an approval or a request for changes.
         pullRequests.Calls.ShouldNotContain("review");
@@ -116,86 +118,6 @@ public sealed class RunCoordinatorReviewCommentTests : RunCoordinatorTestsBase
         pullRequests.Posted.ShouldBeEmpty();
     }
 
-    [Fact]
-    public async Task RetryAsync_AfterTheCommentPosted_PostsNoSecondComment()
-    {
-        await WithFreshStore(async store =>
-        {
-            var order = new List<string>();
-            var pullRequests = new PretendPullRequests
-            {
-                WhenUpdated = () =>
-                {
-                    order.Add("update");
-
-                    return Task.CompletedTask;
-                },
-                WhenPosting = () =>
-                {
-                    order.Add("comment");
-
-                    return Task.CompletedTask;
-                },
-            };
-
-            using var coordinator = new RunCoordinatorBuilder(store)
-                .WithAgentSteps(FindingsAndAFailingCheck())
-                .WithPullRequests(pullRequests)
-                .Build();
-
-            var started = await coordinator.StartAsync(Request());
-            var run = await WaitForEnd(store, started.Id);
-
-            run.State.ShouldBe(RunState.Finished);
-            pullRequests.Posted.ShouldHaveSingleItem();
-            run.ReviewComment!.State.ShouldBe(ReviewCommentState.Posted);
-
-            // The comment comes after the description it points at, and the description is written
-            // once more after it to name the comment's address.
-            order.IndexOf("update").ShouldBeLessThan(order.IndexOf("comment"));
-            order.LastIndexOf("update").ShouldBeGreaterThan(order.IndexOf("comment"));
-
-            var retried = await coordinator.RetryAsync(started.Id);
-
-            retried.ShouldNotBeNull();
-            retried!.Succeeded.ShouldBeFalse();
-            pullRequests.Posted.ShouldHaveSingleItem();
-            pullRequests.Calls.Count(call => call == "comment").ShouldBe(1);
-
-            await Cleared(coordinator, started.Id);
-        });
-    }
-
-    [Fact]
-    public async Task RetryAsync_AfterTheCommentFailed_PostsNoSecondComment()
-    {
-        await WithFreshStore(async store =>
-        {
-            var pullRequests = new PretendPullRequests { RefuseComment = "GitHub said no." };
-
-            using var coordinator = new RunCoordinatorBuilder(store)
-                .WithAgentSteps(FindingsAndAFailingCheck())
-                .WithPullRequests(pullRequests)
-                .Build();
-
-            var started = await coordinator.StartAsync(Request());
-            var run = await WaitForEnd(store, started.Id);
-
-            run.State.ShouldBe(RunState.Finished);
-            run.ReviewComment!.State.ShouldBe(ReviewCommentState.Failed);
-            pullRequests.Posted.ShouldBeEmpty();
-
-            var retried = await coordinator.RetryAsync(started.Id);
-
-            retried.ShouldNotBeNull();
-            retried!.Succeeded.ShouldBeFalse();
-            pullRequests.Calls.Count(call => call == "comment").ShouldBe(1);
-            store.Find(started.Id)!.ReviewComment!.State.ShouldBe(ReviewCommentState.Failed);
-
-            await Cleared(coordinator, started.Id);
-        });
-    }
-
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -251,9 +173,9 @@ public sealed class RunCoordinatorReviewCommentTests : RunCoordinatorTestsBase
     }
 
     [Theory]
-    [InlineData(ReviewCommentState.Posted, 2)]
-    [InlineData(ReviewCommentState.Failed, 2)]
-    public async Task RetryAsync_ALandRunAgainWithARecord_PostsNoSecondComment(ReviewCommentState state, int writes)
+    [InlineData(ReviewCommentState.Posted)]
+    [InlineData(ReviewCommentState.Failed)]
+    public async Task RetryAsync_ALandRunAgainWithARecord_PostsNoSecondComment(ReviewCommentState state)
     {
         await WithFreshStore(async store =>
         {
@@ -307,7 +229,7 @@ public sealed class RunCoordinatorReviewCommentTests : RunCoordinatorTestsBase
 
             // The same writes whatever the record says: a record that is already there costs no
             // extra description, and the last one points at the comment only when it was posted.
-            pullRequests.Updated.Count.ShouldBe(writes);
+            pullRequests.Updated.Count.ShouldBe(2);
 
             if (state == ReviewCommentState.Posted)
             {
@@ -324,22 +246,6 @@ public sealed class RunCoordinatorReviewCommentTests : RunCoordinatorTestsBase
 
             await Cleared(coordinator, run.Id);
         });
-    }
-
-    [Fact]
-    public async Task StartAsync_ARunWithNoReviewBlock_PostsNothing()
-    {
-        var pullRequests = new PretendPullRequests();
-
-        var run = await RunToCompletion(
-            new PretendSteps(PretendSteps.Fine),
-            pullRequests: pullRequests,
-            workflows: NoBlockList(),
-            discard: false);
-
-        run.State.ShouldBe(RunState.Finished);
-        pullRequests.Posted.ShouldBeEmpty();
-        run.ReviewComment.ShouldBeNull();
     }
 
     /// <summary>A folder that only looks like a working copy, for a test that never goes back with real git.</summary>

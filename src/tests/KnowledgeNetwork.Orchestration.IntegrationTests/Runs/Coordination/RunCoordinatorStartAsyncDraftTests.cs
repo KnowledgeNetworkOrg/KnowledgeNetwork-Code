@@ -143,8 +143,11 @@ public sealed class RunCoordinatorStartAsyncDraftTests : RunCoordinatorTestsBase
         });
     }
 
-    [Fact]
-    public async Task StartAsync_RunWithAReview_OpensTheDraftAfterItsFirstStep()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task StartAsync_RunWithOrWithoutAReview_OpensTheDraftAfterItsFirstStepAndFinishesTheRun(
+        bool withAReview)
     {
         var reviewRan = false;
         var openBeforeReview = false;
@@ -171,48 +174,28 @@ public sealed class RunCoordinatorStartAsyncDraftTests : RunCoordinatorTestsBase
         var run = await RunToCompletion(
             steps,
             pullRequests: pullRequests,
-            workflows: new ListSource(WorkflowStepsBuilder.OfKinds(
-                RunStepKind.Prepare,
-                RunStepKind.Plan,
-                RunStepKind.Edit,
-                RunStepKind.Review,
-                RunStepKind.Land)));
+            workflows: withAReview
+                ? new ListSource(WorkflowStepsBuilder.OfKinds(
+                    RunStepKind.Prepare,
+                    RunStepKind.Plan,
+                    RunStepKind.Edit,
+                    RunStepKind.Review,
+                    RunStepKind.Land))
+                : NoBlockList());
 
-        // The plan pushes first, so the draft is there before the review begins, not after it ends.
-        openBeforeReview.ShouldBeTrue("the draft opened after the review step had run");
-        pullRequests.Asked!.Draft.ShouldBeTrue();
+        if (withAReview)
+        {
+            // The plan pushes first, so the draft is there before the review begins, not after it ends.
+            openBeforeReview.ShouldBeTrue("the draft opened after the review step had run");
+        }
+
+        pullRequests.Asked.ShouldNotBeNull();
+        pullRequests.Asked.Draft.ShouldBeTrue();
+        run.PullRequestNumber.ShouldBe(50);
         run.State.ShouldBe(RunState.Finished);
-    }
+        pullRequests.Updated.ShouldNotBeEmpty();
 
-    [Fact]
-    public async Task StartAsync_StepFailsBeforeTheDraftOpened_OpensNothing()
-    {
-        var pullRequests = new PretendPullRequests();
-
-        var steps = new PretendSteps(step => step == "Plan"
-            ? new AgentStepResult
-            {
-                Succeeded = false,
-                Detail = "The plan step failed: the agent finished without a plan.",
-            }
-            : PretendSteps.Fine(step));
-
-        var run = await RunToCompletion(
-            steps,
-            pullRequests: pullRequests,
-            workflows: new ListSource(WorkflowStepsBuilder.OfKinds(
-                RunStepKind.Prepare,
-                RunStepKind.Plan,
-                RunStepKind.Edit,
-                RunStepKind.Review,
-                RunStepKind.Land)));
-
-        run.State.ShouldBe(RunState.Failed);
-
-        // The first step after Prepare wrote no commit, so there is no branch for a draft to point
-        // at — and a run that failed early leaves no abandoned draft behind.
-        pullRequests.Asked.ShouldBeNull();
-        pullRequests.Closed.ShouldBeNull();
+        // Land is a stand-in here, so its own mark-ready is proved by LandingStepTests.
     }
 
     [Fact]
@@ -273,6 +256,9 @@ public sealed class RunCoordinatorStartAsyncDraftTests : RunCoordinatorTestsBase
             loggerFactory: factory);
 
         run.State.ShouldBe(RunState.Failed);
+
+        // The first step after Prepare wrote no commit, so there is no branch for a draft to point
+        // at — and a run that failed early leaves no abandoned draft behind.
         pullRequests.Asked.ShouldBeNull();
         pullRequests.Closed.ShouldBeNull();
         factory.Entries.ShouldNotContain(entry =>
@@ -604,24 +590,6 @@ public sealed class RunCoordinatorStartAsyncDraftTests : RunCoordinatorTestsBase
             pullRequests.Calls.ShouldNotContain("close");
             pullRequests.Closed.ShouldBeNull();
         });
-    }
-
-    [Fact]
-    public async Task StartAsync_RunWithNoReviewOrApprove_OpensTheDraftAfterItsFirstStepAndFinishesTheRun()
-    {
-        var pullRequests = new PretendPullRequests();
-
-        var run = await RunToCompletion(
-            new PretendSteps(PretendSteps.Fine), pullRequests: pullRequests, workflows: NoBlockList());
-
-        // A run whose list has neither kind opens its draft once the plan has pushed.
-        pullRequests.Asked.ShouldNotBeNull();
-        pullRequests.Asked.Draft.ShouldBeTrue();
-        run.PullRequestNumber.ShouldBe(50);
-        run.State.ShouldBe(RunState.Finished);
-        pullRequests.Updated.ShouldNotBeEmpty();
-
-        // Land is a stand-in here, so its own mark-ready is proved by LandingStepTests.
     }
 
     /// <summary>Landing that fails to push what the run built.</summary>
