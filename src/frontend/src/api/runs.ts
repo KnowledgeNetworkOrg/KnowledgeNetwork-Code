@@ -304,12 +304,14 @@ export interface StartRunRequest {
   cardTitle: string
   cardUrl: string | null
   itemId: string | null
-  /** The board the card was started from, which finds its project's profile and override. */
+  /** The board the card was started from, which finds its project's profile. */
   boardOwner?: string | null
   boardNumber?: number | null
   /** The board column the card sat in when the run started, for Discard to put it back. */
   startedFromStatus?: string | null
-  /** The agent for every agent step but a Review. Omitted means the override, profile or default. */
+  /** A profile, the person's own or the team's, for this run only. Omitted means the person's default profile. */
+  profile?: string
+  /** The agent for every agent step but a Review. Omitted means the profile's, else the default. */
   agent?: string
   /** The model `agent` runs with. Omitted means that agent's default. */
   model?: string
@@ -723,7 +725,13 @@ export const fetchRemoteRuns = (repositories: string[], signal?: AbortSignal) =>
 }
 
 /** Where a run took one of its values from. */
-export type ValueSource = 'RunChoices' | 'Override' | 'Profile' | 'ShippedProfile' | 'Automatic'
+export type ValueSource =
+  | 'RunChoices'
+  | 'Override'
+  | 'OwnProfile'
+  | 'Profile'
+  | 'ShippedProfile'
+  | 'Automatic'
 
 /** One role as the Run choices preselect it. */
 export interface PanelRole {
@@ -739,6 +747,8 @@ export interface RunDefaults {
   profile: string | null
   profileRepository: string | null
   profileCommit: string | null
+  /** Whether the profile is one of the person's own run profiles. */
+  profileIsOwn: boolean
   fallback: string | null
   notice: string | null
   /** A role this computer cannot run, with where it came from; null when all of them can. */
@@ -750,7 +760,7 @@ export interface RunDefaults {
   levelFrom: ValueSource | null
 }
 
-/** The values a card's Run choices start from, read from its project's profile and override. */
+/** The values a card's Run choices start from, read from the profile a run there would use. */
 export const fetchRunDefaults = (
   repository: string | null | undefined,
   boardOwner: string | null | undefined,

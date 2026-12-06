@@ -121,7 +121,7 @@ export const otherThan = (agents: AgentEntry[], writer: string) =>
  * setting chose it, so it is not the automatic pick that follows the writer.
  */
 export const keptBySetting = (source: ValueSource | null | undefined) =>
-  source === 'Profile' || source === 'Override'
+  source === 'Profile' || source === 'Override' || source === 'OwnProfile'
 
 /** The reviewer after the writer changes: kept when it was set or picked, else the other agent. */
 export const reviewerAfterWriter = (

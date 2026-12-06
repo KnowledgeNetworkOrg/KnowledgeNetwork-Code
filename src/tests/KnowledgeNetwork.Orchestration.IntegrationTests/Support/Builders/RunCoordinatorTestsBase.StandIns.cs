@@ -1319,10 +1319,8 @@ public abstract partial class RunCoordinatorTestsBase
             Judge = new RolePick { Agent = "claude", Model = "haiku" },
         });
 
-    /// <summary>A start-values source that answers these values, with no override and no fallback.</summary>
-    private protected static IHowARunGoesSource HowARunGoesSource(
-        HowARunGoes? values = null,
-        HowARunGoes? overrides = null)
+    /// <summary>A start-values source that answers these values, with no fallback.</summary>
+    private protected static IHowARunGoesSource HowARunGoesSource(HowARunGoes? values = null)
     {
         var source = Substitute.For<IHowARunGoesSource>();
 
@@ -1330,13 +1328,13 @@ public abstract partial class RunCoordinatorTestsBase
                 Arg.Any<string>(),
                 Arg.Any<string?>(),
                 Arg.Any<int?>(),
+                Arg.Any<string?>(),
                 Arg.Any<CancellationToken>())
             .Returns(new HowARunGoesFound(
                 new FoundProfile(
                     new ProfileUsed { Name = "default", AskedFor = "default" },
                     values ?? HowARunGoes.ShippedDefault,
                     []),
-                overrides ?? new HowARunGoes(),
                 null,
                 null,
                 null));

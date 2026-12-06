@@ -17,7 +17,7 @@ public sealed record RolePick
 }
 
 /// <summary>
-/// One profile's or one override's values: the four roles, the review level and the three loop
+/// One profile's values: the four roles, the review level and the three loop
 /// limits. Every key is optional; a role with no agent is not set here.
 /// </summary>
 public sealed record HowARunGoes
@@ -40,7 +40,7 @@ public sealed record HowARunGoes
 
     public int? ConflictRounds { get; init; }
 
-    /// <summary>A profile or override that was not a JSON object, or that was not JSON at all.</summary>
+    /// <summary>A profile that was not a JSON object, or that was not JSON at all.</summary>
     internal string? ShapeProblem { get; init; }
 
     /// <summary>Values of the wrong kind, each already a sentence naming its key.</summary>
@@ -72,7 +72,7 @@ public sealed record HowARunGoes
     };
 
     /// <summary>
-    /// Reads a profile or an override from its JSON text, giving the values and the keys it did
+    /// Reads a profile from its JSON text, giving the values and the keys it did
     /// not read. Key names are matched without regard to case.
     /// </summary>
     public static (HowARunGoes Value, IReadOnlyList<string> Unread) Parse(string text)
@@ -94,7 +94,7 @@ public sealed record HowARunGoes
         }
     }
 
-    /// <summary>Reads a profile or an override from an element already parsed.</summary>
+    /// <summary>Reads a profile from an element already parsed.</summary>
     public static (HowARunGoes Value, IReadOnlyList<string> Unread) Parse(JsonElement root)
     {
         if (root.ValueKind != JsonValueKind.Object)

@@ -251,12 +251,13 @@ public class RunsController(
         [FromQuery] string? repository,
         [FromQuery] string? boardOwner,
         [FromQuery] int? boardNumber,
+        [FromQuery] string? profile,
         CancellationToken cancellationToken)
     {
         try
         {
             var found = await howARunGoes.FindAsync(
-                repository ?? "", boardOwner, boardNumber, cancellationToken);
+                repository ?? "", boardOwner, boardNumber, profile, cancellationToken);
             var panel = await RunValues.ForPanelAsync(found, agentModels, cancellationToken);
 
             return Ok(new RunDefaultsAnswer(
@@ -264,6 +265,7 @@ public class RunsController(
                 found.Profile.Used.Name,
                 found.Profile.Used.Repository,
                 found.Profile.Used.Commit,
+                found.Profile.Used.IsOwn,
                 found.Fallback,
                 found.Notice,
                 panel.Writer,
@@ -508,6 +510,7 @@ public sealed record RunDefaultsAnswer(
     string? Profile,
     string? ProfileRepository,
     string? ProfileCommit,
+    bool ProfileIsOwn,
     string? Fallback,
     string? Notice,
     PanelRole? Writer,
@@ -518,5 +521,5 @@ public sealed record RunDefaultsAnswer(
     string? Warning)
 {
     public static RunDefaultsAnswer Refused(string sentence) =>
-        new(sentence, null, null, null, null, null, null, null, null, null, null, null);
+        new(sentence, null, null, null, false, null, null, null, null, null, null, null, null);
 }

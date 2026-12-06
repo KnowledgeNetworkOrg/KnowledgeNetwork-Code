@@ -460,7 +460,7 @@ public sealed class PullRequestWords(
             + $"{string.Join(", ", listed)}.";
     }
 
-    /// <summary>Which profile the run used, and what the person's override or the Run choices changed.</summary>
+    /// <summary>Which profile the run used, and what the starter's own profile or the Run choices changed.</summary>
     private static IReadOnlyList<string> HowItWent(Run run)
     {
         if (run.Picks?.Profile is not { } profile)
@@ -470,9 +470,11 @@ public sealed class PullRequestWords(
 
         var lines = new List<string>();
 
-        lines.Add(profile.Repository is { Length: > 0 } repository && profile.Commit is { Length: > 0 } commit
-            ? $"How this run went came from the profile **{profile.Name}** in `{repository}` at `{commit}`."
-            : $"How this run went came from the tool's default profile **{profile.Name}**.");
+        lines.Add(profile.IsOwn
+            ? $"How this run went came from the starter's own profile **{profile.Name}**."
+            : profile.Repository is { Length: > 0 } repository && profile.Commit is { Length: > 0 } commit
+                ? $"How this run went came from the profile **{profile.Name}** in `{repository}` at `{commit}`."
+                : $"How this run went came from the tool's default profile **{profile.Name}**.");
 
         if (profile.AskedFor is { Length: > 0 } asked
             && !string.Equals(asked, profile.Name, StringComparison.OrdinalIgnoreCase))
@@ -481,11 +483,17 @@ public sealed class PullRequestWords(
         }
 
         var mine = Changed(run.Picks, ValueSource.Override);
+        var own = Changed(run.Picks, ValueSource.OwnProfile);
         var chosen = Changed(run.Picks, ValueSource.RunChoices);
 
         if (mine.Count > 0)
         {
             lines.Add($"Your own setting chose {Listed(mine)}.");
+        }
+
+        if (own.Count > 0)
+        {
+            lines.Add($"The starter's own profile chose {Listed(own)}.");
         }
 
         if (chosen.Count > 0)

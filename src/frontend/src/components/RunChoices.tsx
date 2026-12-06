@@ -222,6 +222,8 @@ const sourceText = (source: ValueSource) => {
       return "the tool's default profile"
     case 'Override':
       return 'your setting'
+    case 'OwnProfile':
+      return 'your profile'
     case 'Automatic':
       return 'automatic'
     default:

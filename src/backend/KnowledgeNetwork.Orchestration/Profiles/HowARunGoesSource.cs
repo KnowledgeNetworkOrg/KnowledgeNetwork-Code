@@ -4,46 +4,49 @@ using KnowledgeNetwork.Orchestration.Settings;
 
 namespace KnowledgeNetwork.Orchestration.Profiles;
 
-/// <summary>The profile a start used, the person's override, and what a person should be told.</summary>
+/// <summary>The profile a start used, and what a person should be told.</summary>
 public sealed record HowARunGoesFound(
     FoundProfile Profile,
-    HowARunGoes Overrides,
     string? Fallback,
     string? Notice,
     string? PersonalFile);
 
 /// <summary>
-/// The one place a start asks how a run goes: which profile, and what the person's own file holds.
+/// The one place a start asks how a run goes: which profile, the person's own or the team's.
 /// </summary>
 public interface IHowARunGoesSource
 {
     /// <summary>
-    /// Reads the profile and the override for a card's repository and board. Throws a sentence when
-    /// a start would be refused: an unlisted board, two projects with no board named, a missing
-    /// picked branch, or a personal file that cannot be read.
+    /// Reads the profile for a card's repository and board. <paramref name="startProfile"/> names a
+    /// profile for this start only. Throws a sentence when a start would be refused: an unlisted
+    /// board, two projects with no board named, a missing picked branch, a personal file or the
+    /// user file that cannot be read, or a start profile that is neither the person's nor the team's.
     /// </summary>
     Task<HowARunGoesFound> FindAsync(
         string cardRepository,
         string? boardOwner,
         int? boardNumber,
+        string? startProfile,
         CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Reads the profile and the override for a project already in hand, so a caller that has just
-    /// changed the list is answered from that project rather than from the list before the change.
+    /// Reads the profile for a project already in hand, so a caller that has just changed the list
+    /// is answered from that project rather than from the list before the change.
     /// </summary>
     Task<HowARunGoesFound> ForProjectAsync(
         ListedProject project,
         ProjectRepository repository,
         string cardRepository,
+        string? startProfile,
         CancellationToken cancellationToken = default);
 }
 
-/// <summary>Finds a project by the board a card was started from, then its profile and override.</summary>
+/// <summary>Finds a project by the board a card was started from, then the profile its run uses.</summary>
 public sealed class HowARunGoesSource(
     IListedProjects projects,
     ListedBoards boards,
     ProfileLookup profiles,
+    IRunProfileStore ownProfiles,
     IAgentHarnessRegistry agents) : IHowARunGoesSource
 {
     private const string DefaultName = "default";
@@ -52,6 +55,7 @@ public sealed class HowARunGoesSource(
         string cardRepository,
         string? boardOwner,
         int? boardNumber,
+        string? startProfile,
         CancellationToken cancellationToken = default)
     {
         var all = projects.All;
@@ -68,30 +72,36 @@ public sealed class HowARunGoesSource(
             ? new ProjectRepository(null, null)
             : await projects.RepositoryAsync(project, cancellationToken);
 
-        return await ResolveAsync(project, repository, cardRepository, cancellationToken);
+        return await ResolveAsync(project, repository, cardRepository, startProfile, cancellationToken);
     }
 
     public Task<HowARunGoesFound> ForProjectAsync(
         ListedProject project,
         ProjectRepository repository,
         string cardRepository,
+        string? startProfile,
         CancellationToken cancellationToken = default) =>
-        ResolveAsync(project, repository, cardRepository, cancellationToken);
+        ResolveAsync(project, repository, cardRepository, startProfile, cancellationToken);
 
     private async Task<HowARunGoesFound> ResolveAsync(
         ListedProject? project,
         ProjectRepository repository,
         string cardRepository,
+        string? startProfile,
         CancellationToken cancellationToken)
     {
-        var overrides = project?.Overrides ?? new HowARunGoes();
-
         if (project?.OverridesProblem is { } problem)
         {
             throw new ArgumentException(problem);
         }
 
-        var names = NamesOf(project);
+        var own = ownProfiles.Read();
+
+        if (own.Problem is { } ownProblem)
+        {
+            throw new ArgumentException(ownProblem);
+        }
+
         var sources = new List<ProfileSource>();
 
         string? notice = null;
@@ -125,24 +135,68 @@ public sealed class HowARunGoesSource(
             }
         }
 
-        var found = await profiles.FindAsync(sources, names, cancellationToken)
-            ?? Shipped(names[0]);
+        if (Blank(startProfile) is { } start)
+        {
+            var named = own.Find(start) is { } mine
+                ? OwnFound(mine, start)
+                : await profiles.FindAsync(sources, [start], cancellationToken)
+                    ?? throw new ArgumentException($"No profile named '{start}' is yours or the team's.");
 
-        Check(overrides, $" (from your own setting in {project?.PersonalFile})", agents.Names);
-        Check(
-            found.Values,
-            found.Used.Repository is { } profileRepository
-                ? $" (from the profile '{found.Used.Name}' in {profileRepository} at {found.Used.Commit})"
-                : " (from the tool's default profile)",
-            agents.Names);
+            CheckProfile(named, own.File, agents.Names);
+
+            return new HowARunGoesFound(named, null, notice, project?.PersonalFile);
+        }
+
+        if (own.DefaultName is { } marked && own.Find(marked) is null)
+        {
+            var skipped = $"Your default run profile '{marked}' does not exist, so it is skipped.";
+
+            notice = notice is null ? skipped : $"{notice} {skipped}";
+        }
+
+        var names = NamesOf(project, own);
+        var firstOwn = names.FindIndex(name => own.Find(name) is not null);
+        FoundProfile? found;
+
+        if (firstOwn < 0)
+        {
+            found = await profiles.FindAsync(sources, names, cancellationToken);
+        }
+        else
+        {
+            // The lookup stands in the shipped default for `default` and tries every name in every
+            // repository, so it is asked only about the names that outrank the first own profile.
+            found = firstOwn == 0
+                ? null
+                : await profiles.FindAsync(sources, names.Take(firstOwn).ToList(), cancellationToken);
+            found ??= OwnFound(own.Find(names[firstOwn])!, names[0]);
+        }
+
+        found ??= Shipped(names[0]);
+
+        CheckProfile(found, own.File, agents.Names);
 
         return new HowARunGoesFound(
             found,
-            overrides,
             Fallback(names[0], found.Used, sources),
             notice,
             project?.PersonalFile);
     }
+
+    private static FoundProfile OwnFound(OwnRunProfile profile, string asked) => new(
+        new ProfileUsed { Name = profile.Name, AskedFor = asked, IsOwn = true },
+        profile.Values,
+        profile.Unread);
+
+    private static void CheckProfile(FoundProfile found, string userFile, IReadOnlyList<string> knownAgents) =>
+        Check(
+            found.Values,
+            found.Used.IsOwn
+                ? $" (from your own profile '{found.Used.Name}' in {userFile})"
+                : found.Used.Repository is { } profileRepository
+                    ? $" (from the profile '{found.Used.Name}' in {profileRepository} at {found.Used.Commit})"
+                    : " (from the tool's default profile)",
+            knownAgents);
 
     private static void Check(HowARunGoes values, string source, IReadOnlyList<string> knownAgents)
     {
@@ -186,34 +240,27 @@ public sealed class HowARunGoesSource(
         };
     }
 
-    private static IReadOnlyList<string> NamesOf(ListedProject? project)
+    private static List<string> NamesOf(ListedProject? project, OwnRunProfiles own)
     {
         var names = new List<string>();
-        var active = project?.ActiveProfile;
-        var shared = project?.DefaultProfile;
 
-        if (!string.IsNullOrWhiteSpace(active))
+        void Add(string? name)
         {
-            names.Add(active.Trim());
-        }
-
-        if (!string.IsNullOrWhiteSpace(shared)
-            && !names.Contains(shared.Trim(), StringComparer.OrdinalIgnoreCase))
-        {
-            names.Add(shared.Trim());
+            if (Blank(name) is { } trimmed && !names.Contains(trimmed, StringComparer.OrdinalIgnoreCase))
+            {
+                names.Add(trimmed);
+            }
         }
 
-        if (names.Count == 0)
-        {
-            names.Add(DefaultName);
-        }
-        else if (!names.Contains(DefaultName, StringComparer.OrdinalIgnoreCase))
-        {
-            names.Add(DefaultName);
-        }
+        Add(project?.ActiveProfile);
+        Add(own.Default?.Name);
+        Add(project?.DefaultProfile);
+        Add(DefaultName);
 
         return names;
     }
+
+    private static string? Blank(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 
     private static FoundProfile Shipped(string asked) => new(
         new ProfileUsed { Name = DefaultName, AskedFor = asked },
@@ -234,8 +281,8 @@ public sealed class HowARunGoesSource(
             .ToList();
 
         return looked.Count == 0
-            ? $"'{asked}' was not found on GitHub, so '{used.Name}' is used."
-            : $"'{asked}' was not found in {string.Join(" or ", looked)} on GitHub, "
+            ? $"'{asked}' was not found among your own profiles or on GitHub, so '{used.Name}' is used."
+            : $"'{asked}' was not found among your own profiles or in {string.Join(" or ", looked)} on GitHub, "
               + $"so '{used.Name}' is used.";
     }
 }

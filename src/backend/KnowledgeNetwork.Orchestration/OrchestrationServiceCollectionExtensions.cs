@@ -66,6 +66,7 @@ public static class OrchestrationServiceCollectionExtensions
         services.AddSingleton<FirstStartMove>();
         services.AddSingleton<PersonalFileExclusion>();
         services.AddSingleton<HowARunGoesMove>();
+        services.AddSingleton<OverridesToProfileMove>();
         services.PostConfigure<WorkspaceOptions>(options => options.Root = dataFolder.Workspaces);
         services.PostConfigure<OpencodeOptions>(options => options.HomeFolder = dataFolder.OpencodeHome);
 
@@ -111,6 +112,9 @@ public static class OrchestrationServiceCollectionExtensions
 
         // One owner of the settings file, so two saves cannot interleave into a half-written one.
         services.AddSingleton<ISettingsStore, SettingsStore>();
+
+        // The person's own run profiles live in the same user file, so their writes share its lock.
+        services.AddSingleton<IRunProfileStore, RunProfileStore>();
 
         // Launching an agent, and turning its output into this project's own words. Each agent is
         // registered by name in a registry, so a run names the one it uses — claude or opencode —

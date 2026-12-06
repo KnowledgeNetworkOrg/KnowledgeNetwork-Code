@@ -1,5 +1,9 @@
+using KnowledgeNetwork.Orchestration.Agents;
+using KnowledgeNetwork.Orchestration.Board;
+using KnowledgeNetwork.Orchestration.GitHub;
 using KnowledgeNetwork.Orchestration.Profiles;
 using KnowledgeNetwork.Orchestration.Runs.RunModel;
+using KnowledgeNetwork.Orchestration.Settings;
 using NSubstitute;
 using Shouldly;
 
@@ -8,7 +12,7 @@ namespace KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination;
 public sealed class RunCoordinatorStartAsyncProfileTests : RunCoordinatorTestsBase
 {
     [Fact]
-    public async Task StartAsync_ATeamProfileWithAnOverride_StoresTheProfileAndEachSource()
+    public async Task StartAsync_ATeamProfile_StoresTheProfileAndEachSource()
     {
         var found = new HowARunGoesFound(
             new FoundProfile(
@@ -25,7 +29,6 @@ public sealed class RunCoordinatorStartAsyncProfileTests : RunCoordinatorTestsBa
                     Level = ReviewLevels.StrictName,
                 },
                 []),
-            new HowARunGoes { Level = ReviewLevels.MinimalName },
             null,
             null,
             "C:/one/.kncode/settings.local.json");
@@ -35,6 +38,7 @@ public sealed class RunCoordinatorStartAsyncProfileTests : RunCoordinatorTestsBa
                 Arg.Any<string>(),
                 Arg.Any<string?>(),
                 Arg.Any<int?>(),
+                Arg.Any<string?>(),
                 Arg.Any<CancellationToken>())
             .Returns(found);
 
@@ -47,9 +51,93 @@ public sealed class RunCoordinatorStartAsyncProfileTests : RunCoordinatorTestsBa
         run.Picks.Profile!.Name.ShouldBe("team");
         run.Picks.Profile.Repository.ShouldBe("acme/shop");
         run.Picks.Profile.Commit.ShouldBe("abc1234");
+        run.Picks.Profile.IsOwn.ShouldBeFalse();
         run.Picks.Writer.From.ShouldBe(ValueSource.Profile);
-        run.Picks.LevelFrom.ShouldBe(ValueSource.Override);
-        run.Level.ShouldBe(ReviewLevels.MinimalName);
+        run.Picks.LevelFrom.ShouldBe(ValueSource.Profile);
+        run.Level.ShouldBe(ReviewLevels.StrictName);
+    }
+
+    [Fact]
+    public async Task StartAsync_AnOwnProfile_StoresItAsTheStartersOwnAndEachSource()
+    {
+        var found = new HowARunGoesFound(
+            new FoundProfile(
+                new ProfileUsed { Name = "mine", AskedFor = "mine", IsOwn = true },
+                new HowARunGoes
+                {
+                    Writer = new RolePick { Agent = "claude" },
+                    Level = ReviewLevels.StrictName,
+                },
+                []),
+            null,
+            null,
+            null);
+
+        var source = Substitute.For<IHowARunGoesSource>();
+        source.FindAsync(
+                Arg.Any<string>(),
+                Arg.Any<string?>(),
+                Arg.Any<int?>(),
+                Arg.Any<string?>(),
+                Arg.Any<CancellationToken>())
+            .Returns(found);
+
+        var run = await RunToCompletion(
+            new PretendSteps(PretendSteps.Fine),
+            request: Request(level: ""),
+            howARunGoes: source);
+
+        run.Picks!.Profile!.Name.ShouldBe("mine");
+        run.Picks.Profile.IsOwn.ShouldBeTrue();
+        run.Picks.Profile.Repository.ShouldBeNull();
+        run.Picks.Writer.From.ShouldBe(ValueSource.OwnProfile);
+        run.Picks.LevelFrom.ShouldBe(ValueSource.OwnProfile);
+        run.Picks.ReviewRoundsFrom.ShouldBe(ValueSource.ShippedProfile);
+        run.Level.ShouldBe(ReviewLevels.StrictName);
+    }
+
+    [Fact]
+    public async Task StartAsync_NoChoicesAndAnOwnDefault_RunsWithTheOwnDefault()
+    {
+        var own = Substitute.For<IRunProfileStore>();
+        own.Read().Returns(new OwnRunProfiles(
+            "C:/user/.kncode/settings.json",
+            [
+                new OwnRunProfile(
+                    "mine",
+                    new HowARunGoes
+                    {
+                        Writer = new RolePick { Agent = "claude", Model = "haiku" },
+                        Level = ReviewLevels.StrictName,
+                    },
+                    []),
+            ],
+            "mine",
+            null));
+
+        var agents = Substitute.For<IAgentHarnessRegistry>();
+        agents.Names.Returns(["claude", "opencode"]);
+
+        var listed = new FixedListedProjects();
+        var files = Substitute.For<IRepositoryFiles>();
+        var source = new HowARunGoesSource(
+            listed,
+            new ListedBoards(listed, new BoardOptions()),
+            new ProfileLookup(files),
+            own,
+            agents);
+
+        var run = await RunToCompletion(
+            new PretendSteps(PretendSteps.Fine),
+            request: Request(level: ""),
+            howARunGoes: source);
+
+        run.Picks!.Profile!.Name.ShouldBe("mine");
+        run.Picks.Profile.IsOwn.ShouldBeTrue();
+        run.Picks.Writer.Model.ShouldBe("haiku");
+        run.Picks.Writer.From.ShouldBe(ValueSource.OwnProfile);
+        run.Level.ShouldBe(ReviewLevels.StrictName);
+        files.ShouldHaveReceivedNoCallsBut();
     }
 
     [Fact]
@@ -68,9 +156,9 @@ public sealed class RunCoordinatorStartAsyncProfileTests : RunCoordinatorTestsBa
                 {
                     Judge = new RolePick { Agent = "claude", Model = "haiku" },
                     ReviewRounds = 7,
+                    CheckFixes = 2,
                 },
                 []),
-            new HowARunGoes { CheckFixes = 2 },
             null,
             null,
             "C:/one/.kncode/settings.local.json");
@@ -80,6 +168,7 @@ public sealed class RunCoordinatorStartAsyncProfileTests : RunCoordinatorTestsBa
                 Arg.Any<string>(),
                 Arg.Any<string?>(),
                 Arg.Any<int?>(),
+                Arg.Any<string?>(),
                 Arg.Any<CancellationToken>())
             .Returns(found);
 
@@ -87,7 +176,7 @@ public sealed class RunCoordinatorStartAsyncProfileTests : RunCoordinatorTestsBa
 
         run.Picks!.JudgeFrom.ShouldBe(ValueSource.Profile);
         run.Picks.ReviewRoundsFrom.ShouldBe(ValueSource.Profile);
-        run.Picks.CheckFixesFrom.ShouldBe(ValueSource.Override);
+        run.Picks.CheckFixesFrom.ShouldBe(ValueSource.Profile);
         run.Picks.ConflictRoundsFrom.ShouldBe(ValueSource.ShippedProfile);
     }
 
@@ -105,7 +194,6 @@ public sealed class RunCoordinatorStartAsyncProfileTests : RunCoordinatorTestsBa
                 },
                 new HowARunGoes { Writer = new RolePick { Agent = "no-such-agent" } },
                 []),
-            new HowARunGoes(),
             null,
             null,
             null);
@@ -115,6 +203,7 @@ public sealed class RunCoordinatorStartAsyncProfileTests : RunCoordinatorTestsBa
                 Arg.Any<string>(),
                 Arg.Any<string?>(),
                 Arg.Any<int?>(),
+                Arg.Any<string?>(),
                 Arg.Any<CancellationToken>())
             .Returns(found);
 
@@ -154,7 +243,6 @@ public sealed class RunCoordinatorStartAsyncProfileTests : RunCoordinatorTestsBa
                     Judge = new RolePick { Agent = "claude", Model = "haiku" },
                 },
                 []),
-            new HowARunGoes(),
             null,
             null,
             null);
@@ -175,7 +263,6 @@ public sealed class RunCoordinatorStartAsyncProfileTests : RunCoordinatorTestsBa
                     ReviewRounds = 2,
                 },
                 []),
-            new HowARunGoes(),
             null,
             null,
             null);
@@ -185,6 +272,7 @@ public sealed class RunCoordinatorStartAsyncProfileTests : RunCoordinatorTestsBa
                 Arg.Any<string>(),
                 Arg.Any<string?>(),
                 Arg.Any<int?>(),
+                Arg.Any<string?>(),
                 Arg.Any<CancellationToken>())
             .Returns(first);
 
@@ -212,6 +300,7 @@ public sealed class RunCoordinatorStartAsyncProfileTests : RunCoordinatorTestsBa
                     Arg.Any<string>(),
                     Arg.Any<string?>(),
                     Arg.Any<int?>(),
+                    Arg.Any<string?>(),
                     Arg.Any<CancellationToken>())
                 .Returns(second);
 
@@ -227,6 +316,7 @@ public sealed class RunCoordinatorStartAsyncProfileTests : RunCoordinatorTestsBa
                 Arg.Any<string>(),
                 Arg.Any<string?>(),
                 Arg.Any<int?>(),
+                Arg.Any<string?>(),
                 Arg.Any<CancellationToken>());
 
             await Discarded(coordinator, failed.Id);

@@ -238,6 +238,7 @@ const defaults = (over: Partial<RunDefaults> = {}): RunDefaults => ({
   profile: 'team',
   profileRepository: 'acme/shop',
   profileCommit: 'abc1234',
+  profileIsOwn: false,
   fallback: null,
   notice: null,
   warning: null,
@@ -385,9 +386,10 @@ describe('afterServedDefaults', () => {
 })
 
 describe('keptBySetting', () => {
-  it('keptBySetting_ProfileOrOverride_IsKept', () => {
+  it('keptBySetting_ProfileOrOverrideOrOwnProfile_IsKept', () => {
     expect(keptBySetting('Profile')).toBe(true)
     expect(keptBySetting('Override')).toBe(true)
+    expect(keptBySetting('OwnProfile')).toBe(true)
   })
 
   it('keptBySetting_AutomaticOrUnset_FollowsTheWriter', () => {

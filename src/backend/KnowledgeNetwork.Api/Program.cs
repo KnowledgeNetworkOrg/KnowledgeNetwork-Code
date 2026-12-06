@@ -244,6 +244,17 @@ else
             .LogWarning(ex, "Today's run values could not be moved out of the user file; they stay there for the next start.");
     }
 
+    try
+    {
+        await app.Services.GetRequiredService<OverridesToProfileMove>().RunOnceAsync();
+    }
+    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or SettingsWriteException)
+    {
+        app.Services.GetRequiredService<ILoggerFactory>()
+            .CreateLogger("OverridesToProfileMove")
+            .LogWarning(ex, "The overrides in the projects' personal files could not be moved into run profiles; they stay there for the next start.");
+    }
+
     foreach (var project in listed.All.Where(project => project.Clash is not null))
     {
         Console.Out.WriteLine(project.Clash);

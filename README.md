@@ -113,9 +113,10 @@ branch unless another is picked), so two people with the same board share one ma
 changes them by pull request; the tool never writes that file. **This computer's** are in
 `~/.kncode/computer.json`: its name, the checkouts it serves, the branch picked for each, and
 how many runs it takes at once. **The person's** are in two places: `~/.kncode/settings.json`
-holds the silence lengths and the time limits, and each project's `.kncode/settings.local.json`
-in its checkout holds the person's own run values (`Overrides`) and the active profile
-(`ActiveProfile`). The project's personal file is never committed.
+holds the silence lengths and the time limits, and the person's own run profiles
+(`RunProfiles`), one of them marked as the default (`DefaultRunProfile`); each project's
+`.kncode/settings.local.json` in its checkout holds the active profile (`ActiveProfile`). The
+project's personal file is never committed.
 
 The Settings page writes this computer's file, the person's `~/.kncode/settings.json`, and, for
 the active profile, each project's `.kncode/settings.local.json`; it takes effect without a
@@ -125,14 +126,17 @@ environment or `appsettings.json`.
 **Profiles** are how a run goes: the writer, the two reviewers and the judge's agent, model and
 effort, the review level and the three loop limits. A project's repository commits them in
 `.kncode/profiles/<name>/profile.json`, and names its team's default with `DefaultProfile` in its
-shared file. A team changes its profile by pull request; the tool never writes it. A run takes
-each value from the first of these that sets it: the Run choices for that run, the person's
-override in the project's personal file, the active profile, then the profile the tool ships. The
-tool reads a profile from GitHub at the branch a computer picks, so a merged change counts on every
-computer with no pull. The profile a run took, and where each value came from, are stored on the
-run and named in its pull request. The Settings page shows each project's active profile, the
-profiles GitHub offers and how a run there goes, and switches the active profile there and in the
-header.
+shared file. A team changes its profile by pull request; the tool never writes it. A person
+keeps run profiles of their own, each with a name they choose, on this computer, and marks one as
+their default. A run uses the first profile of these that exists: the one its start names, the
+project's active profile, the person's default, the team's default, then the profile the tool
+ships; where a person's own profile and the team's share a name, the person's is used. A run
+takes each value from the Run choices for that run, else from that profile, else from the profile
+the tool ships. The tool reads a team's profile from GitHub at the branch a computer picks, so a
+merged change counts on every computer with no pull. The profile a run took, and where each
+value came from, are stored on the run and named in its pull request. The Settings page shows each
+project's active profile, the profiles GitHub offers and how a run there goes, and switches the
+active profile there and in the header.
 
 **Those files do not travel with the repository, and neither do the isolated working
 copies runs are given.** On a new machine you need the prerequisites above, a

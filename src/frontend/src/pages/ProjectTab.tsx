@@ -41,6 +41,8 @@ const profileSource = (profile: ProjectProfile, source: string) => {
       return "the tool's default"
     case 'Override':
       return 'your own value'
+    case 'OwnProfile':
+      return profile.profileName === null ? 'your profile' : `your profile '${profile.profileName}'`
     case 'Automatic':
       return "the tool's automatic choice"
     default:

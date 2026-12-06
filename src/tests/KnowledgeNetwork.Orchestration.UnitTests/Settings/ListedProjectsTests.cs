@@ -789,33 +789,44 @@ public sealed class ListedProjectsTests
               "DefaultProfile": "team"
             }
             """);
-        Personal(
-            a,
-            """{ "ActiveProfile": "mine", "Overrides": { "Level": "Strict" } }""");
+        Personal(a, """{ "ActiveProfile": "mine" }""");
 
         var projects = New(folder, computer: Computer(a));
         var project = projects.All.ShouldHaveSingleItem();
 
         project.DefaultProfile.ShouldBe("team");
         project.ActiveProfile.ShouldBe("mine");
-        project.Overrides!.Level.ShouldBe("Strict");
         project.OverridesProblem.ShouldBeNull();
     }
 
     [Fact]
-    public void All_APersonalFileWithOnlyTheActiveProfile_ReadsItWithNoOverrides()
+    public void All_APersonalFileWithOverrides_ReportsThemIgnored()
     {
         using var folder = new TempFolder();
         var a = Checkout(folder, "a", Board("a", 2));
-        Personal(a, """{ "ActiveProfile": "mine" }""");
+        Personal(a, """{ "ActiveProfile": "mine", "Overrides": { "Level": "Strict" } }""");
 
         var projects = New(folder, computer: Computer(a));
         var project = projects.All.ShouldHaveSingleItem();
 
         project.ActiveProfile.ShouldBe("mine");
-        project.Overrides.ShouldBeNull();
-        project.OverrideUnreadKeys.ShouldBeEmpty();
         project.OverridesProblem.ShouldBeNull();
+        projects.Ignored.ShouldContain(value =>
+            value.Key == "Overrides"
+            && value.File == PersonalPath(a)
+            && value.Why == "Overrides are no longer read; your own values live in your run profiles.");
+    }
+
+    [Fact]
+    public void Ignored_TheUserFilesRunProfiles_AreNotReportedIgnored()
+    {
+        using var folder = new TempFolder();
+        var a = Checkout(folder, "a", Board("a", 2));
+        UserFile(folder, """{ "RunProfiles": { "Mine": { "Level": "Strict" } }, "DefaultRunProfile": "Mine" }""");
+
+        var projects = New(folder, computer: Computer(a));
+
+        projects.Ignored.ShouldNotContain(value => value.Key == "RunProfiles" || value.Key == "DefaultRunProfile");
     }
 
     [Fact]
@@ -872,19 +883,6 @@ public sealed class ListedProjectsTests
             $"{PersonalPath(a)} could not be read, so your own settings for this project cannot be applied. "
             + "Fix or remove it.");
         File.ReadAllBytes(PersonalPath(a)).ShouldBe(before);
-    }
-
-    [Fact]
-    public async Task SetActiveProfileAsync_AnOverrideWithAnUnreadKey_KeepsItReported()
-    {
-        using var folder = new TempFolder();
-        var a = Checkout(folder, "a", Board("a", 2));
-        Personal(a, """{ "Overrides": { "Level": "Strict", "Unknown": 1 } }""");
-        var projects = New(folder, computer: Computer(a));
-
-        await projects.SetActiveProfileAsync("a", 2, "team");
-
-        projects.All.ShouldHaveSingleItem().OverrideUnreadKeys.ShouldBe(["Unknown"]);
     }
 
     public static TheoryData<string, string> IgnoredProfileKeys => new()

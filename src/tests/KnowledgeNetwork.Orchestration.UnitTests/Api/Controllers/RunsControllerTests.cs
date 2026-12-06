@@ -131,6 +131,17 @@ public sealed class RunsControllerTests
     }
 
     [Fact]
+    public async Task Start_ProfileNamed_PassesItToTheCoordinator()
+    {
+        var (controller, runs, _) = New(refusing: false);
+
+        await controller.Start(Request("PVTI_card") with { Profile = "mine" }, CancellationToken.None);
+
+        await runs.Received(1).StartAsync(
+            Arg.Is<StartRunRequest>(request => request.Profile == "mine"), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
     public async Task Start_ProfileReadFails_Answers502WithItsSentence()
     {
         var (controller, runs, _) = New(refusing: false);
@@ -149,13 +160,45 @@ public sealed class RunsControllerTests
     {
         var (controller, _, _) = New(refusing: false, howARunGoes: ProfileSource());
 
-        var result = await controller.Defaults("owner/name", "acme", 1, CancellationToken.None);
+        var result = await controller.Defaults("owner/name", "acme", 1, null, CancellationToken.None);
 
         var answer = result.Result.ShouldBeOfType<OkObjectResult>().Value.ShouldBeOfType<RunDefaultsAnswer>();
         answer.Refusal.ShouldBeNull();
         answer.Writer!.From.ShouldBe(ValueSource.Profile);
-        answer.LevelFrom.ShouldBe(ValueSource.Override);
+        answer.LevelFrom.ShouldBe(ValueSource.Profile);
         answer.Profile.ShouldBe("team");
+        answer.ProfileIsOwn.ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task Defaults_ProfileQueryNamesAnOwnProfile_AnswersItIsOwn()
+    {
+        var source = ProfileSource(own: true);
+        var (controller, _, _) = New(refusing: false, howARunGoes: source);
+
+        var result = await controller.Defaults("owner/name", "acme", 1, "mine", CancellationToken.None);
+
+        var answer = result.Result.ShouldBeOfType<OkObjectResult>().Value.ShouldBeOfType<RunDefaultsAnswer>();
+        answer.Refusal.ShouldBeNull();
+        answer.Profile.ShouldBe("mine");
+        answer.ProfileIsOwn.ShouldBeTrue();
+        answer.Writer!.From.ShouldBe(ValueSource.OwnProfile);
+        await source.Received(1).FindAsync(
+            "owner/name", "acme", 1, "mine", Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task Defaults_ProfileQueryNamesAMissingProfile_AnswersTheRefusal()
+    {
+        const string refusal = "No profile named 'nope' is yours or the team's.";
+        var (controller, _, _) = New(refusing: false, howARunGoes: ProfileSource(problem: refusal));
+
+        var result = await controller.Defaults("owner/name", "acme", 1, "nope", CancellationToken.None);
+
+        var answer = result.Result.ShouldBeOfType<OkObjectResult>().Value.ShouldBeOfType<RunDefaultsAnswer>();
+        answer.Refusal.ShouldBe(refusal);
+        answer.ProfileIsOwn.ShouldBeFalse();
+        answer.Writer.ShouldBeNull();
     }
 
     [Fact]
@@ -163,7 +206,7 @@ public sealed class RunsControllerTests
     {
         var (controller, _, _) = New(refusing: false, howARunGoes: ProfileSource(writer: "codex"));
 
-        var result = await controller.Defaults("owner/name", "acme", 1, CancellationToken.None);
+        var result = await controller.Defaults("owner/name", "acme", 1, null, CancellationToken.None);
 
         var answer = result.Result.ShouldBeOfType<OkObjectResult>().Value.ShouldBeOfType<RunDefaultsAnswer>();
         answer.Refusal.ShouldBeNull();
@@ -178,7 +221,7 @@ public sealed class RunsControllerTests
     {
         var (controller, _, _) = New(refusing: false, howARunGoes: ProfileSource(problem: Sentence));
 
-        var result = await controller.Defaults("owner/name", "acme", 1, CancellationToken.None);
+        var result = await controller.Defaults("owner/name", "acme", 1, null, CancellationToken.None);
 
         var answer = result.Result.ShouldBeOfType<OkObjectResult>().Value.ShouldBeOfType<RunDefaultsAnswer>();
         answer.Refusal.ShouldBe(Sentence);
@@ -190,7 +233,7 @@ public sealed class RunsControllerTests
     {
         var (controller, _, _) = New(refusing: false, howARunGoes: ProfileSource(problem: Sentence, github: true));
 
-        var result = await controller.Defaults("owner/name", "acme", 1, CancellationToken.None);
+        var result = await controller.Defaults("owner/name", "acme", 1, null, CancellationToken.None);
 
         var refused = result.Result.ShouldBeOfType<ObjectResult>();
         refused.StatusCode.ShouldBe(StatusCodes.Status502BadGateway);
@@ -338,7 +381,7 @@ public sealed class RunsControllerTests
 
     /// <summary>A start-values source whose profile the panel resolves, or whose read refuses.</summary>
     private static IHowARunGoesSource ProfileSource(
-        string? problem = null, bool github = false, string writer = "claude")
+        string? problem = null, bool github = false, string writer = "claude", bool own = false)
     {
         var source = Substitute.For<IHowARunGoesSource>();
 
@@ -348,22 +391,25 @@ public sealed class RunsControllerTests
                     Arg.Any<string>(),
                     Arg.Any<string?>(),
                     Arg.Any<int?>(),
+                    Arg.Any<string?>(),
                     Arg.Any<CancellationToken>())
                 .Returns(new HowARunGoesFound(
                     new FoundProfile(
-                        new ProfileUsed
-                        {
-                            Name = "team",
-                            Repository = "owner/home",
-                            Commit = "abc1234",
-                            AskedFor = "team",
-                        },
+                        own
+                            ? new ProfileUsed { Name = "mine", AskedFor = "mine", IsOwn = true }
+                            : new ProfileUsed
+                            {
+                                Name = "team",
+                                Repository = "owner/home",
+                                Commit = "abc1234",
+                                AskedFor = "team",
+                            },
                         new HowARunGoes
                         {
                             Writer = new RolePick { Agent = writer, Model = "sonnet" },
+                            Level = ReviewLevels.StrictName,
                         },
                         []),
-                    new HowARunGoes { Level = ReviewLevels.StrictName },
                     null,
                     null,
                     "C:/one/.kncode/settings.local.json"));
@@ -374,6 +420,7 @@ public sealed class RunsControllerTests
                     Arg.Any<string>(),
                     Arg.Any<string?>(),
                     Arg.Any<int?>(),
+                    Arg.Any<string?>(),
                     Arg.Any<CancellationToken>())
                 .Returns<HowARunGoesFound>(_ => throw new GitHubCliException(problem));
         }
@@ -383,6 +430,7 @@ public sealed class RunsControllerTests
                     Arg.Any<string>(),
                     Arg.Any<string?>(),
                     Arg.Any<int?>(),
+                    Arg.Any<string?>(),
                     Arg.Any<CancellationToken>())
                 .Returns<HowARunGoesFound>(_ => throw new ArgumentException(problem));
         }

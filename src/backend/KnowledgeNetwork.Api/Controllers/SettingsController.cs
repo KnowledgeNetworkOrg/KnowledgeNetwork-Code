@@ -18,7 +18,7 @@ namespace KnowledgeNetwork.Api.Controllers;
 /// <para>
 /// A board and its mapping are never written here. They belong to the team and change by pull
 /// request, so this page only reads them and says where they live. A profile switch writes that
-/// project's personal file, which holds the person's own run values.
+/// project's personal file, which holds the person's pick of a profile.
 /// </para>
 /// </remarks>
 [ApiController]
@@ -29,6 +29,7 @@ public class SettingsController(
     IRepositoryFiles files,
     IListedProjects projects,
     ProjectProfileReader profileReader,
+    IRunProfileStore ownProfiles,
     FirstStartMove firstStart,
     PersonalFileExclusion exclusion,
     DataFolder dataFolder,
@@ -228,27 +229,31 @@ public class SettingsController(
             });
         }
 
-        IReadOnlyList<string> names;
-
-        try
+        // The person's own profiles first, so one of them is accepted without reading GitHub.
+        if (ownProfiles.Read().Find(name) is null)
         {
-            names = await profileReader.NamesAsync(project, repository, cancellationToken);
-        }
-        catch (GitHubCliException ex)
-        {
-            logger.LogWarning(ex, "Could not read the profiles of {Repository}.", repository.Repository);
+            IReadOnlyList<string> names;
 
-            return StatusCode(
-                StatusCodes.Status502BadGateway,
-                new { error = $"Could not read the profiles of {repository.Repository} on GitHub. {ex.Message}" });
-        }
-
-        if (!names.Contains(name, StringComparer.OrdinalIgnoreCase))
-        {
-            return BadRequest(new
+            try
             {
-                error = $"There is no profile '{name}' in {repository.Repository} on GitHub.",
-            });
+                names = await profileReader.NamesAsync(project, repository, cancellationToken);
+            }
+            catch (GitHubCliException ex)
+            {
+                logger.LogWarning(ex, "Could not read the profiles of {Repository}.", repository.Repository);
+
+                return StatusCode(
+                    StatusCodes.Status502BadGateway,
+                    new { error = $"Could not read the profiles of {repository.Repository} on GitHub. {ex.Message}" });
+            }
+
+            if (!names.Contains(name, StringComparer.OrdinalIgnoreCase))
+            {
+                return BadRequest(new
+                {
+                    error = $"There is no profile '{name}' in {repository.Repository} on GitHub.",
+                });
+            }
         }
 
         try
@@ -271,7 +276,7 @@ public class SettingsController(
         }
     }
 
-    /// <summary>Removes the person's choice, so the team's default applies again.</summary>
+    /// <summary>Removes the person's choice, so their default or the team's applies again.</summary>
     [HttpDelete("/api/projects/{owner}/{number:int}/active-profile")]
     [ProducesResponseType(typeof(ProjectProfileView), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]

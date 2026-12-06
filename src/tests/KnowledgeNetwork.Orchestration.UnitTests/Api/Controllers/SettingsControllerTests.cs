@@ -67,7 +67,7 @@ public sealed class SettingsControllerTests : IDisposable
             .Returns(new ProjectRepository(
                 null,
                 "C:/one has no GitHub remote named origin, so its profiles cannot be read."));
-        built.How.ForProjectAsync(Arg.Any<ListedProject>(), Arg.Any<ProjectRepository>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+        built.How.ForProjectAsync(Arg.Any<ListedProject>(), Arg.Any<ProjectRepository>(), Arg.Any<string>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
             .Returns(_ => Task.FromResult(Found(
                 "default",
                 notice: "C:/one has no GitHub remote named origin, so its profiles cannot be read.")));
@@ -131,7 +131,7 @@ public sealed class SettingsControllerTests : IDisposable
         var built = NewController(project);
         built.Listed.RepositoryAsync(Arg.Any<ListedProject>(), Arg.Any<CancellationToken>())
             .Returns(new ProjectRepository("acme/one", null));
-        built.How.ForProjectAsync(Arg.Any<ListedProject>(), Arg.Any<ProjectRepository>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+        built.How.ForProjectAsync(Arg.Any<ListedProject>(), Arg.Any<ProjectRepository>(), Arg.Any<string>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
             .Returns(_ => Task.FromResult(Found(found)));
 
         var profile = (await Get(built.Controller)).Projects.ShouldHaveSingleItem().Profile!;
@@ -153,7 +153,7 @@ public sealed class SettingsControllerTests : IDisposable
         var built = NewController(project);
         built.Listed.RepositoryAsync(Arg.Any<ListedProject>(), Arg.Any<CancellationToken>())
             .Returns(new ProjectRepository("acme/one", null));
-        built.How.ForProjectAsync(Arg.Any<ListedProject>(), Arg.Any<ProjectRepository>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+        built.How.ForProjectAsync(Arg.Any<ListedProject>(), Arg.Any<ProjectRepository>(), Arg.Any<string>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
             .Returns(_ => Task.FromResult(Found(
                 "default",
                 fallback: "'mine' was not found in acme/one at main on GitHub, so 'default' is used.")));
@@ -165,7 +165,7 @@ public sealed class SettingsControllerTests : IDisposable
     }
 
     [Fact]
-    public async Task Get_OverrideHidesAProfileValue_ShowsBoth()
+    public async Task Get_OwnProfileSetsAValue_ShowsItAsOwnProfile()
     {
         var project = ListedBoardsBuilder.Project(ListedBoardsBuilder.Entry("acme", 1), "C:/one") with
         {
@@ -174,18 +174,63 @@ public sealed class SettingsControllerTests : IDisposable
         var built = NewController(project);
         built.Listed.RepositoryAsync(Arg.Any<ListedProject>(), Arg.Any<CancellationToken>())
             .Returns(new ProjectRepository("acme/one", null));
-        built.How.ForProjectAsync(Arg.Any<ListedProject>(), Arg.Any<ProjectRepository>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
-            .Returns(_ => Task.FromResult(Found(
-                "team",
-                new HowARunGoes { Level = "Balanced" },
-                new HowARunGoes { Level = "Strict" })));
+        built.How.ForProjectAsync(Arg.Any<ListedProject>(), Arg.Any<ProjectRepository>(), Arg.Any<string>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
+            .Returns(_ => Task.FromResult(Found("mine", new HowARunGoes { Level = "Strict" }, own: true)));
+
+        var profile = (await Get(built.Controller)).Projects.ShouldHaveSingleItem().Profile!;
+
+        profile.ProfileIsOwn.ShouldBeTrue();
+        profile.ProfileRepository.ShouldBeNull();
+        var row = profile.Values.Single(row => row.Key == "Level");
+        row.Value.ShouldBe("Strict");
+        row.Source.ShouldBe(ValueSource.OwnProfile);
+        row.ProfileValue.ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task Get_OwnProfileLeavesAValueUnset_NamesTheToolsDefault()
+    {
+        var project = ListedBoardsBuilder.Project(ListedBoardsBuilder.Entry("acme", 1), "C:/one") with
+        {
+            Branch = "main",
+        };
+        var built = NewController(project);
+        built.Listed.RepositoryAsync(Arg.Any<ListedProject>(), Arg.Any<CancellationToken>())
+            .Returns(new ProjectRepository("acme/one", null));
+        built.How.ForProjectAsync(Arg.Any<ListedProject>(), Arg.Any<ProjectRepository>(), Arg.Any<string>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
+            .Returns(_ => Task.FromResult(Found("mine", new HowARunGoes(), own: true)));
 
         var row = (await Get(built.Controller)).Projects.ShouldHaveSingleItem().Profile!.Values
             .Single(row => row.Key == "Level");
 
-        row.Value.ShouldBe("Strict");
-        row.Source.ShouldBe(ValueSource.Override);
-        row.ProfileValue.ShouldBe("Balanced");
+        row.Value.ShouldBe("Balanced");
+        row.Source.ShouldBe(ValueSource.ShippedProfile);
+    }
+
+    [Fact]
+    public async Task Get_OwnDefaultInUse_SaysYourDefault()
+    {
+        var project = ListedBoardsBuilder.Project(ListedBoardsBuilder.Entry("acme", 1), "C:/one") with
+        {
+            DefaultProfile = "team",
+            Branch = "main",
+        };
+        var built = NewController(
+            new OwnRunProfiles(
+                "C:/user/settings.json",
+                [new OwnRunProfile("mine", new HowARunGoes(), [])],
+                "mine",
+                null),
+            project);
+        built.Listed.RepositoryAsync(Arg.Any<ListedProject>(), Arg.Any<CancellationToken>())
+            .Returns(new ProjectRepository("acme/one", null));
+        built.How.ForProjectAsync(Arg.Any<ListedProject>(), Arg.Any<ProjectRepository>(), Arg.Any<string>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
+            .Returns(_ => Task.FromResult(Found("mine", own: true)));
+
+        var profile = (await Get(built.Controller)).Projects.ShouldHaveSingleItem().Profile!;
+
+        profile.ActiveProfile.ShouldBe("mine");
+        profile.ActiveProfileFrom.ShouldBe("your default");
     }
 
     [Fact]
@@ -234,6 +279,7 @@ public sealed class SettingsControllerTests : IDisposable
                 Arg.Any<ListedProject>(),
                 Arg.Any<ProjectRepository>(),
                 Arg.Any<string>(),
+                Arg.Any<string?>(),
                 Arg.Any<CancellationToken>())
             .ThrowsAsync(new ArgumentException(
                 ".kncode/profiles/mine in acme/one at abc1234 could not be read as a profile."));
@@ -247,30 +293,6 @@ public sealed class SettingsControllerTests : IDisposable
         profile.Values.ShouldBeEmpty();
         profile.Problem.ShouldBe(
             ".kncode/profiles/mine in acme/one at abc1234 could not be read as a profile.");
-    }
-
-    [Fact]
-    public async Task Get_OverrideHidesAValueTheProfileLeavesUnset_NamesTheToolsDefault()
-    {
-        var project = ListedBoardsBuilder.Project(ListedBoardsBuilder.Entry("acme", 1), "C:/one") with
-        {
-            Branch = "main",
-        };
-        var built = NewController(project);
-        built.Listed.RepositoryAsync(Arg.Any<ListedProject>(), Arg.Any<CancellationToken>())
-            .Returns(new ProjectRepository("acme/one", null));
-        built.How.ForProjectAsync(Arg.Any<ListedProject>(), Arg.Any<ProjectRepository>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
-            .Returns(_ => Task.FromResult(Found(
-                "team",
-                new HowARunGoes(),
-                new HowARunGoes { Level = "Strict" })));
-
-        var row = (await Get(built.Controller)).Projects.ShouldHaveSingleItem().Profile!.Values
-            .Single(row => row.Key == "Level");
-
-        row.Value.ShouldBe("Strict");
-        row.ProfileValue.ShouldBe("Balanced");
-        row.ProfileValueSource.ShouldBe(ValueSource.ShippedProfile);
     }
 
     [Fact]
@@ -342,7 +364,7 @@ public sealed class SettingsControllerTests : IDisposable
         built.Files.FolderAsync("acme/one", "abc1234", ".kncode/profiles", Arg.Any<CancellationToken>())
             .Returns(Task.FromResult<IReadOnlyList<RepositoryFolderEntry>?>(
                 [new RepositoryFolderEntry("team", true, null)]));
-        built.How.ForProjectAsync(Arg.Any<ListedProject>(), Arg.Any<ProjectRepository>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+        built.How.ForProjectAsync(Arg.Any<ListedProject>(), Arg.Any<ProjectRepository>(), Arg.Any<string>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
             .Returns(_ => Task.FromResult(Found("team")));
         built.Listed.SetActiveProfileAsync(Arg.Any<ListedProject>(), "team", Arg.Any<CancellationToken>())
             .Returns(project with { ActiveProfile = "team" });
@@ -354,6 +376,35 @@ public sealed class SettingsControllerTests : IDisposable
         await built.Listed.Received(1).SetActiveProfileAsync(
             Arg.Is<ListedProject>(one => one.Path == project.Path),
             "team",
+            Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task SetActiveProfile_AnOwnProfilesName_IsWritten()
+    {
+        var project = ListedBoardsBuilder.Project(ListedBoardsBuilder.Entry("acme", 1), "C:/one") with
+        {
+            Branch = "main",
+        };
+        var built = NewController(
+            new OwnRunProfiles(
+                "C:/user/settings.json",
+                [new OwnRunProfile("mine", new HowARunGoes(), [])],
+                null,
+                null),
+            project);
+        built.Listed.RepositoryAsync(Arg.Any<ListedProject>(), Arg.Any<CancellationToken>())
+            .Returns(new ProjectRepository("acme/one", null));
+        built.Listed.SetActiveProfileAsync(Arg.Any<ListedProject>(), "mine", Arg.Any<CancellationToken>())
+            .Returns(project with { ActiveProfile = "mine" });
+
+        var result = await built.Controller.SetActiveProfile(
+            "acme", 1, new ActiveProfileRequest("mine"), CancellationToken.None);
+
+        result.Result.ShouldBeOfType<OkObjectResult>();
+        await built.Listed.Received(1).SetActiveProfileAsync(
+            Arg.Is<ListedProject>(one => one.Path == project.Path),
+            "mine",
             Arg.Any<CancellationToken>());
     }
 
@@ -846,9 +897,10 @@ public sealed class SettingsControllerTests : IDisposable
             Arg.Is<ListedProject>(one => one.Path == "C:/one"),
             Arg.Any<ProjectRepository>(),
             "acme/one",
+            Arg.Any<string?>(),
             Arg.Any<CancellationToken>());
         await built.How.DidNotReceive().FindAsync(
-            Arg.Any<string>(), Arg.Any<string?>(), Arg.Any<int?>(), Arg.Any<CancellationToken>());
+            Arg.Any<string>(), Arg.Any<string?>(), Arg.Any<int?>(), Arg.Any<string?>(), Arg.Any<CancellationToken>());
     }
 
     [Fact]
@@ -945,7 +997,11 @@ public sealed class SettingsControllerTests : IDisposable
             Substitute.For<IGitHubBoardClient>(),
             files,
             listed,
-            new ProjectProfileReader(Substitute.For<IHowARunGoesSource>(), new ProfileLookup(files)),
+            new ProjectProfileReader(
+                Substitute.For<IHowARunGoesSource>(),
+                new ProfileLookup(files),
+                Substitute.For<IRunProfileStore>()),
+            Substitute.For<IRunProfileStore>(),
             new FirstStartMove(data, listed),
             new PersonalFileExclusion(git, NullLogger<PersonalFileExclusion>.Instance),
             data,
@@ -977,7 +1033,9 @@ public sealed class SettingsControllerTests : IDisposable
         }
     }
 
-    private Built NewController(params ListedProject[] projects)
+    private Built NewController(params ListedProject[] projects) => NewController(null, projects);
+
+    private Built NewController(OwnRunProfiles? own, params ListedProject[] projects)
     {
         var folder = new TempFolder();
 
@@ -1001,11 +1059,15 @@ public sealed class SettingsControllerTests : IDisposable
         files.FolderAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
             .Returns(Task.FromResult<IReadOnlyList<RepositoryFolderEntry>?>([]));
 
+        var ownProfiles = Substitute.For<IRunProfileStore>();
+        ownProfiles.Read().Returns(own ?? new OwnRunProfiles(user.SettingsFile, [], null, null));
+
         var howARunGoes = Substitute.For<IHowARunGoesSource>();
         howARunGoes.ForProjectAsync(
                 Arg.Any<ListedProject>(),
                 Arg.Any<ProjectRepository>(),
                 Arg.Any<string>(),
+                Arg.Any<string?>(),
                 Arg.Any<CancellationToken>())
             .Returns(_ => Task.FromResult(Found("default")));
 
@@ -1038,27 +1100,29 @@ public sealed class SettingsControllerTests : IDisposable
             client,
             files,
             listed,
-            new ProjectProfileReader(howARunGoes, new ProfileLookup(files)),
+            new ProjectProfileReader(howARunGoes, new ProfileLookup(files), ownProfiles),
+            ownProfiles,
             move,
             exclusion,
             data,
             NullLogger<SettingsController>.Instance);
 
-        return new Built(controller, client, store, listed, data, files, howARunGoes);
+        return new Built(controller, client, store, listed, data, files, howARunGoes, ownProfiles);
     }
 
     private static HowARunGoesFound Found(
         string name,
         HowARunGoes? values = null,
-        HowARunGoes? overrides = null,
         string? fallback = null,
         string? notice = null,
-        IReadOnlyList<string>? unread = null) => new(
+        IReadOnlyList<string>? unread = null,
+        bool own = false) => new(
         new FoundProfile(
-            new ProfileUsed { Name = name, Repository = "acme/one", Commit = "abc1234" },
+            own
+                ? new ProfileUsed { Name = name, IsOwn = true }
+                : new ProfileUsed { Name = name, Repository = "acme/one", Commit = "abc1234" },
             values ?? new HowARunGoes(),
             unread ?? []),
-        overrides ?? new HowARunGoes(),
         fallback,
         notice,
         "C:/one/.kncode/settings.local.json");
@@ -1122,5 +1186,6 @@ public sealed class SettingsControllerTests : IDisposable
         IListedProjects Listed,
         DataFolder Data,
         IRepositoryFiles Files,
-        IHowARunGoesSource How);
+        IHowARunGoesSource How,
+        IRunProfileStore Own);
 }

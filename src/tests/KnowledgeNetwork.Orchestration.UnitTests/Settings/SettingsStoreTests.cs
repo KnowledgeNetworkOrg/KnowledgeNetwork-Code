@@ -183,6 +183,22 @@ public sealed class SettingsStoreTests
     }
 
     [Fact]
+    public async Task SaveAsync_UserFileCannotBeParsed_RefusesAndWritesNeitherFile()
+    {
+        using var folder = new TempFolder();
+        var store = NewStore(folder);
+        const string broken = """{ "RunProfiles": { "Fast": { """;
+
+        await File.WriteAllTextAsync(store.UserFilePath, broken);
+
+        var refused = await Should.ThrowAsync<SettingsWriteException>(() => store.SaveAsync(new ToolSettings()));
+
+        refused.FilePath.ShouldBe(store.UserFilePath);
+        (await File.ReadAllTextAsync(store.UserFilePath)).ShouldBe(broken);
+        File.Exists(store.ComputerFilePath).ShouldBeFalse();
+    }
+
+    [Fact]
     public void Read_NoFiles_GivesTheShippedDefaults()
     {
         using var folder = new TempFolder();

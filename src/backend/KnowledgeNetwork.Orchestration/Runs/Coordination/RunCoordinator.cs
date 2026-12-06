@@ -333,7 +333,7 @@ public sealed class RunCoordinator(
         }
 
         var found = await howARunGoes.FindAsync(
-            request.Repository, request.BoardOwner, request.BoardNumber, cancellationToken);
+            request.Repository, request.BoardOwner, request.BoardNumber, request.Profile, cancellationToken);
 
         if (found.Notice is { } notice)
         {
@@ -348,7 +348,7 @@ public sealed class RunCoordinator(
                 string.Join(", ", found.Profile.Unread));
         }
 
-        var values = new RunValues(found.Profile, found.Overrides, found.PersonalFile ?? "");
+        var values = new RunValues(found.Profile);
         var writerCompactAt = CompactionPoint(request.CompactAt, "writer");
         var reviewerCompactAt = CompactionPoint(request.ReviewerCompactAt, "reviewer");
         var secondCompactAt = CompactionPoint(request.SecondReviewerCompactAt, "second reviewer");

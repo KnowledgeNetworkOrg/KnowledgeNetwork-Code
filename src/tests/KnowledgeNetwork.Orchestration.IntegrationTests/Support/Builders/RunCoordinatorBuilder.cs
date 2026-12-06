@@ -346,13 +346,13 @@ internal sealed class RunCoordinatorBuilder(IRunStore store)
                 Arg.Any<string>(),
                 Arg.Any<string?>(),
                 Arg.Any<int?>(),
+                Arg.Any<string?>(),
                 Arg.Any<CancellationToken>())
             .Returns(new HowARunGoesFound(
                 new FoundProfile(
                     new ProfileUsed { Name = "default", AskedFor = "default" },
                     HowARunGoes.ShippedDefault,
                     []),
-                new HowARunGoes(),
                 null,
                 null,
                 null));

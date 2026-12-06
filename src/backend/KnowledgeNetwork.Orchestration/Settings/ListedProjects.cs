@@ -3,7 +3,6 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using KnowledgeNetwork.Orchestration.Board;
 using KnowledgeNetwork.Orchestration.Git;
-using KnowledgeNetwork.Orchestration.Profiles;
 using KnowledgeNetwork.Orchestration.Startup;
 using Microsoft.Extensions.Options;
 
@@ -72,12 +71,6 @@ public sealed record ListedProject
 
     /// <summary>The profile the personal file names for this person, or null when it names none.</summary>
     public string? ActiveProfile { get; init; }
-
-    /// <summary>The person's own values for this project, or null when the personal file sets none.</summary>
-    public HowARunGoes? Overrides { get; init; }
-
-    /// <summary>The keys under <c>Overrides</c> this version does not read.</summary>
-    public IReadOnlyList<string> OverrideUnreadKeys { get; init; } = [];
 
     /// <summary>Why the personal file could not be read, or null when it was.</summary>
     public string? OverridesProblem { get; init; }
@@ -454,8 +447,6 @@ public sealed class ListedProjects(
                         ? $"{path} is not a git checkout on this computer."
                         : $"{path} is missing.",
                     ActiveProfile = mine.ActiveProfile,
-                    Overrides = mine.Overrides,
-                    OverrideUnreadKeys = mine.Unread,
                     OverridesProblem = mine.Problem,
                 });
 
@@ -498,7 +489,7 @@ public sealed class ListedProjects(
         ReadIgnored(personal, [BoardOptions.SectionName, StatusMappingOptions.SectionName, "Boards"], ignored);
         ReadIgnored(
             personal,
-            ["Runs", "Judge", "Computer", "DefaultProfile", HarnessOptions.SectionName],
+            ["Runs", "Judge", "Computer", "DefaultProfile", "Overrides", HarnessOptions.SectionName],
             ignored);
 
         var shared = ReadShared(path, picked, ignored);
@@ -525,8 +516,6 @@ public sealed class ListedProjects(
             EarlierBoard = shared.EarlierBoard,
             DefaultProfile = ProfileName(shared.Text, "DefaultProfile"),
             ActiveProfile = mine.ActiveProfile,
-            Overrides = mine.Overrides,
-            OverrideUnreadKeys = mine.Unread,
             OverridesProblem = mine.Problem,
         };
     }
@@ -535,26 +524,17 @@ public sealed class ListedProjects(
     {
         if (!File.Exists(file))
         {
-            return new PersonalReading(null, [], null, null);
+            return new PersonalReading(null, null);
         }
 
         using var document = Read(file);
 
         if (document is null || document.RootElement.ValueKind != JsonValueKind.Object)
         {
-            return new PersonalReading(null, [], null, PersonalProblem(file));
+            return new PersonalReading(null, PersonalProblem(file));
         }
 
-        var active = Text(document.RootElement, "ActiveProfile");
-
-        if (Property(document.RootElement, "Overrides") is not { } overrides)
-        {
-            return new PersonalReading(null, [], Blank(active), null);
-        }
-
-        var (values, unread) = HowARunGoes.Parse(overrides);
-
-        return new PersonalReading(values, unread, Blank(active), null);
+        return new PersonalReading(Blank(Text(document.RootElement, "ActiveProfile")), null);
     }
 
     private static string PersonalProblem(string file) =>
@@ -936,7 +916,7 @@ public sealed class ListedProjects(
         "ActiveProfile" =>
             "The active profile is named in the project's personal .kncode/settings.local.json.",
         "Overrides" =>
-            "A person's own values are set in the project's personal .kncode/settings.local.json.",
+            "Overrides are no longer read; your own values live in your run profiles.",
         _ => "The board and its column mapping are read only from each project's .kncode/settings.json.",
     };
 
@@ -1183,11 +1163,7 @@ public sealed class ListedProjects(
 
     private sealed record Reading(IReadOnlyList<ListedProject> Projects, IReadOnlyList<IgnoredValue> Ignored);
 
-    private sealed record PersonalReading(
-        HowARunGoes? Overrides,
-        IReadOnlyList<string> Unread,
-        string? ActiveProfile,
-        string? Problem);
+    private sealed record PersonalReading(string? ActiveProfile, string? Problem);
 
     private sealed record SharedReading(
         BoardEntry? Entry,

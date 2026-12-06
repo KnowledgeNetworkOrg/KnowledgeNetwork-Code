@@ -11,8 +11,8 @@ public sealed record ResolvedValue<T>(T Value, ValueSource Source);
 public sealed record ResolvedRole(AgentPick Pick, ValueSource Source);
 
 /// <summary>
-/// The order a run takes each of its values in: the Run choices, then the person's override, then
-/// the profile, then the shipped default profile.
+/// The order a run takes each of its values in: the Run choices, then the profile the run used,
+/// then the shipped default profile.
 /// </summary>
 /// <remarks>
 /// A role is one value: a source that names its agent supplies its model and effort too, so a
@@ -22,25 +22,15 @@ public sealed record ResolvedRole(AgentPick Pick, ValueSource Source);
 public sealed class RunValues
 {
     private readonly FoundProfile _profile;
-    private readonly HowARunGoes _overrides;
-    private readonly string _personalFile;
 
-    public RunValues(FoundProfile profile, HowARunGoes overrides, string personalFile)
-    {
-        _profile = profile;
-        _overrides = overrides;
-        _personalFile = personalFile;
-    }
+    public RunValues(FoundProfile profile) => _profile = profile;
 
     /// <summary>This run's profile.</summary>
     public ProfileUsed Profile => _profile.Used;
 
-    /// <summary>The person's own values, as their file holds them.</summary>
-    public HowARunGoes Overrides => _overrides;
-
     /// <summary>
-    /// A role's value: the Run choices when this run named its agent, else the override, the
-    /// profile, or the shipped default. <see cref="ValueSource.Automatic"/> means no source set it.
+    /// A role's value: the Run choices when this run named its agent, else the profile, or the
+    /// shipped default. <see cref="ValueSource.Automatic"/> means no source set it.
     /// </summary>
     public ResolvedRole Role(string role, string? agent, string? model, string? effort)
     {
@@ -64,17 +54,12 @@ public sealed class RunValues
         return new ResolvedRole(new AgentPick { Agent = "" }, ValueSource.Automatic);
     }
 
-    /// <summary>The review level: this run's pick, else the override, the profile, or the default.</summary>
+    /// <summary>The review level: this run's pick, else the profile, or the default.</summary>
     public ResolvedValue<string> Level(string? level)
     {
         if (Named(level) is { } chosen)
         {
             return new ResolvedValue<string>(chosen, ValueSource.RunChoices);
-        }
-
-        if (Named(_overrides.Level) is { } mine)
-        {
-            return new ResolvedValue<string>(mine, ValueSource.Override);
         }
 
         if (Named(_profile.Values.Level) is { } profile)
@@ -87,14 +72,9 @@ public sealed class RunValues
             ValueSource.ShippedProfile);
     }
 
-    /// <summary>One loop limit: the override, the profile, or the shipped default.</summary>
+    /// <summary>One loop limit: the profile, or the shipped default.</summary>
     public ResolvedValue<int> Limit(string key)
     {
-        if (LimitIn(_overrides, key) is { } mine)
-        {
-            return new ResolvedValue<int>(mine, ValueSource.Override);
-        }
-
         if (LimitIn(_profile.Values, key) is { } profile)
         {
             return new ResolvedValue<int>(profile, ProfileSource);
@@ -109,7 +89,8 @@ public sealed class RunValues
     public string SourceWords(ValueSource source) => source switch
     {
         ValueSource.RunChoices => " (chosen for this run)",
-        ValueSource.Override => $" (from your own setting in {_personalFile})",
+        ValueSource.Override => " (from your own setting)",
+        ValueSource.OwnProfile => $" (from your own profile '{_profile.Used.Name}')",
         ValueSource.Profile => _profile.Used.Repository is { } repository
             ? $" (from the profile '{_profile.Used.Name}' in {repository} at {_profile.Used.Commit})"
             : $" (from the profile '{_profile.Used.Name}')",
@@ -118,15 +99,16 @@ public sealed class RunValues
     };
 
     /// <summary>
-    /// The shipped default is the profile when it came from no repository, so its values are
-    /// recorded as the tool's own rather than as a team profile's.
+    /// The shipped default is the profile when it came from no repository and is no one's own, so
+    /// its values are recorded as the tool's own rather than as a team profile's.
     /// </summary>
     private ValueSource ProfileSource =>
-        _profile.Used.Repository is null ? ValueSource.ShippedProfile : ValueSource.Profile;
+        _profile.Used.IsOwn
+            ? ValueSource.OwnProfile
+            : _profile.Used.Repository is null ? ValueSource.ShippedProfile : ValueSource.Profile;
 
     private IEnumerable<(ValueSource Source, HowARunGoes Values)> Sources()
     {
-        yield return (ValueSource.Override, _overrides);
         yield return (ProfileSource, _profile.Values);
         yield return (ValueSource.ShippedProfile, HowARunGoes.ShippedDefault);
     }
@@ -150,7 +132,7 @@ public sealed class RunValues
         IAgentModels models,
         CancellationToken cancellationToken = default)
     {
-        var values = new RunValues(found.Profile, found.Overrides, found.PersonalFile ?? "");
+        var values = new RunValues(found.Profile);
         var listed = await models.ListAsync(cancellationToken);
         var warnings = new List<string>();
 

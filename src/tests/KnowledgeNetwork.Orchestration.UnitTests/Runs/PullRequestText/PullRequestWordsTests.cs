@@ -2383,6 +2383,7 @@ public sealed partial class PullRequestWordsTests
     [InlineData("WithAPullRequest")]
     [InlineData("EverySection")]
     [InlineData("TeamProfileWithOverrideAndChoice")]
+    [InlineData("OwnProfile")]
     [InlineData("ShippedDefaultProfile")]
     [InlineData("ProfileFallback")]
     public async Task BodyAsync_EachKindOfRun_MatchesApprovedText(string name)
@@ -2586,6 +2587,18 @@ public sealed partial class PullRequestWordsTests
                 ValueSource.Automatic,
                 ValueSource.Override,
                 ValueSource.Override,
+                ValueSource.ShippedProfile),
+            new BodyCommits("Must fix: none.")),
+
+        "OwnProfile" => (
+            Profiled(
+                ReviewedRun(),
+                new ProfileUsed { Name = "Mine", AskedFor = "Mine", IsOwn = true },
+                ValueSource.RunChoices,
+                ValueSource.OwnProfile,
+                ValueSource.Automatic,
+                ValueSource.OwnProfile,
+                ValueSource.OwnProfile,
                 ValueSource.ShippedProfile),
             new BodyCommits("Must fix: none.")),
 

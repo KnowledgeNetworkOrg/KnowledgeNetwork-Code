@@ -144,7 +144,7 @@ export interface ProfileValue {
   profileValueSource?: ValueSource | null
 }
 
-/** A key a profile or an override holds that this version does not read. */
+/** A key a profile holds that this version does not read. */
 export interface UnreadProfileKey {
   key: string
   file: string
@@ -159,7 +159,7 @@ export interface ProjectProfile {
   repository: string | null
   repositoryProblem: string | null
   activeProfile: string | null
-  /** "your choice", "the team's default" or "the tool's default". */
+  /** "your choice", "your default", "the team's default" or "the tool's default". */
   activeProfileFrom: string
   fallback: string | null
   profiles: string[]
@@ -172,6 +172,8 @@ export interface ProjectProfile {
   profileName: string | null
   profileRepository: string | null
   profileCommit: string | null
+  /** Whether the profile the rows show is one of the person's own run profiles. */
+  profileIsOwn: boolean
   personalFile: string | null
   /** Whether the page offers a switch, which needs a key and a GitHub repository. */
   canSwitch: boolean

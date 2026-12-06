@@ -8,30 +8,32 @@ using Shouldly;
 
 namespace KnowledgeNetwork.Orchestration.UnitTests.Settings;
 
-/// <summary>What the Settings view shows of the personal file: its unread keys and the switch.</summary>
+/// <summary>What the Settings view shows of a project's profile: its unread keys and the switch.</summary>
 public sealed class ProjectProfileReaderTests
 {
     private static readonly ProjectRepository Repository = new("acme/one", null);
 
     [Fact]
-    public async Task ReadAsync_AnOverrideKeyTheToolDoesNotRead_IsListedWithThePersonalFile()
+    public async Task ReadAsync_AnOwnProfileKeyTheToolDoesNotRead_IsListedWithTheUserFile()
     {
-        var project = Project() with { OverrideUnreadKeys = ["Unknown"] };
+        const string userFile = "C:/user/.kncode/settings.json";
+        var project = Project();
         var howARunGoes = Substitute.For<IHowARunGoesSource>();
-        howARunGoes.ForProjectAsync(project, Repository, "acme/one", Arg.Any<CancellationToken>())
+        howARunGoes.ForProjectAsync(project, Repository, "acme/one", null, Arg.Any<CancellationToken>())
             .Returns(new HowARunGoesFound(
                 new FoundProfile(
-                    new ProfileUsed { Name = "team", Repository = "acme/one", Commit = "abc1234" },
+                    new ProfileUsed { Name = "mine", IsOwn = true },
                     new HowARunGoes(),
-                    []),
-                new HowARunGoes(),
+                    ["Unknown"]),
                 null,
                 null,
                 project.PersonalFile));
 
-        var view = await Reader(howARunGoes).ReadAsync(project, Repository);
+        var view = await Reader(howARunGoes, new OwnRunProfiles(userFile, [], null, null))
+            .ReadAsync(project, Repository);
 
-        view.Unread.ShouldBe([new UnreadProfileKey("Unknown", project.PersonalFile)]);
+        view.ProfileIsOwn.ShouldBeTrue();
+        view.Unread.ShouldBe([new UnreadProfileKey("Unknown", userFile)]);
     }
 
     [Fact]
@@ -42,7 +44,7 @@ public sealed class ProjectProfileReaderTests
             + "project cannot be applied. Fix or remove it.";
         var project = Project() with { OverridesProblem = problem };
         var howARunGoes = Substitute.For<IHowARunGoesSource>();
-        howARunGoes.ForProjectAsync(project, Repository, "acme/one", Arg.Any<CancellationToken>())
+        howARunGoes.ForProjectAsync(project, Repository, "acme/one", null, Arg.Any<CancellationToken>())
             .ThrowsAsync(new ArgumentException(problem));
 
         var view = await Reader(howARunGoes).ReadAsync(project, Repository);
@@ -55,14 +57,17 @@ public sealed class ProjectProfileReaderTests
     private static ListedProject Project() =>
         ListedBoardsBuilder.Project(ListedBoardsBuilder.Entry("acme", 1), "C:/one");
 
-    private static ProjectProfileReader Reader(IHowARunGoesSource howARunGoes)
+    private static ProjectProfileReader Reader(IHowARunGoesSource howARunGoes, OwnRunProfiles? own = null)
     {
+        var store = Substitute.For<IRunProfileStore>();
+        store.Read().Returns(own ?? new OwnRunProfiles("C:/user/.kncode/settings.json", [], null, null));
+
         var files = Substitute.For<IRepositoryFiles>();
         files.HeadAsync(Arg.Any<string>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
             .Returns(new RepositoryHead("main", "abc1234"));
         files.FolderAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
             .Returns(Task.FromResult<IReadOnlyList<RepositoryFolderEntry>?>([]));
 
-        return new ProjectProfileReader(howARunGoes, new ProfileLookup(files));
+        return new ProjectProfileReader(howARunGoes, new ProfileLookup(files), store);
     }
 }

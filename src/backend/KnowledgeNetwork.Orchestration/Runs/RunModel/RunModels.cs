@@ -1092,7 +1092,7 @@ public enum ValueSource
     /// <summary>The Run choices for this run.</summary>
     RunChoices,
 
-    /// <summary>The person's own setting for this project.</summary>
+    /// <summary>The person's own setting for this project, which a run stored before run profiles kept.</summary>
     Override,
 
     /// <summary>The profile the run used.</summary>
@@ -1103,6 +1103,9 @@ public enum ValueSource
 
     /// <summary>No source set it, so the tool's own rule chose it; only the reviewers can be this.</summary>
     Automatic,
+
+    /// <summary>One of the person's own run profiles.</summary>
+    OwnProfile,
 }
 
 /// <summary>The profile a run used, and the files that sat beside it.</summary>
@@ -1122,6 +1125,12 @@ public sealed record ProfileUsed
     public string? WorkflowBlob { get; init; }
 
     public string? ContextBlob { get; init; }
+
+    /// <summary>
+    /// Whether this is one of the person's own run profiles, which has no repository or commit.
+    /// False for a run stored before run profiles.
+    /// </summary>
+    public bool IsOwn { get; init; }
 }
 
 /// <summary>One agent, model, effort and compaction point a run picked at the start.</summary>
@@ -1515,7 +1524,7 @@ public sealed record StartRunRequest
 
     /// <summary>
     /// The agent that performs every agent step but a Review: Plan, Edit, every Fix and Check.
-    /// Empty means the person's override, the profile or the shipped default profile.
+    /// Empty means the person's default profile, the profile or the shipped default profile.
     /// </summary>
     public string? Agent { get; init; }
 
@@ -1534,14 +1543,14 @@ public sealed record StartRunRequest
     public int? CompactAt { get; init; }
 
     /// <summary>
-    /// The review level this run uses, by name (ADR-013 §3). Empty means the person's override, the
-    /// profile or the shipped default profile, and an unknown name is refused.
+    /// The review level this run uses, by name (ADR-013 §3). Empty means the person's default
+    /// profile, the profile or the shipped default profile, and an unknown name is refused.
     /// </summary>
     public string? Level { get; init; }
 
     /// <summary>
-    /// The agent that performs every Review step. Empty means the person's override, the profile,
-    /// or the tool's own rule: the other agent when it is available, and <see cref="Agent"/> when it
+    /// The agent that performs every Review step. Empty means the person's default profile, the
+    /// profile, or the tool's own rule: the other agent when it is available, and <see cref="Agent"/> when it
     /// is not (#163).
     /// </summary>
     public string? Reviewer { get; init; }
@@ -1561,7 +1570,7 @@ public sealed record StartRunRequest
     public int? ReviewerCompactAt { get; init; }
 
     /// <summary>
-    /// The second reviewer's agent. Empty means the person's override, the profile, or one
+    /// The second reviewer's agent. Empty means the person's default profile, the profile, or one
     /// preselected on a model other than the writer's and the reviewer's (ADR-013 §4).
     /// </summary>
     public string? SecondReviewer { get; init; }
@@ -1579,6 +1588,12 @@ public sealed record StartRunRequest
     /// Auto, and a positive number must be between 100k and 1M tokens.
     /// </summary>
     public int? SecondReviewerCompactAt { get; init; }
+
+    /// <summary>
+    /// A profile, the person's own or the team's, for this run only. Empty means the project's pick,
+    /// then the person's default profile.
+    /// </summary>
+    public string? Profile { get; init; }
 
     /// <summary>The board that card was started from, so the run can find its project.</summary>
     public string? BoardOwner { get; init; }

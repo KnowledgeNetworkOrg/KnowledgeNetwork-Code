@@ -75,7 +75,7 @@ public sealed class StatusMappingOptions
 
 /// <summary>How the conflict judge runs (ADR-014).</summary>
 /// <remarks>
-/// Who judges a run is each project's profile or override, read when the run starts. This holds
+/// Who judges a run comes from the run's profile, read when the run starts. This holds
 /// only what is left of the computer-wide setting.
 /// </remarks>
 public sealed class JudgeOptions

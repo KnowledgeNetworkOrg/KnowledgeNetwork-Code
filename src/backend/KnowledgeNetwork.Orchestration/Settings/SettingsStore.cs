@@ -159,8 +159,11 @@ public sealed class SettingsStore(
     {
         var stored = Normalise(settings);
 
+        using var held = await UserFileLock.HoldAsync(folder.SettingsFile, cancellationToken);
+
+        // Read before either file is written, so a refusal leaves both as they were.
+        var userJson = ReadUserObjectToWrite();
         var computerJson = ReadObject(folder.ComputerFile);
-        var userJson = ReadObject(folder.SettingsFile);
 
         WriteComputer(computerJson, stored);
         WriteUser(userJson, stored);
@@ -356,6 +359,47 @@ public sealed class SettingsStore(
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
         {
             return new JsonObject();
+        }
+    }
+
+    /// <summary>
+    /// The user file for a write to build on. <see cref="ReadObject"/> answers an empty object for
+    /// a file it cannot parse, and a write over that would drop the person's run profiles.
+    /// </summary>
+    private JsonObject ReadUserObjectToWrite()
+    {
+        var path = folder.SettingsFile;
+
+        if (!File.Exists(path))
+        {
+            return new JsonObject();
+        }
+
+        try
+        {
+            var text = File.ReadAllText(path);
+
+            if (string.IsNullOrWhiteSpace(text))
+            {
+                return new JsonObject();
+            }
+
+            return JsonNode.Parse(text, documentOptions: ParseOptions) as JsonObject
+                ?? throw new IOException("It could not be read as a JSON object, so it was left as it is. Fix or remove it.");
+        }
+        catch (JsonException ex)
+        {
+            throw new SettingsWriteException(
+                path,
+                new IOException("It could not be read, so it was left as it is. Fix or remove it.", ex));
+        }
+        catch (IOException ex)
+        {
+            throw new SettingsWriteException(path, ex);
+        }
+        catch (UnauthorizedAccessException ex)
+        {
+            throw new SettingsWriteException(path, ex);
         }
     }
 
