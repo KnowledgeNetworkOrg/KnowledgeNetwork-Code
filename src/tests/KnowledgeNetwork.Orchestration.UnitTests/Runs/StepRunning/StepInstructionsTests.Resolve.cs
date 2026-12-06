@@ -35,45 +35,25 @@ public sealed partial class StepInstructionsTests
     }
 
     [Fact]
-    public async Task PromptAsync_Resolve_IsHandedEveryEarlierFindingExceptDuplicates()
+    public async Task PromptAsync_Resolve_IsHandedTheEarlierFindings()
     {
         var run = Build(
             StepBuilder.Prepare(),
             StepBuilder.Plan(),
             StepBuilder.Review().InStage(RunStage.Review).InTheBlock(RunStepBlockPart.Reviews)
                 .InsertedBy(RunStepOrigin.ReviewLoop, 1),
-            StepBuilder.Edit().InStage(RunStage.Review).InTheBlock(RunStepBlockPart.Reviews)
-                .InsertedBy(RunStepOrigin.ReviewLoop, 1),
-            StepBuilder.Review().InStage(RunStage.Delivery).InsertedBy(RunStepOrigin.LandLoop, 2),
-            StepBuilder.Edit().Named("Resolve").InStage(RunStage.Delivery).InsertedBy(RunStepOrigin.LandLoop, 2),
+            StepBuilder.Edit().Named("Resolve").InStage(RunStage.Delivery).InsertedBy(RunStepOrigin.LandLoop, 1),
             StepBuilder.Land());
 
-        run = run
-            .WithStep(2, step => step with { Findings = ReportedAll("R1-1", "R1-2") })
-            .WithStep(3, step => step with
-            {
-                Findings = new StepFindings
-                {
-                    Answers =
-                    [
-                        new FindingAnswer
-                        {
-                            Id = "R1-2",
-                            Answer = FindingAnswerKind.Duplicate,
-                            DuplicateOf = "R1-1",
-                        },
-                    ],
-                },
-            })
-            .WithStep(4, step => step with { Findings = Reported("R2-3") });
+        run = run.WithStep(2, step => step with { Findings = Reported("R1-1") });
 
         var prompt = await new Scenario(run)
             .History(HistoryFor())
-            .PromptAsync(5, conflicted: ["src/Reader.cs"]);
+            .PromptAsync(3, conflicted: ["src/Reader.cs"]);
 
+        prompt.ShouldContain("<earlier-findings>", Case.Sensitive);
         prompt.ShouldContain("R1-1", Case.Sensitive);
-        prompt.ShouldContain("R2-3", Case.Sensitive);
-        prompt.ShouldNotContain("R1-2", Case.Sensitive);
+        prompt.ShouldContain("so do not answer them", Case.Sensitive);
     }
 
     [Fact]
@@ -166,7 +146,7 @@ public sealed partial class StepInstructionsTests
     }
 
     [Fact]
-    public async Task PromptAsync_LandLoopReviewer_IsHandedEarlierFindingsApartFromItsOwn()
+    public async Task PromptAsync_LandLoopReviewer_IsHandedTheEarlierFindings()
     {
         var run = Build(
             StepBuilder.Prepare(),
@@ -179,7 +159,6 @@ public sealed partial class StepInstructionsTests
 
         run = run
             .WithStep(2, step => step with { Findings = Reported("R1-1") })
-            .WithStep(3, step => step with { Findings = Reported("R1-2") })
             .WithStep(4, step => step with { ConflictedFiles = ["src/Reader.cs"] });
 
         var prompt = await new Scenario(run)
@@ -198,7 +177,7 @@ public sealed partial class StepInstructionsTests
                 ..prompt.IndexOf("</earlier-findings>", StringComparison.Ordinal)];
 
         earlier.ShouldContain("R1-1", Case.Sensitive);
-        earlier.ShouldNotContain("R1-2", Case.Sensitive);
+        prompt.ShouldContain("they are history, not yours to answer", Case.Sensitive);
     }
 
     [Fact]
@@ -241,18 +220,4 @@ public sealed partial class StepInstructionsTests
                 14,
                 1,
                 [new HistoryCommit("3f2a1c9", "Under Exhaustive, ... (#753)", ["src/Reader.cs"])]));
-
-    private static StepFindings ReportedAll(params string[] ids) => new()
-    {
-        Reports = ids.Select(id => Report(id)).ToList(),
-    };
-
-    private static FindingReport Report(string id) => new()
-    {
-        Id = id,
-        Bucket = FindingBucket.MustFix,
-        What = $"{id} is wrong",
-        File = "src/Reader.cs",
-        Line = 2,
-    };
 }

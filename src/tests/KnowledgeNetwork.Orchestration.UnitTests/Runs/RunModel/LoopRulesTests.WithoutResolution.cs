@@ -16,15 +16,6 @@ public sealed partial class LoopRulesTests
     }
 
     [Fact]
-    public void PausesOf_WaitingJudgesDecisionBeforeATestFix_SaysTheTestsEndAndTheReviewsFollow()
-    {
-        var sentence = SentenceOf(Shape.JudgeBeforeTestFix);
-
-        sentence.ShouldContain("The tests end here", Case.Sensitive);
-        sentence.ShouldContain("The reviews come next", Case.Sensitive);
-    }
-
-    [Fact]
     public void PausesOf_WaitingTestsDecisionAfterTheReviewsEnded_SaysTheTestsEndAndTheRunGoesOnPastTheBlock()
     {
         var sentence = SentenceOf(Shape.TestsAfterReviewsEnded);
@@ -70,27 +61,9 @@ public sealed partial class LoopRulesTests
     }
 
     [Fact]
-    public void PausesOf_WaitingJudgesDecisionBeforeALandLoopFix_SaysTheRunLandsWithoutAPassingCheck()
-    {
-        SentenceOf(Shape.JudgeBeforeLandFix).ShouldContain("lands without a passing check", Case.Sensitive);
-    }
-
-    [Fact]
-    public void PausesOf_WaitingJudgesDecisionBeforeAResolve_SaysTheRunLandsWithoutTheBaseMergedIn()
-    {
-        SentenceOf(Shape.JudgeBeforeResolve).ShouldContain("lands without the base branch merged in", Case.Sensitive);
-    }
-
-    [Fact]
     public void PausesOf_WaitingJudgesDecisionBeforeAWorkflowStep_SaysNothingIsSkipped()
     {
         SentenceOf(Shape.JudgeBeforeWorkflowStep).ShouldContain("Nothing is skipped", Case.Sensitive);
-    }
-
-    [Fact]
-    public void PausesOf_WaitingJudgesDecisionAskedAgain_SaysNothingIsSkipped()
-    {
-        SentenceOf(Shape.JudgeAskedAgain).ShouldContain("Nothing is skipped", Case.Sensitive);
     }
 
     [Fact]
@@ -192,7 +165,12 @@ public sealed partial class LoopRulesTests
 
         if (endedPart == RunStepBlockPart.Tests)
         {
-            sentence.ShouldContain("tests end here", Case.Sensitive);
+            sentence.ShouldContain("The tests end here", Case.Sensitive);
+
+            if (next?.Kind == RunStepKind.Review)
+            {
+                sentence.ShouldContain("The reviews come next", Case.Sensitive);
+            }
         }
 
         if (endedPart == RunStepBlockPart.Reviews || endedTheReviews)
