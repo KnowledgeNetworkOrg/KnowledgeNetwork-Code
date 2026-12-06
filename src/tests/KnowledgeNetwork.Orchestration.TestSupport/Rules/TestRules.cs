@@ -2,6 +2,7 @@ using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Text.RegularExpressions;
 using KnowledgeNetwork.Api.Controllers;
+using KnowledgeNetwork.Capabilities;
 using KnowledgeNetwork.Orchestration.Runs.BranchRecord;
 using KnowledgeNetwork.Orchestration.Runs.Coordination;
 using KnowledgeNetwork.Orchestration.Runs.RunModel;
@@ -35,8 +36,11 @@ public abstract partial class TestRules
 
     private const string ApiNamespace = "KnowledgeNetwork.Api";
 
+    private const string CapabilitiesNamespace = "KnowledgeNetwork.Capabilities";
+
     /// <summary>The tool's assemblies, whose classes a test class may be named after.</summary>
-    private static readonly Assembly[] ToolAssemblies = [typeof(Run).Assembly, typeof(BoardController).Assembly];
+    private static readonly Assembly[] ToolAssemblies =
+        [typeof(Run).Assembly, typeof(BoardController).Assembly, typeof(CommandCatalogue).Assembly];
 
     /// <summary>
     /// The folders of <c>Support/</c> a helper type may sit in, named for its job. Listed once, here,
@@ -353,6 +357,8 @@ public abstract partial class TestRules
                 TestsNamespace + name[ToolNamespace.Length..],
             { } name when name.StartsWith(ApiNamespace, StringComparison.Ordinal) =>
                 TestsNamespace + ".Api" + name[ApiNamespace.Length..],
+            { } name when name.StartsWith(CapabilitiesNamespace, StringComparison.Ordinal) =>
+                TestsNamespace + ".Capabilities" + name[CapabilitiesNamespace.Length..],
             _ => null,
         };
 

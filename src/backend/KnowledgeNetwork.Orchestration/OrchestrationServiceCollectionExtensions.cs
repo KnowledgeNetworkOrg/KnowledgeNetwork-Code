@@ -1,6 +1,8 @@
+using KnowledgeNetwork.Capabilities;
 using KnowledgeNetwork.Orchestration.Agents;
 using KnowledgeNetwork.Orchestration.Board;
 using KnowledgeNetwork.Orchestration.Buttons;
+using KnowledgeNetwork.Orchestration.Commands;
 using KnowledgeNetwork.Orchestration.Git;
 using KnowledgeNetwork.Orchestration.GitHub;
 using KnowledgeNetwork.Orchestration.Power;
@@ -224,6 +226,8 @@ public static class OrchestrationServiceCollectionExtensions
         services.AddSingleton(TimeProvider.System);
 
         services.AddSingleton<IRunCoordinator, RunCoordinator>();
+        services.AddSingleton<ICommand, WhyIsThisRunWaiting>();
+        services.AddSingleton<CommandCatalogue>();
 
         // Starting the whole tool from one file. Registered here like everything else, but used
         // only when the engine is told it is the one-file start; on an ordinary run nothing below

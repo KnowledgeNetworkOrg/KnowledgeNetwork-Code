@@ -1,3 +1,4 @@
+using KnowledgeNetwork.Capabilities;
 using KnowledgeNetwork.Orchestration.Agents;
 using KnowledgeNetwork.Orchestration.Board;
 using KnowledgeNetwork.Orchestration.Runs.RunModel;
@@ -54,6 +55,15 @@ public sealed class OrchestrationServiceCollectionExtensionsTests
 
         built.Get<IAgentStepRunner>().ShouldNotBeNull();
         built.Get<ResolveStep>().ShouldNotBeNull();
+    }
+
+    [Fact]
+    public void AddOrchestration_Always_OffersWhyIsThisRunWaitingInTheCatalogue()
+    {
+        using var built = new ConfiguredListedBoards(null);
+
+        built.Get<CommandCatalogue>().Commands
+            .ShouldContain(command => command.Name == "why_is_this_run_waiting");
     }
 
     private static IEnumerable<IPostConfigureOptions<T>> PostConfigures<T>(ServiceCollection services)
