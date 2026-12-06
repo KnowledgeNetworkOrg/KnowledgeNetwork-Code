@@ -50,6 +50,21 @@ public sealed class ReviewerIsolationTests
 
     private static string RecordOf(Run run) => RunRecordFile.RelativePathOf(run);
 
+    /// <summary>
+    /// A record file whose first write, the isolation's rebuild, is done at once and whose second,
+    /// putting the record back, stays open until <paramref name="release"/> is set.
+    /// </summary>
+    private static IRunRecordFile HoldingTheSecondWrite(TaskCompletionSource release)
+    {
+        var record = Substitute.For<IRunRecordFile>();
+
+        record
+            .WriteAsync(Arg.Any<Run>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .Returns(Task.CompletedTask, release.Task);
+
+        return record;
+    }
+
     [Fact]
     public void EndedPartnerOf_PartnerHasEnded_FindsIt()
     {
@@ -260,6 +275,98 @@ public sealed class ReviewerIsolationTests
         await isolation!.DisposeAsync();
 
         File.ReadAllText(words).ShouldBe("the partner's words");
+    }
+
+    [Fact]
+    public async Task BeginAsync_TheSameRunIsPuttingItsRecordBack_WaitsUntilTheWriteIsDone()
+    {
+        using var folder = new TempFolder();
+
+        var run = AfterThePartner(folder.Path) with { Id = "gate-begin-after-put" };
+        var putting = new TaskCompletionSource();
+        var holding = HoldingTheSecondWrite(putting);
+        var other = Substitute.For<IRunRecordFile>();
+
+        var first = await ReviewerIsolation.BeginAsync(
+            run, 4, folder.Path, holding, NullLogger.Instance, CancellationToken.None);
+
+        var disposing = first!.DisposeAsync().AsTask();
+        var beginning = ReviewerIsolation.BeginAsync(
+            run, 4, folder.Path, other, NullLogger.Instance, CancellationToken.None);
+
+        // Both calls above ran on to their first wait before this line, so what each has done is settled.
+        await holding.Received(2).WriteAsync(Arg.Any<Run>(), Arg.Any<string>(), Arg.Any<CancellationToken>());
+        beginning.IsCompleted.ShouldBeFalse();
+        await other.DidNotReceive().WriteAsync(Arg.Any<Run>(), Arg.Any<string>(), Arg.Any<CancellationToken>());
+
+        putting.SetResult();
+
+        await disposing.WaitAsync(TestWaits.StuckAfter);
+        await using var second = await beginning.WaitAsync(TestWaits.StuckAfter);
+
+        second.ShouldNotBeNull();
+        await other.Received(1).WriteAsync(Arg.Any<Run>(), Arg.Any<string>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task DisposeAsync_TheSameRunIsSettingItsPartnerApart_WaitsUntilTheRebuildIsWritten()
+    {
+        using var folder = new TempFolder();
+
+        var run = AfterThePartner(folder.Path) with { Id = "gate-dispose-after-begin" };
+        var rebuilding = new TaskCompletionSource();
+        var earlier = Substitute.For<IRunRecordFile>();
+        var holding = Substitute.For<IRunRecordFile>();
+        holding
+            .WriteAsync(Arg.Any<Run>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .Returns(rebuilding.Task);
+
+        var first = await ReviewerIsolation.BeginAsync(
+            run, 4, folder.Path, earlier, NullLogger.Instance, CancellationToken.None);
+
+        var beginning = ReviewerIsolation.BeginAsync(
+            run, 4, folder.Path, holding, NullLogger.Instance, CancellationToken.None);
+
+        await holding.Received(1).WriteAsync(Arg.Any<Run>(), Arg.Any<string>(), Arg.Any<CancellationToken>());
+
+        var disposing = first!.DisposeAsync().AsTask();
+
+        disposing.IsCompleted.ShouldBeFalse();
+        await earlier.Received(1).WriteAsync(Arg.Any<Run>(), Arg.Any<string>(), Arg.Any<CancellationToken>());
+
+        rebuilding.SetResult();
+
+        await using var second = await beginning.WaitAsync(TestWaits.StuckAfter);
+        await disposing.WaitAsync(TestWaits.StuckAfter);
+
+        second.ShouldNotBeNull();
+        await earlier.Received(2).WriteAsync(Arg.Any<Run>(), Arg.Any<string>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task BeginAsync_AnotherRunIsPuttingItsRecordBack_DoesNotWait()
+    {
+        using var folder = new TempFolder();
+
+        var run = AfterThePartner(folder.Path) with { Id = "gate-held-run" };
+        var another = AfterThePartner(folder.Path) with { Id = "gate-other-run" };
+        var putting = new TaskCompletionSource();
+
+        var first = await ReviewerIsolation.BeginAsync(
+            run, 4, folder.Path, HoldingTheSecondWrite(putting), NullLogger.Instance, CancellationToken.None);
+
+        var disposing = first!.DisposeAsync().AsTask();
+
+        await using var second = await ReviewerIsolation.BeginAsync(
+                another, 4, folder.Path, Substitute.For<IRunRecordFile>(), NullLogger.Instance, CancellationToken.None)
+            .WaitAsync(TestWaits.StuckAfter);
+
+        second.ShouldNotBeNull();
+        disposing.IsCompleted.ShouldBeFalse();
+
+        putting.SetResult();
+
+        await disposing.WaitAsync(TestWaits.StuckAfter);
     }
 
     [Fact]

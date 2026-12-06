@@ -478,10 +478,15 @@ public abstract partial class RunCoordinatorTestsBase
 
     /// <summary>
     /// The store, except that a move with other changes throws where they are applied, as
-    /// <see cref="RunEdits.Applying"/> does on a list that has changed since it was decided.
+    /// <see cref="RunEdits.Applying"/> does on a list that has changed since it was decided. With
+    /// <paramref name="times"/> it throws that many times and then writes, so the write that
+    /// records the stop after the throw is let through.
     /// </summary>
-    private protected sealed class ThrowingChangesStore(IRunStore inner, StepEvent at) : DelegatingRunStore(inner)
+    private protected sealed class ThrowingChangesStore(IRunStore inner, StepEvent at, int times = int.MaxValue)
+        : DelegatingRunStore(inner)
     {
+        private int _thrown;
+
         public override MoveResult Move(
             string id,
             int position,
@@ -490,7 +495,7 @@ public abstract partial class RunCoordinatorTestsBase
             string? startCommit = null,
             Func<Run, Run>? otherChanges = null)
         {
-            if (@event == at && otherChanges is not null)
+            if (@event == at && otherChanges is not null && Throws())
             {
                 throw new InvalidOperationException("The loop's change did not fit the list.");
             }
@@ -504,14 +509,17 @@ public abstract partial class RunCoordinatorTestsBase
             Func<Run, Run>? otherChanges = null,
             IReadOnlyList<StepCost>? costs = null)
         {
-            if (moves.Any(move => move.Event == at) && otherChanges is not null)
+            if (moves.Any(move => move.Event == at) && otherChanges is not null && Throws())
             {
                 throw new InvalidOperationException("The loop's change did not fit the list.");
             }
 
             return Inner.MoveAll(id, moves, otherChanges, costs);
         }
+
+        private bool Throws() => Interlocked.Increment(ref _thrown) <= times;
     }
+
     private protected sealed class ListRefusingStore(IRunStore inner) : DelegatingRunStore(inner)
     {
         public override Run? Update(string id, Func<Run, Run> change) => Inner.Update(id, current =>
@@ -778,9 +786,12 @@ public abstract partial class RunCoordinatorTestsBase
 
     /// <summary>
     /// Commit answers that go fine until the given read of where the working copy stands, which
-    /// stops the tool and then honours its token, as git does when it is killed.
+    /// stops the tool and then honours its token, as git does when it is killed. With
+    /// <paramref name="holdUntilCancelled"/> that read does not answer until its token is cancelled,
+    /// so the test can cancel the run from outside while the read is under way.
     /// </summary>
-    private protected sealed class HeadsThatStop(int at, Action stop) : DelegatingStepCommits(new PretendCommits())
+    private protected sealed class HeadsThatStop(int at, Action stop, bool holdUntilCancelled = false)
+        : DelegatingStepCommits(new PretendCommits())
     {
         private int _heads;
 
@@ -789,11 +800,23 @@ public abstract partial class RunCoordinatorTestsBase
             if (Interlocked.Increment(ref _heads) == at)
             {
                 stop();
+
+                if (holdUntilCancelled)
+                {
+                    return HeldAsync(cancellationToken);
+                }
             }
 
             cancellationToken.ThrowIfCancellationRequested();
 
             return Task.FromResult(PretendCommits.Head);
+        }
+
+        private static async Task<string> HeldAsync(CancellationToken cancellationToken)
+        {
+            await Task.Delay(Timeout.Infinite, cancellationToken);
+
+            return PretendCommits.Head;
         }
     }
 

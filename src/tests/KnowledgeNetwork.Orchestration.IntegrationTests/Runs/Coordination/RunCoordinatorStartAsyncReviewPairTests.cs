@@ -1,10 +1,12 @@
 using System.Collections.Concurrent;
 using KnowledgeNetwork.Orchestration.Agents;
 using KnowledgeNetwork.Orchestration.Runs.Coordination;
+using KnowledgeNetwork.Orchestration.Runs.LiveUpdates;
 using KnowledgeNetwork.Orchestration.Runs.RunModel;
 using KnowledgeNetwork.Orchestration.Runs.StepMoves;
 using KnowledgeNetwork.Orchestration.Runs.StepRunning;
 using KnowledgeNetwork.Orchestration.Runs.Storage;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Time.Testing;
 using Shouldly;
 
@@ -13,6 +15,9 @@ namespace KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination;
 /// <summary>A round's two reviewers running side by side, and what happens when one does not succeed.</summary>
 public sealed class RunCoordinatorStartAsyncReviewPairTests : RunCoordinatorTestsBase
 {
+    /// <summary>The draft pull request number a test's run holds.</summary>
+    private const int DraftNumber = 50;
+
     [Fact]
     public async Task RetryAsync_TwoReviewers_BothRunBeforeEitherEnds()
     {
@@ -827,6 +832,718 @@ public sealed class RunCoordinatorStartAsyncReviewPairTests : RunCoordinatorTest
         });
     }
 
+    [Fact]
+    public async Task RetryAsync_AReviewerFails_ClosesTheDraftTellsTheBoardAndAsksTheJudgeOnce()
+    {
+        using var folder = new TempFolder("kn-pair-");
+        var run = WithADraftAndAJudge(StoppedBeforeStart(folder));
+
+        await WithFreshStore(async store =>
+        {
+            StoredRuns.AddWithMoves(store, run);
+
+            var reporter = new PretendReporter();
+            var pullRequests = new PretendPullRequests();
+            var judge = new PretendJudge();
+            var events = new PretendEventHub();
+
+            var steps = new PairSteps((current, position, _) =>
+            {
+                var step = current.Steps[position];
+
+                return Task.FromResult(
+                    step.Kind == RunStepKind.Review && (step.ReviewerRole ?? ReviewerRole.Journey) == ReviewerRole.Journey
+                        ? new AgentStepResult { Succeeded = false, Detail = "The reviewer failed.", Outcome = AgentOutcome.Failed }
+                        : PretendSteps.Fine(step.Name) with { Verdict = ReviewVerdict.Pass });
+            });
+
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(steps)
+                .WithReporter(reporter)
+                .WithPullRequests(pullRequests)
+                .WithJudge(judge)
+                .WithEvents(events)
+                .Build();
+
+            (await coordinator.RetryAsync(run.Id))!.Succeeded.ShouldBeTrue();
+
+            var failed = await WaitForEnd(store, run.Id);
+
+            failed.State.ShouldBe(RunState.Failed);
+            pullRequests.Closed.ShouldBe((run.Repository, DraftNumber));
+            reporter.Told.Count(moment => moment == RunMoment.Failed).ShouldBe(1);
+            judge.Calls.Count(moment => moment == JudgeMoment.AfterFailure).ShouldBe(1);
+            events.Closed.ShouldContain(run.Id);
+
+            await Cleared(coordinator, run.Id);
+        });
+    }
+
+    [Fact]
+    public async Task Dispose_BothReviewersRun_TellsNeitherTheBoardNorTheJudgeAndLeavesTheDraftAlone()
+    {
+        // A machine switching off is not the run failing: both endings are written, and then only
+        // the transcript is closed.
+        using var folder = new TempFolder("kn-pair-");
+        var run = WithADraftAndAJudge(StoppedBeforeStart(folder));
+
+        await WithFreshStore(async store =>
+        {
+            StoredRuns.AddWithMoves(store, run);
+
+            var reporter = new PretendReporter();
+            var pullRequests = new PretendPullRequests();
+            var judge = new PretendJudge();
+            var events = new PretendEventHub();
+            var bothStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var startedReviews = 0;
+
+            var steps = new PairSteps(async (current, position, token) =>
+            {
+                var step = current.Steps[position];
+
+                if (step.Kind != RunStepKind.Review)
+                {
+                    return PretendSteps.Fine(step.Name);
+                }
+
+                if (Interlocked.Increment(ref startedReviews) == 2)
+                {
+                    bothStarted.TrySetResult();
+                }
+
+                await Task.Delay(Timeout.Infinite, token);
+
+                return PretendSteps.Fine(step.Name);
+            });
+
+            var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(steps)
+                .WithReporter(reporter)
+                .WithPullRequests(pullRequests)
+                .WithJudge(judge)
+                .WithEvents(events)
+                .Build();
+
+            (await coordinator.RetryAsync(run.Id))!.Succeeded.ShouldBeTrue();
+
+            await bothStarted.Task.WaitAsync(TestWaits.StuckAfter);
+
+            coordinator.Dispose();
+
+            var interrupted = await WaitForClose(store, run.Id, events);
+            var pair = Reviewers(interrupted);
+
+            interrupted.State.ShouldBe(RunState.Interrupted);
+            interrupted.Steps[pair.First].State.ShouldBe(RunStepState.Interrupted);
+            interrupted.Steps[pair.Second].State.ShouldBe(RunStepState.Interrupted);
+            reporter.Told.ShouldNotContain(RunMoment.Failed);
+            judge.Calls.ShouldNotContain(JudgeMoment.AfterFailure);
+            pullRequests.Calls.ShouldNotContain("close");
+            events.Closed.ShouldContain(run.Id);
+        });
+    }
+
+    [Fact]
+    public async Task RetryAsync_BothReviewersCostSomething_BothCostsReachTheStoreWithTheirEndings()
+    {
+        using var folder = new TempFolder("kn-pair-");
+        var run = StoppedBeforeStart(folder);
+
+        await WithFreshStore(async store =>
+        {
+            StoredRuns.AddWithMoves(store, run);
+
+            var steps = new PairReviewSteps((current, position, _) =>
+                Task.FromResult(new ReviewRead(Draft(current, position, Cost(current, position)), null)));
+
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(steps)
+                .Build();
+
+            (await coordinator.RetryAsync(run.Id))!.Succeeded.ShouldBeTrue();
+
+            var finished = await WaitForEnd(store, run.Id);
+            var pair = Reviewers(finished);
+
+            finished.State.ShouldBe(RunState.Finished);
+            store.CostsWrittenWithMovesOf(run.Id).Select(cost => (cost.StepId, cost.SizeInDollars)).ShouldBe(
+            [
+                (finished.Steps[pair.First].Id, CostOfThe(pair.First)),
+                (finished.Steps[pair.Second].Id, CostOfThe(pair.Second)),
+            ]);
+
+            await Cleared(coordinator, run.Id);
+        });
+    }
+
+    [Fact]
+    public async Task RetryAsync_TheSecondReviewerLeavesOnlyNitsAtTheCutoff_MarksItsEndingAndFinishes()
+    {
+        using var folder = new TempFolder("kn-pair-");
+        var run = StoppedBeforeStart(folder, PairRunAllowing(0, ReviewLevels.ExhaustiveName));
+
+        await WithFreshStore(async store =>
+        {
+            StoredRuns.AddWithMoves(store, run);
+
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(LeavingANit())
+                .Build();
+
+            (await coordinator.RetryAsync(run.Id))!.Succeeded.ShouldBeTrue();
+
+            var finished = await WaitForEnd(store, run.Id);
+            var pair = Reviewers(finished);
+
+            finished.State.ShouldBe(RunState.Finished);
+            finished.Steps[pair.Second].EndedAtNitCutoff.ShouldBeTrue();
+            finished.Steps[pair.First].EndedAtNitCutoff.ShouldBeFalse();
+
+            await Cleared(coordinator, run.Id);
+        });
+    }
+
+    [Fact]
+    public async Task RetryAsync_TheLoopsChangeDoesNotFitAtTheNitCutoff_StopsAtTheLaterReviewerKeepingTheCutoffAndBothCosts()
+    {
+        // The first reviewer's Finish survives the rewrite, so the store throws only once: the
+        // write that records the stop must go through.
+        using var folder = new TempFolder("kn-pair-");
+        var run = WithADraftAndAJudge(StoppedBeforeStart(folder, PairRunAllowing(0, ReviewLevels.ExhaustiveName)));
+
+        await WithFreshStore(async store =>
+        {
+            StoredRuns.AddWithMoves(store, run);
+
+            var reporter = new PretendReporter();
+            var pullRequests = new PretendPullRequests();
+            var judge = new PretendJudge();
+
+            using var coordinator = new RunCoordinatorBuilder(new ThrowingChangesStore(store, StepEvent.Finish, times: 1))
+                .WithAgentSteps(LeavingANit())
+                .WithReporter(reporter)
+                .WithPullRequests(pullRequests)
+                .WithJudge(judge)
+                .Build();
+
+            (await coordinator.RetryAsync(run.Id))!.Succeeded.ShouldBeTrue();
+
+            var failed = await WaitForEnd(store, run.Id);
+            var pair = Reviewers(failed);
+
+            failed.State.ShouldBe(RunState.Failed);
+            failed.Steps[pair.First].State.ShouldBe(RunStepState.Succeeded);
+            failed.Steps[pair.Second].State.ShouldBe(RunStepState.Failed);
+            failed.Steps[pair.Second].Detail.ShouldNotBeNull().ShouldContain("list changed while it worked", Case.Sensitive);
+            failed.Steps[pair.Second].EndedAtNitCutoff.ShouldBeTrue();
+            store.CostsWrittenWithMovesOf(run.Id).Count.ShouldBe(2);
+            reporter.Told.Count(moment => moment == RunMoment.Failed).ShouldBe(1);
+            judge.Calls.Count(moment => moment == JudgeMoment.AfterFailure).ShouldBe(1);
+            pullRequests.Closed.ShouldBe((run.Repository, DraftNumber));
+
+            await Cleared(coordinator, run.Id);
+        });
+    }
+
+    [Fact]
+    public async Task RetryAsync_TheEndingsAreRefused_StopsAtTheLaterReviewerWithBothCostsAndTellsTheBoard()
+    {
+        using var folder = new TempFolder("kn-pair-");
+        var run = WithADraftAndAJudge(StoppedBeforeStart(folder));
+
+        await WithFreshStore(async store =>
+        {
+            StoredRuns.AddWithMoves(store, run);
+
+            var reporter = new PretendReporter();
+            var pullRequests = new PretendPullRequests();
+            var judge = new PretendJudge();
+            var steps = new PairReviewSteps((current, position, _) =>
+                Task.FromResult(new ReviewRead(Draft(current, position, Cost(current, position)), null)));
+
+            using var coordinator = new RunCoordinatorBuilder(
+                    new RefusingStore(store, Reviewers(run).Second, StepEvent.Finish))
+                .WithAgentSteps(steps)
+                .WithReporter(reporter)
+                .WithPullRequests(pullRequests)
+                .WithJudge(judge)
+                .Build();
+
+            (await coordinator.RetryAsync(run.Id))!.Succeeded.ShouldBeTrue();
+
+            var failed = await WaitForEnd(store, run.Id);
+            var pair = Reviewers(failed);
+
+            failed.State.ShouldBe(RunState.Failed);
+            failed.Steps[pair.First].State.ShouldBe(RunStepState.Succeeded);
+            failed.Steps[pair.Second].State.ShouldBe(RunStepState.Failed);
+            failed.Steps[pair.Second].Detail.ShouldNotBeNull().ShouldContain("could not be written", Case.Sensitive);
+            store.CostsWrittenWithMovesOf(run.Id).Count.ShouldBe(2);
+            reporter.Told.Count(moment => moment == RunMoment.Failed).ShouldBe(1);
+            judge.Calls.Count(moment => moment == JudgeMoment.AfterFailure).ShouldBe(1);
+            pullRequests.Closed.ShouldBe((run.Repository, DraftNumber));
+
+            await Cleared(coordinator, run.Id);
+        });
+    }
+
+    [Fact]
+    public async Task RetryAsync_TheSealThrows_FailsBothReviewersInOneWriteAndSettlesTheRound()
+    {
+        using var folder = new TempFolder("kn-pair-");
+        var run = WithADraftAndAJudge(StoppedBeforeStart(folder));
+
+        await WithFreshStore(async store =>
+        {
+            StoredRuns.AddWithMoves(store, run);
+
+            var reporter = new PretendReporter();
+            var pullRequests = new PretendPullRequests();
+            var judge = new PretendJudge();
+
+            var steps = new PairReviewSteps(
+                (current, position, _) => Task.FromResult(new ReviewRead(Draft(current, position), null)),
+                seal: _ => throw new InvalidOperationException("The seal could not be written."));
+
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(steps)
+                .WithReporter(reporter)
+                .WithPullRequests(pullRequests)
+                .WithJudge(judge)
+                .Build();
+
+            (await coordinator.RetryAsync(run.Id))!.Succeeded.ShouldBeTrue();
+
+            var failed = await WaitForEnd(store, run.Id);
+            var pair = Reviewers(failed);
+
+            failed.State.ShouldBe(RunState.Failed);
+            failed.Steps[pair.First].State.ShouldBe(RunStepState.Failed);
+            failed.Steps[pair.Second].State.ShouldBe(RunStepState.Failed);
+            failed.Steps[pair.First].Detail.ShouldNotBeNull().ShouldContain("could not be sealed", Case.Sensitive);
+            failed.Steps[pair.Second].Detail.ShouldNotBeNull().ShouldContain("could not be sealed", Case.Sensitive);
+            steps.StrayCalls.ShouldBe(0);
+            reporter.Told.Count(moment => moment == RunMoment.Failed).ShouldBe(1);
+            judge.Calls.Count(moment => moment == JudgeMoment.AfterFailure).ShouldBe(1);
+            pullRequests.Closed.ShouldBe((run.Repository, DraftNumber));
+
+            await Cleared(coordinator, run.Id);
+        });
+    }
+
+    [Fact]
+    public async Task RetryAsync_TheStrayFilesCommitThrows_StillWritesBothEndingsAndFinishes()
+    {
+        using var folder = new TempFolder("kn-pair-");
+        var run = StoppedBeforeStart(folder);
+
+        await WithFreshStore(async store =>
+        {
+            StoredRuns.AddWithMoves(store, run);
+
+            var factory = new RecordingLoggerFactory();
+
+            var steps = new PairReviewSteps(
+                (current, position, _) => Task.FromResult(new ReviewRead(Draft(current, position), null)),
+                (_, _) => throw new InvalidOperationException("git could not commit."));
+
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(steps)
+                .WithLoggerFactory(factory)
+                .Build();
+
+            (await coordinator.RetryAsync(run.Id))!.Succeeded.ShouldBeTrue();
+
+            var finished = await WaitForEnd(store, run.Id);
+            var pair = Reviewers(finished);
+
+            finished.State.ShouldBe(RunState.Finished);
+            finished.Steps[pair.First].State.ShouldBe(RunStepState.Succeeded);
+            finished.Steps[pair.Second].State.ShouldBe(RunStepState.Succeeded);
+            finished.Steps[pair.Second].Commit.ShouldBe($"seal-{pair.Second}");
+            factory.Entries.ShouldContain(entry =>
+                entry.Level == LogLevel.Warning
+                && entry.Message.Contains("could not commit what its reviewers left", StringComparison.Ordinal));
+
+            await Cleared(coordinator, run.Id);
+        });
+    }
+
+    [Fact]
+    public async Task RetryAsync_AReviewerThrows_FailsItAndSealsTheOtherWithItsCost()
+    {
+        using var folder = new TempFolder("kn-pair-");
+        var run = WithADraftAndAJudge(StoppedBeforeStart(folder));
+
+        await WithFreshStore(async store =>
+        {
+            StoredRuns.AddWithMoves(store, run);
+
+            var reporter = new PretendReporter();
+            var judge = new PretendJudge();
+
+            var steps = new PairReviewSteps((current, position, _) =>
+                (current.Steps[position].ReviewerRole ?? ReviewerRole.Journey) == ReviewerRole.Journey
+                    ? throw new InvalidOperationException("The agent could not start.")
+                    : Task.FromResult(new ReviewRead(Draft(current, position, Cost(current, position)), null)));
+
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(steps)
+                .WithReporter(reporter)
+                .WithJudge(judge)
+                .Build();
+
+            (await coordinator.RetryAsync(run.Id))!.Succeeded.ShouldBeTrue();
+
+            var failed = await WaitForEnd(store, run.Id);
+            var pair = Reviewers(failed);
+
+            failed.State.ShouldBe(RunState.Failed);
+            failed.Steps[pair.First].State.ShouldBe(RunStepState.Failed);
+            failed.Steps[pair.First].Detail.ShouldNotBeNull().ShouldContain("could not be run: The agent could not start.", Case.Sensitive);
+            failed.Steps[pair.Second].State.ShouldBe(RunStepState.Succeeded);
+            steps.Sealed.ShouldBe([pair.Second]);
+            store.CostsWrittenWithMovesOf(run.Id).Select(cost => cost.StepId).ShouldBe([failed.Steps[pair.Second].Id]);
+            reporter.Told.Count(moment => moment == RunMoment.Failed).ShouldBe(1);
+            judge.Calls.Count(moment => moment == JudgeMoment.AfterFailure).ShouldBe(1);
+
+            await Cleared(coordinator, run.Id);
+        });
+    }
+
+    [Fact]
+    public async Task Dispose_BeforeTheReviewersBegin_InterruptsTheFirstAndStartsNeither()
+    {
+        // The retry reads where the working copy stands twice, to go back and to head, and the
+        // pair reads it a third time for its starting point: the tool stops during that read.
+        using var folder = new TempFolder("kn-pair-");
+        var run = StoppedBeforeStart(folder);
+
+        await WithFreshStore(async store =>
+        {
+            StoredRuns.AddWithMoves(store, run);
+
+            var reporter = new PretendReporter();
+            var events = new PretendEventHub();
+            var steps = new PairSteps((current, position, _) =>
+                Task.FromResult(PretendSteps.Fine(current.Steps[position].Name) with { Verdict = ReviewVerdict.Pass }));
+
+            RunCoordinator? coordinator = null;
+
+            coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(steps)
+                .WithReporter(reporter)
+                .WithEvents(events)
+                .WithCommits(new HeadsThatStop(3, () => coordinator!.Dispose()))
+                .Build();
+
+            (await coordinator.RetryAsync(run.Id))!.Succeeded.ShouldBeTrue();
+
+            var stopped = await WaitForClose(store, run.Id, events);
+            var pair = Reviewers(stopped);
+
+            stopped.State.ShouldBe(RunState.Interrupted);
+            stopped.Steps[pair.First].State.ShouldBe(RunStepState.Interrupted);
+            stopped.Steps[pair.First].Detail.ShouldNotBeNull().ShouldStartWith(
+                "The tool stopped before this step began.", Case.Sensitive);
+            stopped.Steps[pair.Second].State.ShouldBe(RunStepState.Waiting);
+            steps.RanAt.ShouldBeEmpty();
+            reporter.Told.ShouldNotContain(RunMoment.Failed);
+        });
+    }
+
+    [Fact]
+    public async Task CancelAsync_WhileThePairsStartingPointIsRead_CancelsTheFirstAndStartsNeither()
+    {
+        // The same third read as above, held until the person's cancel reaches it. The retry has
+        // given the run's one writer slot back by then, or the cancel would be refused as busy.
+        using var folder = new TempFolder("kn-pair-");
+        var run = StoppedBeforeStart(folder);
+
+        await WithFreshStore(async store =>
+        {
+            StoredRuns.AddWithMoves(store, run);
+
+            var reading = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var steps = new PairSteps((current, position, _) =>
+                Task.FromResult(PretendSteps.Fine(current.Steps[position].Name) with { Verdict = ReviewVerdict.Pass }));
+
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(steps)
+                .WithCommits(new HeadsThatStop(3, () => reading.TrySetResult(), holdUntilCancelled: true))
+                .Build();
+
+            (await coordinator.RetryAsync(run.Id))!.Succeeded.ShouldBeTrue();
+
+            await reading.Task.WaitAsync(TestWaits.StuckAfter);
+
+            (await coordinator.CancelAsync(run.Id))!.Succeeded.ShouldBeTrue();
+
+            var cancelled = await WaitForEnd(store, run.Id);
+            var pair = Reviewers(cancelled);
+
+            cancelled.State.ShouldBe(RunState.Cancelled);
+            cancelled.Steps[pair.First].State.ShouldBe(RunStepState.Cancelled);
+            cancelled.Steps[pair.Second].State.ShouldBe(RunStepState.Waiting);
+            steps.RanAt.ShouldBeEmpty();
+
+            await Discarded(coordinator, run.Id);
+        });
+    }
+
+    [Fact]
+    public async Task CancelAsync_AfterBothReviewersAreSealed_RecordsBothCancelledAndWritesNoEnding()
+    {
+        // The seals are on the branch but their endings are not recorded: the cancel records both
+        // reviewers from the run as it stands, and the pair's costs are never written.
+        using var folder = new TempFolder("kn-pair-");
+        var run = StoppedBeforeStart(folder);
+
+        await WithFreshStore(async store =>
+        {
+            StoredRuns.AddWithMoves(store, run);
+
+            var sealing = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+            var steps = new PairReviewSteps(
+                (current, position, _) => Task.FromResult(new ReviewRead(Draft(current, position, Cost(current, position)), null)),
+                seal: async draft =>
+                {
+                    sealing.TrySetResult();
+
+                    await release.Task;
+
+                    return PassedSeal(draft);
+                });
+
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(steps)
+                .Build();
+
+            (await coordinator.RetryAsync(run.Id))!.Succeeded.ShouldBeTrue();
+
+            await sealing.Task.WaitAsync(TestWaits.StuckAfter);
+
+            // Not awaited yet: the cancel waits for the work, which waits for the seal, and the
+            // person's cancel is already in force when this call returns its task.
+            var cancelling = coordinator.CancelAsync(run.Id);
+
+            release.SetResult();
+
+            (await cancelling)!.Succeeded.ShouldBeTrue();
+
+            var cancelled = await WaitForEnd(store, run.Id);
+            var pair = Reviewers(cancelled);
+
+            cancelled.State.ShouldBe(RunState.Cancelled);
+            cancelled.Steps[pair.First].State.ShouldBe(RunStepState.Cancelled);
+            cancelled.Steps[pair.Second].State.ShouldBe(RunStepState.Cancelled);
+            steps.Sealed.Count.ShouldBe(2);
+            store.CostsWrittenWithMovesOf(run.Id).ShouldBeEmpty();
+            store.Moves(run.Id)
+                .Where(move => move.PositionWhenWritten == pair.First || move.PositionWhenWritten == pair.Second)
+                .ShouldNotContain(move => move.Event == StepEvent.Finish || move.Event == StepEvent.Fail);
+
+            await Discarded(coordinator, run.Id);
+        });
+    }
+
+    [Fact]
+    public async Task RetryAsync_ThePairEnds_RebuildsTheDraftsDescriptionAfterTheEndings()
+    {
+        // The round flags, so the run rests at its decision and neither a landing nor a pause adds
+        // a rebuild: the retry rebuilds the description once, and the pair's own upkeep is the second.
+        using var folder = new TempFolder("kn-pair-");
+        var run = WithADraftAndAJudge(StoppedBeforeStart(folder));
+
+        await WithFreshStore(async store =>
+        {
+            StoredRuns.AddWithMoves(store, run);
+
+            var pullRequests = new PretendPullRequests();
+
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(FlaggingTheRound())
+                .WithPullRequests(pullRequests)
+                .Build();
+
+            (await coordinator.RetryAsync(run.Id))!.Succeeded.ShouldBeTrue();
+
+            await WaitForDecide(store, run.Id);
+
+            pullRequests.Updated.Count.ShouldBe(2);
+
+            await Cleared(coordinator, run.Id);
+        });
+    }
+
+    [Fact]
+    public async Task RetryAsync_TheDraftCannotBeRebuilt_StillEndsTheRoundAtItsDecision()
+    {
+        // The rebuild absorbs the refusal itself, for the retry's call and the pair's alike, so
+        // the walk's own catch around its upkeep is out of reach: only a store whose Find throws
+        // gets there, and no stand-in here does.
+        using var folder = new TempFolder("kn-pair-");
+        var run = WithADraftAndAJudge(StoppedBeforeStart(folder));
+
+        await WithFreshStore(async store =>
+        {
+            StoredRuns.AddWithMoves(store, run);
+
+            var pullRequests = new PretendPullRequests { RefuseUpdate = "The draft is gone." };
+            var factory = new RecordingLoggerFactory();
+
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(FlaggingTheRound())
+                .WithPullRequests(pullRequests)
+                .WithLoggerFactory(factory)
+                .Build();
+
+            (await coordinator.RetryAsync(run.Id))!.Succeeded.ShouldBeTrue();
+
+            var waiting = await WaitForDecide(store, run.Id);
+            var pair = Reviewers(waiting);
+
+            waiting.Steps[pair.First].State.ShouldBe(RunStepState.Succeeded);
+            waiting.Steps[pair.Second].State.ShouldBe(RunStepState.Succeeded);
+            pullRequests.Calls.Count(call => call == "update").ShouldBe(2);
+            factory.Entries.Count(entry =>
+                entry.Level == LogLevel.Warning
+                && entry.Message.Contains("could not rebuild its pull request description", StringComparison.Ordinal))
+                .ShouldBe(2);
+
+            await Cleared(coordinator, run.Id);
+        });
+    }
+
+    [Fact]
+    public async Task RetryAsync_ARoundSendsTheLoopRoundAgain_LogsWhatTheLoopDecidedOnce()
+    {
+        using var folder = new TempFolder("kn-pair-");
+        var run = StoppedBeforeStart(folder, PairRunAllowing(1, ReviewLevels.MinimalName));
+
+        await WithFreshStore(async store =>
+        {
+            StoredRuns.AddWithMoves(store, run);
+
+            var factory = new RecordingLoggerFactory();
+
+            // Both rounds send the loop round again: the first adds a Fix, and the second reaches the
+            // limit and pauses, so no sign-off asks for a Check this check-less run does not have.
+            var steps = new PairReviewSteps(
+                (current, position, _) => Task.FromResult(new ReviewRead(Draft(current, position), null)),
+                seal: draft => Task.FromResult(PassedSeal(draft) with { Verdict = ReviewVerdict.Revise }));
+
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(steps)
+                .WithLoggerFactory(factory)
+                .Build();
+
+            (await coordinator.RetryAsync(run.Id))!.Succeeded.ShouldBeTrue();
+
+            await WaitForDecide(store, run.Id);
+
+            factory.EntriesOf<LoopDecisionLog>().Count(entry =>
+                    entry.Message.Contains("adds a Fix and a review by both reviewers", StringComparison.Ordinal))
+                .ShouldBe(1);
+
+            await Cleared(coordinator, run.Id);
+        });
+    }
+
+    [Fact]
+    public async Task RetryAsync_ARoundChangesNothingAndLandIsNext_LeavesTheRoundsJudgeSessionToTheOneBeforeLand()
+    {
+        using var folder = new TempFolder("kn-pair-");
+        var run = StoppedBeforeStart(folder) with { Judge = new JudgePick { Agent = "claude" } };
+
+        await WithFreshStore(async store =>
+        {
+            StoredRuns.AddWithMoves(store, run);
+
+            var judge = new PretendJudge();
+
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(new PairReviewSteps((current, position, _) =>
+                    Task.FromResult(new ReviewRead(Draft(current, position), null))))
+                .WithJudge(judge)
+                .Build();
+
+            (await coordinator.RetryAsync(run.Id))!.Succeeded.ShouldBeTrue();
+
+            var finished = await WaitForEnd(store, run.Id);
+
+            finished.State.ShouldBe(RunState.Finished);
+            judge.Calls.ShouldNotContain(JudgeMoment.AfterRound);
+            judge.Calls.Count(moment => moment == JudgeMoment.BeforeLand).ShouldBe(1);
+
+            await Cleared(coordinator, run.Id);
+        });
+    }
+
+    /// <summary>The run with a draft pull request open on it and a conflict judge picked.</summary>
+    private static Run WithADraftAndAJudge(Run run) => run with
+    {
+        PullRequestNumber = DraftNumber,
+        PullRequestUrl = $"https://github.com/{run.Repository}/pull/{DraftNumber}",
+        Judge = new JudgePick { Agent = "claude" },
+    };
+
+    /// <summary>
+    /// Reviewers whose second reviewer leaves one Nit open and presses PASS, each with a cost of its
+    /// own, as a round at the Nit cutoff does.
+    /// </summary>
+    private static PairReviewSteps LeavingANit() => new(
+        (current, position, _) => Task.FromResult(new ReviewRead(Draft(current, position, Cost(current, position)), null)),
+        seal: draft => Task.FromResult(
+            draft.Step.ReviewerRole == ReviewerRole.Second
+                ? PassedSeal(draft) with
+                {
+                    Findings = new StepFindings
+                    {
+                        Reports =
+                        [
+                            new FindingReport { Id = "R1-1", Bucket = FindingBucket.Nit, What = "A name could be clearer." },
+                        ],
+                    },
+                }
+                : PassedSeal(draft)));
+
+    /// <summary>Reviewers whose journey reviewer raises a flag, so the round ends at a decision and nothing lands.</summary>
+    private static PairReviewSteps FlaggingTheRound() => new(
+        (current, position, _) => Task.FromResult(new ReviewRead(Draft(current, position), null)),
+        seal: draft => Task.FromResult(
+            draft.Step.ReviewerRole == ReviewerRole.Second
+                ? PassedSeal(draft)
+                : PassedSeal(draft) with { Flag = TooBroad }));
+
+    /// <summary>The cost a reviewer's draft carries: a different size for each position, so a row says whose it is.</summary>
+    private static StepCost Cost(Run run, int position) => new()
+    {
+        RunId = run.Id,
+        PositionWhenWritten = position,
+        StepId = run.Steps[position].Id,
+        Attempt = run.Steps[position].Attempt,
+        Kind = RunStepKind.Review,
+        Name = "Review",
+        Origin = RunStepOrigin.ReviewLoop,
+        Round = 1,
+        Agent = "claude",
+        Program = "claude-code 2.1.269",
+        Model = null,
+        Effort = null,
+        Outcome = AgentOutcome.Succeeded,
+        FinishedAt = DateTimeOffset.UtcNow,
+        Duration = TimeSpan.FromSeconds(3),
+        Turns = 2,
+        SizeInDollars = CostOfThe(position),
+        Usage = null,
+    };
+
+    private static decimal CostOfThe(int position) => position / 10m;
+
     /// <summary>The pair's two reviewer positions, in list order.</summary>
     private static (int First, int Second) Reviewers(Run run)
     {
@@ -840,12 +1557,15 @@ public sealed class RunCoordinatorStartAsyncReviewPairTests : RunCoordinatorTest
             positions.Single(entry => entry.step.ReviewerRole == ReviewerRole.Second).position);
     }
 
-    /// <summary>A run stopped between the step before its round and the pair's start.</summary>
-    private static Run StoppedBeforeStart(TempFolder folder)
+    /// <summary>
+    /// A run stopped between the step before its round and the pair's start, which is the usual pair
+    /// run unless a test gives the pair it wants.
+    /// </summary>
+    private static Run StoppedBeforeStart(TempFolder folder, Run? pair = null)
     {
         File.WriteAllText(Path.Combine(folder.Path, ".git"), "gitdir: pretend");
 
-        return (PairRun() with
+        return ((pair ?? PairRun()) with
             {
                 Id = "aaaaaaaa",
                 Directory = folder.Path,
@@ -875,6 +1595,19 @@ public sealed class RunCoordinatorStartAsyncReviewPairTests : RunCoordinatorTest
             StepBuilder.Land())
         .Build();
 
+    /// <summary>The usual pair, its reviewers each allowed this many fixes, at the review level given.</summary>
+    private static Run PairRunAllowing(int fixes, string level) => RunBuilder.WithSteps(
+            StepBuilder.Prepare(),
+            StepBuilder.Plan(),
+            StepBuilder.Edit(),
+            StepBuilder.Review().InStage(RunStage.Review).InTheBlock(RunStepBlockPart.Reviews)
+                .InsertedBy(RunStepOrigin.ReviewLoop, 1).AllowingFixes(fixes),
+            StepBuilder.Review().InStage(RunStage.Review).InTheBlock(RunStepBlockPart.Reviews)
+                .InsertedBy(RunStepOrigin.ReviewLoop, 1).AsReviewer(ReviewerRole.Second).AllowingFixes(fixes),
+            StepBuilder.Land())
+        .AtLevel(level)
+        .Build();
+
     private static Run PairRunWithCheck() => RunBuilder.WithSteps(
             StepBuilder.Prepare(),
             StepBuilder.Plan(),
@@ -897,7 +1630,7 @@ public sealed class RunCoordinatorStartAsyncReviewPairTests : RunCoordinatorTest
         }
     }
 
-    private static ReviewDraft Draft(Run run, int position) => new()
+    private static ReviewDraft Draft(Run run, int position, StepCost? cost = null) => new()
     {
         Run = run,
         Position = position,
@@ -910,12 +1643,26 @@ public sealed class RunCoordinatorStartAsyncReviewPairTests : RunCoordinatorTest
         Watched = null!,
         Judged = null!,
         WordsFile = "004-review-claude.md",
+        Cost = cost,
     };
 
-    /// <summary>Reviewers that hand back an unsealed draft, and a round's leftovers the walk must commit.</summary>
+    /// <summary>What sealing a draft gives when nothing is wrong with it: PASS, committed by the seal.</summary>
+    private static AgentStepResult PassedSeal(ReviewDraft draft) => new()
+    {
+        Succeeded = true,
+        Detail = "Reviewed the change: PASS.",
+        Commit = $"seal-{draft.Position}",
+        Verdict = ReviewVerdict.Pass,
+    };
+
+    /// <summary>
+    /// Reviewers that hand back an unsealed draft, a round's leftovers the walk must commit, and a
+    /// seal that a test may change from the one that passes.
+    /// </summary>
     private sealed class PairReviewSteps(
         Func<Run, int, CancellationToken, Task<ReviewRead>> review,
-        Func<Run, int, Task<RoundLeftovers?>>? stray = null)
+        Func<Run, int, Task<RoundLeftovers?>>? stray = null,
+        Func<ReviewDraft, Task<AgentStepResult>>? seal = null)
         : IAgentStepRunner
     {
         public ConcurrentQueue<int> RanAt { get; } = new();
@@ -952,13 +1699,7 @@ public sealed class RunCoordinatorStartAsyncReviewPairTests : RunCoordinatorTest
         {
             Sealed.Enqueue(draft.Position);
 
-            return Task.FromResult(new AgentStepResult
-            {
-                Succeeded = true,
-                Detail = "Reviewed the change: PASS.",
-                Commit = $"seal-{draft.Position}",
-                Verdict = ReviewVerdict.Pass,
-            });
+            return seal is null ? Task.FromResult(PassedSeal(draft)) : seal(draft);
         }
 
         public Task<RoundLeftovers?> CommitRoundApartAsync(

@@ -76,6 +76,10 @@ public sealed partial class TestRulesTests
             "Dispose_OneReviewerHasEndedWhileTheOtherRuns_InterruptsBothWithoutSealingItsWords",
             "A stand-in reviewer that holds until the test disposes the coordinator; the wait is unbounded on purpose."),
         (
+            "KnowledgeNetwork.Orchestration.IntegrationTests/Runs/Coordination/RunCoordinatorStartAsyncReviewPairTests.cs",
+            "Dispose_BothReviewersRun_TellsNeitherTheBoardNorTheJudgeAndLeavesTheDraftAlone",
+            "A stand-in reviewer that holds until the test disposes the coordinator; the wait is unbounded on purpose."),
+        (
             "KnowledgeNetwork.Orchestration.IntegrationTests/Support/Builders/AgentStepRunnerTestsBase.StandIns.cs",
             "WriteAsync",
             "A stand-in commit that holds until the test cancels it; the wait is unbounded on purpose."),
@@ -87,6 +91,10 @@ public sealed partial class TestRulesTests
             "KnowledgeNetwork.Orchestration.IntegrationTests/Support/Builders/RunCoordinatorTestsBase.StandIns.cs",
             "SweepAsync",
             "A stand-in sweep that holds until the test cancels it; the wait is unbounded on purpose."),
+        (
+            "KnowledgeNetwork.Orchestration.IntegrationTests/Support/Builders/RunCoordinatorTestsBase.StandIns.cs",
+            "HeldAsync",
+            "A stand-in read that holds until the test cancels it; the wait is unbounded on purpose."),
         (
             "KnowledgeNetwork.Orchestration.IntegrationTests/Support/Fakes/StoppedProcess.cs",
             "HasStopped",

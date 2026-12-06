@@ -7,6 +7,7 @@ using KnowledgeNetwork.Orchestration.Power;
 using KnowledgeNetwork.Orchestration.Processes;
 using KnowledgeNetwork.Orchestration.Runs.Coordination;
 using KnowledgeNetwork.Orchestration.Runs.RunModel;
+using KnowledgeNetwork.Orchestration.Runs.StepMoves;
 using KnowledgeNetwork.Orchestration.Workspaces;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Logging;
@@ -176,6 +177,163 @@ public sealed class RunCoordinatorStartAsyncReviewLoopTests : RunCoordinatorTest
             await Cleared(coordinator, started.Id);
         });
     }
+
+    [Fact]
+    public async Task RetryAsync_ReviewLeavesOnlyNitsAtItsLimit_MarksItsEndingAsTheCutoff()
+    {
+        using var folder = new TempFolder("kn-review-");
+        var run = StoppedBeforeTheReview(folder, fixes: 0, ReviewLevels.ExhaustiveName);
+
+        await WithFreshStore(async store =>
+        {
+            StoredRuns.AddWithMoves(store, run);
+
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(LeavingANit())
+                .Build();
+
+            (await coordinator.RetryAsync(run.Id))!.Succeeded.ShouldBeTrue();
+
+            var finished = await WaitForEnd(store, run.Id);
+
+            finished.State.ShouldBe(RunState.Finished);
+            Step(finished, "Review").EndedAtNitCutoff.ShouldBeTrue();
+
+            await Cleared(coordinator, run.Id);
+        });
+    }
+
+    [Fact]
+    public async Task RetryAsync_TheLoopsChangeDoesNotFitAtTheNitCutoff_StopsTheReviewKeepingTheCutoff()
+    {
+        using var folder = new TempFolder("kn-review-");
+        var run = StoppedBeforeTheReview(folder, fixes: 0, ReviewLevels.ExhaustiveName);
+
+        await WithFreshStore(async store =>
+        {
+            StoredRuns.AddWithMoves(store, run);
+
+            using var coordinator = new RunCoordinatorBuilder(new ThrowingChangesStore(store, StepEvent.Finish))
+                .WithAgentSteps(LeavingANit())
+                .Build();
+
+            (await coordinator.RetryAsync(run.Id))!.Succeeded.ShouldBeTrue();
+
+            var failed = await WaitForEnd(store, run.Id);
+
+            failed.State.ShouldBe(RunState.Failed);
+            State(failed, "Review").ShouldBe(RunStepState.Failed);
+            Step(failed, "Review").Detail.ShouldNotBeNull().ShouldContain("list changed while it worked", Case.Sensitive);
+            Step(failed, "Review").EndedAtNitCutoff.ShouldBeTrue();
+
+            await Cleared(coordinator, run.Id);
+        });
+    }
+
+    [Fact]
+    public async Task RetryAsync_ReviewSendsTheLoopRoundAgain_LogsWhatTheLoopDecidedOnce()
+    {
+        using var folder = new TempFolder("kn-review-");
+        var run = StoppedBeforeTheReview(folder, fixes: 1);
+
+        await WithFreshStore(async store =>
+        {
+            StoredRuns.AddWithMoves(store, run);
+
+            var factory = new RecordingLoggerFactory();
+
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(Reviewing(ReviewVerdict.Revise, ReviewVerdict.Pass))
+                .WithLoggerFactory(factory)
+                .Build();
+
+            (await coordinator.RetryAsync(run.Id))!.Succeeded.ShouldBeTrue();
+
+            var finished = await WaitForEnd(store, run.Id);
+
+            finished.State.ShouldBe(RunState.Finished);
+            factory.EntriesOf<LoopDecisionLog>().Count(entry =>
+                    entry.Message.Contains("adds a Fix and another review", StringComparison.Ordinal))
+                .ShouldBe(1);
+
+            await Cleared(coordinator, run.Id);
+        });
+    }
+
+    [Fact]
+    public async Task RetryAsync_ReviewChangesNothingAndLandIsNext_LeavesTheRoundsJudgeSessionToTheOneBeforeLand()
+    {
+        using var folder = new TempFolder("kn-review-");
+        var run = StoppedBeforeTheReview(folder, fixes: 1) with { Judge = new JudgePick { Agent = "claude" } };
+
+        await WithFreshStore(async store =>
+        {
+            StoredRuns.AddWithMoves(store, run);
+
+            var judge = new PretendJudge();
+
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(Reviewing(ReviewVerdict.Pass))
+                .WithJudge(judge)
+                .Build();
+
+            (await coordinator.RetryAsync(run.Id))!.Succeeded.ShouldBeTrue();
+
+            var finished = await WaitForEnd(store, run.Id);
+
+            finished.State.ShouldBe(RunState.Finished);
+            judge.Calls.ShouldNotContain(JudgeMoment.AfterRound);
+            judge.Calls.Count(moment => moment == JudgeMoment.BeforeLand).ShouldBe(1);
+
+            await Cleared(coordinator, run.Id);
+        });
+    }
+
+    /// <summary>
+    /// A run stopped before its Review began, the Review allowed this many fixes and Land right
+    /// after it, so the round it ends is the last before landing.
+    /// </summary>
+    private static Run StoppedBeforeTheReview(TempFolder folder, int fixes, string level = ReviewLevels.MinimalName)
+    {
+        File.WriteAllText(Path.Combine(folder.Path, ".git"), "gitdir: pretend");
+
+        return (RunBuilder.WithSteps(
+                    StepBuilder.Prepare(),
+                    StepBuilder.Plan(),
+                    StepBuilder.Edit(),
+                    StepBuilder.Review().AllowingFixes(fixes),
+                    StepBuilder.Land())
+                .AtLevel(level)
+                .Build() with
+            {
+                Id = "aaaaaaaa",
+                Directory = folder.Path,
+                Branch = "run/31-the-agent-steps-0badcafe",
+                BaseBranch = "main",
+                BaseCommit = PretendCommits.Head,
+            })
+            .Succeeded(0, "Copied the repository and cut a branch.")
+            .Succeeded(1, "Wrote a plan.")
+            .Succeeded(2, "Made the change.")
+            .Interrupted(3, "The tool stopped before this step began.")
+            .WithStep(3, step => step with
+            {
+                StartedAt = DateTimeOffset.UtcNow,
+                StartCommit = PretendCommits.Head,
+            });
+    }
+
+    /// <summary>Steps whose Review presses PASS and leaves one Nit open, as a review at the Nit cutoff does.</summary>
+    private static PretendSteps LeavingANit() => new(step => step == "Review"
+        ? PretendSteps.Fine(step) with
+        {
+            Verdict = ReviewVerdict.Pass,
+            Findings = new StepFindings
+            {
+                Reports = [new FindingReport { Id = "R0-1", Bucket = FindingBucket.Nit, What = "A name could be clearer." }],
+            },
+        }
+        : PretendSteps.Fine(step));
 
     /// <summary>
     /// Steps whose first review raises a finding the tool numbers R0-1, the fix claims it, and the

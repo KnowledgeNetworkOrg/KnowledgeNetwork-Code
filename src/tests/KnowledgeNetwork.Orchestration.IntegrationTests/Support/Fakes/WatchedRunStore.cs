@@ -24,6 +24,8 @@ internal sealed class WatchedRunStore(SqliteRunStore inner) : DelegatingRunStore
 
     private readonly ConcurrentQueue<IDisposable> _leftovers = new();
 
+    private readonly ConcurrentQueue<StepCost> _costsWritten = new();
+
     private TaskCompletionSource _written = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     /// <summary>Finishes at the first write, of anything, after it was read.</summary>
@@ -79,6 +81,32 @@ internal sealed class WatchedRunStore(SqliteRunStore inner) : DelegatingRunStore
         string? startCommit = null,
         Func<Run, Run>? otherChanges = null) =>
         Announced(() => base.Move(id, at, @event, detail, startCommit, otherChanges));
+
+    public override MoveResult MoveAll(
+        string id,
+        IReadOnlyList<StepMoveWrite> moves,
+        Func<Run, Run>? otherChanges = null,
+        IReadOnlyList<StepCost>? costs = null)
+    {
+        var result = base.MoveAll(id, moves, otherChanges, costs);
+
+        if (result is MoveResult.Moved && costs is not null)
+        {
+            foreach (var cost in costs)
+            {
+                _costsWritten.Enqueue(cost);
+            }
+        }
+
+        return result;
+    }
+
+    /// <summary>
+    /// The costs that went into the store with a run's multi-step writes, in the order written, so a
+    /// test can say which of a pair's costs reached it.
+    /// </summary>
+    public IReadOnlyList<StepCost> CostsWrittenWithMovesOf(string id) =>
+        [.. _costsWritten.Where(cost => string.Equals(cost.RunId, id, StringComparison.OrdinalIgnoreCase))];
 
     public override bool Remove(string id) => Announced(() => base.Remove(id));
 
