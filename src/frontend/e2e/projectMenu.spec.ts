@@ -5,10 +5,13 @@ import { openProjectMenu, POLL_MS, projectRow } from './support/board'
 import { progress, readBoard, run, settings, workflow } from './support/data'
 import { expect, test, type App } from './support/test'
 
+const LONG = 'C:/Users/someone/source/repos/KnowledgeNetwork-Code/KnowledgeNetwork-Code-worktree-for-the-long-path-check'
+
 // Each checkout keeps its own board whatever its place in the list, as on the server.
 const CHECKOUTS: Record<string, { number: number; repository: string }> = {
   'C:/kn/one': { number: 1, repository: 'acme/one' },
   'C:/kn/two': { number: 2, repository: 'acme/two' },
+  [LONG]: { number: 2, repository: 'acme/two' },
 }
 
 const BOARDS: ProjectSummary[] = [
@@ -308,4 +311,76 @@ test('A run that starts while the question is open stops the removal', async ({ 
   await expect(listed(page).nth(0)).toBeFocused()
   await app.settle()
   expect(savedLists(app)).toEqual([])
+})
+
+/** Stands in for the clipboard, keeping what was written; `refuse` makes every write fail as a browser may. */
+const recordClipboard = (page: Page, refuse = false) =>
+  page.addInitScript((refused) => {
+    const copied: string[] = []
+    Object.assign(window, { copied })
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: {
+        writeText: (text: string) => (refused ? Promise.reject(new Error('denied')) : (copied.push(text), Promise.resolve())),
+      },
+    })
+  }, refuse)
+
+const copyNote = (page: Page) => page.getByRole('group', { name: "This computer's projects" }).getByRole('status')
+
+const copied = (page: Page) => page.evaluate(() => (window as unknown as { copied: string[] }).copied)
+
+test("Each of this computer's projects names its board's address and how many of its items are open", async ({ page, app }) => {
+  storeOnComputer(app, ['C:/kn/one', 'C:/kn/two'])
+  await app.open()
+  await openProjectMenu(page)
+
+  await expect(listed(page).nth(0)).toContainText('acme/projects/1')
+  await expect(listed(page).nth(0)).toContainText('1 open')
+  await expect(listed(page).nth(1)).toContainText('acme/projects/2')
+  await expect(listed(page).nth(1)).toContainText('2 open')
+})
+
+test("A long folder path, and its board's address, are drawn whole inside the menu, not cut", async ({ page, app }) => {
+  storeOnComputer(app, [LONG])
+  await app.open()
+  await openProjectMenu(page)
+
+  const folder = listed(page).nth(0).locator('[data-listed-folder]')
+  await expect(folder).toHaveText(LONG)
+  expect(await folder.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
+  // The board's address above it is not cut either.
+  const address = listed(page).nth(0).getByText('acme/projects/2')
+  expect(await address.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
+  const [box, menu] = [await folder.boundingBox(), await page.locator('[data-project-menu]').boundingBox()]
+  expect(box!.x + box!.width).toBeLessThanOrEqual(menu!.x + menu!.width)
+})
+
+test("The copy button, and Ctrl+C on a project, copy its whole folder path and say so", async ({ page, app }) => {
+  await recordClipboard(page)
+  storeOnComputer(app, [LONG, 'C:/kn/one'])
+  await app.open()
+  await openProjectMenu(page)
+
+  await page.getByRole('button', { name: 'Copy the folder path of Second board' }).click()
+  await expect.poll(() => copied(page)).toEqual([LONG])
+  await expect(copyNote(page)).toHaveText('Copied the folder path of Second board.')
+
+  await listed(page).nth(1).focus()
+  await page.keyboard.press('Control+c')
+  await expect.poll(() => copied(page)).toEqual([LONG, 'C:/kn/one'])
+  await expect(copyNote(page)).toHaveText('Copied the folder path of Shop board.')
+})
+
+test('A copy the browser refuses says where else the path can be copied from', async ({ page, app }) => {
+  await recordClipboard(page, true)
+  storeOnComputer(app, ['C:/kn/one'])
+  await app.open()
+  await openProjectMenu(page)
+
+  await page.getByRole('button', { name: 'Copy the folder path of Shop board' }).click()
+
+  await expect(page.getByRole('alert')).toHaveText(
+    'The folder path could not be copied. It is also on the Settings page, under This computer.',
+  )
 })

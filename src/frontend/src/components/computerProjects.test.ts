@@ -48,8 +48,20 @@ describe('listedProjects', () => {
     const view = viewOf(['C:/kn/one'], [{ path: 'C:/kn/one', owner: null, number: null, title: null, boardError: 'No board is named.' }])
 
     expect(listedProjects(view, [board({})])).toEqual([
-      { path: 'C:/kn/one', key: null, name: 'one', detail: 'C:/kn/one', layout: undefined, problem: 'No board is named.' },
+      { path: 'C:/kn/one', key: null, name: 'one', detail: undefined, open: undefined, layout: undefined, problem: 'No board is named.' },
     ])
+  })
+
+  it("gives each project its board's address as the end of its GitHub link, and the board's open count", () => {
+    const view = viewOf(['C:/kn/one'], [{ path: 'C:/kn/one', owner: 'Acme', number: 5, title: 'One' }])
+
+    expect(listedProjects(view, [board({ number: 5, open: 12 })])).toMatchObject([{ detail: 'Acme/projects/5', open: 12 }])
+  })
+
+  it('names the address of a board the menu does not hold, with no count', () => {
+    const view = viewOf(['C:/kn/one'], [{ path: 'C:/kn/one', owner: 'acme', number: 9, title: 'One' }])
+
+    expect(listedProjects(view, [board({ number: 5 })])).toMatchObject([{ key: null, detail: 'acme/projects/9', open: undefined }])
   })
 })
 

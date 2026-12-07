@@ -22,8 +22,8 @@ export const COLUMN_GLASS = { fill: 'color-mix(in srgb, var(--surface-sunken) 74
 /** One project board the menu offers: `key` the project's node id, `name` its GitHub title, `detail` a quieter second line (the repository it reads), `open` how many of its items are open, `group` the owner it is listed under, `layout` its first view's layout lower-cased (`board`, `table`, `roadmap`), and `mark` to replace the icon. */
 export interface BoardProject { key: string; name: string; detail?: string; open?: number; group?: string; layout?: string; mark?: ReactNode }
 
-/** One of this computer's projects, in the order the computer lists them: `path` its checkout, `key` the board row it switches to (null when the menu has no such board), `name`, `detail` its quieter line, `problem` why it has no board. */
-export interface ListedProject { path: string; key: string | null; name: string; detail?: string; layout?: string; problem?: string }
+/** One of this computer's projects, in the order the computer lists them: `path` its checkout, drawn whole on its own line; `key` the board row it switches to (null when the menu has no such board); `name`; `detail` its quieter line, the board's address; `open` how many of the board's items are open; `problem` why it has no board, drawn in place of the address. */
+export interface ListedProject { path: string; key: string | null; name: string; detail?: string; open?: number; layout?: string; problem?: string }
 
 /** What makes the menu manage this computer's projects. Each edit names a project by its checkout and resolves to the refusal in words, or null once saved and read back. `removeRefusal` says why a project cannot be removed now, or null. */
 export interface ProjectMenuManage {
@@ -123,6 +123,18 @@ const PANE_HALF = 7
 const GROUP_HEAD: CSSProperties = { padding: '12px 10px 6px', fontSize: 12, fontWeight: 700, color: 'var(--text-2)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }
 
 /** Six dots: the grip a listed project is dragged by. */
+/** The text with a place to break after every slash, so a path or an address wraps at its folders before it breaks inside a name. */
+function SlashBreaks({ text }: { text: string }) {
+  return <>{text.split(/(?<=[\\/])/).map((part, i) => <Fragment key={i}>{i ? <wbr /> : null}{part}</Fragment>)}</>
+}
+function CopyMark() {
+  return (
+    <svg aria-hidden="true" width="13" height="13" viewBox="0 0 13 13" fill="none" stroke="currentColor" strokeWidth="1.25" style={{ display: 'block' }}>
+      <rect x="4.5" y="4.5" width="7" height="7" rx="1.5" />
+      <path d="M8.5 2.5v-.5a1 1 0 0 0-1-1h-5a1 1 0 0 0-1 1v5a1 1 0 0 0 1 1h.5" strokeLinecap="round" />
+    </svg>
+  )
+}
 function GripMark() {
   return (
     <svg aria-hidden="true" width="8" height="14" viewBox="0 0 8 14" fill="currentColor" style={{ display: 'block' }}>
@@ -139,6 +151,8 @@ function ListedGroup({ manage, project, onPick }: { manage: ProjectMenuManage; p
   const [pending, setPending] = useState<string[] | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  // What the last copy did, said quietly; any other act clears it.
+  const [note, setNote] = useState<string | null>(null)
   const [confirming, setConfirming] = useState<string | null>(null)
   const [adding, setAdding] = useState(false)
   const [folder, setFolder] = useState('')
@@ -163,7 +177,7 @@ function ListedGroup({ manage, project, onPick }: { manage: ProjectMenuManage; p
     if (!busy) refocus.current = null
   })
   const run = async (edit: () => Promise<string | null>, drawn: string[] | null) => {
-    setBusy(true); setError(null)
+    setBusy(true); setError(null); setNote(null)
     if (drawn) setPending(drawn)
     const refusal = await edit()
     setBusy(false); setPending(null)
@@ -180,7 +194,7 @@ function ListedGroup({ manage, project, onPick }: { manage: ProjectMenuManage; p
   const askRemove = (l: ListedProject) => {
     if (busy) return
     const refusal = manage.removeRefusal ? manage.removeRefusal(l.path) : null
-    setError(refusal)
+    setError(refusal); setNote(null)
     setConfirming(refusal ? null : l.path)
     refocus.current = refusal ? l.path : TO_KEEP
   }
@@ -195,6 +209,16 @@ function ListedGroup({ manage, project, onPick }: { manage: ProjectMenuManage; p
     if (refusal) { refocus.current = TO_KEEP; return }
     setConfirming(null)
     refocus.current = next
+  }
+  // Text inside a row cannot be selected, so the path is copied for the person.
+  const copy = async (l: ListedProject) => {
+    setError(null); setNote(null)
+    try {
+      await navigator.clipboard.writeText(l.path)
+      setNote('Copied the folder path of ' + l.name + '.')
+    } catch {
+      setError('The folder path could not be copied. It is also on the Settings page, under This computer.')
+    }
   }
   const closeAdd = () => { setAdding(false); setFolder(''); setError(null); refocus.current = TO_ADD }
   const add = async () => {
@@ -237,13 +261,15 @@ function ListedGroup({ manage, project, onPick }: { manage: ProjectMenuManage; p
                 <GripMark />
               </span>
               <span style={{ flex: 1, minWidth: 0 }}>
-                <ProjectRow p={{ key: l.key || l.path, name: l.name, detail: l.problem || l.detail, layout: l.layout }} on={!!l.key && l.key === project} disabled={!l.key}
-                  listedPath={l.path} keyshortcuts="Alt+ArrowUp Alt+ArrowDown Delete" onPick={() => { if (l.key && onPick) onPick(l.key) }}
+                <ProjectRow p={{ key: l.key || l.path, name: l.name, detail: l.problem || l.detail, open: l.problem ? undefined : l.open, layout: l.layout }} path={l.path} on={!!l.key && l.key === project} disabled={!l.key}
+                  listedPath={l.path} keyshortcuts="Alt+ArrowUp Alt+ArrowDown Delete Control+C" onPick={() => { if (l.key && onPick) onPick(l.key) }}
                   onKeyDown={(e) => {
                     if (e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) { e.preventDefault(); move(i, e.key === 'ArrowUp' ? i - 1 : i + 1) }
                     else if (e.key === 'Delete') { e.preventDefault(); askRemove(l) }
+                    else if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'c') { e.preventDefault(); void copy(l) }
                   }} />
               </span>
+              <IconButton size={28} label={'Copy the folder path of ' + l.name} title="Copy the folder path" onClick={() => void copy(l)}><CopyMark /></IconButton>
               <IconButton tone="danger" size={28} label={'Remove ' + l.name + ' from this computer'} title="Remove from this computer" disabled={busy} onClick={() => askRemove(l)} />
             </div>
           )}
@@ -270,6 +296,7 @@ function ListedGroup({ manage, project, onPick }: { manage: ProjectMenuManage; p
         </button>
       )}
       {busy ? <span style={{ padding: '0 10px', fontSize: 12, color: 'var(--text-3)' }}>Saving…</span> : null}
+      <span role="status" style={{ padding: note ? '2px 10px 6px' : 0, fontSize: 12, color: 'var(--text-2)' }}>{note}</span>
       {error ? <p role="alert" style={{ margin: 0, padding: '2px 10px 6px', fontSize: 12, color: 'var(--state-danger)' }}>{error}</p> : null}
     </div>
   )
@@ -286,7 +313,8 @@ function PanelClose({ onClose }: { onClose: () => void }) {
     </button>
   )
 }
-function ProjectRow({ p, on, onPick, onKeyDown, listedPath, keyshortcuts, disabled = false }: { p: BoardProject; on: boolean; onPick: () => void; onKeyDown?: (e: ReactKeyboardEvent<HTMLButtonElement>) => void; listedPath?: string; keyshortcuts?: string; disabled?: boolean }) {
+/** A board's row. `path`, for one of this computer's projects, is drawn whole under the quieter line, breaking anywhere rather than cut, since a folder path has no spaces to fold at; that row's quieter line, the board's address, wraps the same way. */
+function ProjectRow({ p, on, onPick, onKeyDown, listedPath, keyshortcuts, path, disabled = false }: { p: BoardProject; on: boolean; onPick: () => void; onKeyDown?: (e: ReactKeyboardEvent<HTMLButtonElement>) => void; listedPath?: string; keyshortcuts?: string; path?: string; disabled?: boolean }) {
   const [lit, setLit] = useState(false)
   const [ring, setRing] = useState(false)
   // A tooltip only when the name or its line is cut: measured on pointer entry.
@@ -301,11 +329,12 @@ function ProjectRow({ p, on, onPick, onKeyDown, listedPath, keyshortcuts, disabl
       <span style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 2 }}>
         <span ref={nameCut.ref} style={{ fontSize: 14, fontWeight: on ? 600 : 500, color: 'var(--text-1)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{p.name}</span>
         {p.detail || p.open != null ? (
-          <span style={{ display: 'flex', minWidth: 0, fontSize: 12, color: 'var(--text-3)', whiteSpace: 'nowrap' }}>
-            {p.detail ? <span ref={detailCut.ref} style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' }}>{p.detail}</span> : null}
-            {p.open != null ? <span style={{ flex: 'none', fontVariantNumeric: 'tabular-nums' }}>{p.detail ? <span aria-hidden="true" style={{ padding: '0 5px' }}>·</span> : null}{p.open + ' open'}</span> : null}
+          <span style={{ display: 'flex', flexWrap: path ? 'wrap' : 'nowrap', columnGap: path ? 10 : 0, minWidth: 0, fontSize: 12, color: 'var(--text-3)', whiteSpace: 'nowrap' }}>
+            {p.detail ? <span ref={detailCut.ref} style={path ? { minWidth: 0, whiteSpace: 'normal', overflowWrap: 'anywhere' } : { minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' }}>{path ? <SlashBreaks text={p.detail} /> : p.detail}</span> : null}
+            {p.open != null ? <span style={{ flex: 'none', fontVariantNumeric: 'tabular-nums' }}>{p.detail && !path ? <span aria-hidden="true" style={{ padding: '0 5px' }}>·</span> : null}{p.open + ' open'}</span> : null}
           </span>
         ) : null}
+        {path ? <span data-listed-folder="" style={{ fontSize: 12, color: 'var(--text-3)', overflowWrap: 'anywhere' }}><SlashBreaks text={path} /></span> : null}
       </span>
       <span aria-hidden="true" style={{ flex: 'none', width: 14, display: 'flex', justifyContent: 'center', color: 'var(--accent-primary)' }}>{on ? <Check /> : null}</span>
     </button>

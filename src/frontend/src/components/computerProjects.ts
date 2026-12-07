@@ -8,7 +8,7 @@ const folderName = (path: string) => path.replace(/[\\/]+$/, '').split(/[\\/]/).
 
 /**
  * This computer's projects in the order it lists them, each joined to the menu's board by owner
- * and number. The list is the stored checkouts, not the projects read: with none stored, the tool's
+ * and number, and given that board's address as the end of its GitHub link and its open count. The list is the stored checkouts, not the projects read: with none stored, the tool's
  * own clone stands in as a project, and that is not a project a person can move or remove.
  */
 export function listedProjects(view: SettingsView | null, catalogue: ProjectSummary[]): ListedProject[] {
@@ -28,7 +28,8 @@ export function listedProjects(view: SettingsView | null, catalogue: ProjectSumm
       path,
       key: board?.id ?? null,
       name: board?.title ?? read?.title ?? folderName(path),
-      detail: path,
+      detail: read?.owner != null && read.number != null ? `${read.owner}/projects/${read.number}` : undefined,
+      open: board?.open,
       layout: board?.layout ?? undefined,
       problem: read?.clash ?? read?.boardError ?? (read === undefined ? 'Not read yet.' : undefined),
     }
