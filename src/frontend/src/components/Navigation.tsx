@@ -1,7 +1,7 @@
 import { NavLink } from 'react-router-dom'
 import { LayoutGrid, Settings } from 'lucide-react'
 import clsx from 'clsx'
-import { NEEDS_YOU_METRICS, NeedsYou, NeedsYouItems, ProjectMenu, type BoardProject, type NeedsYouItem } from '../ds/components'
+import { NEEDS_YOU_METRICS, NeedsYou, NeedsYouItems, ProjectMenu, type BoardProject, type NeedsYouItem, type ProjectMenuManage } from '../ds/components'
 import type { Run } from '../api/runs'
 import type { ProjectProfile } from '../api/settings'
 import { ProfileMenu } from './ProfileMenu'
@@ -21,6 +21,7 @@ export function Navigation({
   projects,
   project,
   onProject,
+  manage,
   profile,
   profileBusy = false,
   profileError = null,
@@ -32,6 +33,8 @@ export function Navigation({
   projects: BoardProject[]
   project?: string
   onProject: (key: string) => void
+  /** This computer's projects and how to save them; the menu manages them once they are read. */
+  manage?: ProjectMenuManage
   /** The shown board's project profile, or null when that board is no project's key. */
   profile?: ProjectProfile | null
   profileBusy?: boolean
@@ -42,7 +45,7 @@ export function Navigation({
 }) {
   return (
     <nav data-app-header="" className="relative z-[41] flex flex-none items-center gap-6 border-b border-rule bg-paper px-6 py-3">
-      <ProjectMenu projects={projects} project={project} onProject={onProject} mark={<LayoutGrid size={18} className="text-primary" />} />
+      <ProjectMenu projects={projects} project={project} onProject={onProject} manage={manage} mark={<LayoutGrid size={18} className="text-primary" />} />
 
       {profile && (
         <div className="flex items-center gap-2">

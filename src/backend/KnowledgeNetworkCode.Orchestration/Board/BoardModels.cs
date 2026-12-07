@@ -128,6 +128,9 @@ public sealed record ProjectSummary
     /// <summary>The login that owns it, which is the menu's heading.</summary>
     public string? Owner { get; init; }
 
+    /// <summary>The project's number under its owner, which with the owner is how settings name a board.</summary>
+    public int? Number { get; init; }
+
     /// <summary>The first view's layout, lower-cased: board, table or roadmap.</summary>
     public string? Layout { get; init; }
 

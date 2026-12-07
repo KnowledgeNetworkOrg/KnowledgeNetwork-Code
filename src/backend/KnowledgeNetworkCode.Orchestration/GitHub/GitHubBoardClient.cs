@@ -166,6 +166,7 @@ public sealed class GitHubBoardClient(
               pageInfo { hasNextPage endCursor }
               nodes {
                 id
+                number
                 title
                 owner { ... on User { login } ... on Organization { login } }
                 views(first: 1) { nodes { layout } }
@@ -184,6 +185,7 @@ public sealed class GitHubBoardClient(
               pageInfo { hasNextPage endCursor }
               nodes {
                 id
+                number
                 title
                 owner { ... on User { login } ... on Organization { login } }
                 views(first: 1) { nodes { layout } }
@@ -527,6 +529,11 @@ public sealed class GitHubBoardClient(
 
         TryReadOwner(node, out var owner);
 
+        int? number = node.TryGetProperty("number", out var projectNumber)
+                      && projectNumber.ValueKind == JsonValueKind.Number
+            ? projectNumber.GetInt32()
+            : null;
+
         string? layout = null;
 
         if (node.TryGetProperty("views", out var views)
@@ -576,6 +583,7 @@ public sealed class GitHubBoardClient(
             Id = id,
             Title = title,
             Owner = owner,
+            Number = number,
             Layout = layout,
             Repository = repository,
             Open = open,

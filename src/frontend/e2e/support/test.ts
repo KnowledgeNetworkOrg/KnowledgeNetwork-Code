@@ -101,6 +101,7 @@ function usualReplies(app: App): Array<[method: string, path: RegExp, reply: (ca
             id: app.board.projectId,
             title: app.board.title,
             owner: 'acme',
+            number: 1,
             layout: 'board',
             repository: 'acme/shop',
             open: 1,

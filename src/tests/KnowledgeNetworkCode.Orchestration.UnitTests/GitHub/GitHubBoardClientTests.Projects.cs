@@ -21,7 +21,7 @@ public sealed partial class GitHubBoardClientTests
             .Returns(ProjectsResponse("viewer", string.Join(
                 ", ",
                 ProjectNode("PVT_owner", "Owner board", "acme", "TABLE_LAYOUT", "acme/shop", 9),
-                ProjectNode("PVT_viewer", "My board", "cookc", "ROADMAP_LAYOUT", "cookc/tools", 4))));
+                ProjectNode("PVT_viewer", "My board", "cookc", "ROADMAP_LAYOUT", "cookc/tools", 4, number: 12))));
         var client = new GitHubBoardClient(gh, NullLogger<GitHubBoardClient>.Instance);
 
         var projects = await client.GetProjectsAsync("acme");
@@ -35,6 +35,7 @@ public sealed partial class GitHubBoardClientTests
         projects[1].Layout.ShouldBe("roadmap");
         projects[1].Repository.ShouldBe("cookc/tools");
         projects[1].Open.ShouldBe(4);
+        projects[1].Number.ShouldBe(12);
     }
 
     [Fact]
@@ -102,9 +103,11 @@ public sealed partial class GitHubBoardClientTests
         string owner,
         string layout,
         string repository,
-        int open) => $$"""
+        int open,
+        int number = 1) => $$"""
         {
           "id": "{{id}}",
+          "number": {{number}},
           "title": "{{title}}",
           "owner": { "login": "{{owner}}" },
           "views": { "nodes": [{ "layout": "{{layout}}" }] },

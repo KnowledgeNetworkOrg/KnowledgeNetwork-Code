@@ -16,6 +16,10 @@ import {
   type ToolSettings,
 } from '../api/settings'
 import { notifyProfileChange, useProfileChange } from '../hooks/useProfileChange'
+import {
+  notifyComputerProjectsChange,
+  useComputerProjectsChange,
+} from '../hooks/useComputerProjectsChange'
 import { AgentsTab } from './AgentsTab'
 import { ComputerTab } from './ComputerTab'
 import { ProjectTab } from './ProjectTab'
@@ -40,6 +44,9 @@ const samePoints = (one: Record<string, number>, other: Record<string, number>) 
 
   return keys.length === Object.keys(other).length && keys.every((key) => one[key] === other[key])
 }
+
+const sameList = (one: string[], other: string[]) =>
+  one.length === other.length && one.every((value, at) => value === other[at])
 
 /**
  * Whether the page holds exactly what the server sent. The point map is compared without order,
@@ -97,6 +104,63 @@ export function SettingsPage({ onClose }: { onClose: () => void }) {
     void load(controller.signal)
     return () => controller.abort()
   }, [load])
+
+  // The side menu saves the list of projects too. Only that list is taken from the new read: the
+  // draft may hold other edits nobody has saved yet. Its branch picks stay, but for checkouts no
+  // longer listed; unsaved edits to the list itself give way to the saved one, and the page says so.
+  const computerChange = useComputerProjectsChange()
+  const handledComputer = useRef(computerChange)
+  const [listReplaced, setListReplaced] = useState(false)
+  const held = useRef({ view, draft })
+
+  useEffect(() => {
+    held.current = { view, draft }
+  }, [view, draft])
+
+  useEffect(() => {
+    if (computerChange === handledComputer.current) return
+    handledComputer.current = computerChange
+
+    const controller = new AbortController()
+
+    fetchSettings(controller.signal)
+      .then((read) => {
+        if (controller.signal.aborted) return
+        const next = { ...read, settings: settled(read.settings) }
+        const stored = next.settings.computer
+        const { view: before, draft: current } = held.current
+
+        setView(next)
+
+        if (current === null) {
+          setDraft(next.settings)
+          return
+        }
+
+        if (
+          before !== null &&
+          !sameList(before.settings.computer.homeRepositories, current.computer.homeRepositories)
+        ) {
+          setListReplaced(true)
+        }
+
+        setDraft({
+          ...current,
+          computer: {
+            ...current.computer,
+            homeRepositories: stored.homeRepositories,
+            pickedBranches: current.computer.pickedBranches.filter((pick) =>
+              stored.homeRepositories.some((path) => samePath(path, pick.path)),
+            ),
+          },
+        })
+      })
+      .catch((caught: unknown) => {
+        if (!controller.signal.aborted) setError(messageOf(caught))
+      })
+
+    return () => controller.abort()
+  }, [computerChange])
 
   // A switch made elsewhere, the header's included, changes these blocks too. Only the profiles are
   // read again: the draft may hold edits nobody has saved yet.
@@ -217,6 +281,9 @@ export function SettingsPage({ onClose }: { onClose: () => void }) {
       setView(next)
       setDraft(next.settings)
       setSavedAt(new Date())
+      setListReplaced(false)
+      // Any save can change what the menu shows: the list, or a pick that names another board.
+      handledComputer.current = notifyComputerProjectsChange()
     } catch (caught) {
       setError(messageOf(caught))
     } finally {
@@ -295,6 +362,13 @@ export function SettingsPage({ onClose }: { onClose: () => void }) {
         </div>
         <IconButton tone="chrome" size={24} title="Back to the board" onClick={onClose} />
       </header>
+
+      {listReplaced && (
+        <Notice tone="caution" title="The projects changed in the side menu" style={{ marginBottom: 24 }}>
+          The list of projects below is the one the side menu just saved. Your unsaved changes to
+          that list here were replaced.
+        </Notice>
+      )}
 
       {error && (
         <Notice tone="danger" title="That did not work" style={{ marginBottom: 24 }}>

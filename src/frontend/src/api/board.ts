@@ -87,6 +87,8 @@ export interface ProjectSummary {
   title: string
   /** The login that owns it, the menu's group. */
   owner: string | null
+  /** Its number under that owner, which with the owner is how settings name a board. */
+  number: number | null
   /** Its first view's layout, lower-cased: board, table or roadmap. */
   layout: string | null
   /** The first repository linked to it, when GitHub names one. */

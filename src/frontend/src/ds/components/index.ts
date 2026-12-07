@@ -63,9 +63,9 @@ export {
   COLUMN_SORTS, ParseColumnSort, NextColumnSort, SortColumnCards, ColumnSortStore, COLUMN_SORT_STORE_KEY,
   ColumnSortButton, COLUMN_SORT_METRICS, SortClearMark,
   CardIntoView, CARD_INTO_VIEW_MARGIN, KEEPS_ESCAPE, BOARD_INERT_SELECTOR, DRAG_SCROLL_SLOP, CARD_MOVE,
-  ProjectMenu, ProjectMenuPanel, ProjectIcon, PROJECT_MENU, ProjectStore, PROJECT_STORE_KEY, PROJECT_WIDTH_KEY,
+  ProjectMenu, ProjectMenuPanel, ProjectIcon, PROJECT_MENU, ProjectStore, PROJECT_STORE_KEY, PROJECT_WIDTH_KEY, MoveListed,
 } from './BoardFrame'
-export type { BoardFrameColumn, BoardFrameProps, ColumnSortDef, BoardProject, ProjectMenuResize, ProjectMenuPanelProps } from './BoardFrame'
+export type { BoardFrameColumn, BoardFrameProps, ColumnSortDef, BoardProject, ListedProject, ProjectMenuManage, ProjectMenuResize, ProjectMenuPanelProps } from './BoardFrame'
 export { WarningDialog, WARNING_DIALOG_METRICS } from './WarningDialog'
 export type { WarningAction, WarningDialogProps } from './WarningDialog'
 export { RunWarning, RunWarningWords, RUN_WARNING_ACTS } from './RunWarning'

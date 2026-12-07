@@ -9,6 +9,9 @@ import { useMergedCards } from './hooks/useMergedCards'
 import { NoticeSpot, useNoticeSpot } from './hooks/useNotice'
 import { useRuns } from './hooks/useRuns'
 import { useProjects } from './hooks/useProjects'
+import { useComputerProjects } from './hooks/useComputerProjects'
+import { listedProjects, removalRefusal } from './components/computerProjects'
+import { samePath } from './pages/settingsScopes'
 import { notifyProfileChange, useProfileChange } from './hooks/useProfileChange'
 import { ApiError, messageOf } from './api/http'
 import {
@@ -17,7 +20,7 @@ import {
   setActiveProfile,
   type ProjectProfile,
 } from './api/settings'
-import { ProjectStore, type BoardProject, type NeedsYouItem } from './ds/components'
+import { ProjectStore, type BoardProject, type NeedsYouItem, type ProjectMenuManage } from './ds/components'
 
 /**
  * The project board, with Settings beside it.
@@ -45,14 +48,25 @@ function Shell() {
 
   // The shown project is the header's, so it lives here: the menu and the board must never disagree.
   const catalogue = useProjects()
-  const projects: BoardProject[] = catalogue.map((p) => ({
-    key: p.id,
-    name: p.title,
-    group: p.owner ?? undefined,
-    layout: p.layout ?? undefined,
-    detail: p.repository ?? undefined,
-    open: p.open,
-  }))
+  const computer = useComputerProjects()
+  const listed = listedProjects(computer.view, catalogue)
+  // The computer's projects lead, in its order, so the menu's first board is the one read when
+  // nothing is picked.
+  const rank = (id: string) => {
+    const at = listed.findIndex((one) => one.key === id)
+    return at < 0 ? listed.length : at
+  }
+  const projects: BoardProject[] = catalogue
+    .map((p, at) => ({ p, at }))
+    .sort((one, other) => rank(one.p.id) - rank(other.p.id) || one.at - other.at)
+    .map(({ p }) => ({
+      key: p.id,
+      name: p.title,
+      group: p.owner ?? undefined,
+      layout: p.layout ?? undefined,
+      detail: p.repository ?? undefined,
+      open: p.open,
+    }))
   // Only a person's pick is remembered; null reads the first board a listed project names, so
   // changing that list still changes the board. `shown` is whichever board the last read drew.
   const [project, setProject] = useState<string | null>(() => ProjectStore.read())
@@ -129,6 +143,21 @@ function Shell() {
   const [offline, setOffline] = useState(false)
   const [openItem, setOpenItem] = useState<string | null>(null)
 
+  const manage: ProjectMenuManage | undefined =
+    computer.view === null
+      ? undefined
+      : {
+          listed,
+          onMove: computer.move,
+          onRemove: computer.remove,
+          onAdd: computer.add,
+          removeRefusal: (path) =>
+            removalRefusal(
+              runs.runs,
+              computer.view?.projects.find((one) => samePath(one.path, path))?.repository ?? null,
+            ),
+        }
+
   const pickFromBell = (item: NeedsYouItem) => {
     setOpenItem(String(item.key))
     if (onSettings) navigate(BOARD_PATH)
@@ -147,6 +176,7 @@ function Shell() {
           projects={projects}
           project={project ?? shown ?? undefined}
           onProject={chooseProject}
+          manage={manage}
           profile={profile}
           profileBusy={profileBusy}
           profileError={profileError}

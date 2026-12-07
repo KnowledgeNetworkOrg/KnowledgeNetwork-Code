@@ -1,9 +1,14 @@
 import { useEffect, useState } from 'react'
 import { fetchProjects, type ProjectSummary } from '../api/board'
+import { useComputerProjectsChange } from './useComputerProjectsChange'
 
-/** The projects the app can show, read once; a failure leaves the menu with whatever it had. */
+/**
+ * The projects the app can show, read again whenever this computer's list of projects is saved,
+ * since that list decides whose boards are read. A failure leaves the menu with whatever it had.
+ */
 export function useProjects() {
   const [projects, setProjects] = useState<ProjectSummary[]>([])
+  const change = useComputerProjectsChange()
 
   useEffect(() => {
     const controller = new AbortController()
@@ -17,7 +22,7 @@ export function useProjects() {
       })
 
     return () => controller.abort()
-  }, [])
+  }, [change])
 
   return projects
 }

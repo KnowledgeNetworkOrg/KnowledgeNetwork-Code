@@ -5,7 +5,9 @@ import { Spinner } from './Spinner'
 import { DIGIT_DROP, SortMark } from './NeedsYou'
 import { Check } from './VersionedGroup'
 import { CloseMark } from './CloseMark'
-import { useClipped } from './IconButton'
+import { IconButton, useClipped } from './IconButton'
+import { PillButton } from './PillButton'
+import { TextInput } from './TextInput'
 import { PaneDivider } from './PaneDivider'
 
 /** The board's numbers. `column` 270 is derived: a 250px card, the width `TITLE_LINE_MAX` was judged at, plus the well's 10px padding each side. Every well keeps the drawn bar's 12px strip on its right whether it scrolls or not, so cards are one width across the board in every engine: 270 less 16 each side, 238. `gap` 12, `pad` 18, `radius` 16, `well` 10, `titleTop` 16 and `titleBottom` 12 are chosen. `bottom` 0 is chosen: a long column's cards are cut at the window's edge, which says it scrolls; the frame's sideways bar floats over their foot. `head` 40 is chosen: the column title's height, floating over the well's top. */
@@ -19,6 +21,27 @@ export const COLUMN_GLASS = { fill: 'color-mix(in srgb, var(--surface-sunken) 74
 
 /** One project board the menu offers: `key` the project's node id, `name` its GitHub title, `detail` a quieter second line (the repository it reads), `open` how many of its items are open, `group` the owner it is listed under, `layout` its first view's layout lower-cased (`board`, `table`, `roadmap`), and `mark` to replace the icon. */
 export interface BoardProject { key: string; name: string; detail?: string; open?: number; group?: string; layout?: string; mark?: ReactNode }
+
+/** One of this computer's projects, in the order the computer lists them: `path` its checkout, `key` the board row it switches to (null when the menu has no such board), `name`, `detail` its quieter line, `problem` why it has no board. */
+export interface ListedProject { path: string; key: string | null; name: string; detail?: string; layout?: string; problem?: string }
+
+/** What makes the menu manage this computer's projects. Each edit names a project by its checkout and resolves to the refusal in words, or null once saved and read back. `removeRefusal` says why a project cannot be removed now, or null. */
+export interface ProjectMenuManage {
+  listed: ListedProject[]
+  onMove: (path: string, to: number) => Promise<string | null>
+  onRemove: (path: string) => Promise<string | null>
+  onAdd: (path: string) => Promise<string | null>
+  removeRefusal?: (path: string) => string | null
+}
+
+/** The list with the item at `from` taken out and put back at `to`; an index outside the list leaves it as it was. */
+export function MoveListed<T>(list: T[], from: number, to: number): T[] {
+  if (from < 0 || from >= list.length || to < 0 || to >= list.length || from === to) return list
+  const next = list.slice()
+  const [one] = next.splice(from, 1)
+  next.splice(to, 0, one)
+  return next
+}
 
 /** The side menu's numbers: 320 wide to start and on reset, 260 to 560 while dragged (never past 86% of the shell), rows 52, tiles 32, its head 52, the brand box 34, and the scrim half a dialog's. */
 export const PROJECT_MENU = { width: 320, minWidth: 260, maxWidth: 560, row: 52, tile: 32, head: 52, trigger: 34, scrim: 0.5, side: 'left' as const, enter: '--dur-enter', enterEase: '--ease-settle', leave: '--dur-move', leaveEase: '--ease-soft' }
@@ -63,13 +86,16 @@ export interface ProjectMenuPanelProps {
   onKeyDown?: (e: ReactKeyboardEvent<HTMLDivElement>) => void
   width?: number
   resize?: ProjectMenuResize
+  manage?: ProjectMenuManage
 }
 
 /** The side menu's panel alone, the thing `ProjectMenu` slides: `slide` runs 0 (off the left edge) to 1 (fully in), and it fills its box's height. For specimens only; the app mounts `ProjectMenu`. */
-export function ProjectMenuPanel({ projects = [], project, onPick, onClose, slide = 1, label = 'Projects', transition, panelRef, onKeyDown, width, resize }: ProjectMenuPanelProps) {
+export function ProjectMenuPanel({ projects = [], project, onPick, onClose, slide = 1, label = 'Projects', transition, panelRef, onKeyDown, width, resize, manage }: ProjectMenuPanelProps) {
   const M = PROJECT_MENU
+  const listedKeys = new Set(manage ? manage.listed.flatMap((l) => (l.key ? [l.key] : [])) : [])
+  const others = projects.filter((p) => !listedKeys.has(p.key))
   const groups: { name: string; items: BoardProject[] }[] = []
-  for (const p of projects) { const g = p.group || ''; const at = groups.find((x) => x.name === g); if (at) at.items.push(p); else groups.push({ name: g, items: [p] }) }
+  for (const p of others) { const g = p.group || ''; const at = groups.find((x) => x.name === g); if (at) at.items.push(p); else groups.push({ name: g, items: [p] }) }
   return (
     <div ref={panelRef} role="menu" aria-label={label} data-project-menu="" tabIndex={-1} onKeyDown={onKeyDown}
       style={{ outline: 'none', position: 'absolute', left: 0, top: 0, bottom: 0, display: 'flex', flexDirection: 'column', boxSizing: 'border-box', width: width || M.width, maxWidth: '86%', background: 'var(--surface-raised)', borderRight: '1px solid var(--border-strong)', boxShadow: 'var(--lift-3)', fontFamily: 'var(--font-ui)', transform: 'translateX(' + ((slide - 1) * 100) + '%)', transition: transition || 'none', willChange: 'transform' }}>
@@ -79,7 +105,9 @@ export function ProjectMenuPanel({ projects = [], project, onPick, onClose, slid
         {onClose ? <PanelClose onClose={onClose} /> : <span style={{ marginLeft: 'auto' }}></span>}
       </div>
       <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: '8px 10px 14px', display: 'flex', flexDirection: 'column', gap: 2 }}>
-        {!projects.length ? <p style={{ margin: 0, padding: '14px 10px', fontSize: 13, color: 'var(--text-3)' }}>No projects to show yet.</p> : null}
+        {!projects.length && !manage ? <p style={{ margin: 0, padding: '14px 10px', fontSize: 13, color: 'var(--text-3)' }}>No projects to show yet.</p> : null}
+        {manage ? <ListedGroup manage={manage} project={project} onPick={onPick} /> : null}
+        {manage && groups.length ? <div role="presentation" style={GROUP_HEAD}>Other boards</div> : null}
         {groups.map((g) => (
           <Fragment key={g.name || '-'}>
             {g.name ? <div role="presentation" style={{ padding: '12px 10px 6px', fontSize: 12, fontWeight: 600, color: 'var(--text-3)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{g.name}</div> : null}
@@ -92,6 +120,162 @@ export function ProjectMenuPanel({ projects = [], project, onPick, onClose, slid
   )
 }
 const PANE_HALF = 7
+const GROUP_HEAD: CSSProperties = { padding: '12px 10px 6px', fontSize: 12, fontWeight: 700, color: 'var(--text-2)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }
+
+/** Six dots: the grip a listed project is dragged by. */
+function GripMark() {
+  return (
+    <svg aria-hidden="true" width="8" height="14" viewBox="0 0 8 14" fill="currentColor" style={{ display: 'block' }}>
+      {[0, 1, 2].map((row) => [0, 1].map((col) => <circle key={row + '-' + col} cx={1.5 + col * 5} cy={2 + row * 5} r={1.4} />))}
+    </svg>
+  )
+}
+
+/**
+ * This computer's projects, in its order: each moved by its grip or with Alt+↑/↓, removed after a question (✕, or Delete on its row), and a field to add one by its checkout folder.
+ * A move is drawn at once and undone if the save is refused; an add or a removal waits for the save.
+ */
+function ListedGroup({ manage, project, onPick }: { manage: ProjectMenuManage; project?: string; onPick?: (key: string) => void }) {
+  const [pending, setPending] = useState<string[] | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [confirming, setConfirming] = useState<string | null>(null)
+  const [adding, setAdding] = useState(false)
+  const [folder, setFolder] = useState('')
+  const [drop, setDrop] = useState<{ from: number; at: number } | null>(null)
+  const group = useRef<HTMLDivElement>(null)
+  // Where the keyboard goes once the rows settle: a row by its path, the add row, or the question's Keep.
+  // A row that moves, or a control that is swapped for another, would otherwise leave focus on the page itself.
+  const refocus = useRef<string | null>(null)
+  const paths = manage.listed.map((l) => l.path)
+  const shown = pending ? pending.flatMap((p) => manage.listed.filter((l) => l.path === p)) : manage.listed
+  useLayoutEffect(() => {
+    const want = refocus.current, root = group.current
+    if (!want || !root) return
+    const active = document.activeElement
+    // Moved on by the person meanwhile: leave the keyboard where they put it.
+    if (active && active !== document.body && !root.contains(active)) { refocus.current = null; return }
+    const target = want === TO_ADD ? root.querySelector<HTMLElement>('[data-listed-add]')
+      : want === TO_KEEP ? Array.from(root.querySelectorAll<HTMLElement>('[role="alertdialog"] button')).pop() || null
+      : Array.from(root.querySelectorAll<HTMLElement>('[data-listed-path]')).find((el) => el.dataset.listedPath === want) || null
+    if (!target || (target as HTMLButtonElement).disabled) return
+    if (active !== target) target.focus({ preventScroll: true })
+    if (!busy) refocus.current = null
+  })
+  const run = async (edit: () => Promise<string | null>, drawn: string[] | null) => {
+    setBusy(true); setError(null)
+    if (drawn) setPending(drawn)
+    const refusal = await edit()
+    setBusy(false); setPending(null)
+    if (refusal) setError(refusal)
+    return refusal
+  }
+  const move = (from: number, to: number) => {
+    if (busy) return
+    const drawn = MoveListed(paths, from, to)
+    if (drawn === paths) return
+    refocus.current = paths[from]
+    void run(() => manage.onMove(paths[from], to), drawn)
+  }
+  const askRemove = (l: ListedProject) => {
+    if (busy) return
+    const refusal = manage.removeRefusal ? manage.removeRefusal(l.path) : null
+    setError(refusal)
+    setConfirming(refusal ? null : l.path)
+    refocus.current = refusal ? l.path : TO_KEEP
+  }
+  const keep = (path: string) => { setConfirming(null); refocus.current = path }
+  const remove = async (path: string) => {
+    // A run may have started since the question was asked.
+    const late = manage.removeRefusal ? manage.removeRefusal(path) : null
+    if (late) { setError(late); setConfirming(null); refocus.current = path; return }
+    const at = paths.indexOf(path)
+    const next = paths[at + 1] || paths[at - 1] || TO_ADD
+    const refusal = await run(() => manage.onRemove(path), null)
+    if (refusal) { refocus.current = TO_KEEP; return }
+    setConfirming(null)
+    refocus.current = next
+  }
+  const closeAdd = () => { setAdding(false); setFolder(''); setError(null); refocus.current = TO_ADD }
+  const add = async () => {
+    const wanted = folder.trim()
+    if (!wanted || busy) return
+    const refusal = await run(() => manage.onAdd(wanted), null)
+    if (!refusal) { setAdding(false); setFolder(''); refocus.current = TO_ADD }
+  }
+  const atOf = (e: { clientY: number; currentTarget: HTMLElement }, i: number) => {
+    const r = e.currentTarget.getBoundingClientRect()
+    return e.clientY < r.top + r.height / 2 ? i : i + 1
+  }
+  const line = <div aria-hidden="true" style={{ height: 2, margin: '-1px 8px', borderRadius: 1, background: 'var(--accent-primary)' }}></div>
+  return (
+    <div ref={group} data-listed-projects="" role="group" aria-label="This computer's projects" style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+      <div role="presentation" style={GROUP_HEAD}>On this computer</div>
+      {!shown.length ? <p style={{ margin: 0, padding: '4px 10px 8px', fontSize: 13, color: 'var(--text-3)' }}>No projects are listed on this computer yet.</p> : null}
+      {shown.map((l, i) => (
+        <Fragment key={l.path}>
+          {drop && drop.at === i && drop.at !== drop.from && drop.at !== drop.from + 1 ? line : null}
+          {confirming === l.path ? (
+            <div role="alertdialog" aria-label={'Remove ' + l.name} data-project-menu-form=""
+              onKeyDown={(e) => { if (e.key === 'Escape') { e.preventDefault(); keep(l.path) } }}
+              style={{ display: 'flex', flexDirection: 'column', gap: 8, padding: '10px 12px', borderRadius: 10, background: 'var(--surface-sunken)', boxShadow: 'inset 0 0 0 1px var(--border-rule)' }}>
+              <span style={{ fontSize: 13, color: 'var(--text-1)' }}>Stop running cards for {l.name} on this computer? The folder and the GitHub board are not touched.</span>
+              <span style={{ display: 'flex', gap: 8 }}>
+                <PillButton tone="danger" size="sm" disabled={busy} onClick={() => void remove(l.path)}>Remove</PillButton>
+                <PillButton tone="neutral" size="sm" disabled={busy} onClick={() => keep(l.path)}>Keep</PillButton>
+              </span>
+            </div>
+          ) : (
+            <div data-listed-row=""
+              onDragOver={(e) => { if (!drop) return; e.preventDefault(); e.dataTransfer.dropEffect = 'move'; const at = atOf(e, i); if (at !== drop.at) setDrop({ from: drop.from, at }) }}
+              onDrop={(e) => { if (!drop) return; e.preventDefault(); const at = atOf(e, i); setDrop(null); move(drop.from, at > drop.from ? at - 1 : at) }}
+              style={{ display: 'flex', alignItems: 'center', gap: 2, opacity: drop && drop.from === i ? 0.5 : 1 }}>
+              <span draggable={!busy} title="Drag to reorder" aria-hidden="true" data-listed-grip=""
+                onDragStart={(e) => { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', l.path); const row = e.currentTarget.parentElement; if (row) e.dataTransfer.setDragImage(row, 16, 16); setDrop({ from: i, at: i }) }}
+                onDragEnd={() => setDrop(null)}
+                style={{ flex: 'none', width: 16, alignSelf: 'stretch', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--text-3)', cursor: busy ? 'default' : 'grab' }}>
+                <GripMark />
+              </span>
+              <span style={{ flex: 1, minWidth: 0 }}>
+                <ProjectRow p={{ key: l.key || l.path, name: l.name, detail: l.problem || l.detail, layout: l.layout }} on={!!l.key && l.key === project} disabled={!l.key}
+                  listedPath={l.path} keyshortcuts="Alt+ArrowUp Alt+ArrowDown Delete" onPick={() => { if (l.key && onPick) onPick(l.key) }}
+                  onKeyDown={(e) => {
+                    if (e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) { e.preventDefault(); move(i, e.key === 'ArrowUp' ? i - 1 : i + 1) }
+                    else if (e.key === 'Delete') { e.preventDefault(); askRemove(l) }
+                  }} />
+              </span>
+              <IconButton tone="danger" size={28} label={'Remove ' + l.name + ' from this computer'} title="Remove from this computer" disabled={busy} onClick={() => askRemove(l)} />
+            </div>
+          )}
+        </Fragment>
+      ))}
+      {drop && drop.at === shown.length && drop.from !== shown.length - 1 ? line : null}
+      {adding ? (
+        <div data-project-menu-form="" style={{ display: 'flex', flexDirection: 'column', gap: 8, padding: '8px 8px 4px' }}>
+          <TextInput size="md" autoFocus value={folder} onChange={setFolder} placeholder="The project's checkout folder" ariaLabel="The project's checkout folder"
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') { e.preventDefault(); void add() }
+              else if (e.key === 'Escape') { e.preventDefault(); closeAdd() }
+            }} />
+          <span style={{ display: 'flex', gap: 8 }}>
+            <PillButton tone="primary" size="sm" disabled={busy || !folder.trim()} onClick={() => void add()}>Add</PillButton>
+            <PillButton tone="neutral" size="sm" disabled={busy} onClick={closeAdd}>Cancel</PillButton>
+          </span>
+        </div>
+      ) : (
+        <button type="button" role="menuitem" data-listed-add="" disabled={busy} onClick={() => { setAdding(true); setError(null) }}
+          style={{ display: 'flex', alignItems: 'center', gap: 12, minHeight: 40, boxSizing: 'border-box', padding: '6px 12px 6px 26px', border: 0, borderRadius: 10, background: 'transparent', font: 'inherit', fontSize: 13, color: 'var(--accent-primary-ink)', cursor: busy ? 'default' : 'pointer', textAlign: 'left', outline: 'none' }}
+          onFocus={(e) => { e.currentTarget.style.boxShadow = 'inset 0 0 0 2px var(--accent-primary)' }} onBlur={(e) => { e.currentTarget.style.boxShadow = 'none' }}>
+          + Add a project
+        </button>
+      )}
+      {busy ? <span style={{ padding: '0 10px', fontSize: 12, color: 'var(--text-3)' }}>Saving…</span> : null}
+      {error ? <p role="alert" style={{ margin: 0, padding: '2px 10px 6px', fontSize: 12, color: 'var(--state-danger)' }}>{error}</p> : null}
+    </div>
+  )
+}
+const TO_ADD = '\u0000add'
+const TO_KEEP = '\u0000keep'
 function PanelClose({ onClose }: { onClose: () => void }) {
   const [lit, setLit] = useState(false)
   return (
@@ -102,17 +286,17 @@ function PanelClose({ onClose }: { onClose: () => void }) {
     </button>
   )
 }
-function ProjectRow({ p, on, onPick }: { p: BoardProject; on: boolean; onPick: () => void }) {
+function ProjectRow({ p, on, onPick, onKeyDown, listedPath, keyshortcuts, disabled = false }: { p: BoardProject; on: boolean; onPick: () => void; onKeyDown?: (e: ReactKeyboardEvent<HTMLButtonElement>) => void; listedPath?: string; keyshortcuts?: string; disabled?: boolean }) {
   const [lit, setLit] = useState(false)
   const [ring, setRing] = useState(false)
   // A tooltip only when the name or its line is cut: measured on pointer entry.
   const nameCut = useClipped<HTMLSpanElement>(p.name), detailCut = useClipped<HTMLSpanElement>(p.detail)
   return (
-    <button type="button" role="menuitemradio" aria-checked={on} title={nameCut.title || detailCut.title} onClick={onPick}
+    <button type="button" role="menuitemradio" aria-checked={on} aria-disabled={disabled || undefined} aria-keyshortcuts={keyshortcuts} data-listed-path={listedPath} title={nameCut.title || detailCut.title} onClick={disabled ? undefined : onPick} onKeyDown={onKeyDown}
       onPointerEnter={() => { nameCut.onPointerEnter(); detailCut.onPointerEnter() }}
       onMouseEnter={() => setLit(true)} onMouseLeave={() => setLit(false)}
       onFocus={(e) => { setLit(true); setRing(!!(e.currentTarget.matches && e.currentTarget.matches(':focus-visible'))) }} onBlur={() => { setLit(false); setRing(false) }}
-      style={{ display: 'flex', alignItems: 'center', gap: 12, width: '100%', minHeight: PROJECT_MENU.row, boxSizing: 'border-box', textAlign: 'left', border: 0, borderRadius: 10, padding: '6px 12px 6px 8px', background: on ? 'var(--surface-press)' : lit ? 'var(--surface-hover)' : 'transparent', font: 'inherit', cursor: 'pointer', outline: 'none', boxShadow: ring ? 'inset 0 0 0 2px var(--accent-primary)' : lit && !on ? 'inset 0 0 0 1px var(--border-rule)' : 'none', transition: 'var(--transition-wash-tracking)' }}>
+      style={{ display: 'flex', alignItems: 'center', gap: 12, width: '100%', minHeight: PROJECT_MENU.row, boxSizing: 'border-box', textAlign: 'left', border: 0, borderRadius: 10, padding: '6px 12px 6px 8px', background: on ? 'var(--surface-press)' : lit ? 'var(--surface-hover)' : 'transparent', font: 'inherit', cursor: disabled ? 'default' : 'pointer', outline: 'none', boxShadow: ring ? 'inset 0 0 0 2px var(--accent-primary)' : lit && !on ? 'inset 0 0 0 1px var(--border-rule)' : 'none', transition: 'var(--transition-wash-tracking)' }}>
       <span aria-hidden="true" style={{ flex: 'none', width: PROJECT_MENU.tile, height: PROJECT_MENU.tile, borderRadius: 8, display: 'flex', alignItems: 'center', justifyContent: 'center', background: on ? 'var(--accent-primary-wash)' : 'var(--surface-sunken)', color: on ? 'var(--accent-primary-ink)' : 'var(--text-2)', boxShadow: on ? 'none' : 'inset 0 0 0 1px var(--border-rule)', fontSize: 14, fontWeight: 700 }}>{p.mark || <ProjectIcon layout={p.layout} />}</span>
       <span style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 2 }}>
         <span ref={nameCut.ref} style={{ fontSize: 14, fontWeight: on ? 600 : 500, color: 'var(--text-1)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{p.name}</span>
@@ -129,7 +313,7 @@ function ProjectRow({ p, on, onPick }: { p: BoardProject; on: boolean; onPick: (
 }
 
 /** The brand button and its sliding side menu for the app header's top left. Its words are the shown project's name, so the board draws no title of its own; it takes the header's free width and is cut with an ellipsis, with a tooltip only when cut. The slide, the dimming, the width drag, grouping and keyboard are all built in. */
-export function ProjectMenu({ projects = [], project, onProject, name = 'Knowledge Network Code', mark, label = 'Projects' }: { projects?: BoardProject[]; project?: string; onProject?: (key: string) => void; name?: string; mark?: ReactNode; label?: string }) {
+export function ProjectMenu({ projects = [], project, onProject, name = 'Knowledge Network Code', mark, label = 'Projects', manage }: { projects?: BoardProject[]; project?: string; onProject?: (key: string) => void; name?: string; mark?: ReactNode; label?: string; manage?: ProjectMenuManage }) {
   const M = PROJECT_MENU
   const root = useRef<HTMLDivElement>(null), trigger = useRef<HTMLButtonElement>(null), panel = useRef<HTMLDivElement>(null)
   const [open, setOpen] = useState(false)
@@ -182,8 +366,10 @@ export function ProjectMenu({ projects = [], project, onProject, name = 'Knowled
     if (!open) return
     const down = (e: MouseEvent) => { if (root.current && !root.current.contains(e.target as Node)) setOpen(false) }
     const key = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') { e.preventDefault(); close(true) }
-      else if (e.key === 'Tab' && panel.current && panel.current.contains(document.activeElement)) setOpen(false)
+      // A field or a question inside the menu answers its own Escape, and Tab moves within it.
+      const inForm = !!(document.activeElement && document.activeElement.closest && document.activeElement.closest('[data-project-menu-form]'))
+      if (e.key === 'Escape' && !e.defaultPrevented) { e.preventDefault(); close(true) }
+      else if (e.key === 'Tab' && !inForm && panel.current && panel.current.contains(document.activeElement)) setOpen(false)
     }
     document.addEventListener('mousedown', down)
     document.addEventListener('keydown', key)
@@ -196,8 +382,9 @@ export function ProjectMenu({ projects = [], project, onProject, name = 'Knowled
     ;(first || panel.current).focus({ preventScroll: true })
   }, [open, mounted])
   const moveIn = (e: ReactKeyboardEvent<HTMLDivElement>) => {
-    if (e.defaultPrevented || !panel.current) return
-    const rows = Array.from(panel.current.querySelectorAll<HTMLElement>('[role="menuitemradio"]'))
+    // A field or a question in the menu keeps its own keys: Home and End move the caret there.
+    if (e.defaultPrevented || !panel.current || (e.target as Element).closest('[data-project-menu-form]')) return
+    const rows = Array.from(panel.current.querySelectorAll<HTMLElement>('[role="menuitemradio"], [role="menuitem"]:not(:disabled)'))
     const i = rows.indexOf(document.activeElement as HTMLElement)
     let n = -1
     if (e.key === 'ArrowDown') n = (i + 1) % rows.length
@@ -241,7 +428,7 @@ export function ProjectMenu({ projects = [], project, onProject, name = 'Knowled
         <div data-project-menu-clip="" style={{ position: 'absolute', left: box.left, top: box.top, width: box.width, height: box.height, zIndex: 7, overflow: 'hidden', pointerEvents: out ? 'auto' : 'none' }}>
           <div aria-hidden="true" data-project-menu-scrim="" onMouseDown={() => close(false)}
             style={{ position: 'absolute', inset: 0, background: 'var(--scrim)', opacity: out ? M.scrim : 0, transition: out ? fadeIn : fadeOut }}></div>
-          <ProjectMenuPanel panelRef={panel} projects={projects} project={shown} onPick={pick} onClose={() => close(true)} width={drawn} resize={resize} slide={out ? 1 : 0} label={label} transition={out ? slideIn : slideOut} onKeyDown={moveIn} />
+          <ProjectMenuPanel panelRef={panel} projects={projects} project={shown} onPick={pick} onClose={() => close(true)} width={drawn} resize={resize} slide={out ? 1 : 0} label={label} transition={out ? slideIn : slideOut} onKeyDown={moveIn} manage={manage} />
         </div>
       ) : null}
     </div>
