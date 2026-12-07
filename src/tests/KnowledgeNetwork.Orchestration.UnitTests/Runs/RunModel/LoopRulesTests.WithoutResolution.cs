@@ -66,6 +66,25 @@ public sealed partial class LoopRulesTests
         SentenceOf(Shape.JudgeBeforeWorkflowStep).ShouldContain("Nothing is skipped", Case.Sensitive);
     }
 
+    [Theory]
+    [InlineData(RunStepKind.Check, "The tests come next.")]
+    [InlineData(RunStepKind.Land, "The run goes on to land.")]
+    [InlineData(RunStepKind.Edit, "A fix comes next.")]
+    [InlineData(RunStepKind.Plan, "The plan comes next.")]
+    [InlineData(RunStepKind.Prepare, "Preparation comes next.")]
+    [InlineData(RunStepKind.Approve, "Another pause comes next.")]
+    public void PausesOf_WaitingJudgesDecisionBeforeAStep_NamesWhatComesNext(RunStepKind kind, string sentence)
+    {
+        // A judge's pause that ends no loop says where the run carries on, whichever step follows.
+        var run = kind == RunStepKind.Edit
+            ? RunOf(Shape.JudgeAskedAgain)
+            : WaitingAt(ConflictJudgeDecision(), StepBuilder.Of(kind).Build());
+
+        LoopRules.PausesOf(run).Single(pause => pause.Waiting)
+            .IfContinuedWithoutResolution.ShouldNotBeNull()
+            .ShouldContain(sentence, Case.Sensitive);
+    }
+
     [Fact]
     public void PausesOf_WaitingLockedFilesDecision_SaysNoLoopEnds()
     {

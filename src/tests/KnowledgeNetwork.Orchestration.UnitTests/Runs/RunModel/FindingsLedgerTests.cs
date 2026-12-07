@@ -328,6 +328,36 @@ public sealed class FindingsLedgerTests
     }
 
     [Fact]
+    public void Of_ReviewEndedAtTheNitCutoff_LeavesAClaimedFixedNitWithTheReason()
+    {
+        // The cutoff leaves a Nit a Fix claimed fixed too: only the reviewer's word closes it, so
+        // without the cutoff it would still be open, and the pull request lists it.
+        var run = RunBuilder.WithSteps(
+                StepBuilder.Review().InStage(RunStage.Review).InTheBlock(RunStepBlockPart.Reviews)
+                    .InsertedBy(RunStepOrigin.ReviewLoop, 1),
+                StepBuilder.Edit().InStage(RunStage.Review).InTheBlock(RunStepBlockPart.Reviews)
+                    .InsertedBy(RunStepOrigin.ReviewLoop, 1),
+                StepBuilder.Review().InStage(RunStage.Review).InTheBlock(RunStepBlockPart.Reviews)
+                    .InsertedBy(RunStepOrigin.ReviewLoop, 2))
+            .AtLevel(ReviewLevels.ExhaustiveName)
+            .Build()
+            .WithStep(0, step => step with { Findings = Reported(Report("R1-1", FindingBucket.Nit)) })
+            .WithStep(1, step => step with
+            {
+                Findings = Answered(AnswerAt("R1-1", FindingAnswerKind.Fixed, "renamed it")),
+            });
+
+        FindingsLedger.Of(run).Single(finding => finding.Id == "R1-1").Status
+            .ShouldBe(FindingStatus.ClaimedFixed);
+
+        var nit = FindingsLedger.Of(run.WithStep(2, step => step with { EndedAtNitCutoff = true }))
+            .Single(finding => finding.Id == "R1-1");
+
+        nit.Status.ShouldBe(FindingStatus.Left);
+        nit.History.Last().Answer!.Because.ShouldBe(FindingsLedger.NitCutoffReason);
+    }
+
+    [Fact]
     public void RequiredOpen_AtEachRoundEnd_CountsWhatTheLevelRequires()
     {
         var run = RunBuilder.WithSteps(
@@ -391,6 +421,60 @@ public sealed class FindingsLedgerTests
                 Findings = Reported(Report("C1-1")),
             })
             .WithStep(1, step => step with { Decision = DecideAnswer.ContinueWithFeedback })
+            .WithStep(2, step => step with { Findings = Reported(Report("R1-2")) });
+
+        var (open, low) = FindingsLedger.RequiredOpen(run);
+
+        open.ShouldBe(2);
+        low.ShouldBe(1);
+    }
+
+    [Fact]
+    public void RequiredOpen_AFixClaimedFixed_CountsTheFindingAsStillOpen()
+    {
+        // A Fix's own claim is not the reviewer's word: until a Review accepts it the finding counts
+        // as open, or the limit would stop on a clean-looking count.
+        var run = ReviewAndFix(
+            Reported(Report("R1-1")),
+            Answered(AnswerAt("R1-1", FindingAnswerKind.Fixed, "changed it")));
+
+        FindingsLedger.Of(run).Single(finding => finding.Id == "R1-1").Status.ShouldBe(FindingStatus.ClaimedFixed);
+
+        var (open, _) = FindingsLedger.RequiredOpen(run);
+
+        open.ShouldBe(1);
+    }
+
+    [Fact]
+    public void RequiredOpen_ContinueWithFeedbackAskedAgain_DoesNotStartTheLowAgain()
+    {
+        // A pause asked again carries the first pause's concern, so its Continue with feedback starts
+        // nothing: the low before it stands.
+        var run = RunBuilder.WithSteps(
+                StepBuilder.Check().InStage(RunStage.Review).InTheBlock(RunStepBlockPart.Tests),
+                StepBuilder.Decide(RunStepOrigin.ReviewLoop)
+                    .InStage(RunStage.Review).InTheBlock(RunStepBlockPart.Reviews),
+                StepBuilder.Review().InStage(RunStage.Review).InTheBlock(RunStepBlockPart.Reviews)
+                    .InsertedBy(RunStepOrigin.ReviewLoop, 1))
+            .Build()
+            .WithStep(0, step => step with
+            {
+                CheckVerdict = CheckVerdict.Fail,
+                Findings = Reported(Report("C1-1")),
+            })
+            .WithStep(1, step => step with
+            {
+                Decision = DecideAnswer.ContinueWithFeedback,
+                Concerns =
+                [
+                    new PauseConcern
+                    {
+                        Id = "1.1",
+                        Kind = PauseConcernKind.LoopReason,
+                        Sentence = "The tests keep failing.",
+                    },
+                ],
+            })
             .WithStep(2, step => step with { Findings = Reported(Report("R1-2")) });
 
         var (open, low) = FindingsLedger.RequiredOpen(run);

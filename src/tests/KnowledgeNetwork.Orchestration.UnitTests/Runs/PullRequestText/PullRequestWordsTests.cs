@@ -800,6 +800,39 @@ public sealed partial class PullRequestWordsTests
     }
 
     [Fact]
+    public async Task BodyAsync_ReviewEndedAtTheNitCutoffWithOneNit_NamesItInTheSingular()
+    {
+        // One left Nit is "1 Nit": the count names the item, so the plural would read wrong.
+        var run = ReviewedRun().Recording(
+            3,
+            "review-commit",
+            null,
+            verdict: ReviewVerdict.Pass,
+            findings: new StepFindings
+            {
+                Reports =
+                [
+                    new FindingReport
+                    {
+                        Id = "R1-1",
+                        Bucket = FindingBucket.Nit,
+                        What = "The Reader's name is vague.",
+                        File = "src/Reader.cs",
+                        Line = 12,
+                        Breaks = "The card names it a buffer.",
+                    },
+                ],
+            },
+            endedAtNitCutoff: true) with { Level = ReviewLevels.ExhaustiveName };
+
+        var words = new PullRequestWords(new BodyCommits("PASS\n\nMust fix: none."), NullLogger<PullRequestWords>.Instance);
+        var body = await words.BodyAsync(run, DiffSize.Nothing);
+
+        body.ShouldContain("It left 1 Nit past the Nit cutoff: R1-1 (src/Reader.cs:12).", Case.Sensitive);
+        body.ShouldNotContain("1 Nits", Case.Sensitive);
+    }
+
+    [Fact]
     public async Task BodyAsync_RunStartedBySomeone_BlockNamesTheLoginAndNoComputer()
     {
         var body = await BodyOf(WithPicks(ReviewedRun(), startedBy: "octocat", profile: null));

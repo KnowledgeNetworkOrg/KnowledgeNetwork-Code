@@ -654,6 +654,29 @@ public sealed partial class LoopRulesTests
     }
 
     [Fact]
+    public void AfterStepEnded_ExhaustiveRoundWithBothAtTheLimitJourneyHasAMustFix_AsksThePerson()
+    {
+        // The Must fix is the journey reviewer's, so the round is not clean before the cutoff is
+        // read: the person decides, as they would if the second reviewer had raised it.
+        var run = AtLevel(
+            ReviewLevels.ExhaustiveName,
+            BlockCheck(W, null), BlockReview(W, null) with { MaxFixes = 1 }, BlockFix(ReviewsPart, 1),
+            BlockReview(RL, 1) with
+            {
+                MaxFixes = 1,
+                Findings = Presses(Found("R1-1", FindingBucket.MustFix)),
+            },
+            SecondReview(1) with { MaxFixes = 1 });
+
+        var decision = Ended(run, 7, verdict: ReviewVerdict.Pass);
+
+        decision.Outcome.ShouldBe(LoopOutcome.AskThePerson);
+        decision.LeftNitsAtCutoff.ShouldBeFalse();
+        decision.Change!.Added.ShouldHaveSingleItem().Detail.ShouldBe(
+            "One round of review did not reach a clean review, and 1 required finding is still open.");
+    }
+
+    [Fact]
     public void AfterStepEnded_SecondReviewerWhoDidNotSucceed_DecidesNothing()
     {
         var run = AtLevel(

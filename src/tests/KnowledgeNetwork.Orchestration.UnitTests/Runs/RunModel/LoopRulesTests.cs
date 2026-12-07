@@ -537,6 +537,30 @@ public sealed partial class LoopRulesTests
         decision.Change.ShouldBeNull();
     }
 
+    [Fact]
+    public void AfterStepEnded_ExhaustiveNonBlockReviewAtItsLimitWithAMustFixOpen_AsksThePerson()
+    {
+        // The non-block Review's cutoff leaves only Nits: a Must fix still open is the person's to
+        // decide, as it is in the block.
+        var last = ReviewStep(RL, 2);
+        var run = Around(
+            ReviewStep(W, null),
+            Fix(RL, 1), ReviewStep(RL, 1),
+            Fix(RL, 2), last,
+            CheckStep(W, null, stage: RunStage.Review)) with { Level = ReviewLevels.ExhaustiveName };
+
+        var decision = Ended(
+            run,
+            Position(run, last),
+            verdict: ReviewVerdict.Pass,
+            findings: Presses(Found("R2-1", FindingBucket.MustFix)));
+
+        decision.Outcome.ShouldBe(LoopOutcome.AskThePerson);
+        decision.LeftNitsAtCutoff.ShouldBeFalse();
+        decision.Change!.Added.ShouldHaveSingleItem().Detail.ShouldBe(
+            "Two rounds of review did not reach a clean review, and 1 required finding is still open.");
+    }
+
     [Theory]
     [InlineData(ReviewLevels.StrictName, ReviewVerdict.Pass, false)]
     [InlineData(ReviewLevels.StrictName, ReviewVerdict.Minor, true)]

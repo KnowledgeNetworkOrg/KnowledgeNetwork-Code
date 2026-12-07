@@ -46,4 +46,14 @@ public sealed class StepNamingTests
         named.Round.ShouldBe(2);
         named.Loop.ShouldBe("review");
     }
+
+    [Fact]
+    public void Of_AStepWithNoStoredRound_IsNamedRoundZero()
+    {
+        // The record refuses a step below round 1, but a workflow step stores no round at all, and
+        // the name a reader finds it by is round 0.
+        var run = RunBuilder.WithSteps(StepBuilder.Edit()).Build();
+
+        StepNaming.Of(run, run.Steps[0].Id)!.Round.ShouldBe(0);
+    }
 }
