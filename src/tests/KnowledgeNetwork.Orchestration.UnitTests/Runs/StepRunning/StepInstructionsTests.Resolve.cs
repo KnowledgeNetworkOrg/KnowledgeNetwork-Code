@@ -29,9 +29,51 @@ public sealed partial class StepInstructionsTests
         asked.First.ShouldBe("HEAD");
         asked.Second.ShouldBe("MERGE_HEAD");
         asked.Paths.ShouldBe(conflicted);
-        asked.Newest.ShouldBe(MergeHistoryWords.Newest);
+        asked.Newest.ShouldBe(6);
         prompt.ShouldContain("<merge-history>", Case.Sensitive);
         prompt.ShouldContain("e41b0aa", Case.Sensitive);
+    }
+
+    [Fact]
+    public async Task PromptAsync_ResolveWithEightCommitsTouching_AsksForSixAndSaysTwoMoreTouchedThem()
+    {
+        var run = Build(
+            StepBuilder.Prepare(),
+            StepBuilder.Plan(),
+            StepBuilder.Edit().Named("Resolve").InsertedBy(RunStepOrigin.LandLoop, 1),
+            StepBuilder.Land());
+
+        var newest = Enumerable.Range(1, 6)
+            .Select(at => new HistoryCommit($"abc123{at}", $"Change {at}", ["src/Reader.cs"]))
+            .ToList();
+
+        var scenario = new Scenario(run).History(
+            new MergeHistory(
+                new MergeSideHistory(8, 8, newest),
+                new MergeSideHistory(0, 0, [])));
+
+        var prompt = await scenario.PromptAsync(2, conflicted: ["src/Reader.cs"]);
+
+        // The history below is scripted, so only this literal can redden when MergeHistoryWords.Newest changes.
+        scenario.HistoryAsked!.Value.Newest.ShouldBe(6);
+        prompt.ShouldContain("and 2 more touched these files", Case.Sensitive);
+    }
+
+    [Fact]
+    public async Task PromptAsync_ResolveWithoutConflictedFiles_ReadsNoHistory()
+    {
+        var run = Build(
+            StepBuilder.Prepare(),
+            StepBuilder.Plan(),
+            StepBuilder.Edit().Named("Resolve").InsertedBy(RunStepOrigin.LandLoop, 1),
+            StepBuilder.Land());
+
+        var scenario = new Scenario(run).History(HistoryFor());
+
+        var prompt = await scenario.PromptAsync(2, conflicted: []);
+
+        scenario.HistoryAsked.ShouldBeNull();
+        prompt.ShouldNotContain("<merge-history>", Case.Sensitive);
     }
 
     [Fact]
@@ -78,7 +120,7 @@ public sealed partial class StepInstructionsTests
         asked.First.ShouldBe($"{commit}^1");
         asked.Second.ShouldBe($"{commit}^2");
         asked.Paths.ShouldBe(["src/Reader.cs"]);
-        asked.Newest.ShouldBe(MergeHistoryWords.Newest);
+        asked.Newest.ShouldBe(6);
         prompt.IndexOf("<compared-with side=\"the base branch's side\">", StringComparison.Ordinal)
             .ShouldBeLessThan(prompt.IndexOf("<merge-history>", StringComparison.Ordinal));
         prompt.IndexOf("<merge-history>", StringComparison.Ordinal)

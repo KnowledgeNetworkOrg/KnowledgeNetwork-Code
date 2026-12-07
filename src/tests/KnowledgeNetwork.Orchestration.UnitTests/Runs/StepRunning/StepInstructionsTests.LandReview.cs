@@ -76,16 +76,58 @@ public sealed partial class StepInstructionsTests
     {
         var run = LandReviewRun();
 
-        var prompt = await new Scenario(run)
+        var scenario = new Scenario(run)
             .Sealed(1, PlanWords)
             .Sealed(3, LandBlockWords)
             .Sealed(4, LandResolveWords)
             .Succeeded(4)
-            .CommitChange("")
-            .PromptAsync(5);
+            .CommitChange("");
 
+        var prompt = await scenario.PromptAsync(5);
+
+        scenario.SidesAsked.ShouldBeFalse();
         prompt.ShouldNotContain("went in cleanly", Case.Insensitive);
         prompt.ShouldContain("conflicted files were not recorded", Case.Insensitive);
+    }
+
+    [Fact]
+    public async Task PromptAsync_LandLoopReviewer_HandsOnlyTheSuccessfulLandLoopEditsOldestFirst()
+    {
+        var run = Build(
+            StepBuilder.Prepare(),
+            StepBuilder.Plan(),
+            StepBuilder.Edit().Named("Outside"),
+            StepBuilder.Edit().Named("Resolve").InStage(RunStage.Delivery)
+                .InsertedBy(RunStepOrigin.LandLoop, 1),
+            StepBuilder.Edit().Named("Fix").InStage(RunStage.Delivery)
+                .InsertedBy(RunStepOrigin.LandLoop, 1),
+            StepBuilder.Edit().Named("Fix").InStage(RunStage.Delivery)
+                .InsertedBy(RunStepOrigin.LandLoop, 2),
+            StepBuilder.Review().InStage(RunStage.Delivery).InsertedBy(RunStepOrigin.LandLoop, 2),
+            StepBuilder.Land());
+
+        run = run.WithStep(5, step => step with { State = RunStepState.Failed });
+
+        var prompt = await new Scenario(run)
+            .Sealed(1, PlanWords)
+            .Sealed(2, "An Edit outside the Land loop.")
+            .Sealed(3, LandResolveWords)
+            .Sealed(4, LandFixWords)
+            .Sealed(5, "The failed Fix's words.")
+            .Succeeded(2)
+            .Succeeded(3)
+            .Succeeded(4)
+            .CommitChange("diff --git a/src/Reader.cs b/src/Reader.cs\n+the change")
+            .PromptAsync(6);
+
+        prompt.ShouldContain(LandResolveWords, Case.Sensitive);
+        prompt.ShouldContain(LandFixWords, Case.Sensitive);
+        prompt.ShouldContain("<step name=\"Resolve\"", Case.Sensitive);
+        prompt.ShouldContain("<step name=\"Fix\"", Case.Sensitive);
+        prompt.ShouldNotContain("An Edit outside the Land loop.", Case.Sensitive);
+        prompt.ShouldNotContain("The failed Fix's words.", Case.Sensitive);
+        prompt.IndexOf("<step name=\"Resolve\"", StringComparison.Ordinal)
+            .ShouldBeLessThan(prompt.IndexOf("<step name=\"Fix\"", StringComparison.Ordinal));
     }
 
     [Fact]

@@ -1422,6 +1422,112 @@ public sealed class ConflictJudgeTests : IDisposable
     }
 
     [Fact]
+    public async Task RunAsync_ASessionAskedAQuestionAPauseCarried_IsListedOnce()
+    {
+        var folder = NewFolder();
+        string? questions = null;
+
+        var (judge, store, _, _) = Make(folder, buttons => new ScriptedAgent(request =>
+        {
+            if (request.WorkingDirectory.EndsWith(Path.DirectorySeparatorChar + "1", StringComparison.Ordinal))
+            {
+                ScriptedAgent.Press(buttons, request, JudgeButtons.AskPerson, new
+                {
+                    criterion = "rule-gap",
+                    seen = "The change ignores the card.",
+                    evidence = "words/003-fix-claude.md",
+                    question = "Should the run go on?",
+                });
+                ScriptedAgent.Press(buttons, request, JudgeButtons.Done, new { });
+            }
+
+            if (request.WorkingDirectory.EndsWith(Path.DirectorySeparatorChar + "2", StringComparison.Ordinal))
+            {
+                var file = Path.Combine(request.WorkingDirectory, "questions.json");
+
+                if (File.Exists(file))
+                {
+                    questions = File.ReadAllText(file);
+                }
+            }
+
+            return Task.FromResult<IReadOnlyList<AgentEvent>>(
+                [new AgentRunFinished(AgentOutcome.Succeeded, "judged", TimeSpan.FromSeconds(2), 3, 0.1m, "session")]);
+        }));
+
+        var run = StoredRun(
+            store,
+            folder,
+            finished: true,
+            extra: QuestionStep("7.1", null, session: 1, place: 0));
+
+        await judge.RunAsync(run.Id, JudgeMoment.AfterRound, 3, null);
+        await judge.RunAsync(run.Id, JudgeMoment.BeforeLand, 4, null);
+
+        questions.ShouldNotBeNull();
+
+        using var json = JsonDocument.Parse(questions!);
+
+        json.RootElement.GetArrayLength().ShouldBe(1);
+
+        var question = json.RootElement[0];
+
+        question.GetProperty("id").GetString().ShouldBe("7.1");
+        question.GetProperty("question").GetString().ShouldBe("Should the run go on?");
+        question.GetProperty("askings").GetArrayLength().ShouldBe(1);
+        question.GetProperty("state").GetString().ShouldBe("notAnsweredYet");
+    }
+
+    [Fact]
+    public async Task RunAsync_TheNumbersFileCannotBeWritten_TheSessionStillRuns()
+    {
+        var folder = NewFolder();
+        var (judge, store, _, _) = Make(folder, buttons => ScriptedAgent.Judging(buttons, []));
+        var run = StoredRun(store, folder);
+
+        Directory.CreateDirectory(Path.Combine(folder.Path, "judge", run.Id, "1", "numbers.json"));
+
+        await judge.RunAsync(run.Id, JudgeMoment.AfterRound, 3, null);
+
+        store.Of(run.Id).ShouldHaveSingleItem().Outcome.ShouldBe(JudgeSessionOutcome.Done);
+        SingleReport(folder);
+    }
+
+    [Fact]
+    public async Task RunAsync_TheFindingsFileCannotBeWritten_TheSessionStillRuns()
+    {
+        var folder = NewFolder();
+        var (judge, store, _, _) = Make(folder, buttons => ScriptedAgent.Judging(buttons, []));
+        var run = StoredRun(store, folder);
+
+        var findings = Path.Combine(folder.Path, "judge", run.Id, "1", "findings.json");
+
+        Directory.CreateDirectory(findings);
+
+        await judge.RunAsync(run.Id, JudgeMoment.AfterRound, 3, null);
+
+        store.Of(run.Id).ShouldHaveSingleItem().Outcome.ShouldBe(JudgeSessionOutcome.Done);
+        SingleReport(folder);
+    }
+
+    [Fact]
+    public async Task RunAsync_TheQuestionsFileCannotBeWritten_TheSessionStillRuns()
+    {
+        var folder = NewFolder();
+        var (judge, store, _, _) = Make(folder, buttons => ScriptedAgent.Judging(buttons, []));
+        var run = StoredRun(store, folder);
+
+        var questions = Path.Combine(folder.Path, "judge", run.Id, "1", "questions.json");
+
+        Directory.CreateDirectory(questions);
+
+        await judge.RunAsync(run.Id, JudgeMoment.AfterRound, 3, null);
+
+        store.Of(run.Id).ShouldHaveSingleItem().Outcome.ShouldBe(JudgeSessionOutcome.Done);
+        SingleReport(folder);
+    }
+
+    [Fact]
     public async Task ReadAnswerAsync_APressForAQuestion_ReturnsItWithWhatIsMissing()
     {
         var folder = NewFolder();

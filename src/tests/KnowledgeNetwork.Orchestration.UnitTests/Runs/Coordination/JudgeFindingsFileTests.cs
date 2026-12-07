@@ -68,8 +68,53 @@ public sealed class JudgeFindingsFileTests
 
         history.Single(entry => entry.GetProperty("step").GetProperty("reviewer").GetString() == "journey")
             .GetProperty("answer").GetString().ShouldBe("fixed");
-        history.Single(entry => entry.GetProperty("step").GetProperty("reviewer").GetString() == "second")
-            .GetProperty("kind").GetString().ShouldBe("report");
+
+        var raisedAgain = history.Single(
+            entry => entry.GetProperty("step").GetProperty("reviewer").GetString() == "second");
+
+        raisedAgain.GetProperty("kind").GetString().ShouldBe("report");
+        raisedAgain.GetProperty("bucket").GetString().ShouldBe("mustFix");
+        raisedAgain.GetProperty("raisedAgain").GetBoolean().ShouldBeTrue();
+        raisedAgain.GetProperty("reason").GetString().ShouldBe("something is wrong");
+    }
+
+    [Fact]
+    public async Task WriteFileAsync_AFindingAndACheckFailure_KeepEveryField()
+    {
+        var run = RunBuilder.WithSteps(
+                StepBuilder.Review().InStage(RunStage.Review).InsertedBy(RunStepOrigin.ReviewLoop, 1),
+                StepBuilder.Edit().InsertedBy(RunStepOrigin.ReviewLoop, 1),
+                StepBuilder.Check().InTheBlock(RunStepBlockPart.Tests))
+            .Build()
+            .WithStep(0, step => step with { Findings = Reported(Report("R1-1", bucket: FindingBucket.Optional)) })
+            .WithStep(1, step => step with
+            {
+                Findings = Answered(AnswerAt("R1-1", FindingAnswerKind.Fixed, "changed it")),
+            })
+            .WithStep(2, step => step with
+            {
+                CheckVerdict = CheckVerdict.Fail,
+                Findings = CheckFailed("ReaderTests.Buffers", "the reader test fails", "the suite must pass"),
+            });
+
+        using var json = await Written(run);
+        var findings = json.RootElement.EnumerateArray().ToList();
+
+        var reviewed = findings.Single(finding => finding.GetProperty("id").GetString() == "R1-1");
+
+        reviewed.GetProperty("bucket").GetString().ShouldBe("optional");
+        reviewed.GetProperty("status").GetString().ShouldBe("claimedFixed");
+        reviewed.GetProperty("what").GetString().ShouldBe("something is wrong");
+        reviewed.GetProperty("breaks").GetString().ShouldBe("the card says so");
+        reviewed.GetProperty("failure").ValueKind.ShouldBe(JsonValueKind.Null);
+
+        var failed = findings.Single(
+            finding => finding.GetProperty("failure").GetString() == "ReaderTests.Buffers");
+
+        failed.GetProperty("bucket").GetString().ShouldBe("mustFix");
+        failed.GetProperty("status").GetString().ShouldBe("open");
+        failed.GetProperty("what").GetString().ShouldBe("the reader test fails");
+        failed.GetProperty("breaks").GetString().ShouldBe("the suite must pass");
     }
 
     [Fact]
@@ -171,6 +216,20 @@ public sealed class JudgeFindingsFileTests
     private static StepFindings Reported(params FindingReport[] reports) => new() { Reports = reports };
 
     private static StepFindings Answered(params FindingAnswer[] answers) => new() { Answers = answers };
+
+    private static StepFindings CheckFailed(string failure, string what, string breaks) => new()
+    {
+        Reports =
+        [
+            new FindingReport
+            {
+                Bucket = FindingBucket.MustFix,
+                What = what,
+                Breaks = breaks,
+                Failure = failure,
+            },
+        ],
+    };
 
     private static FindingReport Report(
         string? id = null,

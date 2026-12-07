@@ -132,6 +132,21 @@ public sealed class StepCommitsTests
             Arg.Any<CancellationToken>());
     }
 
+    [Fact]
+    public async Task MergeSideChangesAsync_NoPaths_StartsNoGitAndReturnsNothing()
+    {
+        var (commits, git) = Given();
+
+        var sides = await commits.MergeSideChangesAsync("somewhere", "commit", []);
+
+        sides.ShouldBeEmpty();
+        await git.DidNotReceive().RunAsync(
+            Arg.Any<string>(),
+            Arg.Any<IReadOnlyList<string>>(),
+            Arg.Any<TimeSpan?>(),
+            Arg.Any<CancellationToken>());
+    }
+
     [Theory]
     [InlineData(
         "9\t14\n",

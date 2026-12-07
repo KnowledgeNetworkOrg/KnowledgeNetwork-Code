@@ -432,6 +432,9 @@ public sealed partial class StepInstructionsTests
         /// <summary>The arguments the last history read was given, or null when none was made.</summary>
         public (string First, string Second, IReadOnlyList<string> Paths, int Newest)? HistoryAsked { get; private set; }
 
+        /// <summary>Whether a read of the sides was asked for at all.</summary>
+        public bool SidesAsked { get; private set; }
+
         public Scenario Diff(string diff)
         {
             _diff = diff;
@@ -532,7 +535,12 @@ public sealed partial class StepInstructionsTests
                     Arg.Any<string>(),
                     Arg.Any<IReadOnlyList<string>>(),
                     Arg.Any<CancellationToken>())
-                .Returns(_ => Task.FromResult(_sides));
+                .Returns(_ =>
+                {
+                    SidesAsked = true;
+
+                    return Task.FromResult(_sides);
+                });
 
             commits
                 .MergeHistoryAsync(

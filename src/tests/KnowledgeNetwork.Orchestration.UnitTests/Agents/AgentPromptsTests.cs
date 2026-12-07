@@ -1743,6 +1743,22 @@ public sealed class AgentPromptsTests
         prompt.ShouldNotContain("N16", Case.Sensitive);
     }
 
+    [Fact]
+    public void Review_EarlierFindingWhatOver300_IsCutAt300WithTheTruncationNote()
+    {
+        var what = new string('z', 301);
+        var earlier = new EarlierFinding(
+            Finding() with { What = what },
+            new NamedStep(4, "Review", 1, "review", null));
+
+        var prompt = AgentPrompts.Review(
+            Brief, "the plan", "the previous", "the change", earlier: [earlier]);
+
+        prompt.ShouldContain(new string('z', 300), Case.Sensitive);
+        prompt.ShouldNotContain(new string('z', 301), Case.Sensitive);
+        prompt.ShouldContain("(...truncated)", Case.Sensitive);
+    }
+
     private static EarlierFinding Earlier(
         string id, NamedStep? raisedBy, FindingBucket bucket = FindingBucket.MustFix) =>
         new(Finding() with { Id = id, Bucket = bucket }, raisedBy);
