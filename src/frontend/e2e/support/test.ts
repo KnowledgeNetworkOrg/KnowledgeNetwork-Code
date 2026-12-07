@@ -6,6 +6,7 @@
  */
 import { test as base, expect, type Request } from '@playwright/test'
 import type { BoardConfig, ProjectBoard } from '../../src/api/board'
+import type { McpCallersView } from '../../src/api/mcpCallers'
 import type { RunEvent } from '../../src/api/runEvents'
 import type { JudgeSession, Run, StartRunRequest, StepWords } from '../../src/api/runs'
 import type { SettingsView, ToolSettings } from '../../src/api/settings'
@@ -169,6 +170,16 @@ function usualReplies(app: App): Array<[method: string, path: RegExp, reply: (ca
       () => ({ json: { defaultBranch: 'main', branches: ['main', 'release'], more: false } }),
     ],
     ['GET', /^\/api\/settings$/, () => ({ json: settings() })],
+    [
+      'GET',
+      /^\/api\/mcp-callers$/,
+      () => ({
+        json: {
+          address: 'http://127.0.0.1:5000/mcp',
+          callers: [],
+        } satisfies McpCallersView,
+      }),
+    ],
     [
       'GET',
       /^\/api\/projects\/[^/]+\/\d+$/,

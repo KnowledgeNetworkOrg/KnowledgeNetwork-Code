@@ -3,6 +3,9 @@ import clsx from 'clsx'
 import { Select, type SelectOption } from '../ds/components'
 import type { IgnoredValue, OldBoardEntry } from '../api/settings'
 
+export const SECONDARY_BUTTON =
+  'flex items-center gap-2 rounded-lg border border-rule bg-raised px-3 py-1.5 text-sm text-ink-1 transition-colors hover:bg-sunken disabled:cursor-not-allowed disabled:text-ink-3'
+
 export function Section({
   title,
   blurb,

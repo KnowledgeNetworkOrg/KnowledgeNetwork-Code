@@ -29,7 +29,22 @@ public static class McpProtocol
         string serverName,
         string serverVersion,
         IReadOnlyList<McpTool> offered,
-        Func<string, JsonNode?, McpToolResult> call)
+        Func<string, JsonNode?, McpToolResult> call) =>
+        AnswerAsync(
+            request,
+            serverName,
+            serverVersion,
+            offered,
+            (name, arguments, _) => Task.FromResult(call(name, arguments)),
+            CancellationToken.None).GetAwaiter().GetResult();
+
+    public static async Task<McpReply> AnswerAsync(
+        McpRequest request,
+        string serverName,
+        string serverVersion,
+        IReadOnlyList<McpTool> offered,
+        Func<string, JsonNode?, CancellationToken, Task<McpToolResult>> call,
+        CancellationToken cancellationToken)
     {
         JsonNode? root;
 
@@ -43,8 +58,10 @@ public static class McpProtocol
         }
 
         return Is2026(root, request)
-            ? Answer2026(root, request, serverName, serverVersion, offered, call)
-            : AnswerEarlier(root, serverName, serverVersion, offered, call);
+            ? await Answer2026Async(
+                root, request, serverName, serverVersion, offered, call, cancellationToken)
+            : await AnswerEarlierAsync(
+                root, serverName, serverVersion, offered, call, cancellationToken);
     }
 
     private static bool Is2026(JsonNode? root, McpRequest request)
@@ -68,12 +85,13 @@ public static class McpProtocol
         return request.Method is not null;
     }
 
-    private static McpReply AnswerEarlier(
+    private static async Task<McpReply> AnswerEarlierAsync(
         JsonNode? root,
         string serverName,
         string serverVersion,
         IReadOnlyList<McpTool> offered,
-        Func<string, JsonNode?, McpToolResult> call)
+        Func<string, JsonNode?, CancellationToken, Task<McpToolResult>> call,
+        CancellationToken cancellationToken)
     {
         if (root is JsonArray batch)
         {
@@ -83,7 +101,8 @@ public static class McpProtocol
             {
                 if (message is JsonObject request && request.ContainsKey("id"))
                 {
-                    answers.Add(HandleEarlier(request, serverName, serverVersion, offered, call));
+                    answers.Add(await HandleEarlierAsync(
+                        request, serverName, serverVersion, offered, call, cancellationToken));
                 }
             }
 
@@ -96,19 +115,23 @@ public static class McpProtocol
         {
             return single.ContainsKey("id")
                 ? new McpReply(
-                    200, HandleEarlier(single, serverName, serverVersion, offered, call).ToJsonString())
+                    200,
+                    (await HandleEarlierAsync(
+                        single, serverName, serverVersion, offered, call, cancellationToken))
+                    .ToJsonString())
                 : new McpReply(202, null);
         }
 
         return new McpReply(400, null);
     }
 
-    private static JsonObject HandleEarlier(
+    private static async Task<JsonObject> HandleEarlierAsync(
         JsonObject request,
         string serverName,
         string serverVersion,
         IReadOnlyList<McpTool> offered,
-        Func<string, JsonNode?, McpToolResult> call)
+        Func<string, JsonNode?, CancellationToken, Task<McpToolResult>> call,
+        CancellationToken cancellationToken)
     {
         var id = request["id"]?.DeepClone();
         var method = TextOf(Member(request, "method"));
@@ -135,7 +158,8 @@ public static class McpProtocol
                 return Result(new JsonObject { ["tools"] = Tools(offered) });
 
             case "tools/call":
-                return Result(CallResult(call(NameOf(request) ?? "", ArgumentsOf(request))));
+                return Result(CallResult(await call(
+                    NameOf(request) ?? "", ArgumentsOf(request), cancellationToken)));
 
             default:
                 return Error(-32601, $"Method not found: {method}");
@@ -147,13 +171,14 @@ public static class McpProtocol
             ? version
             : EarlierVersions[0];
 
-    private static McpReply Answer2026(
+    private static async Task<McpReply> Answer2026Async(
         JsonNode? root,
         McpRequest request,
         string serverName,
         string serverVersion,
         IReadOnlyList<McpTool> offered,
-        Func<string, JsonNode?, McpToolResult> call)
+        Func<string, JsonNode?, CancellationToken, Task<McpToolResult>> call,
+        CancellationToken cancellationToken)
     {
         if (root is not JsonObject body)
         {
@@ -231,7 +256,7 @@ public static class McpProtocol
                     }).ToJsonString());
 
             case "tools/call":
-                var result = CallResult(call(name ?? "", ArgumentsOf(body)));
+                var result = CallResult(await call(name ?? "", ArgumentsOf(body), cancellationToken));
 
                 result["resultType"] = "complete";
 

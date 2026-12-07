@@ -624,3 +624,55 @@ test('Picking the board you are on in the side menu, from Settings, goes back to
   await expect(face(page)).toBeVisible()
   await expect(settingsHeading(page)).toHaveCount(0)
 })
+
+const MCP_SECRET = `knc_${'0123456789abcdef'.repeat(4)}`
+const MCP_CALLER = { id: 'caller-1', name: 'Claude Code', madeAt: '2026-12-06T10:00:00Z' }
+
+test('An AI application is given a secret that is shown once with its header line', async ({
+  page,
+  app,
+}) => {
+  app.answer('POST', '/api/mcp-callers', { json: { ...MCP_CALLER, secret: MCP_SECRET } })
+
+  await app.open('/settings?tab=computer')
+
+  await expect(page.getByText('http://127.0.0.1:5000/mcp')).toBeVisible()
+  await page.getByRole('textbox', { name: 'AI application name' }).fill('Claude Code')
+  await page.getByRole('button', { name: 'Make a secret' }).click()
+
+  await expect(page.getByText(MCP_SECRET, { exact: true })).toBeVisible()
+  await expect(
+    page.getByText(`Authorization: Bearer ${MCP_SECRET}`, { exact: true }),
+  ).toBeVisible()
+  await expect(page.getByText(/This secret is shown once\./)).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Withdraw Claude Code' })).toBeVisible()
+
+  expect(app.sent('POST', '/api/mcp-callers')[0].body).toEqual({ name: 'Claude Code' })
+})
+
+test('A refused name says why under the field', async ({ page, app }) => {
+  const sentence = 'A name is needed, so you can tell your AI applications apart.'
+  app.answer('POST', '/api/mcp-callers', { status: 400, json: { error: sentence } })
+
+  await app.open('/settings?tab=computer')
+  await page.getByRole('button', { name: 'Make a secret' }).click()
+
+  await expect(page.getByText(sentence)).toBeVisible()
+})
+
+test('Withdrawing an AI application removes it from the list', async ({ page, app }) => {
+  app.answer('GET', '/api/mcp-callers', {
+    json: { address: 'http://127.0.0.1:5000/mcp', callers: [MCP_CALLER] },
+  })
+  app.answer('DELETE', '/api/mcp-callers/caller-1', { status: 204 })
+
+  await app.open('/settings?tab=computer')
+
+  const withdraw = page.getByRole('button', { name: 'Withdraw Claude Code' })
+  await expect(withdraw).toBeVisible()
+  await withdraw.click()
+
+  await expect(withdraw).toHaveCount(0)
+  await expect(page.getByText('No AI application has a secret yet.')).toBeVisible()
+  expect(app.sent('DELETE', '/api/mcp-callers/caller-1')).toHaveLength(1)
+})

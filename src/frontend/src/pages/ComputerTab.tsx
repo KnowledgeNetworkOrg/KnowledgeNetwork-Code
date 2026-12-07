@@ -1,10 +1,15 @@
 import clsx from 'clsx'
 import { Plus, Trash2 } from 'lucide-react'
 import type { IgnoredValue, OldBoardEntry, ToolSettings } from '../api/settings'
-import { Field, IgnoredValues, OldBoards, Section, StorageNote } from './SettingsControls'
-
-const SECONDARY_BUTTON =
-  'flex items-center gap-2 rounded-lg border border-rule bg-raised px-3 py-1.5 text-sm text-ink-1 transition-colors hover:bg-sunken'
+import { McpCallersSection } from './McpCallersSection'
+import {
+  Field,
+  IgnoredValues,
+  OldBoards,
+  SECONDARY_BUTTON,
+  Section,
+  StorageNote,
+} from './SettingsControls'
 
 export function ComputerTab({
   settings,
@@ -108,6 +113,7 @@ export function ComputerTab({
         />
       </Section>
 
+      <McpCallersSection />
       <IgnoredValues values={ignored} />
       <OldBoards entries={oldBoards} />
 

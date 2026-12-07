@@ -295,6 +295,54 @@ public sealed class McpProtocolTests
         reply.Body.ShouldBeNull();
     }
 
+    [Fact]
+    public async Task AnswerAsync_ToolsCall_WaitsForTheCallsAnswer()
+    {
+        var release = new TaskCompletionSource<McpToolResult>();
+
+        var task = McpProtocol.AnswerAsync(
+            new McpRequest(
+                Body2026("tools/call", name: "first", arguments: "{}"),
+                Version2026,
+                "tools/call",
+                "first"),
+            "test-server",
+            "7",
+            Offered,
+            (_, _, _) => release.Task,
+            CancellationToken.None);
+
+        task.IsCompleted.ShouldBeFalse();
+
+        release.SetResult(new McpToolResult("Called first.", false));
+
+        Result(await task)["content"]![0]!["text"]!.GetValue<string>().ShouldBe("Called first.");
+    }
+
+    [Fact]
+    public async Task AnswerAsync_BatchByTheEarlierRules_MakesTheCallsInOrder()
+    {
+        var made = new List<string>();
+        var body = $"[{Message("tools/call", id: 1, @params: """{"name":"first"}""")}, "
+                   + $"{Message("tools/call", id: 2, @params: """{"name":"second"}""")}]";
+
+        await McpProtocol.AnswerAsync(
+            new McpRequest(body),
+            "test-server",
+            "7",
+            Offered,
+            async (name, _, _) =>
+            {
+                made.Add(name);
+                await Task.Yield();
+
+                return new McpToolResult("Called.", false);
+            },
+            CancellationToken.None);
+
+        made.ShouldBe(["first", "second"]);
+    }
+
     private static McpReply Answer(
         McpRequest request,
         Func<string, JsonNode?, McpToolResult>? call = null) =>

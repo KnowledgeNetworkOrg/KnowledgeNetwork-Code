@@ -943,6 +943,10 @@ are `~/.kncode/settings.json` and `~/.kncode/computer.json`, and a project's boa
 *(**Added 2026-10-24, #636:** the folder also holds `shared-file-copies.json`, what was last read
 from GitHub for each project's shared file at its picked branch.)*
 
+*(**Added 2026-12-06, #822:** the folder also holds `mcp-callers.json`, the fingerprints of the
+secrets outside AI applications call the MCP server with. The secrets themselves are never
+stored.)*
+
 - **The folder** is `%LocalAppData%\KnowledgeNetwork-Code` unless the `DataFolder` key names another,
   from the command line, the environment or `appsettings.json`; never from a settings file.
   Nothing moved on disk for anybody who never changed a setting. The key chooses

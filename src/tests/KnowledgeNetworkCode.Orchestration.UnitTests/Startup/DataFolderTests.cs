@@ -33,9 +33,18 @@ public sealed class DataFolderTests
         var data = DataFolder.Resolve(Path.Combine(Path.GetTempPath(), "kn-data"));
 
         string[] kept =
-            [data.RunsDatabase, data.SettingsFile, data.Logs, data.Workspaces, data.OpencodeHome, data.LockFile, data.SharedFileCopies];
+            [data.RunsDatabase, data.SettingsFile, data.Logs, data.Workspaces, data.OpencodeHome, data.LockFile, data.SharedFileCopies, data.McpCallers];
 
         kept.ShouldAllBe(path => data.Holds(path));
+    }
+
+    [Fact]
+    public void McpCallers_Always_IsInsideTheDataFolder()
+    {
+        var data = DataFolder.Resolve(Path.Combine(Path.GetTempPath(), "kn-data"));
+
+        data.Holds(data.McpCallers).ShouldBeTrue();
+        data.McpCallers.ShouldBe(Path.Combine(data.Path, "mcp-callers.json"));
     }
 
     [Fact]

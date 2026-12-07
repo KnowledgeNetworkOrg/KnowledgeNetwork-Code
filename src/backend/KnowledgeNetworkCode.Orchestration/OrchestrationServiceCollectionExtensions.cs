@@ -5,6 +5,7 @@ using KnowledgeNetworkCode.Orchestration.Buttons;
 using KnowledgeNetworkCode.Orchestration.Commands;
 using KnowledgeNetworkCode.Orchestration.Git;
 using KnowledgeNetworkCode.Orchestration.GitHub;
+using KnowledgeNetworkCode.Orchestration.Mcp;
 using KnowledgeNetworkCode.Orchestration.Power;
 using KnowledgeNetworkCode.Orchestration.Processes;
 using KnowledgeNetworkCode.Orchestration.Profiles;
@@ -228,6 +229,12 @@ public static class OrchestrationServiceCollectionExtensions
         services.AddSingleton<IRunCoordinator, RunCoordinator>();
         services.AddSingleton<ICommand, WhyIsThisRunWaiting>();
         services.AddSingleton<CommandCatalogue>();
+
+        // The MCP address and the secrets an outside AI application reaches it with (ADR-016 §2).
+        // One instance of each, so a secret made on the page is found by the address at once and a
+        // withdrawn one stops at once.
+        services.AddSingleton<McpCallers>();
+        services.AddSingleton<McpServer>();
 
         // Starting the whole tool from one file. Registered here like everything else, but used
         // only when the engine is told it is the one-file start; on an ordinary run nothing below

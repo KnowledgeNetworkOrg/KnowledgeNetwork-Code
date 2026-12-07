@@ -1,6 +1,8 @@
+using System.Text.Json.Nodes;
 using KnowledgeNetworkCode.Capabilities;
 using KnowledgeNetworkCode.Orchestration.Agents;
 using KnowledgeNetworkCode.Orchestration.Board;
+using KnowledgeNetworkCode.Orchestration.Mcp;
 using KnowledgeNetworkCode.Orchestration.Runs.RunModel;
 using KnowledgeNetworkCode.Orchestration.Runs.StepRunning;
 using KnowledgeNetworkCode.Orchestration.Settings;
@@ -64,6 +66,25 @@ public sealed class OrchestrationServiceCollectionExtensionsTests
 
         built.Get<CommandCatalogue>().Commands
             .ShouldContain(command => command.Name == "why_is_this_run_waiting");
+    }
+
+    [Fact]
+    public async Task AddOrchestration_Always_RegistersTheMcpServerOverTheCatalogue()
+    {
+        using var built = new ConfiguredListedBoards(null);
+        var made = built.Get<McpCallers>().Make("Claude Code");
+        var body =
+            """{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28"}}}""";
+
+        var reply = await built.Get<McpServer>().AnswerAsync(
+            $"Bearer {made.Secret}",
+            new McpRequest(body, "2026-07-28", "tools/list", null),
+            CancellationToken.None);
+
+        var tools = JsonNode.Parse(reply.Body!)!["result"]!["tools"]!.AsArray();
+
+        tools.ShouldContain(tool =>
+            tool!["name"]!.GetValue<string>() == "why_is_this_run_waiting");
     }
 
     private static IEnumerable<IPostConfigureOptions<T>> PostConfigures<T>(ServiceCollection services)
