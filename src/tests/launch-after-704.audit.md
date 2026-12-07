@@ -60,13 +60,13 @@ than the count.
 
 - integration, during the count (classes one at a time): **1,017 passed, 10 skipped** (the real-agent
   tests), **0 failed**, 1,027 cases;
-- integration, a normal `dotnet test src/tests/KnowledgeNetwork.Orchestration.IntegrationTests`:
+- integration, a normal `dotnet test src/tests/KnowledgeNetworkCode.Orchestration.IntegrationTests`:
   **0 failed**, 17 s test time, 22 s wall clock;
-- unit, `dotnet test src/tests/KnowledgeNetwork.Orchestration.UnitTests`: **2,873 passed, 0 failed**.
+- unit, `dotnet test src/tests/KnowledgeNetworkCode.Orchestration.UnitTests`: **2,873 passed, 0 failed**.
 
 ## The per-class table
 
-Class names drop the `KnowledgeNetwork.Orchestration.IntegrationTests.` prefix. Each cell is
+Class names drop the `KnowledgeNetworkCode.Orchestration.IntegrationTests.` prefix. Each cell is
 *lock-in → now* (`launch-after-656.csv` → `launch-after-704.csv`); seconds are the counter's quiet
 seconds and say little (CONTRIBUTING.md). The interim row has no per-class file here, and the
 `launch-after-782.*` files are filtered to five classes, so neither is used as a "before". *Card* is
@@ -460,8 +460,8 @@ The card's two searches, run over every integration test file outside `Support/`
 glob matters: without it `Support/Files/` is not skipped and about 73 fixture lines come back):
 
 ```text
-rg -n '\["?(init|config|clone|remote|add|commit|checkout|branch|tag|update-ref|symbolic-ref|worktree|switch|reset|merge|fetch)"' src/tests/KnowledgeNetwork.Orchestration.IntegrationTests --glob '*.cs' --glob '!**/Support/**'
-rg -n '"-c", "user\.name' src/tests/KnowledgeNetwork.Orchestration.IntegrationTests --glob '*.cs' --glob '!**/Support/**'
+rg -n '\["?(init|config|clone|remote|add|commit|checkout|branch|tag|update-ref|symbolic-ref|worktree|switch|reset|merge|fetch)"' src/tests/KnowledgeNetworkCode.Orchestration.IntegrationTests --glob '*.cs' --glob '!**/Support/**'
+rg -n '"-c", "user\.name' src/tests/KnowledgeNetworkCode.Orchestration.IntegrationTests --glob '*.cs' --glob '!**/Support/**'
 ```
 
 The first finds **53 lines in 13 files**, the second **one**, in `RunsDatabaseWipeTests`; both are the
@@ -892,7 +892,7 @@ measure, seconds are reported):
 
 | What | Time | What it measures |
 |---|---:|---|
-| A normal `dotnet test src/tests/KnowledgeNetwork.Orchestration.IntegrationTests` at `a363d17`, quiet machine | **17 s** test time, **22 s** wall clock | the suite as it is run, classes in parallel, 0 failed |
+| A normal `dotnet test src/tests/KnowledgeNetworkCode.Orchestration.IntegrationTests` at `a363d17`, quiet machine | **17 s** test time, **22 s** wall clock | the suite as it is run, classes in parallel, 0 failed |
 | The counter's run (`count-git-launches.ps1`), classes one at a time, with git's trace on | **2 m 56 s** (1,017 passed, 10 skipped, 0 failed) | the same suite run serially under the counter, which is why it is the slow one |
 | The sum of the per-class quiet seconds in `launch-after-704.csv` (`TOTAL` row) | 173.2 s | the same serial run read class by class; 2 m 56 s is 176 s, so the class rows sum to 2.8 s less than the run time the card records, and this audit does not explain the difference |
 

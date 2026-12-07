@@ -1,0 +1,55 @@
+using KnowledgeNetworkCode.Orchestration.Startup;
+using Shouldly;
+
+namespace KnowledgeNetworkCode.Orchestration.UnitTests.Startup;
+
+/// <summary>
+/// Taking the colour out of a line written for a terminal.
+/// </summary>
+/// <remarks>
+/// One line of the dev server's output now goes to three places that want different things: a
+/// terminal pane, which obeys colour; a kept file, which does not; and a plain console on a machine
+/// with no second pane, which prints the instructions instead of following them. This is the
+/// difference between the versions, so it is worth being sure it removes the instructions and only
+/// the instructions.
+/// </remarks>
+public sealed class TerminalColourTests
+{
+    /// <summary>
+    /// Written as a number rather than as a text escape, for the same reason the code is: an
+    /// invisible character in a source file is one nobody can safely edit afterwards.
+    /// </summary>
+    private const char Escape = (char)27;
+
+    [Fact]
+    public void Strip_ColouredLine_KeepsOnlyWords()
+    {
+        // What the dev server actually prints when it is ready, colours and all.
+        var coloured =
+            $"{Escape}[32m➜{Escape}[39m  {Escape}[1mLocal{Escape}[22m:   " +
+            $"{Escape}[36mhttp://localhost:5173/{Escape}[39m";
+
+        TerminalColour.Strip(coloured).ShouldBe("➜  Local:   http://localhost:5173/");
+    }
+
+    [Fact]
+    public void Strip_PlainLine_ReturnsItUnchanged()
+    {
+        const string plain = "8:42:11 PM [vite] page reload src/App.tsx";
+
+        TerminalColour.Strip(plain).ShouldBe(plain);
+    }
+
+    /// <summary>
+    /// Cursor movement is the same kind of thing as colour and just as unwanted in a file.
+    /// </summary>
+    /// <remarks>
+    /// Progress indicators redraw a line in place by moving the cursor back over it. Matching only
+    /// the colour codes would leave those behind, and a file full of them reads as corruption.
+    /// </remarks>
+    [Fact]
+    public void Strip_CursorMovement_RemovesIt()
+    {
+        TerminalColour.Strip($"{Escape}[2K{Escape}[1Gbuilding...").ShouldBe("building...");
+    }
+}

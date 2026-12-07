@@ -1,0 +1,491 @@
+using KnowledgeNetworkCode.Orchestration.Agents;
+using KnowledgeNetworkCode.Orchestration.Buttons;
+using KnowledgeNetworkCode.Orchestration.Runs.BranchRecord;
+using KnowledgeNetworkCode.Orchestration.Runs.LiveUpdates;
+using KnowledgeNetworkCode.Orchestration.Runs.RunModel;
+using KnowledgeNetworkCode.Orchestration.Runs.StepRunning;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+using Shouldly;
+
+namespace KnowledgeNetworkCode.Orchestration.IntegrationTests.Runs.StepRunning;
+
+/// <summary>
+/// A Check or a Review that finished without pressing its answer is asked once more, in the same
+/// session (ADR-010, addendum of 2026-10-23).
+/// </summary>
+public sealed class AgentStepRunnerRunAsyncAskedAgainTests : AgentStepRunnerTestsBase
+{
+    private const string SecondAskSaid = "The answer came on a second ask.";
+
+    private static (string Name, object Arguments) CheckPress(string verdict, string? because = null) =>
+        (CheckButton.Name, new { verdict, because });
+
+    private static (string Name, object Arguments) VerdictPress(string verdict) =>
+        (VerdictButton.Name, new { verdict });
+
+    private static (string Name, object Arguments) FailurePress(string failure) =>
+        (ReportFindingButton.Name, new { bucket = "MUST_FIX", what = failure, failure });
+
+    private static (string Name, object Arguments) FindingPress() =>
+        (ReportFindingButton.Name, new
+        {
+            bucket = "MUST_FIX",
+            what = "the reader does not buffer",
+            file = "src/Reader.cs",
+            line = 2,
+            breaks = "the card asks for buffering",
+        });
+
+    public enum SecondAskMode
+    {
+        Check,
+        Review,
+        LoopReview,
+    }
+
+    /// <summary>A Review outside any loop, which is offered only the verdict button.</summary>
+    private static Run PlainReviewRun(ITestRepository repository) =>
+        RunBuilder.WithSteps(StepBuilder.Review().InStage(RunStage.PlanReview))
+            .InDirectory(repository.Path)
+            .OnBranch(RunBranch)
+            .Build();
+
+    private static Run LoopReviewRun(ITestRepository repository) =>
+        RunBuilder.WithSteps(StepBuilder.Review().InStage(RunStage.Review).InsertedBy(RunStepOrigin.ReviewLoop, 1))
+            .InDirectory(repository.Path)
+            .OnBranch(RunBranch)
+            .Build();
+
+    private static Task<AgentStepResult> RunAt(
+        ITestRepository repository, IAgentHarness agent, Run run, int position, CancellationToken cancellationToken = default) =>
+        new AgentStepRunnerBuilder(new TestAgentRegistry(agent), repository.Commits)
+            .Build()
+            .RunAsync(run, position, Brief, cancellationToken);
+
+    private static Task<string> WordsOfAsync(ITestRepository repository, Run run, int position, AgentStepResult result) =>
+        repository.Commits.FileAsync(
+            repository.Path,
+            result.Commit!,
+            StepFiles.PathOf(run, run.Steps[position].Id, run.Steps[position] with { RanWith = result.RanWith }));
+
+    [NeedsGitFact]
+    public async Task RunAsync_CheckPressesOnTheSecondAsk_EndsWithItsAnswerAndSaysSo()
+    {
+        using var repository = await TempRepository.NewAsync();
+
+        var agent = ScriptedAgent.AskedAgain(AgentStepRunnerBuilder.Buttons, [CheckPress("PASS")]);
+        var result = await Run(repository, agent, RunStepKind.Check);
+
+        result.Succeeded.ShouldBeTrue(result.Detail);
+        result.CheckVerdict.ShouldBe(CheckVerdict.Pass);
+        result.Outcome.ShouldBe(AgentOutcome.Succeeded);
+        result.Detail.ShouldContain($"The build and tests passed. {SecondAskSaid}", Case.Sensitive);
+
+        var (first, second) = (agent.Requests[0], agent.Requests[1]);
+
+        agent.Requests.Count.ShouldBe(2);
+        first.ResumeSessionId.ShouldBeNull();
+        first.Timeout.ShouldBeNull();
+        second.ResumeSessionId.ShouldBe("session");
+        second.ButtonsAddress.ShouldBe(first.ButtonsAddress);
+        second.Timeout.ShouldBe(TimeSpan.FromMinutes(10));
+        second.Prompt.ShouldBe(AgentPrompts.AnswerMissing(RunStepKind.Check, findingButtons: true));
+        second.WorkingDirectory.ShouldBe(first.WorkingDirectory);
+        second.Model.ShouldBe(first.Model);
+        second.Effort.ShouldBe(first.Effort);
+
+        // The session recorded is the first run's, not the one the extra ask reported.
+        result.SessionId.ShouldBe("session");
+        (await repository.TrailersOfHeadAsync())["Session"].ShouldBe("session");
+        (await repository.MessageOfHeadAsync()).Split('\n')[0].ShouldStartWith("Check #31", Case.Sensitive);
+    }
+
+    [Fact]
+    public async Task RunAsync_CheckFailsOrIsBlockedOnTheSecondAsk_KeepsThatAnswerAndSaysSo()
+    {
+        // The proof that a named failure and a BLOCKED reason the runner read reach the board's
+        // own sentence, second ask included.
+        using var repository = new SeededRepository();
+
+        var failing = ScriptedAgent.AskedAgain(
+            AgentStepRunnerBuilder.Buttons, [FailurePress("ReaderTests.Buffers"), CheckPress("FAIL")]);
+        var failed = await Run(repository, failing, RunStepKind.Check);
+
+        failed.Succeeded.ShouldBeFalse();
+        failed.CheckVerdict.ShouldBe(CheckVerdict.Fail);
+        failed.Detail.ShouldContain($"ReaderTests.Buffers. {SecondAskSaid}", Case.Sensitive);
+        failing.Requests.Count.ShouldBe(2);
+
+        var blocking = ScriptedAgent.AskedAgain(AgentStepRunnerBuilder.Buttons, [CheckPress("BLOCKED", "no SDK")]);
+        var blocked = await Run(repository, blocking, RunStepKind.Check);
+
+        blocked.CheckVerdict.ShouldBe(CheckVerdict.Blocked);
+        blocked.Detail.ShouldContain($"outside the change: no SDK. {SecondAskSaid}", Case.Sensitive);
+        blocking.Requests.Count.ShouldBe(2);
+    }
+
+    [NeedsGitFactTheory]
+    [InlineData(RunStepKind.Check)]
+    [InlineData(RunStepKind.Review)]
+    public async Task RunAsync_AskedAgain_KeepsTheFirstRunsWordsAndDropsTheSecondsClosingWords(RunStepKind kind)
+    {
+        if (!Toolchain.HasGit)
+        {
+            throw Xunit.Sdk.SkipException.ForSkip("git is not on PATH, and these tests write real commits.");
+        }
+
+        using var repository = await TempRepository.NewAsync();
+
+        var checking = kind == RunStepKind.Check;
+        var run = checking ? RunBuilder.Usual().InDirectory(repository.Path).OnBranch(RunBranch).Build() : AllKinds(repository);
+        var position = checking ? run.Steps.ToList().FindIndex(step => step.Kind == RunStepKind.Check) : 3;
+
+        var agent = ScriptedAgent.AskedAgain(
+            AgentStepRunnerBuilder.Buttons,
+            [checking ? CheckPress("PASS") : VerdictPress("PASS")],
+            firstReply: checking
+                ? "Failures: none\nVerify: ran — passed\nFIRST-RUN-WORDS"
+                : "Must fix: none.\nFIRST-RUN-WORDS",
+            secondReply: "SECOND-RUN-WORDS");
+        var result = await RunAt(repository, agent, run, position);
+
+        result.Succeeded.ShouldBeTrue(result.Detail);
+
+        var words = await WordsOfAsync(repository, run, position, result);
+
+        words.ShouldContain("FIRST-RUN-WORDS", Case.Sensitive);
+        words.ShouldNotContain("SECOND-RUN-WORDS", Case.Sensitive);
+    }
+
+    [Theory]
+    [InlineData(SecondAskMode.Check)]
+    [InlineData(SecondAskMode.Review)]
+    [InlineData(SecondAskMode.LoopReview)]
+    public async Task RunAsync_PressesNothingOnTheSecondAskEither_FailsAfterTwoRequests(SecondAskMode mode)
+    {
+        using var repository = new SeededRepository();
+
+        var agent = mode switch
+        {
+            SecondAskMode.Check => ScriptedAgent.AskedAgain(
+                AgentStepRunnerBuilder.Buttons, [], firstPresses: [FailurePress("ReaderTests.Buffers")]),
+            SecondAskMode.LoopReview => ScriptedAgent.AskedAgain(
+                AgentStepRunnerBuilder.Buttons, [], firstPresses: [FindingPress()]),
+            _ => ScriptedAgent.AskedAgain(AgentStepRunnerBuilder.Buttons, []),
+        };
+
+        var (result, expected) = mode switch
+        {
+            SecondAskMode.Check => (await Run(repository, agent, RunStepKind.Check), "the check finished without pressing its answer"),
+            SecondAskMode.Review => (
+                await RunAt(repository, agent, PlainReviewRun(repository), 0),
+                "the reviewer finished without giving a verdict"),
+            _ => (
+                await RunAt(repository, agent, LoopReviewRun(repository), 0),
+                "the reviewer finished without giving a verdict"),
+        };
+
+        result.Succeeded.ShouldBeFalse();
+        result.CheckVerdict.ShouldBeNull();
+        result.Verdict.ShouldBeNull();
+        result.Findings.ShouldBeNull();
+        result.Detail.ShouldContain(expected, Case.Sensitive);
+        result.Detail.ShouldNotContain(SecondAskSaid, Case.Sensitive);
+        agent.Requests.Count.ShouldBe(2);
+    }
+
+    [Fact]
+    public async Task RunAsync_CheckPressesThenEndsFailedOrTimedOutOnTheSecondAsk_StaysFailed()
+    {
+        using var repository = new SeededRepository();
+
+        foreach (var ending in new[] { AgentOutcome.Failed, AgentOutcome.TimedOut })
+        {
+            var agent = ScriptedAgent.AskedAgain(
+                AgentStepRunnerBuilder.Buttons, [CheckPress("PASS")], secondOutcome: ending);
+            var result = await Run(repository, agent, RunStepKind.Check);
+
+            result.Succeeded.ShouldBeFalse(ending.ToString());
+            result.CheckVerdict.ShouldBeNull(ending.ToString());
+            result.Outcome.ShouldBe(ending);
+            result.Detail.ShouldNotContain(SecondAskSaid, Case.Sensitive);
+            result.Detail.ShouldNotContain("First words", Case.Sensitive);
+            agent.Requests.Count.ShouldBe(2, ending.ToString());
+        }
+    }
+
+    [Fact]
+    public async Task RunAsync_CheckPressedAFailureButNoAnswer_KeepsTheFailureWhenTheAnswerComesOnTheSecondAsk()
+    {
+        using var repository = new SeededRepository();
+
+        var agent = ScriptedAgent.AskedAgain(
+            AgentStepRunnerBuilder.Buttons,
+            [CheckPress("FAIL")],
+            firstPresses: [FailurePress("ReaderTests.Buffers")]);
+        var result = await Run(repository, agent, RunStepKind.Check);
+
+        result.Succeeded.ShouldBeFalse();
+        result.CheckVerdict.ShouldBe(CheckVerdict.Fail);
+
+        var kept = result.Findings.ShouldNotBeNull().Reports.ShouldHaveSingleItem();
+
+        kept.Failure.ShouldBe("ReaderTests.Buffers");
+        result.Detail.ShouldContain("ReaderTests.Buffers", Case.Sensitive);
+    }
+
+    [Theory]
+    [InlineData(RunStepKind.Check)]
+    [InlineData(RunStepKind.Review)]
+    public async Task RunAsync_EndsWithoutItsAnswerAndCannotBeAsked_IsNotAskedAgain(RunStepKind kind)
+    {
+        using var repository = new SeededRepository();
+
+        var endings = new (string Name, AgentOutcome Outcome, string? Session)[]
+        {
+            ("crashed", AgentOutcome.Failed, "session"),
+            ("timed out", AgentOutcome.TimedOut, "session"),
+            ("out of allowance", AgentOutcome.OutOfAllowance, "session"),
+            ("no session id", AgentOutcome.Succeeded, null),
+        };
+
+        foreach (var (name, outcome, session) in endings)
+        {
+            var agent = ScriptedAgent.Saying(kind == RunStepKind.Check ? "dotnet test" : "Must fix: none.", outcome, session);
+            var result = kind == RunStepKind.Check
+                ? await Run(repository, agent, RunStepKind.Check)
+                : await RunAt(repository, agent, AllKinds(repository), 3);
+
+            result.Succeeded.ShouldBeFalse(name);
+            agent.Requests.ShouldHaveSingleItem(name);
+        }
+    }
+
+    [Fact]
+    public async Task RunAsync_CheckCancelledAsItFinishes_IsNotAskedAgain()
+    {
+        using var repository = new SeededRepository();
+        using var cancel = new CancellationTokenSource();
+
+        var agent = new ScriptedAgent(_ =>
+        {
+            cancel.Cancel();
+
+            return Task.FromResult<IReadOnlyList<AgentEvent>>(
+                [new AgentRunFinished(AgentOutcome.Succeeded, "dotnet test", TimeSpan.FromSeconds(2), 3, 0.1m, "session")]);
+        });
+
+        var run = RunBuilder.Usual().InDirectory(repository.Path).OnBranch(RunBranch).Build();
+        var position = run.Steps.ToList().FindIndex(step => step.Kind == RunStepKind.Check);
+        var result = await RunAt(repository, agent, run, position, cancel.Token);
+
+        result.Succeeded.ShouldBeFalse();
+        agent.Requests.ShouldHaveSingleItem();
+    }
+
+    [Fact]
+    public async Task RunAsync_PlanEditOrFixThatPressesNothing_IsNeverAskedAgain()
+    {
+        using var repository = new SeededRepository();
+
+        var planner = ScriptedAgent.Saying("1. Read the card.\nAssumptions: none");
+        (await Run(repository, planner, RunStepKind.Plan)).Succeeded.ShouldBeTrue();
+        planner.Requests.ShouldHaveSingleItem().ButtonsAddress.ShouldBeNull();
+
+        var editor = ScriptedAgent.Saying("I changed it.");
+        (await Run(repository, editor, RunStepKind.Edit)).Succeeded.ShouldBeFalse();
+        editor.Requests.ShouldHaveSingleItem().ButtonsAddress.ShouldBeNull();
+
+        using var fixRepository = new SeededRepository();
+        var run = RunBuilder.WithSteps(
+                StepBuilder.Prepare(),
+                StepBuilder.Plan(),
+                StepBuilder.Edit(),
+                StepBuilder.Review(),
+                StepBuilder.Edit(),
+                StepBuilder.Check(),
+                StepBuilder.Land())
+            .InDirectory(fixRepository.Path)
+            .OnBranch(RunBranch)
+            .Build();
+
+        var before = await BeforeTheFixSeededAsync(fixRepository, run);
+        var fixer = ScriptedAgent.Saying("Nothing to fix.");
+        var fixedResult = await RunAt(fixRepository, fixer, before, 4);
+
+        fixedResult.Detail.ShouldNotContain(SecondAskSaid, Case.Sensitive);
+        fixer.Requests.ShouldHaveSingleItem();
+    }
+
+    [Fact]
+    public async Task RunAsync_CheckAskedAgain_RecordsOneCostWithTheSumOfBothRuns()
+    {
+        using var repository = new SeededRepository();
+
+        var costs = new PretendStepCosts();
+        var run = RunBuilder.Usual().InDirectory(repository.Path).OnBranch(RunBranch).Build();
+        var position = run.Steps.ToList().FindIndex(step => step.Kind == RunStepKind.Check);
+
+        var agent = ScriptedAgent.AskedAgain(AgentStepRunnerBuilder.Buttons, [CheckPress("PASS")]);
+        var result = await new AgentStepRunnerBuilder(new TestAgentRegistry(agent), repository.Commits)
+            .WithCosts(costs)
+            .WithDiagnostics(Options.Create(new DiagnosticsOptions { RecordRunActivity = true }))
+            .Build()
+            .RunAsync(run, position, Brief);
+
+        result.Succeeded.ShouldBeTrue(result.Detail);
+
+        var cost = costs.Recorded.ShouldHaveSingleItem();
+
+        cost.Duration.ShouldBe(TimeSpan.FromSeconds(3));
+        cost.Turns.ShouldBe(5);
+        cost.SizeInDollars.ShouldBe(0.15m);
+        cost.Outcome.ShouldBe(AgentOutcome.Succeeded);
+    }
+
+    [Fact]
+    public async Task RunAsync_CheckAskedAgain_PublishesBothRunsUnderTheSameStep()
+    {
+        using var repository = new SeededRepository();
+        var hub = new RunEventHub();
+        var run = RunBuilder.Usual().InDirectory(repository.Path).OnBranch(RunBranch).Build();
+        var position = run.Steps.ToList().FindIndex(step => step.Kind == RunStepKind.Check);
+
+        var agent = ScriptedAgent.AskedAgain(AgentStepRunnerBuilder.Buttons, [CheckPress("PASS")]);
+
+        await new AgentStepRunnerBuilder(new TestAgentRegistry(agent), repository.Commits)
+            .WithEvents(hub)
+            .Build()
+            .RunAsync(run, position, Brief);
+
+        hub.Close(run.Id);
+
+        var published = new List<RunPublishedEvent>();
+
+        await foreach (var next in hub.WatchAsync(run.Id))
+        {
+            published.Add(next);
+        }
+
+        var finished = published.Where(e => e.Event is AgentRunFinished).ToList();
+
+        finished.Count.ShouldBe(2);
+        finished.ShouldAllBe(e => e.Step == "Check" && e.Position == position);
+    }
+
+    [Fact]
+    public async Task RunAsync_CheckAskedAgain_LogsTheAskAndHowItEnded()
+    {
+        using var repository = new SeededRepository();
+        var run = RunBuilder.Usual().InDirectory(repository.Path).OnBranch(RunBranch).Build();
+        var position = run.Steps.ToList().FindIndex(step => step.Kind == RunStepKind.Check);
+
+        run = run.WithStep(position, step => step with { Model = "model-x" });
+
+        async Task<(string Asking, string Answer)> LogOfAsync(IReadOnlyList<(string Name, object Arguments)> secondPresses)
+        {
+            var factory = new RecordingLoggerFactory();
+
+            await new AgentStepRunnerBuilder(
+                    new TestAgentRegistry(ScriptedAgent.AskedAgain(AgentStepRunnerBuilder.Buttons, secondPresses)),
+                    repository.Commits)
+                .WithLogger(factory.CreateLogger<AgentStepRunner>())
+                .WithLoggerFactory(factory)
+                .Build()
+                .RunAsync(run, position, Brief);
+
+            var lines = factory.EntriesOf<AgentStepRunner>().Select(entry => entry.Message).ToList();
+
+            return (
+                lines.Where(line => line.Contains("asking once more", StringComparison.Ordinal)).ToList().ShouldHaveSingleItem(),
+                lines.Where(line => line.Contains("the second ask", StringComparison.Ordinal)).ToList().ShouldHaveSingleItem());
+        }
+
+        var answered = await LogOfAsync([CheckPress("PASS")]);
+        var unanswered = await LogOfAsync([]);
+
+        foreach (var line in new[] { answered.Asking, answered.Answer, unanswered.Asking, unanswered.Answer })
+        {
+            line.ShouldContain(run.Id, Case.Sensitive);
+            line.ShouldContain("model-x", Case.Sensitive);
+        }
+
+        answered.Answer.ShouldContain("was answered", Case.Sensitive);
+        unanswered.Answer.ShouldContain("was not answered", Case.Sensitive);
+    }
+
+    [Fact]
+    public async Task RunAsync_ReviewPressesOnTheSecondAsk_EndsWithItsVerdictAndSaysSo()
+    {
+        using var repository = new SeededRepository();
+
+        foreach (var (press, verdict) in new[] { ("PASS", ReviewVerdict.Pass), ("MINOR", ReviewVerdict.Minor), ("REVISE", ReviewVerdict.Revise) })
+        {
+            var agent = ScriptedAgent.AskedAgain(AgentStepRunnerBuilder.Buttons, [VerdictPress(press)]);
+            var result = await RunAt(repository, agent, PlainReviewRun(repository), 0);
+
+            result.Succeeded.ShouldBeTrue(result.Detail);
+            result.Verdict.ShouldBe(verdict);
+            result.Detail.ShouldContain($"Reviewed the change in 3s: {press}. {SecondAskSaid}", Case.Sensitive);
+
+            agent.Requests.Count.ShouldBe(2);
+            agent.Requests[1].ResumeSessionId.ShouldBe("session");
+            agent.Requests[1].ButtonsAddress.ShouldBe(agent.Requests[0].ButtonsAddress);
+            agent.Requests[1].Timeout.ShouldBe(TimeSpan.FromMinutes(10));
+            agent.Requests[1].Prompt.ShouldBe(AgentPrompts.AnswerMissing(RunStepKind.Review, findingButtons: false));
+            result.SessionId.ShouldBe("session");
+        }
+    }
+
+    [Fact]
+    public async Task RunAsync_ReviewAskedAgain_SendsTheSamePointOnBothLaunches()
+    {
+        using var repository = new SeededRepository();
+
+        var agent = ScriptedAgent.AskedAgain(AgentStepRunnerBuilder.Buttons, [VerdictPress("PASS")]);
+        var plain = PlainReviewRun(repository);
+        var run = plain with { Steps = [plain.Steps[0] with { CompactAt = 200_000 }] };
+
+        var result = await RunAt(repository, agent, run, 0);
+
+        result.Succeeded.ShouldBeTrue(result.Detail);
+        agent.Requests.Count.ShouldBe(2);
+        agent.Requests[0].CompactAt.ShouldBe(200_000);
+        agent.Requests[1].CompactAt.ShouldBe(200_000);
+    }
+
+    [Fact]
+    public async Task RunAsync_ReviewTheLoopOwns_FindingsWithoutAVerdictAreNotTheAnswer()
+    {
+        using var repository = new SeededRepository();
+
+        var agent = ScriptedAgent.AskedAgain(
+            AgentStepRunnerBuilder.Buttons,
+            [VerdictPress("REVISE")],
+            firstPresses: [FindingPress()]);
+        var result = await RunAt(repository, agent, LoopReviewRun(repository), 0);
+
+        result.Succeeded.ShouldBeTrue(result.Detail);
+        result.Verdict.ShouldBe(ReviewVerdict.Revise);
+        result.Detail.ShouldContain($"REVISE. {SecondAskSaid}", Case.Sensitive);
+        result.Findings.ShouldNotBeNull().Reports.ShouldHaveSingleItem().Bucket.ShouldBe(FindingBucket.MustFix);
+
+        agent.Requests.Count.ShouldBe(2);
+        agent.Requests[1].ResumeSessionId.ShouldBe("session");
+        agent.Requests[1].Prompt.ShouldBe(AgentPrompts.AnswerMissing(RunStepKind.Review, findingButtons: true));
+    }
+
+    [Fact]
+    public async Task RunAsync_ReviewPressedBeforeItEnded_IsNotAskedAgain()
+    {
+        using var repository = new SeededRepository();
+
+        var agent = ScriptedAgent.Reviewing(AgentStepRunnerBuilder.Buttons, "PASS", "Must fix: none.");
+        var result = await RunAt(repository, agent, AllKinds(repository), 3);
+
+        result.Succeeded.ShouldBeTrue(result.Detail);
+        result.Detail.ShouldNotContain(SecondAskSaid, Case.Sensitive);
+        agent.Requests.ShouldHaveSingleItem();
+    }
+}

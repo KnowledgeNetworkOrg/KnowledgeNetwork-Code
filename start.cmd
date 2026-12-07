@@ -42,9 +42,9 @@ rem ---------------------------------------------------------------------------
 setlocal
 cd /d "%~dp0"
 
-set "ENGINE=src\backend\KnowledgeNetwork.Api"
+set "ENGINE=src\backend\KnowledgeNetworkCode.Api"
 set "OUTPUT=%CD%\%ENGINE%\bin\Debug\net10.0"
-set "EXE=%OUTPUT%\KnowledgeNetwork.Api.exe"
+set "EXE=%OUTPUT%\KnowledgeNetworkCode.Api.exe"
 
 rem  The address is stated rather than left to a default, because the page
 rem  server forwards to exactly this one and the engine only accepts calls from
@@ -141,7 +141,7 @@ echo.
 echo A copy of this tool is already running, but it is serving no board - most
 echo often one that was started and has since stopped.
 echo.
-echo Close that window - or stop KnowledgeNetwork.Api in Task Manager - and start again.
+echo Close that window - or stop KnowledgeNetworkCode.Api in Task Manager - and start again.
 goto :failed
 
 rem  Holding the address and not talking at all: a copy that has hung, or some
@@ -194,7 +194,7 @@ echo.
 echo The engine could not be rebuilt, because a copy of it is still running and
 echo Windows does not let the compiler overwrite a program that is in use.
 echo.
-echo Close the tool's window - or stop KnowledgeNetwork.Api in Task Manager - and
+echo Close the tool's window - or stop KnowledgeNetworkCode.Api in Task Manager - and
 echo start again. Nothing is wrong with the code.
 goto :failed
 

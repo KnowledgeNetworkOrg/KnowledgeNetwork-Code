@@ -102,7 +102,7 @@ if ([string]::IsNullOrEmpty($repoRoot)) {
     $repoRoot = (Get-Location).Path
 }
 
-$project = Join-Path $PSScriptRoot 'KnowledgeNetwork.Orchestration.IntegrationTests\KnowledgeNetwork.Orchestration.IntegrationTests.csproj'
+$project = Join-Path $PSScriptRoot 'KnowledgeNetworkCode.Orchestration.IntegrationTests\KnowledgeNetworkCode.Orchestration.IntegrationTests.csproj'
 
 function Format-Number([double]$value, [int]$digits) {
     return $value.ToString('F' + $digits, $invariant)

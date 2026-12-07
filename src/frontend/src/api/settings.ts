@@ -1,7 +1,7 @@
 /**
  * Settings, as the API serves them.
  *
- * These types mirror the C# in KnowledgeNetwork.Orchestration.Settings.
+ * These types mirror the C# in KnowledgeNetworkCode.Orchestration.Settings.
  */
 import { request, putJson } from './http'
 import type { ValueSource } from './runs'

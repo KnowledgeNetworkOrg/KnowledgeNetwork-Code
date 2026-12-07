@@ -5,7 +5,7 @@ kept and names the minimum. This decides the *shape*: what things exist, which o
 how the rows relate, and how the layout grows when the flow changes — which the owner expects
 it to, within weeks. It was built as issues #68 and #69; where this design and the code disagree, the code wins.
 
-The code this stores is `src/backend/KnowledgeNetwork.Orchestration/Runs/RunModel/RunModels.cs`, and
+The code this stores is `src/backend/KnowledgeNetworkCode.Orchestration/Runs/RunModel/RunModels.cs`, and
 the store itself is `Runs/Storage/SqliteRunStore.cs`. The in-memory store this replaced, `RunStore.cs`,
 was deleted when #69 merged on 2026-09-14; what survives of it is the step-editing helpers, now
 in `RunEdits.cs`.
@@ -392,7 +392,7 @@ knows about, including the two from 2026-09-10, are #41's sweep and stay there.
 
 The short version of what an implementing session needs beyond the above.
 
-- Packages, both in `KnowledgeNetwork.Orchestration.csproj`: `Microsoft.Data.Sqlite` (10.0
+- Packages, both in `KnowledgeNetworkCode.Orchestration.csproj`: `Microsoft.Data.Sqlite` (10.0
   line, matching the `Microsoft.Extensions.*` references) and `Dapper` (2.1 line). Pin the
   current stable at build time.
 - The store is `SqliteRunStore` in `Runs/`; the in-memory `RunStore` goes; the interface and
@@ -452,7 +452,7 @@ workflow is rows, not shape, and was never a reason for it.
   and asserts it contains `"Prepare"` and `"Succeeded"` — the vocabulary contract, tested. The
   restart visit and the discard fallback each get a test on the coordinator.
 - The owner's own tool window may be running; a build failing with "The file is locked by:
-  KnowledgeNetwork.Api" is that, not the code. The two tests that launch a real agent stay off.
+  KnowledgeNetworkCode.Api" is that, not the code. The two tests that launch a real agent stay off.
 
 **Done when:** stop the tool with one finished run and one mid-step; start it again; both are
 on the board, the finished one exactly as it was with its pull request link, the interrupted one

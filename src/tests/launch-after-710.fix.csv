@@ -7,10 +7,10 @@
 # other programs: only programs other than git started through the git runner; programs a test starts through its own process runner are not counted.
 # filter: FullyQualifiedName~AgentStepRunnerRunAsyncFixTests
 class,tests,git_launches,launches_per_test,other_programs,quiet_seconds
-KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncFixTests,8,74,9.25,0,9.9
+KnowledgeNetworkCode.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncFixTests,8,74,9.25,0,9.9
 TOTAL,8,74,9.25,0,9.9
 # unattributed git launches: 2
 # costliest tests:
-# 29  KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncFixTests.RunAsync_FixAfterCheckWritesAFlagLine_RaisesNoFlag
-# 28  KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncFixTests.RunAsync_FixChangesNoFiles_SucceedsWithNothingToFix
-# 17  KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncFixTests.RunAsync_CheckFailsWithTheLoopUnused_CommitsItsRecordAsFixRequested
+# 29  KnowledgeNetworkCode.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncFixTests.RunAsync_FixAfterCheckWritesAFlagLine_RaisesNoFlag
+# 28  KnowledgeNetworkCode.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncFixTests.RunAsync_FixChangesNoFiles_SucceedsWithNothingToFix
+# 17  KnowledgeNetworkCode.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncFixTests.RunAsync_CheckFailsWithTheLoopUnused_CommitsItsRecordAsFixRequested

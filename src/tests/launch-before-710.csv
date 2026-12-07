@@ -7,10 +7,10 @@
 # other programs: only programs other than git started through the git runner; programs a test starts through its own process runner are not counted.
 # source: the six rows below are the six classes' rows in launch-after-656.csv, measured on 2026-10-27. The six were not re-measured at the card's base before this change; the card counts asked-again as 477 where this measurement says 493, so its total is 1,880 against this 1,896.
 class,tests,git_launches,launches_per_test,other_programs,quiet_seconds
-KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncAskedAgainTests,20,493,24.65,0,72.4
-KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncFixTests,9,420,46.67,0,47.2
-KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncCheckTests,15,299,19.93,0,43.0
-KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncSecondReviewerTests,3,266,88.67,0,29.9
-KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncSessionTests,14,213,15.21,0,24.6
-KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.PersonStepRunnerTests,14,205,14.64,0,25.9
+KnowledgeNetworkCode.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncAskedAgainTests,20,493,24.65,0,72.4
+KnowledgeNetworkCode.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncFixTests,9,420,46.67,0,47.2
+KnowledgeNetworkCode.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncCheckTests,15,299,19.93,0,43.0
+KnowledgeNetworkCode.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncSecondReviewerTests,3,266,88.67,0,29.9
+KnowledgeNetworkCode.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncSessionTests,14,213,15.21,0,24.6
+KnowledgeNetworkCode.Orchestration.IntegrationTests.Runs.StepRunning.PersonStepRunnerTests,14,205,14.64,0,25.9
 TOTAL,75,1896,25.28,0,263.0

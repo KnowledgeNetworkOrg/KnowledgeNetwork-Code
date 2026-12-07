@@ -10,33 +10,33 @@
 # unattributed git launches: 327
 # verbs: the git program each launch started, read from git's own trace; a program git starts for itself appears under its own verb, and (unknown) means the trace named no verb this script could read.
 class,test,launches,verbs
-KnowledgeNetwork.Orchestration.IntegrationTests.Runs.BranchRecord.LockedFilesGuardTests,RestoreAllowedAsync_AMergedAllowedVersionWithTheAllowMode_IsWrittenAndStaged,32,cat-file:8 hash-object:8 ls-tree:6 merge-base:4 merge-file:2 checkout-index:1 diff:1 ls-files:1 update-index:1
-KnowledgeNetwork.Orchestration.IntegrationTests.Runs.BranchRecord.LockedFilesGuardTests,UnallowedAsync_AllowedFileLeftAsAllowed_IsNotHeldAndChangedAgainIs,16,ls-tree:10 cat-file:4 diff:2
-KnowledgeNetwork.Orchestration.IntegrationTests.Runs.BranchRecord.LockedFilesGuardTests,AllowedVersionAsync_ANewerBaseMadeTheFileExecutable_KeepsTheBasesModeInTheMergedVersion,15,cat-file:5 hash-object:4 ls-tree:3 merge-base:2 merge-file:1
-KnowledgeNetwork.Orchestration.IntegrationTests.Runs.BranchRecord.LockedFilesGuardTests,AllowedVersionAsync_NewerBaseChangedElsewhere_KeepsTheAllowedChange,15,cat-file:5 hash-object:4 ls-tree:3 merge-base:2 merge-file:1
-KnowledgeNetwork.Orchestration.IntegrationTests.Runs.BranchRecord.LockedFilesGuardTests,AllowedVersionAsync_AllowedChangeDoesNotApply_IsTheNewerBaseAndSaysSo,14,cat-file:5 hash-object:3 ls-tree:3 merge-base:2 merge-file:1
-KnowledgeNetwork.Orchestration.IntegrationTests.Runs.BranchRecord.LockedFilesGuardTests,AllowedVersionAsync_AllowedFileWithAByteOrderMark_StaysAllowed,12,ls-tree:8 cat-file:3 diff:1
-KnowledgeNetwork.Orchestration.IntegrationTests.Runs.BranchRecord.LockedFilesGuardTests,RestoreAllowedAsync_AFileThatIsNotUtf8Text_ComesBackByteForByte,12,ls-tree:5 cat-file:2 diff:2 add:1 commit:1 restore:1
-KnowledgeNetwork.Orchestration.IntegrationTests.Runs.BranchRecord.LockedFilesGuardTests,UnallowedAsync_AnAllowedChangeToTheModeAlone_IsNotHeldAgain,12,ls-tree:8 cat-file:3 diff:1
-KnowledgeNetwork.Orchestration.IntegrationTests.Runs.BranchRecord.LockedFilesGuardTests,UnallowedAsync_AnAllowWhoseCommitIsGone_NoLongerAppliesAndTheFileIsAskedAgain,9,cat-file:4 ls-tree:4 diff:1
-KnowledgeNetwork.Orchestration.IntegrationTests.Runs.BranchRecord.LockedFilesGuardTests,AllowedVersionAsync_AfterAnAllow_IsTheContentAtTheAnswer,5,ls-tree:3 cat-file:2
-KnowledgeNetwork.Orchestration.IntegrationTests.Runs.BranchRecord.LockedFilesGuardTests,HeldByAsync_CommitWithHeldTrailers_ReadsEachPath,5,add:1 commit:1 interpret-trailers:1 log:1 rev-parse:1
-KnowledgeNetwork.Orchestration.IntegrationTests.Runs.BranchRecord.LockedFilesGuardTests,RestoreAllowedAsync_MixedFiles_WritesOrRemovesThem,5,ls-tree:2 diff:1 restore:1 rm:1
-KnowledgeNetwork.Orchestration.IntegrationTests.Runs.BranchRecord.LockedFilesGuardTests,UnallowedAsync_AChangeToALockedFilesModeAlone_IsHeld,5,ls-tree:3 cat-file:1 diff:1
-KnowledgeNetwork.Orchestration.IntegrationTests.Runs.BranchRecord.LockedFilesGuardTests,UnallowedAsync_AFileThatDiffersOnlyWhereTextDecodingHidesIt_IsHeld,5,ls-tree:3 cat-file:1 diff:1
-KnowledgeNetwork.Orchestration.IntegrationTests.Runs.BranchRecord.LockedFilesGuardTests,UnallowedAsync_BaseMergeBroughtALockedFileIn_IsNotHeld,5,merge-base:2 cat-file:1 diff:1 ls-tree:1
-KnowledgeNetwork.Orchestration.IntegrationTests.Runs.BranchRecord.LockedFilesGuardTests,UnallowedAsync_LockedFileChangedByAnyCommit_IsHeld,5,ls-tree:3 cat-file:1 diff:1
-KnowledgeNetwork.Orchestration.IntegrationTests.Runs.BranchRecord.LockedFilesGuardTests,HeldAsync_BaseMergeBringsLockedFilesInCleanly_HoldsNothing,4,cat-file:1 diff:1 ls-tree:1 status:1
-KnowledgeNetwork.Orchestration.IntegrationTests.Runs.BranchRecord.LockedFilesGuardTests,HeldAsync_FileTheCardNames_KeepsIt,4,cat-file:1 diff:1 ls-tree:1 status:1
-KnowledgeNetwork.Orchestration.IntegrationTests.Runs.BranchRecord.LockedFilesGuardTests,HeldAsync_ListItselfChanged_HoldsIt,4,cat-file:1 diff:1 ls-tree:1 status:1
-KnowledgeNetwork.Orchestration.IntegrationTests.Runs.BranchRecord.LockedFilesGuardTests,HeldAsync_LockedFileLeftInConflict_HoldsWhatTheAgentWrote,4,cat-file:1 diff:1 ls-tree:1 status:1
-KnowledgeNetwork.Orchestration.IntegrationTests.Runs.BranchRecord.LockedFilesGuardTests,HeldAsync_LockedFilesChangedAndAdded_HoldsThemAndNotTheRest,4,cat-file:1 diff:1 ls-tree:1 status:1
-KnowledgeNetwork.Orchestration.IntegrationTests.Runs.BranchRecord.LockedFilesGuardTests,RestoreAllowedAsync_AChangeToTheModeAlone_PutsTheAllowedModeBack,3,ls-files:1 ls-tree:1 restore:1
-KnowledgeNetwork.Orchestration.IntegrationTests.Runs.BranchRecord.LockedFilesGuardTests,RestoreAllowedAsync_FileAResolveLeftInConflict_KeepsTheBasesChange,3,ls-tree:1 merge-base:1 restore:1
-KnowledgeNetwork.Orchestration.IntegrationTests.Runs.BranchRecord.LockedFilesGuardTests,UnallowedAsync_FileNamedByTheCard_IsNotHeld,3,cat-file:1 diff:1 ls-tree:1
-KnowledgeNetwork.Orchestration.IntegrationTests.Runs.BranchRecord.LockedFilesGuardTests,AllowedVersionAsync_NoAllow_IsTheBasesVersion,2,cat-file:1 ls-tree:1
-KnowledgeNetwork.Orchestration.IntegrationTests.Runs.BranchRecord.LockedFilesGuardTests,HeldAsync_NoListInTheCommit_HoldsNothing,2,ls-tree:1 status:1
-KnowledgeNetwork.Orchestration.IntegrationTests.Runs.BranchRecord.LockedFilesGuardTests,PutBackAsync_ChangedAndAddedFiles_MatchTheParentAndStageIt,2,diff:1 restore:1
-KnowledgeNetwork.Orchestration.IntegrationTests.Runs.BranchRecord.LockedFilesGuardTests,AllowedVersionAsync_ABaseGitCannotFind_ThrowsInsteadOfSayingTheFileIsAbsent,1,ls-tree:1
-KnowledgeNetwork.Orchestration.IntegrationTests.Runs.BranchRecord.LockedFilesGuardTests,AllowedVersionAsync_AFileTheBaseLacks_IsAllowedToBeAbsent,1,ls-tree:1
-KnowledgeNetwork.Orchestration.IntegrationTests.Runs.BranchRecord.LockedFilesGuardTests,UnallowedAsync_ABaseGitCannotFind_ThrowsInsteadOfHoldingNothing,1,diff:1
+KnowledgeNetworkCode.Orchestration.IntegrationTests.Runs.BranchRecord.LockedFilesGuardTests,RestoreAllowedAsync_AMergedAllowedVersionWithTheAllowMode_IsWrittenAndStaged,32,cat-file:8 hash-object:8 ls-tree:6 merge-base:4 merge-file:2 checkout-index:1 diff:1 ls-files:1 update-index:1
+KnowledgeNetworkCode.Orchestration.IntegrationTests.Runs.BranchRecord.LockedFilesGuardTests,UnallowedAsync_AllowedFileLeftAsAllowed_IsNotHeldAndChangedAgainIs,16,ls-tree:10 cat-file:4 diff:2
+KnowledgeNetworkCode.Orchestration.IntegrationTests.Runs.BranchRecord.LockedFilesGuardTests,AllowedVersionAsync_ANewerBaseMadeTheFileExecutable_KeepsTheBasesModeInTheMergedVersion,15,cat-file:5 hash-object:4 ls-tree:3 merge-base:2 merge-file:1
+KnowledgeNetworkCode.Orchestration.IntegrationTests.Runs.BranchRecord.LockedFilesGuardTests,AllowedVersionAsync_NewerBaseChangedElsewhere_KeepsTheAllowedChange,15,cat-file:5 hash-object:4 ls-tree:3 merge-base:2 merge-file:1
+KnowledgeNetworkCode.Orchestration.IntegrationTests.Runs.BranchRecord.LockedFilesGuardTests,AllowedVersionAsync_AllowedChangeDoesNotApply_IsTheNewerBaseAndSaysSo,14,cat-file:5 hash-object:3 ls-tree:3 merge-base:2 merge-file:1
+KnowledgeNetworkCode.Orchestration.IntegrationTests.Runs.BranchRecord.LockedFilesGuardTests,AllowedVersionAsync_AllowedFileWithAByteOrderMark_StaysAllowed,12,ls-tree:8 cat-file:3 diff:1
+KnowledgeNetworkCode.Orchestration.IntegrationTests.Runs.BranchRecord.LockedFilesGuardTests,RestoreAllowedAsync_AFileThatIsNotUtf8Text_ComesBackByteForByte,12,ls-tree:5 cat-file:2 diff:2 add:1 commit:1 restore:1
+KnowledgeNetworkCode.Orchestration.IntegrationTests.Runs.BranchRecord.LockedFilesGuardTests,UnallowedAsync_AnAllowedChangeToTheModeAlone_IsNotHeldAgain,12,ls-tree:8 cat-file:3 diff:1
+KnowledgeNetworkCode.Orchestration.IntegrationTests.Runs.BranchRecord.LockedFilesGuardTests,UnallowedAsync_AnAllowWhoseCommitIsGone_NoLongerAppliesAndTheFileIsAskedAgain,9,cat-file:4 ls-tree:4 diff:1
+KnowledgeNetworkCode.Orchestration.IntegrationTests.Runs.BranchRecord.LockedFilesGuardTests,AllowedVersionAsync_AfterAnAllow_IsTheContentAtTheAnswer,5,ls-tree:3 cat-file:2
+KnowledgeNetworkCode.Orchestration.IntegrationTests.Runs.BranchRecord.LockedFilesGuardTests,HeldByAsync_CommitWithHeldTrailers_ReadsEachPath,5,add:1 commit:1 interpret-trailers:1 log:1 rev-parse:1
+KnowledgeNetworkCode.Orchestration.IntegrationTests.Runs.BranchRecord.LockedFilesGuardTests,RestoreAllowedAsync_MixedFiles_WritesOrRemovesThem,5,ls-tree:2 diff:1 restore:1 rm:1
+KnowledgeNetworkCode.Orchestration.IntegrationTests.Runs.BranchRecord.LockedFilesGuardTests,UnallowedAsync_AChangeToALockedFilesModeAlone_IsHeld,5,ls-tree:3 cat-file:1 diff:1
+KnowledgeNetworkCode.Orchestration.IntegrationTests.Runs.BranchRecord.LockedFilesGuardTests,UnallowedAsync_AFileThatDiffersOnlyWhereTextDecodingHidesIt_IsHeld,5,ls-tree:3 cat-file:1 diff:1
+KnowledgeNetworkCode.Orchestration.IntegrationTests.Runs.BranchRecord.LockedFilesGuardTests,UnallowedAsync_BaseMergeBroughtALockedFileIn_IsNotHeld,5,merge-base:2 cat-file:1 diff:1 ls-tree:1
+KnowledgeNetworkCode.Orchestration.IntegrationTests.Runs.BranchRecord.LockedFilesGuardTests,UnallowedAsync_LockedFileChangedByAnyCommit_IsHeld,5,ls-tree:3 cat-file:1 diff:1
+KnowledgeNetworkCode.Orchestration.IntegrationTests.Runs.BranchRecord.LockedFilesGuardTests,HeldAsync_BaseMergeBringsLockedFilesInCleanly_HoldsNothing,4,cat-file:1 diff:1 ls-tree:1 status:1
+KnowledgeNetworkCode.Orchestration.IntegrationTests.Runs.BranchRecord.LockedFilesGuardTests,HeldAsync_FileTheCardNames_KeepsIt,4,cat-file:1 diff:1 ls-tree:1 status:1
+KnowledgeNetworkCode.Orchestration.IntegrationTests.Runs.BranchRecord.LockedFilesGuardTests,HeldAsync_ListItselfChanged_HoldsIt,4,cat-file:1 diff:1 ls-tree:1 status:1
+KnowledgeNetworkCode.Orchestration.IntegrationTests.Runs.BranchRecord.LockedFilesGuardTests,HeldAsync_LockedFileLeftInConflict_HoldsWhatTheAgentWrote,4,cat-file:1 diff:1 ls-tree:1 status:1
+KnowledgeNetworkCode.Orchestration.IntegrationTests.Runs.BranchRecord.LockedFilesGuardTests,HeldAsync_LockedFilesChangedAndAdded_HoldsThemAndNotTheRest,4,cat-file:1 diff:1 ls-tree:1 status:1
+KnowledgeNetworkCode.Orchestration.IntegrationTests.Runs.BranchRecord.LockedFilesGuardTests,RestoreAllowedAsync_AChangeToTheModeAlone_PutsTheAllowedModeBack,3,ls-files:1 ls-tree:1 restore:1
+KnowledgeNetworkCode.Orchestration.IntegrationTests.Runs.BranchRecord.LockedFilesGuardTests,RestoreAllowedAsync_FileAResolveLeftInConflict_KeepsTheBasesChange,3,ls-tree:1 merge-base:1 restore:1
+KnowledgeNetworkCode.Orchestration.IntegrationTests.Runs.BranchRecord.LockedFilesGuardTests,UnallowedAsync_FileNamedByTheCard_IsNotHeld,3,cat-file:1 diff:1 ls-tree:1
+KnowledgeNetworkCode.Orchestration.IntegrationTests.Runs.BranchRecord.LockedFilesGuardTests,AllowedVersionAsync_NoAllow_IsTheBasesVersion,2,cat-file:1 ls-tree:1
+KnowledgeNetworkCode.Orchestration.IntegrationTests.Runs.BranchRecord.LockedFilesGuardTests,HeldAsync_NoListInTheCommit_HoldsNothing,2,ls-tree:1 status:1
+KnowledgeNetworkCode.Orchestration.IntegrationTests.Runs.BranchRecord.LockedFilesGuardTests,PutBackAsync_ChangedAndAddedFiles_MatchTheParentAndStageIt,2,diff:1 restore:1
+KnowledgeNetworkCode.Orchestration.IntegrationTests.Runs.BranchRecord.LockedFilesGuardTests,AllowedVersionAsync_ABaseGitCannotFind_ThrowsInsteadOfSayingTheFileIsAbsent,1,ls-tree:1
+KnowledgeNetworkCode.Orchestration.IntegrationTests.Runs.BranchRecord.LockedFilesGuardTests,AllowedVersionAsync_AFileTheBaseLacks_IsAllowedToBeAbsent,1,ls-tree:1
+KnowledgeNetworkCode.Orchestration.IntegrationTests.Runs.BranchRecord.LockedFilesGuardTests,UnallowedAsync_ABaseGitCannotFind_ThrowsInsteadOfHoldingNothing,1,diff:1

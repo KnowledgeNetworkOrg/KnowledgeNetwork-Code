@@ -1,7 +1,7 @@
 /**
  * The kanban board, as the API serves it.
  *
- * These types mirror the C# records in KnowledgeNetwork.Orchestration. They are a projection of
+ * These types mirror the C# records in KnowledgeNetworkCode.Orchestration. They are a projection of
  * a GitHub project board: every card is an issue, pull request or draft item that GitHub already
  * owns.
  */

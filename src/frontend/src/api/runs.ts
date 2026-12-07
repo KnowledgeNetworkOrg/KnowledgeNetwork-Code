@@ -4,7 +4,7 @@
  * A run is one attempt at one card on this machine. It is execution history and emphatically not
  * task state.
  *
- * These types mirror the C# records in KnowledgeNetwork.Orchestration.Runs.
+ * These types mirror the C# records in KnowledgeNetworkCode.Orchestration.Runs.
  */
 import { request, postJson, ApiError } from './http'
 

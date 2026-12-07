@@ -1,0 +1,62 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Integration tests: pieces of the tool working together for real. Commits in a throwaway
+       repository, a real SQLite file, a stand-in program actually started, a real local port, or
+       a run walking its steps in the background. Its Support/ holds the helpers for those. -->
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+    <!-- The outer net on these tests; the file says why it is not the first one. -->
+    <RunSettingsFilePath>$(MSBuildProjectDirectory)\hang-limit.runsettings</RunSettingsFilePath>
+  </PropertyGroup>
+
+  <!-- xunit.v3.mtp-off, not xunit.v3: xunit.v3 4.x is the Microsoft Testing Platform build, which the
+       .NET 10 SDK's plain `dotnet test` refuses to run unless global.json opts in. -->
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Extensions.TimeProvider.Testing" Version="10.11.0" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.11.0" />
+    <PackageReference Include="NSubstitute" Version="6.2.0" />
+    <PackageReference Include="NSubstitute.Analyzers.CSharp" Version="1.0.17">
+      <PrivateAssets>all</PrivateAssets>
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+    </PackageReference>
+    <PackageReference Include="Shouldly" Version="4.3.0" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="4.0.1" />
+    <PackageReference Include="xunit.v3.mtp-off" Version="4.0.2" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\backend\KnowledgeNetworkCode.Api\KnowledgeNetworkCode.Api.csproj" />
+    <ProjectReference Include="..\..\backend\KnowledgeNetworkCode.Orchestration\KnowledgeNetworkCode.Orchestration.csproj" />
+    <ProjectReference Include="..\KnowledgeNetworkCode.Orchestration.TestSupport\KnowledgeNetworkCode.Orchestration.TestSupport.csproj" />
+  </ItemGroup>
+
+  <!-- Stand-in programs the tests launch. They are run, not compiled, so they travel as files. -->
+  <ItemGroup>
+    <None Include="StandIns\**\*.js" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <!-- Output of a test that left a folder behind is a diagnostic message, which the runner shows
+       only when this says so. -->
+  <ItemGroup>
+    <None Update="xunit.runner.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <!-- The helpers' namespaces, so no test file needs a using line for the folder it draws from. -->
+  <ItemGroup>
+    <Using Include="Xunit" />
+    <Using Include="KnowledgeNetworkCode.Orchestration.TestSupport.Builders" />
+    <Using Include="KnowledgeNetworkCode.Orchestration.TestSupport.Conditions" />
+    <Using Include="KnowledgeNetworkCode.Orchestration.TestSupport.Fakes" />
+    <Using Include="KnowledgeNetworkCode.Orchestration.TestSupport.Files" />
+    <Using Include="KnowledgeNetworkCode.Orchestration.IntegrationTests.Support.Builders" />
+    <Using Include="KnowledgeNetworkCode.Orchestration.IntegrationTests.Support.Conditions" />
+    <Using Include="KnowledgeNetworkCode.Orchestration.IntegrationTests.Support.Fakes" />
+    <Using Include="KnowledgeNetworkCode.Orchestration.IntegrationTests.Support.Files" />
+  </ItemGroup>
+
+</Project>

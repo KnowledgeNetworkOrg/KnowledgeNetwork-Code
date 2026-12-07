@@ -235,10 +235,10 @@ stopped the Checks of #583, #589, #609 and #612 for changes that never touched t
 
 **The decision.**
 
-- **Two test projects and a library.** `KnowledgeNetwork.Orchestration.UnitTests` checks one piece
-  with stand-ins around it; `KnowledgeNetwork.Orchestration.IntegrationTests` checks pieces working
+- **Two test projects and a library.** `KnowledgeNetworkCode.Orchestration.UnitTests` checks one piece
+  with stand-ins around it; `KnowledgeNetworkCode.Orchestration.IntegrationTests` checks pieces working
   together for real (real git, a real SQLite file, a started program, a real port, a run walking
-  in the background); `KnowledgeNetwork.Orchestration.TestSupport` holds the helpers both use.
+  in the background); `KnowledgeNetworkCode.Orchestration.TestSupport` holds the helpers both use.
   `CONTRIBUTING.md` says which a test is.
 - **The boundary keeps itself.** The helpers that touch the real world live only in the integration
   project, so a unit test that reaches for one does not compile.
@@ -377,7 +377,7 @@ waited rather than ending the run, and the waits still look again on writes and 
 anything else that never comes back, its setting unchanged in `hang-limit.runsettings`.
 
 **The 2026-10-24 addendum names the wrong home.** `TestWaits.StuckAfter` is in
-`KnowledgeNetwork.Orchestration.TestSupport/Conditions/TestWaits.cs`, which both test projects
+`KnowledgeNetworkCode.Orchestration.TestSupport/Conditions/TestWaits.cs`, which both test projects
 share, not in the integration project's `Support/Conditions/`. The rule that refuses a typed
 give-up time is in the unit project's `TestRulesTests`, which checks the integration project's
 files.

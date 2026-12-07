@@ -20,18 +20,18 @@ design-system/
 # The job that publishes main to the public repository, and its email check.
 .github/
 
-src/backend/KnowledgeNetwork.Orchestration/Runs/BranchRecord/LockedFiles.cs
-src/backend/KnowledgeNetwork.Orchestration/Runs/BranchRecord/LockedFilesGuard.cs
+src/backend/KnowledgeNetworkCode.Orchestration/Runs/BranchRecord/LockedFiles.cs
+src/backend/KnowledgeNetworkCode.Orchestration/Runs/BranchRecord/LockedFilesGuard.cs
 
 [named by the card]
 # Allowed when the card names the file, by its path or its name.
 start.cmd
 check-toolchain.ps1
 global.json
-src/backend/KnowledgeNetwork.Api/appsettings.json
-src/backend/KnowledgeNetwork.Orchestration/Runs/RunModel/LoopRules.cs
-src/backend/KnowledgeNetwork.Orchestration/Runs/StepMoves/StepMoveTable.cs
+src/backend/KnowledgeNetworkCode.Api/appsettings.json
+src/backend/KnowledgeNetworkCode.Orchestration/Runs/RunModel/LoopRules.cs
+src/backend/KnowledgeNetworkCode.Orchestration/Runs/StepMoves/StepMoveTable.cs
 
-src/backend/KnowledgeNetwork.Orchestration/Agents/AgentPrompts.cs
-src/backend/KnowledgeNetwork.Orchestration/Agents/ClaudeCodeHarness.cs
-src/backend/KnowledgeNetwork.Orchestration/Agents/OpencodeConfig.cs
+src/backend/KnowledgeNetworkCode.Orchestration/Agents/AgentPrompts.cs
+src/backend/KnowledgeNetworkCode.Orchestration/Agents/ClaudeCodeHarness.cs
+src/backend/KnowledgeNetworkCode.Orchestration/Agents/OpencodeConfig.cs

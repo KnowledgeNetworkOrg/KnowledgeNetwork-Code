@@ -75,14 +75,14 @@ public void Plan_CardHasNoBody_SaysNoDescription()
 The C# tests are two projects, each run on its own (decided 2026-10-23, #619; ADR-015's addendum
 of that date):
 
-- **`src/tests/KnowledgeNetwork.Orchestration.UnitTests`** checks one piece of the tool with
+- **`src/tests/KnowledgeNetworkCode.Orchestration.UnitTests`** checks one piece of the tool with
   stand-ins for everything around it: no real git, no real database file, no started program, no
   real network port, no run walking in the background. Plain files in a throwaway folder are
   allowed. The whole project runs in about a second.
-- **`src/tests/KnowledgeNetwork.Orchestration.IntegrationTests`** checks pieces working together
+- **`src/tests/KnowledgeNetworkCode.Orchestration.IntegrationTests`** checks pieces working together
   for real: commits in a throwaway repository, a real SQLite file, a stand-in program actually
   started, a real local port, or a run walking its steps in the background.
-- **`src/tests/KnowledgeNetwork.Orchestration.TestSupport`** is the library of helpers both use.
+- **`src/tests/KnowledgeNetworkCode.Orchestration.TestSupport`** is the library of helpers both use.
   It holds no test classes of its own. Two shared checks live there, each run by a test class in
   the test projects: `TestRules`, the written rules, and `StepCommitsContract`, the facts each
   project runs against its own step-commit store.
@@ -161,8 +161,8 @@ and with the machine — ports, temp folders, SQLite pools, git's own settings �
 
 - **Folders mirror the code.** A test file sits in the folder that mirrors the namespace of the
   class it tests (`Runs/`, `Agents/`…), and its own namespace is its project's followed by its
-  folder: `KnowledgeNetwork.Orchestration.UnitTests.Runs.RunModel.RunEditsTests` tests
-  `KnowledgeNetwork.Orchestration.Runs.RunModel.RunEdits`. A class in `KnowledgeNetwork.Orchestration`
+  folder: `KnowledgeNetworkCode.Orchestration.UnitTests.Runs.RunModel.RunEditsTests` tests
+  `KnowledgeNetworkCode.Orchestration.Runs.RunModel.RunEdits`. A class in `KnowledgeNetworkCode.Orchestration`
   itself, such as `Shortening`, has its tests at the top level too, as does the test of these
   rules, `TestRulesTests`.
 - **Every helper type sits in the folder named for its job,** unless it is nested in the one test

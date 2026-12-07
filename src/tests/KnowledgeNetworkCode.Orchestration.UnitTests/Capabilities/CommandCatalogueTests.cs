@@ -1,0 +1,129 @@
+using KnowledgeNetworkCode.Capabilities;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
+using NSubstitute;
+using Shouldly;
+
+namespace KnowledgeNetworkCode.Orchestration.UnitTests.Capabilities;
+
+public sealed class CommandCatalogueTests
+{
+    private static readonly Caller Caller = new("caller-1", "The caller");
+
+    public static TheoryData<IReadOnlyDictionary<string, string>, string> BadInputs { get; } = new()
+    {
+        { new Dictionary<string, string>(), "run" },
+        { new Dictionary<string, string> { ["run"] = "" }, "run" },
+        { new Dictionary<string, string> { ["run"] = "   " }, "run" },
+        { new Dictionary<string, string> { ["run"] = "abc", ["other"] = "x" }, "other" },
+    };
+
+    [Fact]
+    public void Commands_Always_ListsEveryCommandByName()
+    {
+        var catalogue = Catalogue(Fixed("zebra"), Fixed("alpha"));
+
+        catalogue.Commands.Select(command => command.Name).ShouldBe(new[] { "alpha", "zebra" });
+    }
+
+    [Fact]
+    public void Constructor_TwoCommandsWithOneName_Throws()
+    {
+        Should.Throw<ArgumentException>(() => Catalogue(Fixed("same"), Fixed("same")));
+    }
+
+    [Theory]
+    [InlineData("Upper")]
+    [InlineData("has-hyphen")]
+    [InlineData("1starts_with_a_digit")]
+    [InlineData("has space")]
+    [InlineData("_leading")]
+    [InlineData("")]
+    public void Constructor_NameNotLowerCaseWithUnderscores_Throws(string name)
+    {
+        Should.Throw<ArgumentException>(() => Catalogue(Fixed(name)));
+    }
+
+    [Fact]
+    public async Task RunAsync_KnownCommand_HandsItTheCallerAndTheInputs()
+    {
+        var command = Fixed("a_command", new CommandInput("run", "The run.", true));
+        var inputs = new Dictionary<string, string> { ["run"] = "abc" };
+
+        await Catalogue(command).RunAsync("a_command", inputs, Caller, CancellationToken.None);
+
+        await command.Received(1).RunAsync(
+            Arg.Is<CommandCall>(call => call.Caller == Caller && call.Inputs["run"] == "abc"),
+            CancellationToken.None);
+    }
+
+    [Fact]
+    public async Task RunAsync_UnknownName_RefusesAsNoSuchThing()
+    {
+        var answer = await Catalogue().RunAsync(
+            "missing", new Dictionary<string, string>(), Caller, CancellationToken.None);
+
+        answer.Facts.ShouldBeNull();
+        answer.Refusal.ShouldNotBeNull();
+        answer.Refusal!.Kind.ShouldBe(RefusalKind.NoSuchThing);
+    }
+
+    [Theory]
+    [MemberData(nameof(BadInputs))]
+    public async Task RunAsync_InputMissingBlankOrUnknown_RefusesAsWrongInputAndNamesIt(
+        IReadOnlyDictionary<string, string> inputs,
+        string named)
+    {
+        var answer = await Catalogue(Fixed("a_command", new CommandInput("run", "The run.", true)))
+            .RunAsync("a_command", inputs, Caller, CancellationToken.None);
+
+        answer.Facts.ShouldBeNull();
+        answer.Refusal.ShouldNotBeNull();
+        answer.Refusal!.Kind.ShouldBe(RefusalKind.WrongInput);
+        answer.Refusal.Sentence.ShouldContain(named);
+    }
+
+    [Fact]
+    public async Task RunAsync_CommandThrows_RefusesAsFailedAndLogsTheCommandAndTheCaller()
+    {
+        var logger = new RecordingLogger<CommandCatalogue>();
+
+        var answer = await new CommandCatalogue([new ThrowingCommand()], logger).RunAsync(
+            "goes_wrong", new Dictionary<string, string>(), Caller, CancellationToken.None);
+
+        answer.Facts.ShouldBeNull();
+        answer.Refusal.ShouldNotBeNull();
+        answer.Refusal!.Kind.ShouldBe(RefusalKind.Failed);
+        answer.Refusal.Sentence.ShouldBe("The tool went wrong while answering.");
+        logger.Entries.ShouldContain(entry =>
+            entry.Level == LogLevel.Error
+            && entry.Message.Contains("goes_wrong", StringComparison.Ordinal)
+            && entry.Message.Contains(Caller.Id, StringComparison.Ordinal));
+    }
+
+    private static CommandCatalogue Catalogue(params ICommand[] commands) =>
+        new(commands, NullLogger<CommandCatalogue>.Instance);
+
+    private static ICommand Fixed(string name, params CommandInput[] inputs) =>
+        Fixed(name, CommandAnswer.Of(new { }), inputs);
+
+    private static ICommand Fixed(string name, CommandAnswer answer, params CommandInput[] inputs)
+    {
+        var command = Substitute.For<ICommand>();
+
+        command.Description.Returns(new CommandDescription(
+            name, $"{name} answers something.", CommandGroup.Read, inputs));
+        command.RunAsync(Arg.Any<CommandCall>(), Arg.Any<CancellationToken>()).Returns(answer);
+
+        return command;
+    }
+
+    private sealed class ThrowingCommand : ICommand
+    {
+        public CommandDescription Description { get; } = new(
+            "goes_wrong", "Goes wrong.", CommandGroup.Act, []);
+
+        public Task<CommandAnswer> RunAsync(CommandCall call, CancellationToken cancellationToken) =>
+            throw new InvalidOperationException("The command went wrong.");
+    }
+}

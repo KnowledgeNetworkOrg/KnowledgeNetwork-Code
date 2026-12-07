@@ -82,7 +82,7 @@ param(
 $ErrorActionPreference = 'Stop'
 
 $tests = $PSScriptRoot
-$project = Join-Path $tests 'KnowledgeNetwork.Orchestration.IntegrationTests/KnowledgeNetwork.Orchestration.IntegrationTests.csproj'
+$project = Join-Path $tests 'KnowledgeNetworkCode.Orchestration.IntegrationTests/KnowledgeNetworkCode.Orchestration.IntegrationTests.csproj'
 
 # The suite's port pool, which LocalAddresses.cs counts from the same first port in blocks of ten.
 $FirstPort = 20000

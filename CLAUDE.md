@@ -92,11 +92,11 @@ Inside this repo a bare `KnowledgeNetwork` means this repo under its old name, n
 ```powershell
 .\start.cmd                     # the whole tool: checks the machine, starts both halves, opens the board
 
-dotnet build src/KnowledgeNetwork.sln
-dotnet run --project src/backend/KnowledgeNetwork.Api   # http://localhost:5000
-dotnet test src/tests/KnowledgeNetwork.Orchestration.UnitTests          # unit tests, about a second
-dotnet test src/tests/KnowledgeNetwork.Orchestration.IntegrationTests   # real git, SQLite, programs, runs
-KN_RUN_AGENT_TESTS=1 dotnet test src/tests/KnowledgeNetwork.Orchestration.IntegrationTests   # + a real agent
+dotnet build src/KnowledgeNetworkCode.sln
+dotnet run --project src/backend/KnowledgeNetworkCode.Api   # http://localhost:5000
+dotnet test src/tests/KnowledgeNetworkCode.Orchestration.UnitTests          # unit tests, about a second
+dotnet test src/tests/KnowledgeNetworkCode.Orchestration.IntegrationTests   # real git, SQLite, programs, runs
+KN_RUN_AGENT_TESTS=1 dotnet test src/tests/KnowledgeNetworkCode.Orchestration.IntegrationTests   # + a real agent
 # A change is checked by both: the unit tests first, then the integration tests on their own.
 # No integration test times a run: each waits on its writes and work. A wait for a run to reach a
 # state gives up after two minutes. One hang limit, 10 minutes a test (hang-limit.runsettings), is

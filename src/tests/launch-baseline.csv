@@ -7,85 +7,85 @@
 # other programs: only programs other than git started through the git runner; programs a test starts through its own process runner are not counted.
 # The target line was removed on 2026-10-27: it was a tentative goal, not a gate. The measured rows are unchanged.
 class,tests,git_launches,launches_per_test,other_programs,quiet_seconds
-KnowledgeNetwork.Orchestration.IntegrationTests.Agents.ClaudeCodeHarnessTests,3,0,0.00,0,0.0
-KnowledgeNetwork.Orchestration.IntegrationTests.Agents.OpencodeHarnessTests,3,0,0.00,0,0.0
-KnowledgeNetwork.Orchestration.IntegrationTests.Processes.ProcessRunnerTests,3,0,0.00,0,0.4
-KnowledgeNetwork.Orchestration.IntegrationTests.Processes.StreamingProcessRunnerTests,18,0,0.00,0,1.2
-KnowledgeNetwork.Orchestration.IntegrationTests.Runs.BranchRecord.LockedFilesGuardTests,32,1094,34.19,0,100.4
-KnowledgeNetwork.Orchestration.IntegrationTests.Runs.BranchRecord.StepCommitsTests,38,386,10.16,0,62.6
-KnowledgeNetwork.Orchestration.IntegrationTests.Runs.BranchRecord.StepSealTests,1,15,15.00,0,1.5
-KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.ConflictJudgeTests,57,21,0.37,0,3.2
-KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorAnswerAsyncLockedFilesTests,18,0,0.00,0,0.8
-KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorAnswerAsyncReadingTests,26,0,0.00,0,1.0
-KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorAnswerAsyncTests,53,0,0.00,0,1.9
-KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorCancelAsyncTests,32,73,2.28,0,8.0
-KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorDiscardAsyncTests,26,0,0.00,0,0.7
-KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorDisposeTests,13,0,0.00,0,0.6
-KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorEndInterruptedRunsAsyncTests,23,0,0.00,0,0.5
-KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorJudgeTests,59,0,0.00,0,2.1
-KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorMergeAsyncTests,17,0,0.00,0,0.6
-KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorOneWriteTests,9,0,0.00,0,0.3
-KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorPicksTests,15,0,0.00,0,0.4
-KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorQueueTests,9,0,0.00,0,0.8
-KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorResumeAsyncTests,5,0,0.00,0,0.2
-KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorRetryAsyncTests,41,774,18.88,0,71.1
-KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorStartAsyncAgentsTests,17,0,0.00,0,0.5
-KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorStartAsyncAllowanceTests,3,0,0.00,0,0.1
-KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorStartAsyncBlockCheckTests,14,0,0.00,0,0.5
-KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorStartAsyncDraftTests,17,0,0.00,0,0.4
-KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorStartAsyncLandTests,8,0,0.00,0,0.3
-KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorStartAsyncLevelTests,4,0,0.00,0,0.1
-KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorStartAsyncLimitsTests,3,0,0.00,0,0.3
-KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorStartAsyncMovesTests,14,0,0.00,0,0.4
-KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorStartAsyncPowerTests,6,0,0.00,0,0.4
-KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorStartAsyncQueueTests,13,0,0.00,0,5.6
-KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorStartAsyncReviewLoopTests,22,0,0.00,0,0.7
-KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorStartAsyncSecondReviewerTests,9,0,0.00,0,0.3
-KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorStartAsyncSilenceTests,6,0,0.00,0,0.5
-KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorStartAsyncValidationTests,29,0,0.00,0,0.3
-KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorStartAsyncWalkTests,21,0,0.00,0,0.6
-KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorStoredBeforeTheBlockTests,2,0,0.00,0,0.1
-KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorWordsAsyncTests,7,16,2.29,0,1.4
-KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorWriterSlotTests,7,0,0.00,0,0.2
-KnowledgeNetwork.Orchestration.IntegrationTests.Runs.PullRequestText.PullRequestWordsTests,5,78,15.60,0,8.9
-KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRecordCancelAsyncTests,2,31,15.50,0,2.1
-KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncAgentTests,8,130,16.25,0,14.7
-KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncAskedAgainTests,21,509,24.24,0,47.7
-KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncCheckTests,30,802,26.73,0,75.2
-KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncClaudeTests,1,0,0.00,0,0.0
-KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncCommitTests,7,172,24.57,0,15.4
-KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncEditTests,10,240,24.00,0,25.8
-KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncFixTests,24,1215,50.63,0,123.7
-KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncLimitsTests,2,23,11.50,0,1.9
-KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncLockedFilesTests,3,162,54.00,0,12.7
-KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncPlanTests,10,197,19.70,0,18.1
-KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncResolveTests,12,600,50.00,0,60.6
-KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncReviewTests,39,875,22.44,0,90.2
-KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncSecondReviewerTests,19,1368,72.00,0,138.1
-KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncSessionTests,18,276,15.33,0,29.6
-KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncThreadTests,33,2183,66.15,0,222.5
-KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.BaseMergeTests,10,335,33.50,0,30.0
-KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.LandingStepTests,36,1603,44.53,0,548.5
-KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.PersonStepRunnerTests,13,198,15.23,0,24.0
-KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.ReviewerIsolationTests,2,22,11.00,0,1.8
-KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Storage.RunsDatabaseWipeTests,31,19,0.61,0,1.9
-KnowledgeNetwork.Orchestration.IntegrationTests.Runs.Storage.SqliteRunStoreTests,159,0,0.00,0,1.8
-KnowledgeNetwork.Orchestration.IntegrationTests.Settings.ListedProjectsTests,3,23,7.67,0,2.9
-KnowledgeNetwork.Orchestration.IntegrationTests.Settings.PersonalFileExclusionTests,6,42,7.00,0,3.1
-KnowledgeNetwork.Orchestration.IntegrationTests.Startup.AddressProbeTests,3,0,0.00,0,4.1
-KnowledgeNetwork.Orchestration.IntegrationTests.Startup.PageServerTests,4,0,0.00,0,9.1
-KnowledgeNetwork.Orchestration.IntegrationTests.TestRulesTests,13,0,0.00,0,0.2
-KnowledgeNetwork.Orchestration.IntegrationTests.Workspaces.WorkspaceProviderTests,22,181,8.23,0,19.1
+KnowledgeNetworkCode.Orchestration.IntegrationTests.Agents.ClaudeCodeHarnessTests,3,0,0.00,0,0.0
+KnowledgeNetworkCode.Orchestration.IntegrationTests.Agents.OpencodeHarnessTests,3,0,0.00,0,0.0
+KnowledgeNetworkCode.Orchestration.IntegrationTests.Processes.ProcessRunnerTests,3,0,0.00,0,0.4
+KnowledgeNetworkCode.Orchestration.IntegrationTests.Processes.StreamingProcessRunnerTests,18,0,0.00,0,1.2
+KnowledgeNetworkCode.Orchestration.IntegrationTests.Runs.BranchRecord.LockedFilesGuardTests,32,1094,34.19,0,100.4
+KnowledgeNetworkCode.Orchestration.IntegrationTests.Runs.BranchRecord.StepCommitsTests,38,386,10.16,0,62.6
+KnowledgeNetworkCode.Orchestration.IntegrationTests.Runs.BranchRecord.StepSealTests,1,15,15.00,0,1.5
+KnowledgeNetworkCode.Orchestration.IntegrationTests.Runs.Coordination.ConflictJudgeTests,57,21,0.37,0,3.2
+KnowledgeNetworkCode.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorAnswerAsyncLockedFilesTests,18,0,0.00,0,0.8
+KnowledgeNetworkCode.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorAnswerAsyncReadingTests,26,0,0.00,0,1.0
+KnowledgeNetworkCode.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorAnswerAsyncTests,53,0,0.00,0,1.9
+KnowledgeNetworkCode.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorCancelAsyncTests,32,73,2.28,0,8.0
+KnowledgeNetworkCode.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorDiscardAsyncTests,26,0,0.00,0,0.7
+KnowledgeNetworkCode.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorDisposeTests,13,0,0.00,0,0.6
+KnowledgeNetworkCode.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorEndInterruptedRunsAsyncTests,23,0,0.00,0,0.5
+KnowledgeNetworkCode.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorJudgeTests,59,0,0.00,0,2.1
+KnowledgeNetworkCode.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorMergeAsyncTests,17,0,0.00,0,0.6
+KnowledgeNetworkCode.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorOneWriteTests,9,0,0.00,0,0.3
+KnowledgeNetworkCode.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorPicksTests,15,0,0.00,0,0.4
+KnowledgeNetworkCode.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorQueueTests,9,0,0.00,0,0.8
+KnowledgeNetworkCode.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorResumeAsyncTests,5,0,0.00,0,0.2
+KnowledgeNetworkCode.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorRetryAsyncTests,41,774,18.88,0,71.1
+KnowledgeNetworkCode.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorStartAsyncAgentsTests,17,0,0.00,0,0.5
+KnowledgeNetworkCode.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorStartAsyncAllowanceTests,3,0,0.00,0,0.1
+KnowledgeNetworkCode.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorStartAsyncBlockCheckTests,14,0,0.00,0,0.5
+KnowledgeNetworkCode.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorStartAsyncDraftTests,17,0,0.00,0,0.4
+KnowledgeNetworkCode.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorStartAsyncLandTests,8,0,0.00,0,0.3
+KnowledgeNetworkCode.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorStartAsyncLevelTests,4,0,0.00,0,0.1
+KnowledgeNetworkCode.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorStartAsyncLimitsTests,3,0,0.00,0,0.3
+KnowledgeNetworkCode.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorStartAsyncMovesTests,14,0,0.00,0,0.4
+KnowledgeNetworkCode.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorStartAsyncPowerTests,6,0,0.00,0,0.4
+KnowledgeNetworkCode.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorStartAsyncQueueTests,13,0,0.00,0,5.6
+KnowledgeNetworkCode.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorStartAsyncReviewLoopTests,22,0,0.00,0,0.7
+KnowledgeNetworkCode.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorStartAsyncSecondReviewerTests,9,0,0.00,0,0.3
+KnowledgeNetworkCode.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorStartAsyncSilenceTests,6,0,0.00,0,0.5
+KnowledgeNetworkCode.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorStartAsyncValidationTests,29,0,0.00,0,0.3
+KnowledgeNetworkCode.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorStartAsyncWalkTests,21,0,0.00,0,0.6
+KnowledgeNetworkCode.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorStoredBeforeTheBlockTests,2,0,0.00,0,0.1
+KnowledgeNetworkCode.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorWordsAsyncTests,7,16,2.29,0,1.4
+KnowledgeNetworkCode.Orchestration.IntegrationTests.Runs.Coordination.RunCoordinatorWriterSlotTests,7,0,0.00,0,0.2
+KnowledgeNetworkCode.Orchestration.IntegrationTests.Runs.PullRequestText.PullRequestWordsTests,5,78,15.60,0,8.9
+KnowledgeNetworkCode.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRecordCancelAsyncTests,2,31,15.50,0,2.1
+KnowledgeNetworkCode.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncAgentTests,8,130,16.25,0,14.7
+KnowledgeNetworkCode.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncAskedAgainTests,21,509,24.24,0,47.7
+KnowledgeNetworkCode.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncCheckTests,30,802,26.73,0,75.2
+KnowledgeNetworkCode.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncClaudeTests,1,0,0.00,0,0.0
+KnowledgeNetworkCode.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncCommitTests,7,172,24.57,0,15.4
+KnowledgeNetworkCode.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncEditTests,10,240,24.00,0,25.8
+KnowledgeNetworkCode.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncFixTests,24,1215,50.63,0,123.7
+KnowledgeNetworkCode.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncLimitsTests,2,23,11.50,0,1.9
+KnowledgeNetworkCode.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncLockedFilesTests,3,162,54.00,0,12.7
+KnowledgeNetworkCode.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncPlanTests,10,197,19.70,0,18.1
+KnowledgeNetworkCode.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncResolveTests,12,600,50.00,0,60.6
+KnowledgeNetworkCode.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncReviewTests,39,875,22.44,0,90.2
+KnowledgeNetworkCode.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncSecondReviewerTests,19,1368,72.00,0,138.1
+KnowledgeNetworkCode.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncSessionTests,18,276,15.33,0,29.6
+KnowledgeNetworkCode.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncThreadTests,33,2183,66.15,0,222.5
+KnowledgeNetworkCode.Orchestration.IntegrationTests.Runs.StepRunning.BaseMergeTests,10,335,33.50,0,30.0
+KnowledgeNetworkCode.Orchestration.IntegrationTests.Runs.StepRunning.LandingStepTests,36,1603,44.53,0,548.5
+KnowledgeNetworkCode.Orchestration.IntegrationTests.Runs.StepRunning.PersonStepRunnerTests,13,198,15.23,0,24.0
+KnowledgeNetworkCode.Orchestration.IntegrationTests.Runs.StepRunning.ReviewerIsolationTests,2,22,11.00,0,1.8
+KnowledgeNetworkCode.Orchestration.IntegrationTests.Runs.Storage.RunsDatabaseWipeTests,31,19,0.61,0,1.9
+KnowledgeNetworkCode.Orchestration.IntegrationTests.Runs.Storage.SqliteRunStoreTests,159,0,0.00,0,1.8
+KnowledgeNetworkCode.Orchestration.IntegrationTests.Settings.ListedProjectsTests,3,23,7.67,0,2.9
+KnowledgeNetworkCode.Orchestration.IntegrationTests.Settings.PersonalFileExclusionTests,6,42,7.00,0,3.1
+KnowledgeNetworkCode.Orchestration.IntegrationTests.Startup.AddressProbeTests,3,0,0.00,0,4.1
+KnowledgeNetworkCode.Orchestration.IntegrationTests.Startup.PageServerTests,4,0,0.00,0,9.1
+KnowledgeNetworkCode.Orchestration.IntegrationTests.TestRulesTests,13,0,0.00,0,0.2
+KnowledgeNetworkCode.Orchestration.IntegrationTests.Workspaces.WorkspaceProviderTests,22,181,8.23,0,19.1
 TOTAL,1249,13663,10.94,0,1804.4
 # unattributed git launches: 2
 # costliest tests:
-# 176  KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncCheckTests.RunAsync_CheckPassesWithAVerifyLineInAList_StillSaysIt
-# 131  KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncThreadTests.RunAsync_ReviewAloneAfterTestFixes_SendsTheChecksAndFixesInItsThread
-# 130  KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncThreadTests.RunAsync_ThirdRound_SendsEveryEarlierRound
-# 116  KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncThreadTests.RunAsync_TwoDecisions_SendsTheOlderDecisionsWordsInTheThread
-# 113  KnowledgeNetwork.Orchestration.IntegrationTests.Runs.BranchRecord.LockedFilesGuardTests.RestoreAllowedAsync_AMergedAllowedVersion_KeepsTheModeTheAllowGaveIt
-# 111  KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncSecondReviewerTests.RunAsync_JourneyReviewAfterARoundWithTwoReviewers_ReadsTheSecondReviewersReviewAsItsOwnInTheThread
-# 108  KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncThreadTests.RunAsync_ThreadEntryWithoutWords_SaysWhyAndLogsALostFile
-# 106  KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncThreadTests.RunAsync_ThreadEntryThatCannotBeRead_SaysSoAndRunsWithoutIt
-# 98  KnowledgeNetwork.Orchestration.IntegrationTests.Runs.BranchRecord.LockedFilesGuardTests.RestoreAllowedAsync_AMergedAllowedVersion_IsWrittenAndStaged
-# 94  KnowledgeNetwork.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncSecondReviewerTests.RunAsync_FixAfterARoundWithTwoReviewers_IsHandedBothReviewersWordsLabelledByRole
+# 176  KnowledgeNetworkCode.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncCheckTests.RunAsync_CheckPassesWithAVerifyLineInAList_StillSaysIt
+# 131  KnowledgeNetworkCode.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncThreadTests.RunAsync_ReviewAloneAfterTestFixes_SendsTheChecksAndFixesInItsThread
+# 130  KnowledgeNetworkCode.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncThreadTests.RunAsync_ThirdRound_SendsEveryEarlierRound
+# 116  KnowledgeNetworkCode.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncThreadTests.RunAsync_TwoDecisions_SendsTheOlderDecisionsWordsInTheThread
+# 113  KnowledgeNetworkCode.Orchestration.IntegrationTests.Runs.BranchRecord.LockedFilesGuardTests.RestoreAllowedAsync_AMergedAllowedVersion_KeepsTheModeTheAllowGaveIt
+# 111  KnowledgeNetworkCode.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncSecondReviewerTests.RunAsync_JourneyReviewAfterARoundWithTwoReviewers_ReadsTheSecondReviewersReviewAsItsOwnInTheThread
+# 108  KnowledgeNetworkCode.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncThreadTests.RunAsync_ThreadEntryWithoutWords_SaysWhyAndLogsALostFile
+# 106  KnowledgeNetworkCode.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncThreadTests.RunAsync_ThreadEntryThatCannotBeRead_SaysSoAndRunsWithoutIt
+# 98  KnowledgeNetworkCode.Orchestration.IntegrationTests.Runs.BranchRecord.LockedFilesGuardTests.RestoreAllowedAsync_AMergedAllowedVersion_IsWrittenAndStaged
+# 94  KnowledgeNetworkCode.Orchestration.IntegrationTests.Runs.StepRunning.AgentStepRunnerRunAsyncSecondReviewerTests.RunAsync_FixAfterARoundWithTwoReviewers_IsHandedBothReviewersWordsLabelledByRole

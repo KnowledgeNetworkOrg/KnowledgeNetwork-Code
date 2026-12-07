@@ -2,7 +2,7 @@
     What this machine has, asked before anything is built.
 
     Why this is not left to the engine. The engine's own check
-    (src/backend/KnowledgeNetwork.Orchestration/Startup/ToolchainCheck.cs) runs after
+    (src/backend/KnowledgeNetworkCode.Orchestration/Startup/ToolchainCheck.cs) runs after
     the build, and the build is the step that needs the .NET SDK. A machine without
     the SDK therefore never reaches that check: it fails inside a compiler log, which
     is the wrong place to learn that a program is missing. This runs first, so the

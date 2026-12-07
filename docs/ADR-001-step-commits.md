@@ -143,7 +143,7 @@ Proposed, not settled. An example of what the landing code would write:
 
 *(Marked 2026-10-13. As built, a step commit carries up to twelve trailers, in this order: `Run-Id`, `Step`,
 `Step-Id`, `Step-Position`, `Step-Base`, `Card`, `Board-Item`, `Agent`, `Session`, `Attempt`, `Cause`,
-`Outcome`. The code's list is `src/backend/KnowledgeNetwork.Orchestration/Runs/StepTrailers.cs`.)*
+`Outcome`. The code's list is `src/backend/KnowledgeNetworkCode.Orchestration/Runs/StepTrailers.cs`.)*
 *(Narrowed 2026-10-13 by ADR-010's addendum on locked files: a step whose commit changed locked
 files adds one `Held` trailer per file, before `Outcome`.)*
 

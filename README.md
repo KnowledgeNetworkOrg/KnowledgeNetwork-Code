@@ -218,7 +218,7 @@ Nothing above replaces running the halves separately, which is unchanged and is 
 the right thing when working on one of them:
 
 ```bash
-dotnet run --project src/backend/KnowledgeNetwork.Api   # http://localhost:5000
+dotnet run --project src/backend/KnowledgeNetworkCode.Api   # http://localhost:5000
 ```
 
 ```bash
@@ -231,8 +231,8 @@ The page calls `/api/board`, proxied to the backend in development. Swagger is a
 ## Tests
 
 ```bash
-dotnet test src/tests/KnowledgeNetwork.Orchestration.UnitTests          # about a second
-dotnet test src/tests/KnowledgeNetwork.Orchestration.IntegrationTests   # many minutes
+dotnet test src/tests/KnowledgeNetworkCode.Orchestration.UnitTests          # about a second
+dotnet test src/tests/KnowledgeNetworkCode.Orchestration.IntegrationTests   # many minutes
 ```
 
 The tests over the orchestration code are in two projects. The unit tests check one piece at a
@@ -242,7 +242,7 @@ its steps. `CONTRIBUTING.md` says which a new test is. A few integration tests l
 agent and are skipped unless asked for, because they spend real allowance:
 
 ```bash
-KN_RUN_AGENT_TESTS=1 dotnet test src/tests/KnowledgeNetwork.Orchestration.IntegrationTests
+KN_RUN_AGENT_TESTS=1 dotnet test src/tests/KnowledgeNetworkCode.Orchestration.IntegrationTests
 ```
 
 The parked analysers have no tests. Their suite was deleted on 2026-09-06: 58 of its
@@ -255,8 +255,8 @@ analysers ever wake, they get tests written against whatever they are asked to d
 ```
 src/
   backend/
-    KnowledgeNetwork.Orchestration/  # the tool: GitHub board, agents, runs
-    KnowledgeNetwork.Api/            # HTTP surface, thin
+    KnowledgeNetworkCode.Orchestration/  # the tool: GitHub board, agents, runs
+    KnowledgeNetworkCode.Api/            # HTTP surface, thin
   frontend/                          # React + Vite; the board
   tests/                             # the orchestration suite
 code-analysis/                       # parked, outside the build: the Roslyn analysers

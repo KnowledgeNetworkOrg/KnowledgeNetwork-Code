@@ -1,7 +1,7 @@
 /**
  * The agents this tool can run, as the API serves them.
  *
- * These types mirror the C# in KnowledgeNetwork.Orchestration.Agents.
+ * These types mirror the C# in KnowledgeNetworkCode.Orchestration.Agents.
  */
 import { request } from './http'
 

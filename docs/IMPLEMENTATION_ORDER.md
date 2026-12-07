@@ -57,7 +57,7 @@ feedback, continue without resolution, or pause the run. The **second reviewer**
 to sign it off, preselected on a different model; a **strictness level** is one of five
 named rows for how hard the review loop is; a **cost ceiling** is a spending limit for one run. The
 **run engine** is the backend part that takes a card through its steps
-(`src/backend/KnowledgeNetwork.Orchestration/Runs/`), and the **coordinator** is its central class,
+(`src/backend/KnowledgeNetworkCode.Orchestration/Runs/`), and the **coordinator** is its central class,
 which starts runs, takes a person's actions and walks a run's steps until the engine refactor
 splits it. *(Changed 2026-10-16: the coordinator was "the backend part that walks a run's steps".)*
 An **ADR** is one of the project's decision records (`docs/ADR-*.md`).
