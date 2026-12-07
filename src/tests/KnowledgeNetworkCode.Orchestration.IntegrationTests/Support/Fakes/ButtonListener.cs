@@ -1,5 +1,6 @@
 using System.Net;
 using System.Text;
+using KnowledgeNetworkCode.Api;
 using KnowledgeNetworkCode.Orchestration.Buttons;
 
 namespace KnowledgeNetworkCode.Orchestration.IntegrationTests.Support.Fakes;
@@ -32,6 +33,9 @@ internal sealed class ButtonListener : IDisposable
 
     /// <summary>The address the agent is handed, without the trailing slash.</summary>
     public string Address { get; }
+
+    /// <summary>Each request the guard refused, in its own words, so a test can say what was refused.</summary>
+    public List<string> Refusals { get; } = [];
 
     /// <summary>Starts listening on a free port and points <paramref name="server"/> at it.</summary>
     public static ButtonListener Start(ButtonServer server) =>
@@ -66,6 +70,22 @@ internal sealed class ButtonListener : IDisposable
 
     private async Task AnswerAsync(HttpListenerContext context)
     {
+        // The same rule the backend applies, so a real agent's client is proven to meet it here too.
+        var refused = StrayRequestGuard.WhyRefused(
+            context.Request.Url?.Scheme ?? "http",
+            context.Request.Headers["Host"] ?? context.Request.UserHostName,
+            context.Request.Headers["Origin"],
+            context.Request.Headers["Sec-Fetch-Site"],
+            []);
+
+        if (refused is not null)
+        {
+            Refusals.Add(refused);
+            context.Response.StatusCode = (int)HttpStatusCode.Forbidden;
+            context.Response.Close();
+            return;
+        }
+
         if (context.Request.HttpMethod == "GET")
         {
             context.Response.StatusCode = (int)HttpStatusCode.MethodNotAllowed;

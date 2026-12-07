@@ -41,6 +41,9 @@ public sealed class ClaudeCodeHarnessTests
             Timeout = TimeSpan.FromMinutes(5),
         });
 
+        listener.Refusals.ShouldBeEmpty(
+            $"the listener refused the agent's request: {string.Join("; ", listener.Refusals)}");
+
         var pressed = buttons.Verdict;
 
         pressed.ShouldNotBeNull("the agent did not press the verdict button");

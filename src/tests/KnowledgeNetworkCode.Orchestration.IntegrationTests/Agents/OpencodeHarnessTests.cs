@@ -44,6 +44,9 @@ public sealed class OpencodeHarnessTests
             Timeout = TimeSpan.FromMinutes(5),
         });
 
+        listener.Refusals.ShouldBeEmpty(
+            $"the listener refused the agent's request: {string.Join("; ", listener.Refusals)}");
+
         buttons.Verdict.ShouldNotBeNull("the agent did not press the verdict button");
     }
 

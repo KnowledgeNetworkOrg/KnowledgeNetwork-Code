@@ -1,4 +1,5 @@
 using System.Text.Json.Serialization;
+using KnowledgeNetworkCode.Api;
 using KnowledgeNetworkCode.Orchestration;
 using KnowledgeNetworkCode.Orchestration.Board;
 using KnowledgeNetworkCode.Orchestration.Buttons;
@@ -189,6 +190,9 @@ builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen();
 
 var app = builder.Build();
+
+// Before every other middleware, so no address the tool answers can be reached without this check.
+app.UseMiddleware<StrayRequestGuard>();
 
 var exitCode = 0;
 var failedWhileOpening = false;
