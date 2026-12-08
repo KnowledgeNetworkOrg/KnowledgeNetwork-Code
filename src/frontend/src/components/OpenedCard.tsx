@@ -42,7 +42,7 @@ import {
   type RemoteRun,
   type Run,
 } from '../api/runs'
-import { canStartWith, sentChoiceOf, useAgentChoice } from '../hooks/useAgentChoice'
+import { anyChange, canStartWith, sentChoiceOf, useAgentChoice } from '../hooks/useAgentChoice'
 import { useIssueCard } from '../hooks/useIssueCard'
 import { useRunEvents } from '../hooks/useRunEvents'
 import { useJudgeSessions } from '../hooks/useJudgeSessions'
@@ -53,6 +53,8 @@ import { ArchiveButton, SAVING_TITLE } from './ArchiveButton'
 import { JudgeSessions } from './JudgeSessions'
 import { isMerging, mergePullRequest, MERGE_FAILED_TITLE, MERGED_NOT_MOVED_TITLE } from './mergePullRequest'
 import { ConfirmationText, RunChoices } from './RunChoices'
+import { RunProfilePicker } from './RunProfilePicker'
+import { summaryOf } from './runProfileOptions'
 import { cardRemoteRun, remoteRunLine } from './board/cardParts'
 import { RunStartNote } from './board/RunPanelCard'
 import { StepStop } from './StepStop'
@@ -422,6 +424,12 @@ export function OpenedCard({
     levels,
     harnessPoints,
     defaults,
+    profile,
+    profileIsOwn,
+    profileToSend,
+    pickProfile,
+    profileLoading,
+    profileCleared,
     refusal,
     reviewerPicked,
     setReviewerPicked,
@@ -431,7 +439,7 @@ export function OpenedCard({
   const plannedStops = plannedStopsOf(workflow ?? [], choice)
   const canStart =
     agents !== null && choice !== null
-      ? refusal === null && canStartWith(agents, choice, levels)
+      ? !profileLoading && refusal === null && canStartWith(agents, choice, levels)
       : agentsError !== null
   const again = runs.length > 0 || isWaiting
   // The sheet belongs to the run it was opened on: drawn only over that run, still the latest, while
@@ -581,7 +589,7 @@ export function OpenedCard({
   const start = () => {
     if (offline) return
     if (again) setSheet('start')
-    else onHold(choice && sentChoiceOf(choice, levels))
+    else onHold(choice && sentChoiceOf(choice, levels, profileToSend))
   }
 
   const pick = (key: string) => {
@@ -685,7 +693,7 @@ export function OpenedCard({
         <>
           <span className="text-xs text-ink-3">
             {choice !== null
-              ? `run with ${choice.writing.agent}, reviewed by ${choice.reviewing.agent}`
+              ? `${profile ? `${profile}: ` : ''}run with ${choice.writing.agent}, reviewed by ${choice.reviewing.agent}`
               : agentsError !== null
                 ? 'run with the default agents'
                 : 'asking the agents…'}
@@ -845,18 +853,39 @@ export function OpenedCard({
         )}
 
         {agents !== null && choice !== null ? (
-          <RunChoices
-            agents={agents}
-            choice={choice}
-            levels={levels}
-            harnessPoints={harnessPoints}
-            defaults={defaults}
-            reviewerPicked={reviewerPicked}
-            secondReviewerPicked={secondReviewerPicked}
-            onChange={setChoice}
-            onReviewerPicked={() => setReviewerPicked(true)}
-            onSecondReviewerPicked={() => setSecondReviewerPicked(true)}
-          />
+          <>
+            <RunProfilePicker
+              board={
+                card.boardOwner !== null &&
+                card.boardOwner !== undefined &&
+                card.boardNumber !== null &&
+                card.boardNumber !== undefined
+                  ? { owner: card.boardOwner, number: card.boardNumber }
+                  : null
+              }
+              selected={profile}
+              selectedIsOwn={profileIsOwn}
+              summary={summaryOf(choice)}
+              changed={anyChange(choice)}
+              cleared={profileCleared}
+              loading={profileLoading}
+              onPick={pickProfile}
+            />
+            <fieldset className="min-w-0" disabled={profileLoading}>
+              <RunChoices
+                agents={agents}
+                choice={choice}
+                levels={levels}
+                harnessPoints={harnessPoints}
+                defaults={defaults}
+                reviewerPicked={reviewerPicked}
+                secondReviewerPicked={secondReviewerPicked}
+                onChange={setChoice}
+                onReviewerPicked={() => setReviewerPicked(true)}
+                onSecondReviewerPicked={() => setSecondReviewerPicked(true)}
+              />
+            </fieldset>
+          </>
         ) : agentsError === null ? (
           <LoadingLine size="sm">Asking the agents which models they offer…</LoadingLine>
         ) : (
@@ -876,7 +905,7 @@ export function OpenedCard({
               glyph="▶"
               disabled={!canStart || offline}
               title={offline ? CARD_DROP_REASONS.offline : undefined}
-              onClick={() => onHold(choice && sentChoiceOf(choice, levels))}
+              onClick={() => onHold(choice && sentChoiceOf(choice, levels, profileToSend))}
             >
               {again ? 'run again' : 'start'}
             </PillButton>

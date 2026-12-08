@@ -16,10 +16,13 @@ import {
   mergeableRun,
   outsideCardRun,
   OUTSIDE_CARD_TEXT,
+  ownRunProfile,
   pausedRun,
   remoteRun,
   reviewedRun,
   runDefaults,
+  runProfileValues,
+  runProfiles,
   twoReviewerRun,
 } from './support/data'
 import { expect, test } from './support/test'
@@ -87,6 +90,7 @@ test('Run again opens the start sheet with focus inside it; Esc closes the sheet
 
   await dialog(page).getByRole('button', { name: /run again/ }).click()
   await expect(startSheet(page)).toBeVisible()
+  await expect(dialog(page).getByLabel('Profile for this run')).toBeVisible()
   await expect(holdsFocus(page, startSheet(page))).toHaveCount(1)
 
   await page.keyboard.press('Escape')
@@ -360,6 +364,67 @@ test('A card that has never run shows the steps start would run, none of them ca
     /^review\s*claude reviews$/,
     /^land$/,
   ])
+})
+
+test('The opened card names the profile in its footer, and its change sheet offers the menu and refills from it', async ({
+  page,
+  app,
+}) => {
+  app.answer('GET', '/api/run-profiles', {
+    json: runProfiles({
+      profiles: [
+        ownRunProfile('Everyday', {
+          isDefault: true,
+          values: runProfileValues({ level: 'Strict' }),
+        }),
+        ownRunProfile('Cheap', { values: runProfileValues({ level: 'Light' }) }),
+      ],
+      defaultProfile: 'Everyday',
+    }),
+  })
+  app.answer('GET', '/api/runs/defaults', (call) => {
+    const picked = new URLSearchParams(call.query).get('profile')
+
+    return {
+      json:
+        picked === 'Cheap'
+          ? runDefaults({
+              profile: 'Cheap',
+              profileIsOwn: true,
+              writer: {
+                agent: 'claude',
+                model: 'claude-opus-5-5',
+                effort: 'high',
+                from: 'OwnProfile',
+              },
+              level: 'Minimal',
+              levelFrom: 'OwnProfile',
+            })
+          : runDefaults({ profile: 'Everyday', profileIsOwn: true }),
+    }
+  })
+
+  await app.open()
+  await openPopup(page)
+
+  await expect(
+    dialog(page).getByText('Everyday: run with claude, reviewed by opencode'),
+  ).toBeVisible()
+
+  await dialog(page).getByRole('button', { name: 'change…', exact: true }).click()
+
+  const menu = dialog(page).getByLabel('Profile for this run')
+  await expect(menu).toHaveValue('Everyday')
+  await expect(
+    dialog(page).getByText('claude · claude-sonnet-5-5 · xhigh, reviewed by opencode · opencode/big-pickle · Balanced'),
+  ).toBeVisible()
+
+  await menu.selectOption('Cheap')
+
+  await expect(dialog(page).getByLabel('Agent model', { exact: true })).toHaveValue('claude-opus-5-5')
+  await expect(
+    dialog(page).getByText('claude · claude-opus-5-5 · high, reviewed by opencode · opencode/big-pickle · Minimal'),
+  ).toBeVisible()
 })
 
 test('A card with a run under way on another computer opens it read-only, with no run button and start still offered', async ({

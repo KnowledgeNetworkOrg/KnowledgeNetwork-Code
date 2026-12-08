@@ -8,6 +8,7 @@ import {
   defaultChoice,
   defaultFor,
   keptBySetting,
+  pickedFlagsAfterProfile,
   reviewerAfterWriter,
   secondReviewerFor,
   sentChoiceOf,
@@ -231,6 +232,10 @@ describe('sentChoiceOf', () => {
   it('sentChoiceOf_NoLevelsServed_SendsThePick', () => {
     expect(sentChoiceOf(strict, [])).toEqual(strict)
   })
+
+  it('sentChoiceOf_AProfilePicked_CarriesItsName', () => {
+    expect(sentChoiceOf(strict, levels, 'Cheap')).toEqual({ ...strict, profile: 'Cheap' })
+  })
 })
 
 const defaults = (over: Partial<RunDefaults> = {}): RunDefaults => ({
@@ -290,6 +295,54 @@ describe('defaultChoice', () => {
     expect(choice.writing.agent).toBe('claude')
     expect(choice.reviewing.agent).toBe('opencode')
     expect(choice.level).toBe('')
+  })
+
+  it('defaultChoice_ServedForAnotherProfile_MarksNothingChanged', () => {
+    const choice = defaultChoice(
+      [claude, opencode],
+      levels,
+      defaults({
+        profile: 'Cheap',
+        writer: { agent: 'claude', model: 'opus', effort: 'high', from: 'OwnProfile' },
+        reviewer: { agent: 'claude', model: 'sonnet', effort: 'high', from: 'OwnProfile' },
+        level: 'Strict',
+        levelFrom: 'OwnProfile',
+      }),
+    )
+
+    expect(choice.writing).toEqual({
+      agent: 'claude',
+      model: 'opus',
+      effort: 'high',
+      compactAt: null,
+    })
+    expect(choice.reviewing.agent).toBe('claude')
+    expect(choice.level).toBe('Strict')
+    expect(Object.values(choice.changed ?? {}).some(Boolean)).toBe(false)
+  })
+})
+
+describe('pickedFlagsAfterProfile', () => {
+  it('pickedFlagsAfterProfile_ReviewerFromAProfile_IsKeptBySettingNotPicked', () => {
+    const flags = pickedFlagsAfterProfile(
+      defaults({ reviewer: { agent: 'opencode', model: '', effort: '', from: 'Profile' } }),
+    )
+
+    expect(flags).toEqual({
+      reviewerPicked: false,
+      secondReviewerPicked: false,
+      reviewerBySetting: true,
+      secondReviewerBySetting: false,
+    })
+  })
+
+  it('pickedFlagsAfterProfile_ReviewerAutomatic_FollowsTheWriter', () => {
+    const flags = pickedFlagsAfterProfile(
+      defaults({ reviewer: { agent: 'opencode', model: '', effort: '', from: 'Automatic' } }),
+    )
+
+    expect(flags.reviewerPicked).toBe(false)
+    expect(flags.reviewerBySetting).toBe(false)
   })
 })
 

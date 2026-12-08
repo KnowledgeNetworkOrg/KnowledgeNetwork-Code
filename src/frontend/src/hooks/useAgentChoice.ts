@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { BoardCard } from '../api/board'
 import { fetchAgents, type AgentEntry } from '../api/agents'
 import { messageOf } from '../api/http'
@@ -39,9 +39,22 @@ export function useAgentChoice(card?: BoardCard | null, enabled = true) {
   const [secondReviewerBySetting, setSecondReviewerBySetting] = useState(false)
   // A switch changes the next run, so an open panel asks the defaults again.
   const profileChange = useProfileChange()
+  // The profile the lookup first chose, which a start compares the person's pick against.
+  const [lookupProfile, setLookupProfile] = useState<string | null>(null)
+  const [pickedProfile, setPickedProfile] = useState<string | null>(null)
+  const [profileLoading, setProfileLoading] = useState(false)
+  const [profileCleared, setProfileCleared] = useState(false)
+  const profileRequest = useRef<AbortController | null>(null)
 
   useEffect(() => {
     if (!enabled) return
+
+    profileRequest.current?.abort()
+    profileRequest.current = null
+    setPickedProfile(null)
+    setLookupProfile(null)
+    setProfileLoading(false)
+    setProfileCleared(false)
 
     const controller = new AbortController()
     setDefaultsError(null)
@@ -51,23 +64,29 @@ export function useAgentChoice(card?: BoardCard | null, enabled = true) {
       // A settings read that fails leaves the level to the server rather than stopping the panel.
       fetchSettings(controller.signal).catch(() => null),
       // A read that fails is kept and shown as the refusal: the start would meet the same failure.
-      fetchRunDefaults(card?.repository, card?.boardOwner, card?.boardNumber, controller.signal).catch(
-        (caught: unknown) => {
-          if (!controller.signal.aborted) setDefaultsError(messageOf(caught))
-          return null
-        },
-      ),
+      fetchRunDefaults(
+        card?.repository,
+        card?.boardOwner,
+        card?.boardNumber,
+        undefined,
+        controller.signal,
+      ).catch((caught: unknown) => {
+        if (!controller.signal.aborted) setDefaultsError(messageOf(caught))
+        return null
+      }),
     ])
       .then(([entries, settings, served]) => {
         setAgents(entries)
         setError(null)
         setDefaults(served)
+        setLookupProfile(served?.profile ?? null)
         // The served reviewer is this person's pick when a profile or their own setting set it, so a
         // writer change must leave it where it is. A pick they made themselves stays picked when the
         // defaults are read again; whether a setting holds it follows what was just served.
         if (served !== null) {
-          setReviewerBySetting(keptBySetting(served.reviewer?.from))
-          setSecondReviewerBySetting(keptBySetting(served.secondReviewer?.from))
+          const flags = pickedFlagsAfterProfile(served)
+          setReviewerBySetting(flags.reviewerBySetting)
+          setSecondReviewerBySetting(flags.secondReviewerBySetting)
         }
         const levelList = settings?.levels ?? []
         setLevels(levelList)
@@ -87,17 +106,82 @@ export function useAgentChoice(card?: BoardCard | null, enabled = true) {
         setError(messageOf(caught))
       })
 
-    return () => controller.abort()
+    return () => {
+      controller.abort()
+      profileRequest.current?.abort()
+    }
   }, [enabled, card?.itemId, card?.repository, card?.boardOwner, card?.boardNumber, profileChange])
+
+  const choose = (next: RunChoice) => {
+    setProfileCleared(false)
+    setChoice(next)
+  }
+
+  // Only the defaults are asked again: the agents and the settings are not touched, since asking
+  // the agents starts each one's program.
+  const pickProfile = (name: string) => {
+    if (name === (pickedProfile ?? lookupProfile ?? '')) return
+
+    setProfileCleared(anyChange(choice))
+    setPickedProfile(name)
+    setDefaultsError(null)
+    setProfileLoading(true)
+    profileRequest.current?.abort()
+
+    const controller = new AbortController()
+    profileRequest.current = controller
+
+    fetchRunDefaults(card?.repository, card?.boardOwner, card?.boardNumber, name, controller.signal)
+      .then((served) => {
+        if (controller.signal.aborted) return
+
+        setDefaults(served)
+        const flags = pickedFlagsAfterProfile(served)
+        setReviewerPicked(flags.reviewerPicked)
+        setSecondReviewerPicked(flags.secondReviewerPicked)
+        setReviewerBySetting(flags.reviewerBySetting)
+        setSecondReviewerBySetting(flags.secondReviewerBySetting)
+        setChoice(defaultChoice(agents ?? [], levels, served))
+        setProfileLoading(false)
+      })
+      .catch((caught: unknown) => {
+        if (controller.signal.aborted) return
+        setDefaultsError(messageOf(caught))
+        setProfileLoading(false)
+      })
+  }
+
+  const profileToSend =
+    pickedProfile !== null &&
+    pickedProfile.toLowerCase() !== (lookupProfile ?? '').toLowerCase()
+      ? pickedProfile
+      : null
+
+  // Only the answer for the profile now shown can say whether it is the person's own: while another
+  // one loads, the last answer belongs to the profile before it.
+  const shownProfile = pickedProfile ?? lookupProfile
+  const profileIsOwn =
+    defaults !== null &&
+    defaults.profile !== null &&
+    shownProfile !== null &&
+    sameName(defaults.profile, shownProfile)
+      ? defaults.profileIsOwn
+      : false
 
   return {
     agents,
     error,
     choice,
-    setChoice,
+    setChoice: choose,
     levels,
     harnessPoints,
     defaults,
+    profile: shownProfile,
+    profileIsOwn,
+    profileToSend,
+    pickProfile,
+    profileLoading,
+    profileCleared,
     refusal: defaultsError ?? defaults?.refusal ?? null,
     fallback: defaults?.fallback ?? null,
     notice: defaults?.notice ?? null,
@@ -107,6 +191,10 @@ export function useAgentChoice(card?: BoardCard | null, enabled = true) {
     setSecondReviewerPicked,
   }
 }
+
+/** Whether a choice names any value the person changed, so a start carries it. */
+export const anyChange = (choice: RunChoice | null) =>
+  choice !== null && (choice.changed === undefined || Object.values(choice.changed).some(Boolean))
 
 /**
  * The reviewer preselected for a writer: the other agent when it can run, so the review is
@@ -122,6 +210,17 @@ export const otherThan = (agents: AgentEntry[], writer: string) =>
  */
 export const keptBySetting = (source: ValueSource | null | undefined) =>
   source === 'Profile' || source === 'Override' || source === 'OwnProfile'
+
+/**
+ * The reviewer flags after a profile is picked, as a fresh panel has them: no pick by the person,
+ * and a role the served profile set held against a writer change.
+ */
+export const pickedFlagsAfterProfile = (served: RunDefaults | null) => ({
+  reviewerPicked: false,
+  secondReviewerPicked: false,
+  reviewerBySetting: keptBySetting(served?.reviewer?.from),
+  secondReviewerBySetting: keptBySetting(served?.secondReviewer?.from),
+})
 
 /** The reviewer after the writer changes: kept when it was set or picked, else the other agent. */
 export const reviewerAfterWriter = (
@@ -289,5 +388,13 @@ export const canStartWith = (agents: AgentEntry[], choice: RunChoice, levels: Re
     isAvailable(agents, choice.secondReviewing.agent))
 
 /** What Start sends for a choice: its second reviewer only at a level where one runs. */
-export const sentChoiceOf = (choice: RunChoice, levels: ReviewLevel[]): SentChoice =>
-  secondReviewerPart(choice.level, levels) === null ? { ...choice, secondReviewing: null } : choice
+export const sentChoiceOf = (
+  choice: RunChoice,
+  levels: ReviewLevel[],
+  profile?: string | null,
+): SentChoice => {
+  const sent: SentChoice =
+    secondReviewerPart(choice.level, levels) === null ? { ...choice, secondReviewing: null } : choice
+
+  return profile ? { ...sent, profile } : sent
+}

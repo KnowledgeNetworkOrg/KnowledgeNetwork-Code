@@ -765,12 +765,14 @@ export const fetchRunDefaults = (
   repository: string | null | undefined,
   boardOwner: string | null | undefined,
   boardNumber: number | null | undefined,
+  profile?: string | null,
   signal?: AbortSignal,
 ) => {
   const search = new URLSearchParams()
   if (repository) search.set('repository', repository)
   if (boardOwner) search.set('boardOwner', boardOwner)
   if (boardNumber !== null && boardNumber !== undefined) search.set('boardNumber', String(boardNumber))
+  if (profile) search.set('profile', profile)
   const query = search.toString()
   return request<RunDefaults>(`/api/runs/defaults${query ? `?${query}` : ''}`, { signal })
 }

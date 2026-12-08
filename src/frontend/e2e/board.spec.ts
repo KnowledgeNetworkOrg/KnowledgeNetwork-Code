@@ -46,6 +46,28 @@ async function startFromBoard(page: Page, title = CARD_TITLE) {
 
 const startNotice = (page: Page) => page.getByRole('status').filter({ hasText: 'Started #101' })
 
+const everydayProfiles = () =>
+  runProfiles({
+    profiles: [
+      ownRunProfile('Everyday', {
+        isDefault: true,
+        values: runProfileValues({ level: 'Strict' }),
+      }),
+      ownRunProfile('Cheap', { values: runProfileValues({ level: 'Light' }) }),
+    ],
+    defaultProfile: 'Everyday',
+  })
+
+async function startedRequest(page: Page, app: App) {
+  // One move past the notice's five seconds, then one round trip: settling every tenth of a second
+  // spends the test's time on round trips and can leave one hanging.
+  await page.clock.runFor(UNDO_MS + 500)
+  await app.settle()
+
+  expect(app.sent('POST', '/api/runs')).toHaveLength(1)
+  return app.sent('POST', '/api/runs')[0].body as Record<string, unknown>
+}
+
 test('The header shows the shown board’s active profile and switches it', async ({ page, app }) => {
   let active = 'team'
   const profiles = ['team', 'mine', 'default']
@@ -98,6 +120,10 @@ test('The header’s profile menu offers the default, Yours and Team, and switch
 
   await menu.selectOption('Cheap')
 
+  // The write leaves on a later tick, so wait for it rather than read the list before it arrives.
+  await expect
+    .poll(() => app.sent('PUT', '/api/projects/acme/1/active-profile').length)
+    .toBe(1)
   expect(app.sent('PUT', '/api/projects/acme/1/active-profile')[0].body).toEqual({
     name: 'Cheap',
   })
@@ -201,6 +227,223 @@ test('Pressing ▶ run sends the start once the five seconds are up', async ({ p
   await expect(startNotice(page)).toBeHidden()
 })
 
+test('A grown card shows the default profile, its summary and a closed Change for this run', async ({
+  page,
+  app,
+}) => {
+  app.answer('GET', '/api/run-profiles', { json: everydayProfiles() })
+  app.answer('GET', '/api/runs/defaults', {
+    json: runDefaults({ profile: 'Everyday', profileIsOwn: true }),
+  })
+
+  await app.open()
+  await page.getByRole('button', { name: CARD_TITLE }).click()
+  await grown(page).getByRole('button', { name: /run/ }).click()
+
+  const menu = page.getByLabel('Profile for this run')
+  await expect(menu).toHaveValue('Everyday')
+  await expect(menu.locator('option:checked')).toHaveText('Everyday (yours, default)')
+  await expect(
+    page.getByText('claude · claude-sonnet-5-5 · xhigh, reviewed by opencode · opencode/big-pickle · Balanced'),
+  ).toBeVisible()
+
+  const change = page.getByRole('button', { name: 'Change for this run' })
+  await expect(change).toHaveAttribute('aria-expanded', 'false')
+  await expect(page.getByRole('group', { name: /^Agent/ })).toHaveCount(0)
+})
+
+test('One press on Start sends a start with no profile and no choices', async ({ page, app }) => {
+  app.answer('GET', '/api/run-profiles', { json: everydayProfiles() })
+  app.answer('GET', '/api/runs/defaults', {
+    json: runDefaults({ profile: 'Everyday', profileIsOwn: true }),
+  })
+
+  await app.open()
+  await startFromBoard(page)
+  const body = await startedRequest(page, app)
+
+  expect(body).not.toHaveProperty('profile')
+  expect(body).not.toHaveProperty('agent')
+  expect(body).not.toHaveProperty('reviewer')
+  expect(body).not.toHaveProperty('level')
+})
+
+test('Picking another profile asks only for its defaults, changes the summary, and sends its name', async ({
+  page,
+  app,
+}) => {
+  app.answer('GET', '/api/run-profiles', { json: everydayProfiles() })
+  app.answer('GET', '/api/runs/defaults', (call) => {
+    const picked = new URLSearchParams(call.query).get('profile')
+
+    return {
+      json:
+        picked === 'Cheap'
+          ? runDefaults({
+              profile: 'Cheap',
+              profileIsOwn: true,
+              writer: {
+                agent: 'claude',
+                model: 'claude-opus-5-5',
+                effort: 'high',
+                from: 'OwnProfile',
+              },
+              reviewer: {
+                agent: 'opencode',
+                model: 'opencode/big-pickle',
+                effort: '',
+                from: 'OwnProfile',
+              },
+              level: 'Minimal',
+              levelFrom: 'OwnProfile',
+            })
+          : runDefaults({ profile: 'Everyday', profileIsOwn: true }),
+    }
+  })
+
+  await app.open()
+  await page.getByRole('button', { name: CARD_TITLE }).click()
+  await grown(page).getByRole('button', { name: /run/ }).click()
+
+  expect(app.sent('GET', '/api/runs/defaults')).toHaveLength(1)
+  expect(app.sent('GET', '/api/agents')).toHaveLength(1)
+
+  await page.getByLabel('Profile for this run').selectOption('Cheap')
+
+  await expect(
+    page.getByText('claude · claude-opus-5-5 · high, reviewed by opencode · opencode/big-pickle · Minimal'),
+  ).toBeVisible()
+  expect(app.sent('GET', '/api/runs/defaults')).toHaveLength(2)
+  expect(new URLSearchParams(app.sent('GET', '/api/runs/defaults')[1].query).get('profile')).toBe(
+    'Cheap',
+  )
+  expect(app.sent('GET', '/api/agents')).toHaveLength(1)
+
+  await page.getByRole('button', { name: 'Start', exact: true }).click()
+  const body = await startedRequest(page, app)
+
+  expect(body).toMatchObject({ profile: 'Cheap' })
+  expect(body).not.toHaveProperty('agent')
+  expect(body).not.toHaveProperty('reviewer')
+})
+
+test('Change for this run shows the choices filled from the picked profile, and a change there is sent with it', async ({
+  page,
+  app,
+}) => {
+  app.answer('GET', '/api/run-profiles', { json: everydayProfiles() })
+  app.answer('GET', '/api/runs/defaults', (call) => {
+    const picked = new URLSearchParams(call.query).get('profile')
+
+    return {
+      json:
+        picked === 'Cheap'
+          ? runDefaults({
+              profile: 'Cheap',
+              profileIsOwn: true,
+              writer: {
+                agent: 'claude',
+                model: 'claude-opus-5-5',
+                effort: 'high',
+                from: 'OwnProfile',
+              },
+              level: 'Minimal',
+              levelFrom: 'OwnProfile',
+            })
+          : runDefaults({ profile: 'Everyday', profileIsOwn: true }),
+    }
+  })
+
+  await app.open()
+  await page.getByRole('button', { name: CARD_TITLE }).click()
+  await grown(page).getByRole('button', { name: /run/ }).click()
+  await page.getByLabel('Profile for this run').selectOption('Cheap')
+  await page.getByRole('button', { name: 'Change for this run' }).click()
+
+  const agentModel = page.getByLabel('Agent model', { exact: true })
+  await expect(agentModel).toHaveValue('claude-opus-5-5')
+
+  await agentModel.selectOption('claude-sonnet-5-5')
+  await expect(page.getByText('Changed for this run only; your profile is unchanged.')).toBeVisible()
+
+  await page.getByRole('button', { name: 'Start', exact: true }).click()
+  const body = await startedRequest(page, app)
+
+  expect(body).toMatchObject({ profile: 'Cheap', agent: 'claude', model: 'claude-sonnet-5-5' })
+})
+
+test('Picking another profile after a change clears it and says so', async ({ page, app }) => {
+  app.answer('GET', '/api/run-profiles', { json: everydayProfiles() })
+  app.answer('GET', '/api/runs/defaults', (call) => {
+    const picked = new URLSearchParams(call.query).get('profile')
+
+    return {
+      json:
+        picked === 'Cheap'
+          ? runDefaults({
+              profile: 'Cheap',
+              profileIsOwn: true,
+              writer: {
+                agent: 'claude',
+                model: 'claude-opus-5-5',
+                effort: 'high',
+                from: 'OwnProfile',
+              },
+            })
+          : runDefaults({ profile: 'Everyday', profileIsOwn: true }),
+    }
+  })
+
+  await app.open()
+  await page.getByRole('button', { name: CARD_TITLE }).click()
+  await grown(page).getByRole('button', { name: /run/ }).click()
+  await page.getByLabel('Profile for this run').selectOption('Cheap')
+  await expect(
+    page.getByText('claude · claude-opus-5-5 · high, reviewed by opencode · opencode/big-pickle · Balanced'),
+  ).toBeVisible()
+  await page.getByRole('button', { name: 'Change for this run' }).click()
+
+  const level = page.getByRole('group', { name: /^Review level/ })
+  await level.getByRole('radio', { name: 'Strict' }).check()
+  await expect(page.getByText('Changed for this run only; your profile is unchanged.')).toBeVisible()
+
+  await page.getByLabel('Profile for this run').selectOption('Everyday')
+
+  await expect(page.getByText('Your changes for this run were cleared.')).toBeVisible()
+  await expect(level.getByRole('radio', { name: 'Balanced' })).toBeChecked()
+  await expect(
+    page.getByText('Changed for this run only; your profile is unchanged.'),
+  ).toHaveCount(0)
+
+  await page.getByRole('button', { name: 'Start', exact: true }).click()
+  const body = await startedRequest(page, app)
+
+  expect(body).not.toHaveProperty('profile')
+  expect(body).not.toHaveProperty('level')
+})
+
+test('A refused profile shows its sentence and disables Start', async ({ page, app }) => {
+  app.answer('GET', '/api/run-profiles', { json: everydayProfiles() })
+  app.answer('GET', '/api/runs/defaults', (call) => {
+    const picked = new URLSearchParams(call.query).get('profile')
+
+    return {
+      json:
+        picked === 'Cheap'
+          ? runDefaults({ profile: 'Cheap', refusal: "'Cheap' cannot be read." })
+          : runDefaults({ profile: 'Everyday', profileIsOwn: true }),
+    }
+  })
+
+  await app.open()
+  await page.getByRole('button', { name: CARD_TITLE }).click()
+  await grown(page).getByRole('button', { name: /run/ }).click()
+  await page.getByLabel('Profile for this run').selectOption('Cheap')
+
+  await expect(page.getByText("'Cheap' cannot be read.")).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Start', exact: true })).toBeDisabled()
+})
+
 test('The run panel offers a second reviewer that follows the other choices until it is picked, and the start sends it', async ({
   page,
   app,
@@ -209,6 +452,7 @@ test('The run panel offers a second reviewer that follows the other choices unti
   await app.open()
   await page.getByRole('button', { name: CARD_TITLE }).click()
   await grown(page).getByRole('button', { name: /run/ }).click()
+  await page.getByRole('button', { name: 'Change for this run' }).click()
 
   await expect(page.getByRole('group', { name: /^Agent/ })).toBeVisible()
   await expect(page.getByRole('group', { name: /^Reviewer/ })).toBeVisible()
@@ -261,6 +505,7 @@ test('The run panel shows the writer’s and reviewer’s harness points, and th
   await app.open()
   await page.getByRole('button', { name: CARD_TITLE }).click()
   await grown(page).getByRole('button', { name: /run/ }).click()
+  await page.getByRole('button', { name: 'Change for this run' }).click()
 
   const writerCompact = page.getByLabel('Agent compaction point', { exact: true })
   const reviewerCompact = page.getByLabel('Reviewer compaction point', { exact: true })
@@ -306,6 +551,7 @@ test('A role picked a point still follows the writer, and the second reviewer ke
   await app.open()
   await page.getByRole('button', { name: CARD_TITLE }).click()
   await grown(page).getByRole('button', { name: /run/ }).click()
+  await page.getByRole('button', { name: 'Change for this run' }).click()
 
   const agent = page.getByRole('group', { name: /^Agent/ })
   const reviewer = page.getByRole('group', { name: /^Reviewer/ })
@@ -357,6 +603,7 @@ test('The Run panel says where each role and the level came from, and why it fel
   await app.open()
   await page.getByRole('button', { name: CARD_TITLE }).click()
   await grown(page).getByRole('button', { name: /run/ }).click()
+  await page.getByRole('button', { name: 'Change for this run' }).click()
 
   await expect(page.getByRole('group', { name: /^Agent/ })).toContainText('from team profile')
   await expect(page.getByRole('group', { name: /^Reviewer/ })).toContainText('from team profile')
@@ -395,6 +642,7 @@ test('A profile switched in the header refills the open Run panel from the new p
   await app.open()
   await page.getByRole('button', { name: CARD_TITLE }).click()
   await grown(page).getByRole('button', { name: /run/ }).click()
+  await page.getByRole('button', { name: 'Change for this run' }).click()
 
   const agentModel = page.getByLabel('Agent model', { exact: true })
   await expect(agentModel).toHaveValue('claude-sonnet-5-5')
@@ -411,6 +659,7 @@ test('The second reviewer follows a change to the Reviewer until it is picked', 
   await app.open()
   await page.getByRole('button', { name: CARD_TITLE }).click()
   await grown(page).getByRole('button', { name: /run/ }).click()
+  await page.getByRole('button', { name: 'Change for this run' }).click()
 
   const reviewer = page.getByRole('group', { name: /^Reviewer/ })
   const reviewerModel = page.getByLabel('Reviewer model', { exact: true })
@@ -437,6 +686,7 @@ test('The Run panel shows the second reviewer only where the level runs one, wit
   await app.open()
   await page.getByRole('button', { name: CARD_TITLE }).click()
   await grown(page).getByRole('button', { name: /run/ }).click()
+  await page.getByRole('button', { name: 'Change for this run' }).click()
 
   const level = page.getByRole('group', { name: /^Review level/ })
   const second = page.getByRole('group', { name: /^Second reviewer/ })
@@ -473,6 +723,7 @@ test('A start at a level with no second reviewer sends none, though the panel ke
   await app.open()
   await page.getByRole('button', { name: CARD_TITLE }).click()
   await grown(page).getByRole('button', { name: /run/ }).click()
+  await page.getByRole('button', { name: 'Change for this run' }).click()
 
   const level = page.getByRole('group', { name: /^Review level/ })
   await level.getByRole('radio', { name: 'Strict' }).check()

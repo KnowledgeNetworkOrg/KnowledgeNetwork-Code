@@ -206,4 +206,50 @@ describe('startRequestOf', () => {
 
     expect(request).not.toHaveProperty('secondReviewerCompactAt')
   })
+
+  it('startRequestOf_AnotherProfilePicked_SendsItsName', () => {
+    const request = startRequestOf(
+      held({
+        writing: agent('claude', 'sonnet'),
+        reviewing: agent('opencode', ''),
+        secondReviewing: null,
+        level: 'Balanced',
+        changed: { ...untouched },
+        profile: 'Cheap',
+      }),
+    )
+
+    expect(request).toMatchObject({ profile: 'Cheap' })
+    expect(request).not.toHaveProperty('agent')
+  })
+
+  it('startRequestOf_TheChosenProfile_SendsNoName', () => {
+    const request = startRequestOf(
+      held({
+        writing: agent('claude', 'sonnet'),
+        reviewing: agent('opencode', ''),
+        secondReviewing: null,
+        level: 'Balanced',
+        changed: { ...untouched },
+      }),
+    )
+
+    expect(request).not.toHaveProperty('profile')
+  })
+
+  it('startRequestOf_ProfileAndOneChange_SendsBoth', () => {
+    const request = startRequestOf(
+      held({
+        writing: agent('claude', 'opus'),
+        reviewing: agent('opencode', ''),
+        secondReviewing: null,
+        level: 'Balanced',
+        changed: { ...untouched, writing: true },
+        profile: 'Cheap',
+      }),
+    )
+
+    expect(request).toMatchObject({ profile: 'Cheap', agent: 'claude', model: 'opus' })
+    expect(request).not.toHaveProperty('reviewer')
+  })
 })

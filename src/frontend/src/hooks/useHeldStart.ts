@@ -38,7 +38,11 @@ export interface RunChoice {
  * panel keeps the person's pick for when the level changes back; the server picks its own for a
  * start that names none, and at such a level that reviewer never runs.
  */
-export type SentChoice = Omit<RunChoice, 'secondReviewing'> & { secondReviewing: AgentChoice | null }
+export type SentChoice = Omit<RunChoice, 'secondReviewing'> & {
+  secondReviewing: AgentChoice | null
+  /** A profile picked for this run only; absent means the profile the lookup chose. */
+  profile?: string
+}
 
 /** A start the undo notice is holding: nothing is sent until it lets go, so undo costs nothing. */
 export interface HeldStart {
@@ -81,6 +85,7 @@ export const startRequestOf = (start: HeldStart): StartRunRequest => {
     startedFromStatus: start.card.status,
     ...(start.choice
       ? {
+          ...(start.choice.profile ? { profile: start.choice.profile } : {}),
           ...(names('writing')
             ? {
                 agent: start.choice.writing.agent,
