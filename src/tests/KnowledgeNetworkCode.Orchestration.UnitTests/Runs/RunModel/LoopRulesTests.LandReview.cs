@@ -157,6 +157,34 @@ public sealed partial class LoopRulesTests
     }
 
     [Fact]
+    public void AfterTrial_ASkippedLandReview_IsNotAddedAgain()
+    {
+        // A review the person skipped is gone from Steps but stays in DroppedSteps, and must not come back.
+        var run = AtLevel(
+            ReviewLevels.ExhaustiveName,
+            BlockCheck(W, null),
+            BlockReview(W, null),
+            Resolve(1) with { State = RunStepState.Succeeded },
+            CheckStep(LL, 1, stage: RunStage.Delivery) with { State = RunStepState.Succeeded });
+
+        run = run with
+        {
+            DroppedSteps =
+            [
+                LandReview(1, ReviewerRole.Journey, RunStepState.Waiting) with { Id = run.NextStepId },
+                LandReview(1, ReviewerRole.Second, RunStepState.Waiting) with { Id = run.NextStepId + 1 },
+            ],
+            NextStepId = run.NextStepId + 2,
+        };
+
+        var decision = LoopRules.AfterTrial(run, []);
+
+        decision.Kind.ShouldBe(LoopDecisionKind.Nothing);
+        decision.Outcome.ShouldBe(LoopOutcome.Passes);
+        decision.Change.ShouldBeNull();
+    }
+
+    [Fact]
     public void ReviewFollows_LandLoopsFixAtExhaustiveBeforeItsReview_IsTrue()
     {
         var run = AtLevel(
@@ -238,6 +266,54 @@ public sealed partial class LoopRulesTests
     }
 
     [Theory]
+    [InlineData(RunStepState.Waiting)]
+    [InlineData(RunStepState.Running)]
+    public void AfterStepEnded_LandReviewerWhosePartnerIsStillRunning_Waits(RunStepState partnerState)
+    {
+        // Without the wait, the reviewer's own finding would add the Fix.
+        var run = AtLevel(
+            ReviewLevels.ExhaustiveName,
+            Resolve(1) with { State = RunStepState.Succeeded },
+            CheckStep(LL, 1, stage: RunStage.Delivery) with { State = RunStepState.Succeeded },
+            LandReview(1, ReviewerRole.Journey, RunStepState.Running),
+            LandReview(1, ReviewerRole.Second, partnerState));
+
+        var findings = new StepFindings
+        {
+            Reports = [new FindingReport { Bucket = FindingBucket.MustFix, What = "A finding." }],
+        };
+
+        var decision = Ended(run, 5, verdict: ReviewVerdict.Revise, findings: findings);
+
+        decision.Kind.ShouldBe(LoopDecisionKind.Nothing);
+        decision.Outcome.ShouldBe(LoopOutcome.Passes);
+        decision.Change.ShouldBeNull();
+    }
+
+    [Fact]
+    public void AfterStepEnded_AFailedLandReviewer_DecidesNothing()
+    {
+        // Its finding and Revise would add the Fix had it not failed.
+        var run = AtLevel(
+            ReviewLevels.ExhaustiveName,
+            Resolve(1) with { State = RunStepState.Succeeded },
+            CheckStep(LL, 1, stage: RunStage.Delivery) with { State = RunStepState.Succeeded },
+            LandReview(1, ReviewerRole.Journey, RunStepState.Running),
+            LandReview(1, ReviewerRole.Second, RunStepState.Succeeded, ReviewVerdict.Pass));
+
+        var findings = new StepFindings
+        {
+            Reports = [new FindingReport { Bucket = FindingBucket.MustFix, What = "A finding." }],
+        };
+
+        var decision = Ended(run, 5, succeeded: false, verdict: ReviewVerdict.Revise, findings: findings);
+
+        decision.Kind.ShouldBe(LoopDecisionKind.Nothing);
+        decision.Outcome.ShouldBe(LoopOutcome.Passes);
+        decision.Change.ShouldBeNull();
+    }
+
+    [Theory]
     [InlineData(FindingBucket.MustFix)]
     [InlineData(FindingBucket.Optional)]
     [InlineData(FindingBucket.Nit)]
@@ -275,6 +351,34 @@ public sealed partial class LoopRulesTests
         decision.Change.Added[1].Kind.ShouldBe(RunStepKind.Check);
         decision.Change.Added[1].Origin.ShouldBe(LL);
         decision.Change.Added[1].Round.ShouldBe(1);
+    }
+
+    [Fact]
+    public void AfterStepEnded_AFindingOnTheFirstLandReviewerAndTheSecondClean_AddsTheFix()
+    {
+        // The second reviewer is clean on its own; the finding its partner left is what needs the Fix.
+        var run = AtLevel(
+            ReviewLevels.ExhaustiveName,
+            Resolve(1) with { State = RunStepState.Succeeded },
+            CheckStep(LL, 1, stage: RunStage.Delivery) with { State = RunStepState.Succeeded },
+            LandReview(1, ReviewerRole.Journey, RunStepState.Succeeded, ReviewVerdict.Pass) with
+            {
+                Findings = new StepFindings
+                {
+                    Reports = [new FindingReport { Bucket = FindingBucket.MustFix, What = "A finding." }],
+                },
+            },
+            LandReview(1, ReviewerRole.Second, RunStepState.Succeeded));
+
+        var decision = Ended(run, 6, verdict: ReviewVerdict.Pass);
+
+        decision.Loop.ShouldBe(LL);
+        decision.Kind.ShouldBe(LoopDecisionKind.LandReviewFixAndCheck);
+        decision.Outcome.ShouldBe(LoopOutcome.Again);
+        decision.Change!.Added.Count.ShouldBe(2);
+        decision.Change.Added[0].Kind.ShouldBe(RunStepKind.Edit);
+        decision.Change.Added[0].ForTheLandReview.ShouldBe(true);
+        decision.Change.Added[1].Kind.ShouldBe(RunStepKind.Check);
     }
 
     [Fact]

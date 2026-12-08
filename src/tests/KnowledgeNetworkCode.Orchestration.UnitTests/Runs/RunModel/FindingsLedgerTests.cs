@@ -777,6 +777,48 @@ public sealed class FindingsLedgerTests
     }
 
     [Fact]
+    public void Of_LandReviewerLeavesABlockFindingUnanswered_DoesNotMarkItMissed()
+    {
+        // A Land reviewer answers only the Land loop's findings, so the block's are not its to miss.
+        var run = RunBuilder.WithSteps(
+                StepBuilder.Review().InStage(RunStage.Review).InTheBlock(RunStepBlockPart.Reviews)
+                    .InsertedBy(RunStepOrigin.ReviewLoop, 1),
+                StepBuilder.Review().InStage(RunStage.Delivery).InsertedBy(RunStepOrigin.LandLoop, 1))
+            .AtLevel(ReviewLevels.ExhaustiveName)
+            .Build()
+            .WithStep(0, step => step with { Findings = Reported(Report("R1-1")) })
+            .WithStep(1, step => step with { Findings = new StepFindings() });
+
+        var finding = run.Findings.Single(finding => finding.Id == "R1-1");
+
+        finding.Status.ShouldBe(FindingStatus.Open);
+        finding.History.ShouldNotContain(entry => entry.Step == run.Steps[1].Id && entry.Missed);
+    }
+
+    [Fact]
+    public void Of_LandFixLeavesABlockFindingUnanswered_DoesNotMarkItMissed()
+    {
+        // The Fix answers the Land reviewers' findings, not anything the block's reviewers raised.
+        var run = RunBuilder.WithSteps(
+                StepBuilder.Review().InStage(RunStage.Review).InTheBlock(RunStepBlockPart.Reviews)
+                    .InsertedBy(RunStepOrigin.ReviewLoop, 1),
+                StepBuilder.Review().InStage(RunStage.Delivery).InsertedBy(RunStepOrigin.LandLoop, 1),
+                StepBuilder.Review().InStage(RunStage.Delivery).InsertedBy(RunStepOrigin.LandLoop, 1)
+                    .AsReviewer(ReviewerRole.Second),
+                StepBuilder.Edit().Named("Fix").InStage(RunStage.Delivery)
+                    .InsertedBy(RunStepOrigin.LandLoop, 1))
+            .AtLevel(ReviewLevels.ExhaustiveName)
+            .Build()
+            .WithStep(0, step => step with { Findings = Reported(Report("R1-1")) })
+            .WithStep(3, step => step with { ForTheLandReview = true, Findings = new StepFindings() });
+
+        var finding = run.Findings.Single(finding => finding.Id == "R1-1");
+
+        finding.Status.ShouldBe(FindingStatus.Open);
+        finding.History.ShouldNotContain(entry => entry.Step == run.Steps[3].Id && entry.Missed);
+    }
+
+    [Fact]
     public void ForStep_SecondReviewer_LeavesOutItsPartnersReportsAndAnswers()
     {
         var run = SecondReviewerAfterItsPartner();
