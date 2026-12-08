@@ -232,8 +232,10 @@ and with the machine — ports, temp folders, SQLite pools, git's own settings �
   to rest (`RunCoordinator.WorkUnderWay` and `AllWorkUnderWay`), only on a write, a rest, or a
   stand-in's signal, and fail at once, saying where the run stands, once nothing is under way and
   the run is not there. A step a test holds open says so itself, through a signal on its stand-in.
-  No test counts tries or elapsed time to decide that a run is done. A wait for a run to reach a
-  state, and a wait on a stand-in's own signal (a step held open), give up after
+  No test counts tries or elapsed time to decide that a run is done; a wait that moves the
+  pretend clock counts looks (`MostPollsWaited`) only to fail a wait that never reaches the
+  state, never to decide it is done. A wait for a run to reach a state, and a wait on a
+  stand-in's own signal (a step held open), give up after
   `TestWaits.StuckAfter`, two minutes, the one give-up time of the tests: it catches a test that
   is stuck, never one that is slow, and no test types its own. The ten-minute hang limit, set by
   the integration project's `hang-limit.runsettings`, is the outer net for everything else,
@@ -276,7 +278,8 @@ offender, for each of these:
 - a test not named `Member_Context_ExpectedResult`;
 - a test class not named after a class in the tool, plus `Tests` (or, built on `<Class>TestsBase`,
   `<Class><Subject>Tests`);
-- a test whose first part is not a member of the class it tests;
+- a test whose first part is not a member of the class it tests, or whose body reaches that
+  class through another member and never through the one it names;
 - a file that does not hold exactly one type named after the file;
 - a test class whose namespace does not mirror the class it tests;
 - a file whose folder is not its namespace;
@@ -296,15 +299,30 @@ The unit project's `TestRulesTests` also checks, once, what is not about one tes
 - a helper of the integration project's `Support/` copied into `TestSupport` under its name, or the
   unit project referencing the integration project;
 - an entry of `.kncode/locked-files` that names no file;
+- a test wait on a clock, such as `Task.Delay(`, `Thread.Sleep(`, `SpinWait.SpinUntil(` or
+  `new SpinWait(`, that no named row keeps with a reason;
+- an integration test that writes real git without `[NeedsGitFact]` or `[NeedsGitFactTheory]`,
+  unless a named row keeps it with a reason;
 - a file of the run engine that uses an area above its own. The areas, and what each may use,
   are listed in the test;
+- a file of the run engine that takes the writer slot outside the named places, names the
+  conflict judge outside the places that wrap it, writes a round's pause outside `RoundEnding`,
+  writes a step-commit request outside `StepSeal` and the three named commits (landing, a retry's
+  go-back, the judge's leftovers), or writes or pushes a step commit anywhere but the places named
+  for it;
+- a person's action on a run reported by another type than `PersonActionResult`;
 - a file of the orchestration project whose namespace is not its folder;
 - a file of the orchestration project, outside `Startup/`, that reads the computer's clock
   (`DateTime.Now`, `DateTime.UtcNow`, `DateTimeOffset.Now` or `DateTimeOffset.UtcNow`) instead of
   the clock service;
-- a file of a test project or of `TestSupport` that types its own give-up time (`.Wait(`,
-  `.WaitAsync(` or `.WaitOne(` followed by `TimeSpan.From…`) instead of using
-  `TestWaits.StuckAfter`.
+- a file of a test project or of `TestSupport` that types its own give-up time — a `.Wait(`,
+  `.WaitAsync(` or `.WaitOne(`, a `new CancellationTokenSource(…)`, a `.CancelAfter(…)` or the
+  target-typed `new(…)` given a `TimeSpan.From…`, a `new TimeSpan(…)`, a `TimeSpan` field or
+  `var` local or a count of milliseconds — instead of using `TestWaits.StuckAfter`.
+
+The integration project's `TestRulesTests` also checks, once, that every row of
+`src/tests/test-launch-exceptions.csv` names a real integration test method; the reason column is
+for a person and is not checked.
 
 A comment that introduces a reading kept only for rows written before some change carries the
 marker `Older rows: layout N.`, N being `RunsDatabaseLayout.Version` when it was written. The suite

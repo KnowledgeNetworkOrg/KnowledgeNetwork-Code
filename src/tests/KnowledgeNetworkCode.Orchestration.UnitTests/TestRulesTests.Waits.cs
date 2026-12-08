@@ -85,8 +85,16 @@ public sealed partial class TestRulesTests
             "A stand-in commit that holds until the test cancels it; the wait is unbounded on purpose."),
         (
             "KnowledgeNetworkCode.Orchestration.IntegrationTests/Support/Builders/RunCoordinatorTestsBase.StandIns.cs",
-            "RunAsync",
-            "A stand-in step held until cancelled, a brief landing for that cancellation, and a 5 ms window for wrongly concurrent starts."),
+            "WaitingSteps.RunAsync",
+            "A stand-in step held until cancelled, then a 200 ms landing for that cancellation."),
+        (
+            "KnowledgeNetworkCode.Orchestration.IntegrationTests/Support/Builders/RunCoordinatorTestsBase.StandIns.cs",
+            "FinishingSteps.RunAsync",
+            "A stand-in step that holds until the test cancels it; the wait is unbounded on purpose."),
+        (
+            "KnowledgeNetworkCode.Orchestration.IntegrationTests/Support/Builders/RunCoordinatorTestsBase.StandIns.cs",
+            "CountingSteps.RunAsync",
+            "A 5 ms window for wrongly concurrent starts to be seen together."),
         (
             "KnowledgeNetworkCode.Orchestration.IntegrationTests/Support/Builders/RunCoordinatorTestsBase.StandIns.cs",
             "SweepAsync",
@@ -199,5 +207,75 @@ public sealed partial class TestRulesTests
             [("Planted/BlockBodiedTests.cs", "KeptMethod", "planted to prove the property is named")])
             .ShouldBe(
                 new[] { $"Planted/BlockBodiedTests.cs: SlowProperty: get {{ return {wait}; }}" });
+    }
+
+    [Fact]
+    public void WaitRule_Always_NamesASpinWaitLoop()
+    {
+        using var folder = new TempFolder("kn-rules-");
+        var planted = Path.Combine(folder.Path, "Planted");
+
+        // Built from two pieces so this file does not hold the text the rule searches for.
+        var wait = "SpinWait." + "SpinUntil(() => true, 200)";
+
+        Directory.CreateDirectory(planted);
+        File.WriteAllText(
+            Path.Combine(planted, "SpinWaitTests.cs"),
+            """
+            namespace KnowledgeNetworkCode.Orchestration.UnitTests.Planted;
+
+            public sealed class SpinWaitTests
+            {
+                private static void Spin()
+                {
+                    WAIT;
+                }
+            }
+            """.Replace("WAIT", wait, StringComparison.Ordinal));
+
+        RawWaitOffences(folder.Path, []).ShouldBe(
+            new[] { $"Planted/SpinWaitTests.cs: Spin: {wait};" });
+    }
+
+    [Fact]
+    public void WaitRule_Always_KeepsOnlyTheNamedStandIn()
+    {
+        using var folder = new TempFolder("kn-rules-");
+        var planted = Path.Combine(folder.Path, "Planted");
+
+        // Built from two pieces so this file does not hold the text the rule searches for.
+        var wait = "Task." + "Delay(5)";
+
+        Directory.CreateDirectory(planted);
+        File.WriteAllText(
+            Path.Combine(planted, "StandInTests.cs"),
+            """
+            namespace KnowledgeNetworkCode.Orchestration.UnitTests.Planted;
+
+            public sealed class StandIns
+            {
+                private sealed class KeptSteps
+                {
+                    public Task RunAsync()
+                    {
+                        return WAIT;
+                    }
+                }
+
+                private sealed class OtherSteps
+                {
+                    public Task RunAsync()
+                    {
+                        return WAIT;
+                    }
+                }
+            }
+            """.Replace("WAIT", wait, StringComparison.Ordinal));
+
+        // The row names KeptSteps, so its RunAsync is kept while the other stand-in's is a finding.
+        RawWaitOffences(
+            folder.Path,
+            [("Planted/StandInTests.cs", "KeptSteps.RunAsync", "planted to prove a row names one stand-in")])
+            .ShouldBe(new[] { $"Planted/StandInTests.cs: RunAsync: return {wait};" });
     }
 }

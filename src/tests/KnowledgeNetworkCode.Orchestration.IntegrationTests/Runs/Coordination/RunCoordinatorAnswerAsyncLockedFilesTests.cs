@@ -60,7 +60,7 @@ public sealed class RunCoordinatorAnswerAsyncLockedFilesTests : RunCoordinatorTe
     }
 
     [Fact]
-    public async Task AnswerAsync_AStepThatHoldsALockedFile_PushesItAndDoesNotStopAfterTheStep()
+    public async Task StartAsync_AStepThatHoldsALockedFile_PushesItAndDoesNotStopAfterTheStep()
     {
         await WithFreshStore(async store =>
         {
@@ -164,7 +164,7 @@ public sealed class RunCoordinatorAnswerAsyncLockedFilesTests : RunCoordinatorTe
     }
 
     [Fact]
-    public async Task AnswerAsync_AnEarlierAllowNoLongerApplies_SaysSoOnItsConcern()
+    public async Task StartAsync_AnEarlierAllowNoLongerApplies_SaysSoOnItsConcern()
     {
         await WithFreshStore(async store =>
         {
@@ -190,7 +190,7 @@ public sealed class RunCoordinatorAnswerAsyncLockedFilesTests : RunCoordinatorTe
     }
 
     [Fact]
-    public async Task AnswerAsync_LockedFileChecksAfterTheWalk_SeeTheCardsWordsNotOnlyItsTitle()
+    public async Task StartAsync_LockedFileChecksAfterTheWalk_SeeTheCardsWordsNotOnlyItsTitle()
     {
         await WithFreshStore(async store =>
         {

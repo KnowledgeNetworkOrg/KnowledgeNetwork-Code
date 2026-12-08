@@ -380,7 +380,7 @@ public sealed class ListedProjectsTests
     }
 
     [Fact]
-    public async Task IgnoredIn_RunsInACopy_NamesTheRepositoryAndBranch()
+    public async Task RepositoryAsync_RunsInACopy_NamesIgnoredEntriesWithTheRepositoryAndBranch()
     {
         using var folder = new TempFolder();
         var a = Checkout(folder, "a", Board("local", 9));

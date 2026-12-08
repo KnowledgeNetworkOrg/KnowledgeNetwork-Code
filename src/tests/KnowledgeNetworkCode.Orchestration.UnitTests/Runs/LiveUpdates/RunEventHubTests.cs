@@ -169,8 +169,9 @@ public sealed class RunEventHubTests
 
         var replayed = new List<RunPublishedEvent>();
 
-        await foreach (var next in hub.WatchAsync(runId).WithCancellation(
-            new CancellationTokenSource(TimeSpan.FromSeconds(5)).Token))
+        using var stop = new CancellationTokenSource(TestWaits.StuckAfter);
+
+        await foreach (var next in hub.WatchAsync(runId).WithCancellation(stop.Token))
         {
             replayed.Add(next);
         }

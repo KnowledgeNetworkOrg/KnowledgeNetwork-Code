@@ -1,7 +1,6 @@
 using KnowledgeNetworkCode.Orchestration.Runs.BranchRecord;
 using KnowledgeNetworkCode.Orchestration.TestSupport.Rules;
 using Shouldly;
-using System.Text.RegularExpressions;
 
 namespace KnowledgeNetworkCode.Orchestration.UnitTests;
 
@@ -75,12 +74,7 @@ public sealed partial class TestRulesTests : TestRules
             Path.Combine(tests, UnitProject),
             SupportFolder(),
         };
-        var offenders = projects
-            .SelectMany(project => SourceFilesBelow(project)
-                .SelectMany(file => File.ReadLines(Path.Combine(project, file))
-                    .Select((line, index) => (Line: line, Number: index + 1))
-                    .Where(found => TypedGiveUpTime().IsMatch(found.Line))
-                    .Select(found => $"{file}:{found.Number}")));
+        var offenders = projects.SelectMany(GiveUpTimeOffences);
 
         AssertNone(
             offenders,
@@ -113,8 +107,4 @@ public sealed partial class TestRulesTests : TestRules
     /// <summary>The shared helpers' folder, beside this project's.</summary>
     private string SupportFolder() =>
         Path.Combine(Path.GetDirectoryName(ProjectFolder())!, typeof(TestRules).Assembly.GetName().Name!);
-
-    /// <summary>Written as a pattern, so a search for the plain text does not find this file.</summary>
-    [GeneratedRegex(@"\.(Wait|WaitAsync|WaitOne)\(TimeSpan\.From")]
-    private static partial Regex TypedGiveUpTime();
 }

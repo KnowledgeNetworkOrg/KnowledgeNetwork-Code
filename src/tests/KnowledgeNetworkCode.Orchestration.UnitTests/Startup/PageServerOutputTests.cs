@@ -15,12 +15,6 @@ namespace KnowledgeNetworkCode.Orchestration.UnitTests.Startup;
 /// </remarks>
 public sealed class PageServerOutputTests
 {
-    /// <summary>
-    /// Long enough that a loaded machine does not fail a test, short enough that a genuine hang is
-    /// reported as one rather than waiting for the whole suite's patience to run out.
-    /// </summary>
-    private static readonly TimeSpan Patience = TimeSpan.FromSeconds(10);
-
     [Fact]
     public async Task WatchAsync_LinesSaidBefore_ReplaysThenFollows()
     {
@@ -29,7 +23,7 @@ public sealed class PageServerOutputTests
         output.Publish("VITE ready");
         output.Publish("Local: http://localhost:5173/");
 
-        using var stop = new CancellationTokenSource(Patience);
+        using var stop = new CancellationTokenSource(TestWaits.StuckAfter);
         var watching = output.WatchAsync(stop.Token).GetAsyncEnumerator(stop.Token);
 
         (await watching.MoveNextAsync()).ShouldBeTrue();
@@ -51,7 +45,7 @@ public sealed class PageServerOutputTests
     {
         var output = new PageServerOutput();
 
-        using var stop = new CancellationTokenSource(Patience);
+        using var stop = new CancellationTokenSource(TestWaits.StuckAfter);
         var first = output.WatchAsync(stop.Token).GetAsyncEnumerator(stop.Token);
         var second = output.WatchAsync(stop.Token).GetAsyncEnumerator(stop.Token);
 
@@ -88,7 +82,7 @@ public sealed class PageServerOutputTests
             output.Publish($"line {i}");
         }
 
-        using var stop = new CancellationTokenSource(Patience);
+        using var stop = new CancellationTokenSource(TestWaits.StuckAfter);
         var watching = output.WatchAsync(stop.Token).GetAsyncEnumerator(stop.Token);
 
         (await watching.MoveNextAsync()).ShouldBeTrue();
@@ -126,7 +120,7 @@ public sealed class PageServerOutputTests
     {
         var output = new PageServerOutput();
 
-        using var stop = new CancellationTokenSource(Patience);
+        using var stop = new CancellationTokenSource(TestWaits.StuckAfter);
         var watching = output.WatchAsync(stop.Token).GetAsyncEnumerator(stop.Token);
 
         output.Publish("attached");

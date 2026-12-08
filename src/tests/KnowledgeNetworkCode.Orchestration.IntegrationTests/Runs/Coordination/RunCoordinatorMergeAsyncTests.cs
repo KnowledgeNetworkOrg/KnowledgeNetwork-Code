@@ -311,9 +311,12 @@ public sealed class RunCoordinatorMergeAsyncTests : RunCoordinatorTestsBase
 
             await telling.Task.WaitAsync(TestWaits.StuckAfter);
 
-            using var givingUp = new CancellationTokenSource(TimeSpan.FromMilliseconds(100));
+            using var givingUp = new CancellationTokenSource();
 
-            var refused = await coordinator.MergeAsync(started.Id, givingUp.Token).WaitAsync(TestWaits.StuckAfter);
+            var merging = coordinator.MergeAsync(started.Id, givingUp.Token);
+            givingUp.Cancel();
+
+            var refused = await merging.WaitAsync(TestWaits.StuckAfter);
 
             refused.ShouldNotBeNull();
             refused.Succeeded.ShouldBeFalse();

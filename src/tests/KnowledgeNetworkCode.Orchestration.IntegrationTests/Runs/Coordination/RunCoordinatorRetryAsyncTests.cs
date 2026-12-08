@@ -1150,9 +1150,12 @@ public sealed class RunCoordinatorRetryAsyncTests : RunCoordinatorTestsBase
 
             var before = Step(store.Find(started.Id)!, "Review").Attempt;
 
-            using var givingUp = new CancellationTokenSource(TimeSpan.FromMilliseconds(100));
+            using var givingUp = new CancellationTokenSource();
 
-            var refused = await coordinator.RetryAsync(started.Id, givingUp.Token).WaitAsync(TestWaits.StuckAfter);
+            var retrying = coordinator.RetryAsync(started.Id, givingUp.Token);
+            givingUp.Cancel();
+
+            var refused = await retrying.WaitAsync(TestWaits.StuckAfter);
 
             refused.ShouldNotBeNull();
             refused.Succeeded.ShouldBeFalse();
@@ -1455,7 +1458,7 @@ public sealed class RunCoordinatorRetryAsyncTests : RunCoordinatorTestsBase
     }
 
     [Fact]
-    public async Task RetryAsync_StepThatHoldsAFileAndFails_PushesItAndClosesTheDraft()
+    public async Task StartAsync_StepThatHoldsAFileAndFails_PushesItAndClosesTheDraft()
     {
         await WithFreshStore(async store =>
         {
@@ -1554,7 +1557,7 @@ public sealed class RunCoordinatorRetryAsyncTests : RunCoordinatorTestsBase
     }
 
     [Fact]
-    public async Task RetryAsync_RunCancelledWithAHeldFile_ClosesItsDraftAndPublishesNothing()
+    public async Task CancelAsync_RunCancelledWithAHeldFile_ClosesItsDraftAndPublishesNothing()
     {
         await WithFreshStore(async store =>
         {

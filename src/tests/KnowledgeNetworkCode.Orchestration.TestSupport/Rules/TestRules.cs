@@ -83,9 +83,10 @@ public abstract partial class TestRules
         var offenders = TestMethods()
             .Where(method => ClassesUnderTest(method.DeclaringType!) is { Count: > 0 } tested
                 && !tested.Any(type => IsMember(type, method.Name.Split('_')[0])))
-            .Select(method => $"{method.DeclaringType!.Name}.{method.Name}");
+            .Select(method => $"{method.DeclaringType!.Name}.{method.Name}")
+            .Concat(StartMemberOffences(ProjectFolder()));
 
-        AssertNone(offenders, "These tests do not start with a member of the class they test:");
+        AssertNone(offenders, "These tests do not start with a member of the class they test, or reach it through another:");
     }
 
     [Fact]
@@ -336,18 +337,317 @@ public abstract partial class TestRules
             name = splitClass;
         }
 
-        return ToolAssemblies
+        return ClassesUnderTestNamed(name);
+    }
+
+    /// <summary>The same, for a test class read from source rather than through reflection.</summary>
+    private static IReadOnlyList<Type> ClassesUnderTest(string testClass, string? baseClass)
+    {
+        if (!testClass.EndsWith("Tests", StringComparison.Ordinal))
+        {
+            return [];
+        }
+
+        var name = testClass[..^"Tests".Length];
+        var split = baseClass?.Split('.').LastOrDefault();
+
+        if (split is { } splitName
+            && splitName.EndsWith(SplitBase, StringComparison.Ordinal)
+            && splitName[..^SplitBase.Length] is { Length: > 0 } splitClass
+            && name.Length > splitClass.Length
+            && name.StartsWith(splitClass, StringComparison.Ordinal))
+        {
+            name = splitClass;
+        }
+
+        return ClassesUnderTestNamed(name);
+    }
+
+    private static IReadOnlyList<Type> ClassesUnderTestNamed(string name) =>
+        ToolAssemblies
             .SelectMany(assembly => assembly.GetTypes())
             .Where(type => type.Name.Split('`')[0] == name)
             .ToList();
-    }
 
     private static bool IsMember(Type type, string name) =>
         name == Constructor
             ? type.GetConstructors(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance).Length > 0
             : type.GetMember(
-                name,
-                BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static).Length > 0;
+                    name,
+                    BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static)
+                .Any(member => member.DeclaringType != typeof(object));
+
+    /// <summary>
+    /// The tests in <paramref name="folder"/> whose first part is a member of the class they test,
+    /// but whose body reaches that class through a different member, as "file: test".
+    /// </summary>
+    /// <remarks>
+    /// A test that reaches its member through another class, or through code this cannot read, is
+    /// left alone: only a call to another member of the tested class, or a mention of one by its
+    /// exact name, is evidence enough. Calls are followed into helpers on the test class, its
+    /// partial files and its base classes in the same project, as <see cref="RealGitOffences"/>
+    /// follows them.
+    /// </remarks>
+    protected IEnumerable<string> StartMemberOffences(string folder)
+    {
+        var methods = SourceMethods(folder);
+        var methodsByType = methods
+            .GroupBy(method => method.Type, StringComparer.Ordinal)
+            .ToDictionary(group => group.Key, group => group.ToList(), StringComparer.Ordinal);
+        var baseByType = methods
+            .Where(method => method.Base is not null)
+            .GroupBy(method => method.Type, StringComparer.Ordinal)
+            .ToDictionary(group => group.Key, group => group.First().Base, StringComparer.Ordinal);
+
+        var offenders = new List<string>();
+
+        foreach (var test in methods.Where(method => method.IsTest))
+        {
+            // The class that runs these rules is the one exception, as it is to every rule.
+            if (test.Type == GetType().Name)
+            {
+                continue;
+            }
+
+            var tested = ClassesUnderTest(test.Type, test.Base);
+
+            if (tested.Count == 0)
+            {
+                continue;
+            }
+
+            var first = test.Name.Split('_')[0];
+
+            if (!tested.Any(type => IsMember(type, first)))
+            {
+                continue;
+            }
+
+            var memberMethods = tested
+                .SelectMany(type => type.GetMethods(
+                    BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static))
+                .Where(method => method.DeclaringType != typeof(object))
+                .Select(method => method.Name)
+                .ToHashSet(StringComparer.Ordinal);
+            var publicMethods = tested
+                .SelectMany(type => type.GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.Static))
+                .Select(method => method.Name)
+                .ToHashSet(StringComparer.Ordinal);
+
+            // A property or field cannot be seen in a body, so only a method or constructor is
+            // checked there; a private method is reached through another by necessity.
+            if (first != Constructor && !publicMethods.Contains(first))
+            {
+                continue;
+            }
+
+            var reached = ReachedCalls(test, methodsByType, baseByType);
+            var reachesFirst = reached.Calls.Contains(first) || reached.Names.Contains(first);
+
+            // A target-typed new cannot be tied to its type from the text, so a constructor test is
+            // left to the reflection check rather than guessed at.
+            if (first != Constructor && !reachesFirst && reached.Calls.Any(memberMethods.Contains))
+            {
+                offenders.Add($"{test.File}: {test.Name}");
+            }
+        }
+
+        return offenders;
+    }
+
+    /// <summary>
+    /// Every method call and constructor call reachable from a test: its own body, then the same
+    /// class's helpers, partial files and base classes in this project, transitively.
+    /// </summary>
+    private static (HashSet<string> Calls, HashSet<string> Names) ReachedCalls(
+        (string File, string Type, string? Base, string Name, string Body, bool IsTest) test,
+        IReadOnlyDictionary<string, List<(string File, string Type, string? Base, string Name, string Body, bool IsTest)>> methodsByType,
+        IReadOnlyDictionary<string, string?> baseByType)
+    {
+        var calls = new Regex(@"\b(?<name>[A-Za-z_]\w*)\s*\(", RegexOptions.CultureInvariant);
+        var names = new Regex(@"\b(?<name>[A-Za-z_]\w*)\b", RegexOptions.CultureInvariant);
+        var constructors = new Regex(
+            @"\bnew\s+(?:[\w]+\.)*(?<name>\w+)\s*(?:<[^>]*>)?\s*\(",
+            RegexOptions.CultureInvariant);
+
+        string[] keywords =
+        [
+            "await", "using", "var", "return", "if", "for", "foreach", "while", "switch", "catch",
+            "throw", "yield", "lock", "fixed", "checked", "unchecked", "nameof", "typeof", "sizeof",
+            "new", "default", "when", "with", "is", "as", "in", "out", "ref", "params",
+        ];
+
+        var reached = new HashSet<string>(StringComparer.Ordinal);
+        var identifiers = new HashSet<string>(StringComparer.Ordinal);
+        var seenBodies = new HashSet<string>(StringComparer.Ordinal);
+        var pending = new Queue<(string Type, string Body, string Name)>();
+        pending.Enqueue((test.Type, test.Body, test.Name));
+
+        while (pending.Count > 0)
+        {
+            var (type, body, currentName) = pending.Dequeue();
+
+            foreach (Match match in constructors.Matches(body))
+            {
+                reached.Add(match.Groups["name"].Value);
+            }
+
+            foreach (Match match in names.Matches(body))
+            {
+                if (match.Groups["name"].Value != currentName)
+                {
+                    identifiers.Add(match.Groups["name"].Value);
+                }
+            }
+
+            foreach (Match match in calls.Matches(body))
+            {
+                var name = match.Groups["name"].Value;
+
+                if (keywords.Contains(name))
+                {
+                    continue;
+                }
+
+                reached.Add(name);
+
+                var chain = new List<string>();
+                var seenTypes = new HashSet<string>(StringComparer.Ordinal);
+
+                for (string? next = type; next is not null && seenTypes.Add(next); next = baseByType.GetValueOrDefault(next))
+                {
+                    chain.Add(next);
+                }
+
+                foreach (var helper in chain
+                    .Where(methodsByType.ContainsKey)
+                    .SelectMany(declared => methodsByType[declared])
+                    .Where(method => !method.IsTest && method.Name == name))
+                {
+                    if (seenBodies.Add($"{helper.Type}\n{helper.Name}\n{helper.Body.GetHashCode()}"))
+                    {
+                        pending.Enqueue((helper.Type, helper.Body, helper.Name));
+                    }
+                }
+            }
+        }
+
+        return (reached, identifiers);
+    }
+
+    /// <summary>
+    /// Every method of every file below <paramref name="folder"/>, with its type, whether it carries
+    /// a test attribute, and its body.
+    /// </summary>
+    private static List<(string File, string Type, string? Base, string Name, string Body, bool IsTest)> SourceMethods(
+        string folder)
+    {
+        var declaration = new Regex(
+            @"^(?<indent>[ \t]+)(?:(?:public|private|protected|internal|static|async|sealed|override|virtual|abstract|partial|unsafe|extern|new)\s+)*(?:[\w<>\[\],\?\.\(\)]+\s+)+(?<name>\w+)\s*\(",
+            RegexOptions.CultureInvariant);
+
+        var typeDeclaration = new Regex(
+            @"^(?<indent>[ \t]*)(?:(?:public|internal|private|protected|sealed|static|abstract|partial|file)\s+)*(?:class|record|struct)\s+(?<name>\w+)(?:\s*<[^>]*>)?(?:\s*\([^)]*\))?\s*(?::\s*(?<base>[\w.]+))?",
+            RegexOptions.CultureInvariant);
+
+        var testAttribute = new Regex(
+            @"^\[(?:Fact|Theory|Needs\w*Fact|Needs\w*Theory)\b",
+            RegexOptions.CultureInvariant);
+
+        var found = new List<(string File, string Type, string? Base, string Name, string Body, bool IsTest)>();
+
+        foreach (var path in SourceFiles(folder))
+        {
+            var lines = File.ReadAllLines(path);
+            var file = RelativePath(folder, path);
+
+            Match? type = null;
+            var typeIndent = int.MaxValue;
+
+            foreach (var line in lines)
+            {
+                var candidate = typeDeclaration.Match(line);
+
+                if (candidate.Success && candidate.Groups["indent"].Length < typeIndent)
+                {
+                    type = candidate;
+                    typeIndent = candidate.Groups["indent"].Length;
+                }
+            }
+
+            if (type is null)
+            {
+                continue;
+            }
+
+            var classIndent = type.Groups["indent"].Value;
+            var typeName = type.Groups["name"].Value;
+            var baseName = type.Groups["base"].Success ? type.Groups["base"].Value : null;
+
+            var methodIndent = lines
+                .Where(line => declaration.IsMatch(line))
+                .Select(line => line[..(line.Length - line.TrimStart().Length)])
+                .Where(indent => indent.Length > classIndent.Length)
+                .OrderBy(indent => indent.Length)
+                .FirstOrDefault() ?? classIndent + "    ";
+
+            for (var line = 0; line < lines.Length; line++)
+            {
+                if (!lines[line].StartsWith(methodIndent, StringComparison.Ordinal)
+                    || (lines[line].Length > methodIndent.Length && lines[line][methodIndent.Length] is ' ' or '\t'))
+                {
+                    continue;
+                }
+
+                var candidate = declaration.Match(lines[line]);
+
+                if (!candidate.Success)
+                {
+                    continue;
+                }
+
+                var attributes = new List<string>();
+
+                for (var above = line - 1; above >= 0 && lines[above].TrimStart().StartsWith('['); above--)
+                {
+                    attributes.Add(lines[above].Trim());
+                }
+
+                var end = line;
+                var closing = methodIndent + "}";
+
+                for (var next = line + 1; next < lines.Length; next++)
+                {
+                    if (lines[next] == closing)
+                    {
+                        end = next;
+                        break;
+                    }
+
+                    if (lines[next].StartsWith(methodIndent, StringComparison.Ordinal)
+                        && (lines[next].Length == methodIndent.Length
+                            || lines[next][methodIndent.Length] is not (' ' or '\t'))
+                        && (declaration.IsMatch(lines[next]) || lines[next].StartsWith('[')))
+                    {
+                        end = next - 1;
+                        break;
+                    }
+
+                    end = next;
+                }
+
+                found.Add((
+                    file,
+                    typeName,
+                    baseName,
+                    candidate.Groups["name"].Value,
+                    string.Join('\n', lines[line..(end + 1)]),
+                    attributes.Any(attribute => testAttribute.IsMatch(attribute))));
+            }
+        }
+
+        return found;
+    }
 
     /// <summary>The namespace the tests of a class in the tool are in: the same, below the test project's.</summary>
     private string? NamespaceOfTestsFor(Type classUnderTest) =>
@@ -529,7 +829,7 @@ public abstract partial class TestRules
         // The indentation is captured rather than fixed, so a file with a block-scoped namespace is
         // read too: the class's own indentation sets where its methods start.
         var declaration = new Regex(
-            @"^(?<indent>[ \t]+)(?:(?:public|private|protected|internal|static|async|sealed|override|virtual|abstract|partial|unsafe|extern|new)\s+)*(?:[\w<>\[\],\?\.]+\s+)+(?<name>\w+)\s*\(",
+            @"^(?<indent>[ \t]+)(?:(?:public|private|protected|internal|static|async|sealed|override|virtual|abstract|partial|unsafe|extern|new)\s+)*(?:[\w<>\[\],\?\.\(\)]+\s+)+(?<name>\w+)\s*\(",
             RegexOptions.CultureInvariant);
 
         var typeDeclaration = new Regex(
@@ -762,12 +1062,24 @@ public abstract partial class TestRules
         IReadOnlyCollection<(string File, string Member, string Reason)> kept)
     {
         // Built from two pieces so this file does not hold the text it searches for.
-        string[] waits = ["Task." + "Delay(", "Thread." + "Sleep("];
+        string[] waits =
+        [
+            "Task." + "Delay(",
+            "Thread." + "Sleep(",
+            "SpinWait." + "SpinUntil(",
+            "new " + "SpinWait(",
+        ];
 
         // A method declaration is the strongest name for a wait inside its body, including a
         // nested class's own helper.
         var methodDeclaration = new Regex(
             @"^\s*(?!(?:await|using|var|return|if|for|foreach|while|switch|catch|throw|new|yield|lock|fixed|checked|unchecked|class|record|struct|interface|enum)\b)(?:(?:public|private|protected|internal|static|async|sealed|override|virtual|abstract|partial|unsafe|extern|new)\s+)*(?:[\w<>\[\],\?\.]+\s+)+(?<name>\w+)\s*\(",
+            RegexOptions.CultureInvariant);
+
+        // A nested stand-in's type, so a kept wait can name the class it is in when the member
+        // name alone would excuse every stand-in with that name.
+        var typeDeclaration = new Regex(
+            @"^(?<indent>[ \t]*)(?:(?:public|internal|private|protected|sealed|static|abstract|partial|file)\s+)*(?:class|record|struct)\s+(?<name>\w+)",
             RegexOptions.CultureInvariant);
 
         // A property or field, for a wait in an expression-bodied member or its initializer. A
@@ -808,6 +1120,7 @@ public abstract partial class TestRules
                 }
 
                 var member = "";
+                var memberLine = line;
 
                 // The line itself is read too, so a wait in an expression-bodied member belongs to
                 // that member. A method above wins over a property or field, which is what keeps a
@@ -822,6 +1135,7 @@ public abstract partial class TestRules
                     if (methodDeclaration.Match(lines[above]) is { Success: true } method)
                     {
                         member = method.Groups["name"].Value;
+                        memberLine = above;
                         break;
                     }
 
@@ -829,6 +1143,7 @@ public abstract partial class TestRules
                         && (above == line || memberModifier.IsMatch(lines[above])))
                     {
                         member = field.Groups[1].Value;
+                        memberLine = above;
                         break;
                     }
 
@@ -836,11 +1151,27 @@ public abstract partial class TestRules
                         && memberModifier.IsMatch(lines[above]))
                     {
                         member = bare.Groups[1].Value;
+                        memberLine = above;
                         break;
                     }
                 }
 
-                if (!kept.Any(row => row.File == file && row.Member == member))
+                var type = "";
+                var memberIndent = lines[memberLine].Length - lines[memberLine].TrimStart().Length;
+
+                for (var above = memberLine - 1; above >= 0; above--)
+                {
+                    if (typeDeclaration.Match(lines[above]) is { Success: true } declared
+                        && declared.Groups["indent"].Length < memberIndent)
+                    {
+                        type = declared.Groups["name"].Value;
+                        break;
+                    }
+                }
+
+                var qualified = $"{type}.{member}";
+
+                if (!kept.Any(row => row.File == file && (row.Member == member || row.Member == qualified)))
                 {
                     offenders.Add($"{file}: {member}: {lines[line].Trim()}");
                 }
@@ -848,6 +1179,97 @@ public abstract partial class TestRules
         }
 
         return offenders;
+    }
+
+    /// <summary>
+    /// The files below <paramref name="folder"/> that type their own give-up time, as "file: line".
+    /// </summary>
+    /// <remarks>
+    /// A shared wait may take a give-up time, and a harness may type its own process timeout, so
+    /// only waits, sources and cancellations are read. A time typed in one is a <see cref="TimeSpan"/>
+    /// made there, a <see cref="TimeSpan"/> field or <c>var</c> local declared in the same file, or
+    /// a count of milliseconds. A source made with a target-typed <c>new(…)</c> counts too, since
+    /// its type is on its left, and an argument that wraps onto the next line is read there. A
+    /// <c>new TimeSpan(…)</c> outside them, such as a harness timeout or a measured duration, is
+    /// not a give-up time.
+    /// </remarks>
+    protected static IEnumerable<string> GiveUpTimeOffences(string folder)
+    {
+        var timeSpanField = new Regex(
+            @"\bTimeSpan\s+(?<name>\w+)\s*(?:=|;|\{)",
+            RegexOptions.CultureInvariant);
+
+        var timeSpanLocal = new Regex(
+            @"\bvar\s+(?<name>\w+)\s*=\s*(?:new\s+TimeSpan\s*\(|TimeSpan\.From)",
+            RegexOptions.CultureInvariant);
+
+        var oldWait = new Regex(
+            @"\.(?:Wait|WaitAsync|WaitOne)\s*\(\s*(?<time>[^)]*)",
+            RegexOptions.CultureInvariant);
+
+        // The argument is read on its own: `new(…)` carries its type on the left, and a source that
+        // takes a token rather than a time is no give-up time of its own.
+        var source = new Regex(
+            @"(?:new\s+CancellationTokenSource|CancellationTokenSource\s+\w+\s*=\s*new)\s*\(\s*(?<time>[^)]*)",
+            RegexOptions.CultureInvariant);
+
+        var cancelAfter = new Regex(
+            @"\.CancelAfter\s*\(\s*(?<time>[^)]*)",
+            RegexOptions.CultureInvariant);
+
+        var offenders = new List<string>();
+
+        foreach (var path in SourceFiles(folder))
+        {
+            var lines = File.ReadAllLines(path);
+            var file = RelativePath(folder, path);
+            var fields = lines
+                .SelectMany(line => timeSpanField.Matches(line)
+                    .Concat(timeSpanLocal.Matches(line))
+                    .Select(match => match.Groups["name"].Value))
+                .Distinct(StringComparer.Ordinal)
+                .ToList();
+
+            for (var line = 0; line < lines.Length; line++)
+            {
+                var next = line + 1 < lines.Length ? lines[line + 1] : "";
+                var typed = TypedIn(oldWait, lines[line], next, fields)
+                    || TypedIn(source, lines[line], next, fields)
+                    || TypedIn(cancelAfter, lines[line], next, fields);
+
+                if (typed)
+                {
+                    offenders.Add($"{file}:{line + 1}");
+                }
+            }
+        }
+
+        return offenders;
+    }
+
+    /// <summary>Whether <paramref name="call"/> takes a time typed at this call or the one below.</summary>
+    private static bool TypedIn(Regex call, string line, string nextLine, IReadOnlyCollection<string> fields)
+    {
+        var match = call.Match(line);
+
+        if (!match.Success)
+        {
+            return false;
+        }
+
+        var time = match.Groups["time"].Value.TrimStart();
+
+        // A `(` that ends the line holds its argument on the next one.
+        if (time.Length == 0 && line[(match.Index + match.Length)..].Trim().Length == 0)
+        {
+            time = nextLine.TrimStart();
+        }
+
+        return Regex.IsMatch(
+                time,
+                @"^(?:new\s+TimeSpan\s*\(|TimeSpan\.From|\d)",
+                RegexOptions.CultureInvariant)
+            || fields.Any(field => Regex.IsMatch(time, $@"^{Regex.Escape(field)}\b", RegexOptions.CultureInvariant));
     }
 
     [GeneratedRegex("^[A-Z][A-Za-z0-9]*_[A-Z][A-Za-z0-9]*_[A-Z][A-Za-z0-9]*$")]
