@@ -1,6 +1,14 @@
 import type { Page } from '@playwright/test'
 import { face, openProjectMenu, projectRow } from './support/board'
-import { agents, projectProfile, readBoard, settings } from './support/data'
+import {
+  agents,
+  ownRunProfile,
+  projectProfile,
+  readBoard,
+  runProfileValues,
+  runProfiles,
+  settings,
+} from './support/data'
 import { expect, test } from './support/test'
 
 const save = (page: Page) => page.getByRole('button', { name: 'Save', exact: true })
@@ -66,8 +74,8 @@ test('Switching a project’s profile shows the new name and its rows', async ({
     activeProfile: 'mine',
     profiles: ['team', 'mine', 'default'],
     values: [
-      { key: 'Level', value: 'Strict', source: 'Profile', profileValue: null },
-      { key: 'Writer', value: 'claude', source: 'Profile', profileValue: null },
+      { key: 'Level', value: 'Strict', source: 'Profile' },
+      { key: 'Writer', value: 'claude', source: 'Profile' },
     ],
   })
   app.answer('PUT', '/api/projects/acme/1/active-profile', { json: chosen })
@@ -491,41 +499,6 @@ test('A tab for a project no longer listed falls back to This computer', async (
   await expect(page).toHaveURL(/\?tab=computer$/)
 })
 
-test('A caret opens the value a person’s own value hides, and only there', async ({ page, app }) => {
-  const view = settings()
-  view.projects[0] = {
-    ...view.projects[0],
-    profile: projectProfile({
-      values: [
-        {
-          key: 'Writer',
-          value: 'claude / claude-opus-5-5 / xhigh',
-          source: 'Override',
-          profileValue: 'opencode / opencode/big-pickle',
-          profileValueSource: 'Profile',
-        },
-        { key: 'Level', value: 'Balanced', source: 'Profile', profileValue: null },
-      ],
-    }),
-  }
-  app.answer('GET', '/api/settings', { json: view })
-
-  await app.open(atProject())
-
-  const writer = page.getByRole('button', { name: 'Writer: the value your own value hides' })
-  await expect(writer).toHaveAttribute('aria-expanded', 'false')
-  await expect(page.getByRole('button', { name: /^Level:/ })).toHaveCount(0)
-
-  await writer.click()
-
-  await expect(writer).toHaveAttribute('aria-expanded', 'true')
-  await expect(
-    page.getByText(
-      "opencode / opencode/big-pickle is from the profile 'team' at abc1234.",
-    ),
-  ).toBeVisible()
-})
-
 test('A change in one tab is still unsaved after a visit to another, and Save sends it', async ({
   page,
   app,
@@ -675,4 +648,285 @@ test('Withdrawing an AI application removes it from the list', async ({ page, ap
   await expect(withdraw).toHaveCount(0)
   await expect(page.getByText('No AI application has a secret yet.')).toBeVisible()
   expect(app.sent('DELETE', '/api/mcp-callers/caller-1')).toHaveLength(1)
+})
+
+const everydayValues = runProfileValues({
+  writer: { agent: 'claude', model: 'claude-opus-5-5', effort: 'high' },
+  reviewer: { agent: 'opencode', model: 'opencode/big-pickle', effort: null },
+  judge: { agent: 'opencode', model: 'opencode-go/deepseek-v4.1-flash', effort: null },
+  level: 'Strict',
+  reviewRounds: 3,
+  checkFixes: 2,
+  conflictRounds: 1,
+})
+
+const ownProfiles = () =>
+  runProfiles({
+    profiles: [
+      ownRunProfile('Everyday', { isDefault: true, values: everydayValues }),
+      ownRunProfile('Cheap', { values: runProfileValues({ level: 'Light' }) }),
+    ],
+    defaultProfile: 'Everyday',
+  })
+
+test('The You tab lists the person’s profiles, with the default marked', async ({ page, app }) => {
+  app.answer('GET', '/api/run-profiles', { json: ownProfiles() })
+
+  await app.open('/settings?tab=you')
+
+  const section = page.getByRole('region', { name: 'Run profiles' })
+  const everyday = section.getByRole('listitem').filter({ hasText: 'Everyday' })
+
+  await expect(everyday).toContainText('(default)')
+  await expect(everyday).toContainText(
+    'claude · claude-opus-5-5 · high, reviewed by opencode · opencode/big-pickle · Strict',
+  )
+  await expect(section.getByRole('listitem').filter({ hasText: 'Cheap' })).toContainText('Light')
+})
+
+test('Pressing another profile’s mark makes it the default, and the request names it', async ({
+  page,
+  app,
+}) => {
+  app.answer('GET', '/api/run-profiles', { json: ownProfiles() })
+  app.answer('PUT', '/api/run-profiles/default', {
+    json: runProfiles({
+      profiles: [
+        ownRunProfile('Everyday', { values: everydayValues }),
+        ownRunProfile('Cheap', { isDefault: true, values: runProfileValues({ level: 'Light' }) }),
+      ],
+      defaultProfile: 'Cheap',
+    }),
+  })
+
+  await app.open('/settings?tab=you')
+  await page.getByRole('button', { name: 'Make Cheap the default' }).click()
+
+  expect(app.sent('PUT', '/api/run-profiles/default')[0].body).toEqual({ name: 'Cheap' })
+
+  const section = page.getByRole('region', { name: 'Run profiles' })
+  await expect(section.getByRole('listitem').filter({ hasText: 'Cheap' })).toContainText(
+    '(default)',
+  )
+})
+
+test('New profile opens an editor filled from the default, and saving sends the values', async ({
+  page,
+  app,
+}) => {
+  app.answer('GET', '/api/run-profiles', { json: ownProfiles() })
+  app.answer('PUT', '/api/run-profiles/New%20profile', (call) => ({
+    json: runProfiles({
+      profiles: [
+        ownRunProfile('Everyday', { isDefault: true, values: everydayValues }),
+        ownRunProfile('New profile', { values: call.body as typeof everydayValues }),
+      ],
+      defaultProfile: 'Everyday',
+    }),
+  }))
+
+  await app.open('/settings?tab=you')
+  await page.getByRole('button', { name: 'New profile' }).click()
+
+  await expect(page.getByRole('heading', { name: 'New profile' })).toBeVisible()
+  await expect(
+    page.getByRole('group', { name: /^Writer/ }).getByRole('radio', { name: 'claude' }),
+  ).toBeChecked()
+  await expect(page.getByLabel('Writer model')).toHaveValue('claude-opus-5-5')
+  await expect(page.getByLabel('Writer effort')).toHaveValue('high')
+  await expect(page.getByRole('textbox', { name: 'Review rounds' })).toHaveValue('3')
+
+  await page.getByRole('button', { name: 'Save profile' }).click()
+
+  expect(app.sent('PUT', '/api/run-profiles/New%20profile')[0].body).toEqual(everydayValues)
+  await expect(
+    page
+      .getByRole('region', { name: 'Run profiles' })
+      .getByRole('listitem')
+      .filter({ hasText: 'New profile' }),
+  ).toBeVisible()
+})
+
+test('A refused value shows the server’s sentence, and the editor keeps what was typed', async ({
+  page,
+  app,
+}) => {
+  const sentence = 'ReviewRounds must be a whole number of 1 or more.'
+  app.answer('GET', '/api/run-profiles', { json: ownProfiles() })
+  app.answer('PUT', '/api/run-profiles/Everyday', { status: 400, json: { error: sentence } })
+
+  await app.open('/settings?tab=you')
+  await page
+    .getByRole('region', { name: 'Run profiles' })
+    .getByRole('listitem')
+    .filter({ hasText: 'Everyday' })
+    .getByRole('button', { name: 'Edit', exact: true })
+    .click()
+
+  const rounds = page.getByRole('textbox', { name: 'Review rounds' })
+  await rounds.fill('0')
+  await page.getByRole('button', { name: 'Save profile' }).click()
+
+  await expect(page.getByText(sentence)).toBeVisible()
+  await expect(rounds).toHaveValue('0')
+  await expect(page.getByRole('heading', { name: 'Everyday' })).toBeVisible()
+})
+
+test('Rename with a taken name shows the sentence, and Escape restores the name', async ({
+  page,
+  app,
+}) => {
+  const sentence = "You already have a run profile named 'Cheap'."
+  app.answer('GET', '/api/run-profiles', { json: ownProfiles() })
+  app.answer('POST', '/api/run-profiles/Everyday/rename', {
+    status: 409,
+    json: { error: sentence },
+  })
+
+  await app.open('/settings?tab=you')
+  await page.getByRole('button', { name: 'More for Everyday' }).click()
+  await page.getByRole('button', { name: 'Rename', exact: true }).click()
+
+  const field = page.getByLabel('Rename Everyday')
+  await field.fill('Cheap')
+  await field.press('Enter')
+
+  await expect(page.getByText(sentence)).toBeVisible()
+
+  await field.press('Escape')
+
+  await expect(page.getByLabel('Rename Everyday')).toHaveCount(0)
+  await expect(
+    page
+      .getByRole('region', { name: 'Run profiles' })
+      .getByRole('listitem')
+      .filter({ hasText: 'Everyday' }),
+  ).toBeVisible()
+})
+
+test('Deleting the default asks about the team default, and the list then has no default', async ({
+  page,
+  app,
+}) => {
+  app.answer('GET', '/api/run-profiles', { json: ownProfiles() })
+  app.answer('DELETE', '/api/run-profiles/Everyday', {
+    json: runProfiles({
+      profiles: [ownRunProfile('Cheap', { values: runProfileValues({ level: 'Light' }) })],
+      defaultProfile: null,
+    }),
+  })
+
+  await app.open('/settings?tab=you')
+  await page.getByRole('button', { name: 'More for Everyday' }).click()
+  await page.getByRole('button', { name: 'Delete', exact: true }).click()
+
+  await expect(
+    page.getByText(
+      "Delete Everyday? It is your default, so runs will use the team's default until you pick another.",
+    ),
+  ).toBeVisible()
+
+  const section = page.getByRole('region', { name: 'Run profiles' })
+  await section
+    .getByRole('listitem')
+    .filter({ hasText: 'Everyday' })
+    .getByRole('button', { name: 'Delete', exact: true })
+    .click()
+
+  await expect(section.getByText('(default)')).toHaveCount(0)
+  await expect(section.getByRole('listitem').filter({ hasText: 'Everyday' })).toHaveCount(0)
+})
+
+test('Copy a team profile names it for the team and its project, with its values', async ({
+  page,
+  app,
+}) => {
+  app.answer('GET', '/api/run-profiles/team/team', { json: everydayValues })
+  app.answer('PUT', '/api/run-profiles/team%20(acme%20%231)', {
+    json: runProfiles({
+      profiles: [ownRunProfile('team (acme #1)', { values: everydayValues })],
+      defaultProfile: null,
+    }),
+  })
+
+  await app.open('/settings?tab=you')
+  await page.getByRole('button', { name: 'Copy a team profile ▾' }).click()
+  await page.getByRole('button', { name: 'team', exact: true }).click()
+
+  await expect
+    .poll(() => app.sent('PUT', '/api/run-profiles/team%20(acme%20%231)')[0]?.body)
+    .toEqual(everydayValues)
+  await expect(
+    page
+      .getByRole('region', { name: 'Run profiles' })
+      .getByRole('listitem')
+      .filter({ hasText: 'team (acme #1)' }),
+  ).toBeVisible()
+})
+
+test('With no profiles, the sentence and the two buttons show', async ({ page, app }) => {
+  await app.open('/settings?tab=you')
+
+  await expect(
+    page.getByText("You have no run profiles; runs use each project's team default."),
+  ).toBeVisible()
+  await expect(page.getByRole('button', { name: 'New profile' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Copy a team profile ▾' })).toBeVisible()
+})
+
+test('A project tab’s menu offers the default, Yours and Team', async ({ page, app }) => {
+  const view = settings()
+  view.projects[0] = {
+    ...view.projects[0],
+    profile: projectProfile({ activeProfileFrom: "the team's default" }),
+  }
+  app.answer('GET', '/api/settings', { json: view })
+  app.answer('GET', '/api/run-profiles', { json: ownProfiles() })
+
+  await app.open(atProject())
+
+  const menu = page.getByLabel('Active profile for acme #1')
+  await expect(menu).toHaveValue('')
+  await expect(menu.locator('option').first()).toHaveText('Use my default (Everyday)')
+
+  const groups = menu.locator('optgroup')
+  await expect(groups).toHaveCount(2)
+  await expect(groups.nth(0)).toHaveAttribute('label', 'Yours')
+  await expect(groups.nth(1)).toHaveAttribute('label', 'Team')
+  await expect(groups.nth(0).getByRole('option')).toHaveText(['Everyday', 'Cheap'])
+})
+
+test('A row from the person’s own profile says so, with no caret', async ({ page, app }) => {
+  const view = settings()
+  view.projects[0] = {
+    ...view.projects[0],
+    profile: projectProfile({
+      profileName: 'Everyday',
+      profileIsOwn: true,
+      values: [
+        { key: 'Writer', value: 'claude / claude-opus-5-5 / high', source: 'OwnProfile' },
+      ],
+    }),
+  }
+  app.answer('GET', '/api/settings', { json: view })
+
+  await app.open(atProject())
+
+  await expect(page.getByText("from your profile 'Everyday'")).toBeVisible()
+  await expect(page.getByRole('button', { name: /^Writer:/ })).toHaveCount(0)
+  await expect(page.getByText(/holds its own copy of this profile/)).toHaveCount(0)
+})
+
+test('A personal file still holding Overrides reports it as ignored', async ({ page, app }) => {
+  const sentence =
+    'Overrides are no longer read; your own values live in your run profiles.'
+  const view = settings()
+  view.ignored = [{ key: 'Overrides', file: view.userFilePath, why: sentence }]
+  app.answer('GET', '/api/settings', { json: view })
+
+  await app.open('/settings?tab=you')
+
+  await expect(page.getByRole('heading', { name: 'Ignored values' })).toBeVisible()
+  await expect(page.getByText('Overrides', { exact: true })).toBeVisible()
+  await expect(page.getByText(sentence)).toBeVisible()
 })

@@ -1,22 +1,13 @@
 import { describe, expect, it } from 'vitest'
-import type { IgnoredValue, OldBoardEntry, ProfileValue } from '../api/settings'
+import type { IgnoredValue, OldBoardEntry } from '../api/settings'
 import {
   ignoredValueScope,
-  nextLayerDown,
   oldBoardScope,
   queryOfTab,
   tabDomId,
   tabOfSearch,
   type ScopePlacement,
 } from './settingsScopes'
-
-const row = (over: Partial<ProfileValue> = {}): ProfileValue => ({
-  key: 'Writer',
-  value: 'claude / opus',
-  source: 'Override',
-  profileValue: null,
-  ...over,
-})
 
 const placement = (over: Partial<ScopePlacement> = {}): ScopePlacement => ({
   userFilePath: 'C:/kn/user/settings.json',
@@ -36,49 +27,6 @@ const oldBoard = (projectPath: string | null): OldBoardEntry => ({
   settingsText: '{}',
   projectPath,
   advice: null,
-})
-
-describe('nextLayerDown', () => {
-  it('nextLayerDown_OwnValueWins_GivesTheProfileValue', () => {
-    expect(
-      nextLayerDown(row({ profileValue: 'opencode / big-pickle', profileValueSource: 'Profile' })),
-    ).toEqual({ value: 'opencode / big-pickle', source: 'Profile' })
-  })
-
-  it('nextLayerDown_OwnValueWinsWithNoSource_GivesTheProfile', () => {
-    expect(nextLayerDown(row({ profileValue: 'opencode / big-pickle' }))).toEqual({
-      value: 'opencode / big-pickle',
-      source: 'Profile',
-    })
-  })
-
-  it('nextLayerDown_ProfileWins_GivesNothing', () => {
-    expect(
-      nextLayerDown(
-        row({ source: 'Profile', value: 'team', profileValue: null, profileValueSource: null }),
-      ),
-    ).toBeNull()
-  })
-
-  it('nextLayerDown_ShippedDefaultWins_GivesNothing', () => {
-    expect(
-      nextLayerDown(
-        row({ source: 'ShippedProfile', value: 'default', profileValue: null }),
-      ),
-    ).toBeNull()
-  })
-
-  it('nextLayerDown_OwnValueHidesNothing_GivesNothing', () => {
-    expect(nextLayerDown(row({ profileValue: null }))).toBeNull()
-  })
-
-  it('nextLayerDown_OwnValueHidesTheShippedDefault_NamesTheShippedSource', () => {
-    expect(
-      nextLayerDown(
-        row({ profileValue: 'Balanced', profileValueSource: 'ShippedProfile' }),
-      ),
-    ).toEqual({ value: 'Balanced', source: 'ShippedProfile' })
-  })
 })
 
 describe('ignoredValueScope', () => {

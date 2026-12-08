@@ -138,10 +138,6 @@ export interface ProfileValue {
   /** The value runs here will take, or null for a role the tool chooses automatically. */
   value: string | null
   source: ValueSource
-  /** The profile's value when the person's own value hides it, else null. */
-  profileValue: string | null
-  /** Where that value would come from: the profile, or the tool's default. */
-  profileValueSource?: ValueSource | null
 }
 
 /** A key a profile holds that this version does not read. */

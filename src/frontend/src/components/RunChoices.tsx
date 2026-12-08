@@ -1,10 +1,11 @@
-import { RadioGroup, Select } from '../ds/components'
+import { RadioGroup } from '../ds/components'
 import type { AgentEntry } from '../api/agents'
 import { offeredLevels, secondReviewerPart } from '../api/levels'
-import { mostRecentFirst, type Run, type RunDefaults, type ValueSource } from '../api/runs'
-import { COMPACTION_POINTS, compactionName, harnessPointFor, type ReviewLevel } from '../api/settings'
+import { mostRecentFirst, type Run, type RunDefaults } from '../api/runs'
+import { harnessPointFor, type ReviewLevel } from '../api/settings'
 import { defaultFor, reviewerAfterWriter, withSecondReviewer } from '../hooks/useAgentChoice'
 import type { AgentChoice, RunChanges, RunChoice } from '../hooks/useHeldStart'
+import { RolePicker, sourceText } from './RolePicker'
 
 /**
  * The choices, preselected, once the agents have answered: who writes and fixes, who reviews, and
@@ -89,11 +90,14 @@ export function RunChoices({
 
   return (
     <div className="flex flex-col gap-3">
-      <Role
+      <RolePicker
         title="Agent"
         purpose="writes and fixes"
         agents={agents}
-        choice={choice.writing}
+        agent={choice.writing.agent}
+        model={choice.writing.model}
+        effort={choice.writing.effort}
+        compactAt={choice.writing.compactAt}
         source={defaults?.writer?.from}
         changed={choice.changed?.writing || choice.changed?.writingCompactAt}
         harnessPoint={harnessPointOf(choice.writing.agent)}
@@ -104,11 +108,14 @@ export function RunChoices({
           change({ ...choice, writing: { ...choice.writing, compactAt } }, 'writingCompactAt')
         }
       />
-      <Role
+      <RolePicker
         title="Reviewer"
         purpose="reviews"
         agents={agents}
-        choice={choice.reviewing}
+        agent={choice.reviewing.agent}
+        model={choice.reviewing.model}
+        effort={choice.reviewing.effort}
+        compactAt={choice.reviewing.compactAt}
         source={defaults?.reviewer?.from}
         changed={choice.changed?.reviewing || choice.changed?.reviewingCompactAt}
         harnessPoint={harnessPointOf(choice.reviewing.agent)}
@@ -120,11 +127,14 @@ export function RunChoices({
         onCompactAt={pickReviewerCompactAt}
       />
       {secondPart !== null && (
-        <Role
+        <RolePicker
           title="Second reviewer"
           purpose={secondPart}
           agents={agents}
-          choice={choice.secondReviewing}
+          agent={choice.secondReviewing.agent}
+          model={choice.secondReviewing.model}
+          effort={choice.secondReviewing.effort}
+          compactAt={choice.secondReviewing.compactAt}
           source={defaults?.secondReviewer?.from}
           changed={choice.changed?.secondReviewing || choice.changed?.secondReviewingCompactAt}
           harnessPoint={harnessPointOf(choice.secondReviewing.agent)}
@@ -194,138 +204,6 @@ const changed = (choice: RunChoice, what: keyof RunChanges): RunChoice => ({
     [what]: true,
   },
 })
-
-/** The compaction choices: the harness's own setting first, then Auto and the offered points. */
-const compactOptions = (harnessPoint: number | undefined, chosen: number | null) => {
-  const defaultLabel =
-    harnessPoint === undefined
-      ? 'The harness default'
-      : `The harness default (${compactionName(harnessPoint)})`
-  const steps: number[] = [...COMPACTION_POINTS]
-
-  if (chosen !== null && chosen !== 0 && !steps.includes(chosen)) steps.push(chosen)
-  steps.sort((one, other) => one - other)
-
-  return [
-    { value: '', label: defaultLabel },
-    { value: '0', label: 'Auto (the agent’s own)' },
-    ...steps.map((point) => ({ value: String(point), label: `${compactionName(point)} tokens` })),
-  ]
-}
-
-/** Where a value came from, in the few words the panel shows. */
-const sourceText = (source: ValueSource) => {
-  switch (source) {
-    case 'Profile':
-      return 'team profile'
-    case 'ShippedProfile':
-      return "the tool's default profile"
-    case 'Override':
-      return 'your setting'
-    case 'OwnProfile':
-      return 'your profile'
-    case 'Automatic':
-      return 'automatic'
-    default:
-      return null
-  }
-}
-
-/**
- * One choice: an agent, one of its models, and one of its efforts when it offers a choice.
- *
- * Every agent is shown, so a person can see why one is missing: one that cannot run here cannot be
- * picked, and says why beside it.
- */
-function Role({
-  title,
-  purpose,
-  agents,
-  choice,
-  source,
-  changed,
-  harnessPoint,
-  onAgent,
-  onModel,
-  onEffort,
-  onCompactAt,
-}: {
-  title: string
-  purpose: string
-  agents: AgentEntry[]
-  choice: AgentChoice
-  source?: ValueSource | null
-  changed?: boolean
-  /** The harness's saved point for this role's agent, or undefined when it is not known. */
-  harnessPoint?: number
-  onAgent: (agent: string) => void
-  onModel: (model: string) => void
-  onEffort: (effort: string) => void
-  onCompactAt: (point: number | null) => void
-}) {
-  const chosen = agents.find((entry) => entry.name === choice.agent)
-
-  return (
-    <div>
-      <RadioGroup
-        legend={title}
-        hint={
-          changed
-            ? `${purpose} · chosen for this run`
-            : source && sourceText(source)
-              ? `${purpose} · from ${sourceText(source)}`
-              : purpose
-        }
-        value={choice.agent}
-        onChange={onAgent}
-        options={agents.map((entry) => ({
-          value: entry.name,
-          label: entry.name,
-          disabled: !entry.available,
-          detail: entry.available ? null : entry.unavailableReason,
-        }))}
-      />
-
-      {chosen && (
-        <div className="flex flex-wrap gap-2" style={{ marginTop: 4 }}>
-          {chosen.models.length > 0 && (
-            <Select
-              size="sm"
-              value={choice.model}
-              onChange={onModel}
-              ariaLabel={`${title} model`}
-              options={chosen.models.map((model) => ({
-                value: model,
-                label: model === chosen.defaultModel ? `${model} (default)` : model,
-              }))}
-            />
-          )}
-
-          {chosen.efforts.length > 0 && (
-            <Select
-              size="sm"
-              value={choice.effort}
-              onChange={onEffort}
-              ariaLabel={`${title} effort`}
-              options={chosen.efforts.map((effort) => ({
-                value: effort,
-                label: effort === chosen.defaultEffort ? `${effort} (default)` : effort,
-              }))}
-            />
-          )}
-
-          <Select
-            size="sm"
-            value={choice.compactAt === null ? '' : String(choice.compactAt)}
-            onChange={(value) => onCompactAt(value === '' ? null : Number(value))}
-            ariaLabel={`${title} compaction point`}
-            options={compactOptions(harnessPoint, choice.compactAt)}
-          />
-        </div>
-      )}
-    </div>
-  )
-}
 
 /**
  * What the Run panel warns of when the card already has runs, in the order the card sets: a run

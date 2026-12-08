@@ -415,6 +415,8 @@ export function SettingsPage({ onClose }: { onClose: () => void }) {
                 onChange={setDraft}
                 ignored={ignoredIn({ kind: 'you' })}
                 userFilePath={view.userFilePath}
+                levels={view.levels}
+                projects={view.projects}
               />
             )}
 

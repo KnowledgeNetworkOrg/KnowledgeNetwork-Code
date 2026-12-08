@@ -17,7 +17,7 @@ import {
 } from '../api/settings'
 import { ProfileMenu } from '../components/ProfileMenu'
 import { IgnoredValues, OldBoards, StorageNote } from './SettingsControls'
-import { nextLayerDown, projectLabel } from './settingsScopes'
+import { projectLabel } from './settingsScopes'
 
 const PROFILE_VALUE_LABELS: Record<string, string> = {
   Writer: 'Writer',
@@ -263,10 +263,12 @@ function ProfilePart({
             ))}
           </dl>
 
-          <p className="mt-3 text-xs leading-relaxed text-ink-3">
-            A run in a card&apos;s repository that holds its own copy of this profile uses that copy
-            first.
-          </p>
+          {!profile.profileIsOwn && (
+            <p className="mt-3 text-xs leading-relaxed text-ink-3">
+              A run in a card&apos;s repository that holds its own copy of this profile uses that
+              copy first.
+            </p>
+          )}
         </div>
       )}
 
@@ -288,38 +290,16 @@ function ProfilePart({
 }
 
 function ProfileValueRow({ row, profile }: { row: ProfileValue; profile: ProjectProfile }) {
-  const [open, setOpen] = useState(false)
-  const layer = nextLayerDown(row)
   const label = PROFILE_VALUE_LABELS[row.key] ?? row.key
 
   return (
     <div className="grid gap-1 sm:grid-cols-[10rem_1fr] sm:items-start">
       <dt className="text-xs text-ink-3">{label}</dt>
       <dd className="text-sm text-ink-1">
-        <span className="flex flex-wrap items-baseline gap-x-2">
-          <span>
-            {row.value ?? 'Automatic'}{' '}
-            <span className="text-xs text-ink-3">
-              from {profileSource(profile, row.source)}
-            </span>
-          </span>
-          {layer !== null && (
-            <button
-              type="button"
-              aria-expanded={open}
-              aria-label={`${label}: the value your own value hides`}
-              onClick={() => setOpen((was) => !was)}
-              className="flex text-ink-3 transition-colors hover:text-ink-1"
-            >
-              <Caret open={open} />
-            </button>
-          )}
+        <span>
+          {row.value ?? 'Automatic'}{' '}
+          <span className="text-xs text-ink-3">from {profileSource(profile, row.source)}</span>
         </span>
-        {layer !== null && open && (
-          <span className="mt-0.5 block text-xs text-ink-2">
-            {layer.value} is from {profileSource(profile, layer.source)}.
-          </span>
-        )}
       </dd>
     </div>
   )

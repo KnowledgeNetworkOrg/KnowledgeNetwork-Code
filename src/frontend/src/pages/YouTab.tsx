@@ -1,4 +1,5 @@
-import type { IgnoredValue, ToolSettings } from '../api/settings'
+import type { IgnoredValue, ProjectView, ReviewLevel, ToolSettings } from '../api/settings'
+import { RunProfilesSection } from './RunProfilesSection'
 import { Field, IgnoredValues, Section, StorageNote } from './SettingsControls'
 
 export function YouTab({
@@ -6,19 +7,25 @@ export function YouTab({
   onChange,
   ignored,
   userFilePath,
+  levels,
+  projects,
 }: {
   settings: ToolSettings
   onChange: (settings: ToolSettings) => void
   ignored: IgnoredValue[]
   userFilePath: string
+  levels: ReviewLevel[]
+  projects: ProjectView[]
 }) {
   const { runs, judge } = settings
 
   return (
     <>
+      <RunProfilesSection levels={levels} projects={projects} />
+
       <Section
         title="You"
-        blurb="Your own settings on this computer. How a run goes — its agents, level and loop limits — is each project's profile and your own override."
+        blurb="Your own settings on this computer. How a run goes — its agents, level and loop limits — is each project's pick of a profile, and your own run profiles on this tab."
       >
         <Field
           label="Say so after this many silent minutes"
@@ -64,6 +71,8 @@ export function YouTab({
 
       <StorageNote>
         You are stored in <span className="font-mono break-all text-ink-3">{userFilePath}</span>.
+        Your run profiles are kept in the same file,{' '}
+        <span className="font-mono break-all text-ink-3">~/.kncode/settings.json</span>.
       </StorageNote>
     </>
   )

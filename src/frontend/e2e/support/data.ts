@@ -6,6 +6,7 @@
  */
 import type { AgentEntry } from '../../src/api/agents'
 import type { BoardCard, ProjectBoard } from '../../src/api/board'
+import type { RunProfile, RunProfileValues, RunProfiles } from '../../src/api/runProfiles'
 import type {
   DecideAnswer,
   JudgeSession,
@@ -674,14 +675,14 @@ export const projectProfile = (over: Partial<ProjectProfile> = {}): ProjectProfi
   fallback: null,
   profiles: ['team', 'default'],
   values: [
-    { key: 'Writer', value: 'claude / claude-sonnet-5-5 / xhigh', source: 'Profile', profileValue: null },
-    { key: 'Reviewer', value: 'opencode / opencode/big-pickle', source: 'Profile', profileValue: null },
-    { key: 'SecondReviewer', value: null, source: 'Automatic', profileValue: null },
-    { key: 'Judge', value: 'opencode / deepseek-v4.1-flash', source: 'Profile', profileValue: null },
-    { key: 'Level', value: 'Balanced', source: 'Profile', profileValue: null },
-    { key: 'ReviewRounds', value: '3', source: 'Profile', profileValue: null },
-    { key: 'CheckFixes', value: '2', source: 'Profile', profileValue: null },
-    { key: 'ConflictRounds', value: '1', source: 'Profile', profileValue: null },
+    { key: 'Writer', value: 'claude / claude-sonnet-5-5 / xhigh', source: 'Profile' },
+    { key: 'Reviewer', value: 'opencode / opencode/big-pickle', source: 'Profile' },
+    { key: 'SecondReviewer', value: null, source: 'Automatic' },
+    { key: 'Judge', value: 'opencode / deepseek-v4.1-flash', source: 'Profile' },
+    { key: 'Level', value: 'Balanced', source: 'Profile' },
+    { key: 'ReviewRounds', value: '3', source: 'Profile' },
+    { key: 'CheckFixes', value: '2', source: 'Profile' },
+    { key: 'ConflictRounds', value: '1', source: 'Profile' },
   ],
   problem: null,
   notice: null,
@@ -811,5 +812,36 @@ export const runDefaults = (over: Partial<RunDefaults> = {}): RunDefaults => ({
   secondReviewer: { agent: 'claude', model: 'claude-opus-5-5', effort: 'xhigh', from: 'Automatic' },
   level: 'Balanced',
   levelFrom: 'ShippedProfile',
+  ...over,
+})
+
+/** One profile's values, with every key left unset unless a test sets it. */
+export const runProfileValues = (over: Partial<RunProfileValues> = {}): RunProfileValues => ({
+  writer: null,
+  reviewer: null,
+  secondReviewer: null,
+  judge: null,
+  level: null,
+  reviewRounds: null,
+  checkFixes: null,
+  conflictRounds: null,
+  ...over,
+})
+
+/** One of the person's own profiles. */
+export const ownRunProfile = (name: string, over: Partial<RunProfile> = {}): RunProfile => ({
+  name,
+  isDefault: false,
+  values: runProfileValues(),
+  ...over,
+})
+
+/** The person's own run profiles as the page reads them, empty unless a test says otherwise. */
+export const runProfiles = (over: Partial<RunProfiles> = {}): RunProfiles => ({
+  profiles: [],
+  defaultProfile: null,
+  problem: null,
+  team: null,
+  teamProblem: null,
   ...over,
 })

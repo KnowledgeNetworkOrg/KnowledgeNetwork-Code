@@ -21,12 +21,15 @@ import {
   finishedRun,
   mergeableRun,
   NOW,
+  ownRunProfile,
   pausedRun,
   progress,
   projectProfile,
   remoteRun,
   run,
   runDefaults,
+  runProfileValues,
+  runProfiles,
   settings,
   step,
   twoReviewerRun,
@@ -64,6 +67,40 @@ test('The header shows the shown board’s active profile and switches it', asyn
 
   await expect(menu).toHaveValue('mine')
   expect(app.sent('PUT', '/api/projects/acme/1/active-profile')[0].body).toEqual({ name: 'mine' })
+})
+
+test('The header’s profile menu offers the default, Yours and Team, and switches', async ({
+  page,
+  app,
+}) => {
+  app.answer('GET', '/api/run-profiles', {
+    json: runProfiles({
+      profiles: [
+        ownRunProfile('Everyday', {
+          isDefault: true,
+          values: runProfileValues({ level: 'Strict' }),
+        }),
+        ownRunProfile('Cheap', { values: runProfileValues({ level: 'Light' }) }),
+      ],
+      defaultProfile: 'Everyday',
+    }),
+  })
+
+  await app.open()
+
+  const menu = page.getByLabel('Active profile', { exact: true })
+  await expect(menu.locator('option').first()).toHaveText('Use my default (Everyday)')
+
+  const groups = menu.locator('optgroup')
+  await expect(groups).toHaveCount(2)
+  await expect(groups.nth(0)).toHaveAttribute('label', 'Yours')
+  await expect(groups.nth(1)).toHaveAttribute('label', 'Team')
+
+  await menu.selectOption('Cheap')
+
+  expect(app.sent('PUT', '/api/projects/acme/1/active-profile')[0].body).toEqual({
+    name: 'Cheap',
+  })
 })
 
 test('The header says Profile unavailable when the profile cannot be read, and nothing on a board with no profile', async ({

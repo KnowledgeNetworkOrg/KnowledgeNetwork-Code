@@ -21,6 +21,7 @@ import {
   readBoard,
   run,
   runDefaults,
+  runProfiles,
   settings,
   workflow,
   workflowSteps,
@@ -132,6 +133,7 @@ function usualReplies(app: App): Array<[method: string, path: RegExp, reply: (ca
     ['POST', /^\/api\/board\/(archive|close|reopen)$/, () => NO_CONTENT],
     ['POST', /^\/api\/board\/items\/[^/]+\/move$/, () => NO_CONTENT],
     ['GET', /^\/api\/runs\/defaults$/, () => ({ json: runDefaults() })],
+    ['GET', /^\/api\/run-profiles$/, () => ({ json: runProfiles() })],
     ['GET', /^\/api\/runs$/, () => ({ json: app.runs })],
     [
       'POST',

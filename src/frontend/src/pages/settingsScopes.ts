@@ -2,10 +2,8 @@ import {
   projectName,
   type IgnoredValue,
   type OldBoardEntry,
-  type ProfileValue,
   type ProjectView,
 } from '../api/settings'
-import type { ValueSource } from '../api/runs'
 
 /** Which tier of the page a value belongs to. A project tab is named by its checkout. */
 export type SettingsTab =
@@ -68,13 +66,6 @@ export interface ScopePlacement {
   userFilePath: string
   computerFilePath: string
   projectPaths: string[]
-}
-
-/** The layer a person's own value hides, or null when the team's value or the tool's is the one shown. */
-export function nextLayerDown(row: ProfileValue): { value: string; source: ValueSource } | null {
-  if (row.source !== 'Override' || row.profileValue === null) return null
-
-  return { value: row.profileValue, source: row.profileValueSource ?? 'Profile' }
 }
 
 export function ignoredValueScope(value: IgnoredValue, placement: ScopePlacement): SettingsTab {
