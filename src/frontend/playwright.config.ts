@@ -7,6 +7,10 @@ const ORIGIN = 'http://localhost:4173'
 export default defineConfig({
   testDir: './e2e',
   fullyParallel: true,
+  // Four browsers at once, not Playwright's default of half the cores: a run's Check runs this
+  // suite beside the .NET tests and other runs, and with eight browsers a starved Firefox missed
+  // the 30 s timeout closing its context, on tests that pass alone (#817's run, PR #854).
+  workers: 4,
   forbidOnly: true,
   retries: 0,
   reporter: [['list'], ['html', { open: 'never' }]],
