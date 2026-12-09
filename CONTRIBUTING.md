@@ -130,6 +130,13 @@ for each rule those tests proved:
 
 Checked in review.
 
+A test that is added, or that takes over a rule from a removed or folded test, is proven by a
+planted bug: a temporary change to the code that decides the rule, made in a private copy, that
+turns the named test red. For a fold or a removal the same bug is planted before and after the
+change, and a test goes red both times. The pull request names each bug and the test it turned
+red. A planted bug is never staged or committed (the Simpler tests and Missing tests epics, #778
+and #793, worked this way). Checked in review.
+
 ## Test classes and files
 
 - **A test class is named after the class it tests, plus `Tests`**: `RunEditsTests` tests
