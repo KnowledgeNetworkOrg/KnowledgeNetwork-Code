@@ -261,6 +261,10 @@ as well as dollars) are this record's reading of "cost data", for the owner to c
 - **Order: the cost trailers (§6) and #302 first, then #90.** A run whose row goes before them
   loses its cost and its board drawing. The record builder needs the first two but not #90, and
   runs before or after it. #91 runs after #90.
+  *(Changed 2026-12-08 by the owner, with #90 and #313: the cost trailers no longer go before #90.
+  #313 is parked with the cost epic, #438, and #90 runs without it, so a run let go before the
+  trailers exist loses its cost. Its board drawing is safe already, through #302's block. #91 still
+  runs after #90.)*
 - **The cost trailers (§6)** — a new card, #313: the trailers only.
 - **#302** builds the block in §2. Its line that time and cost "stay on the computer that ran it"
   now reads that they travel in the step commits (§6). The block has no character budget until the
@@ -272,6 +276,9 @@ as well as dollars) are this record's reading of "cost data", for the owner to c
   read from the trailers.
 - **#90** — rewritten: a merged pull request, or a finished run's closed one, lets its run go
   entirely, row included, at startup and on the board's poll of GitHub.
+  *(Narrowed 2026-12-08 by #90's card, the owner's choice: the board's poll starts the pass at most
+  once every five minutes, and the pass asks GitHub once per repository for all its runs, not once
+  per run.)*
 - **#91** — it relied on helpers #90 no longer adds, so it now adds them itself. It also releases
   the working copy of a run that finished without a pull request, which #90 used to do, and of an
   interrupted run. Such runs keep their row.
