@@ -7,6 +7,9 @@ internal sealed class PretendWorkspaces : IWorkspaceProvider, IDisposable
 {
     public List<Workspace> Released { get; } = [];
 
+    /// <summary>The workspaces released with their local branch deleted as well.</summary>
+    public List<Workspace> ReleasedWithBranch { get; } = [];
+
     /// <summary>Folders whose release fails, as git refusing and the folder staying put would.</summary>
     public HashSet<string> FailToRelease { get; } = new(StringComparer.OrdinalIgnoreCase);
 
@@ -49,7 +52,13 @@ internal sealed class PretendWorkspaces : IWorkspaceProvider, IDisposable
         });
     }
 
-    public Task ReleaseAsync(Workspace workspace, CancellationToken cancellationToken = default)
+    public Task ReleaseAsync(Workspace workspace, CancellationToken cancellationToken = default) =>
+        ReleaseAsync(workspace, deleteBranch: false, cancellationToken);
+
+    public Task ReleaseAsync(
+        Workspace workspace,
+        bool deleteBranch,
+        CancellationToken cancellationToken = default)
     {
         if (FailToRelease.Contains(workspace.Directory))
         {
@@ -57,6 +66,11 @@ internal sealed class PretendWorkspaces : IWorkspaceProvider, IDisposable
         }
 
         Released.Add(workspace);
+
+        if (deleteBranch)
+        {
+            ReleasedWithBranch.Add(workspace);
+        }
 
         if (StayOnDisk.Contains(workspace.Directory))
         {

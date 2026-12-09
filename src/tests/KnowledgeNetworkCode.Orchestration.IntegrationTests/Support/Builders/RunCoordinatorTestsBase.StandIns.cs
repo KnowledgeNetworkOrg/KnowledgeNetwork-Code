@@ -620,6 +620,12 @@ public abstract partial class RunCoordinatorTestsBase
         public Task ReleaseAsync(Workspace workspace, CancellationToken cancellationToken = default) =>
             _inner.ReleaseAsync(workspace, cancellationToken);
 
+        public Task ReleaseAsync(
+            Workspace workspace,
+            bool deleteBranch,
+            CancellationToken cancellationToken = default) =>
+            _inner.ReleaseAsync(workspace, deleteBranch, cancellationToken);
+
         public Task SweepAsync(IReadOnlySet<string> ownedFolders, CancellationToken cancellationToken = default) =>
             _inner.SweepAsync(ownedFolders, cancellationToken);
 
@@ -655,6 +661,12 @@ public abstract partial class RunCoordinatorTestsBase
 
         public Task ReleaseAsync(Workspace workspace, CancellationToken cancellationToken = default) =>
             _inner.ReleaseAsync(workspace, cancellationToken);
+
+        public Task ReleaseAsync(
+            Workspace workspace,
+            bool deleteBranch,
+            CancellationToken cancellationToken = default) =>
+            _inner.ReleaseAsync(workspace, deleteBranch, cancellationToken);
 
         public async Task SweepAsync(IReadOnlySet<string> ownedFolders, CancellationToken cancellationToken = default)
         {
@@ -701,6 +713,12 @@ public abstract partial class RunCoordinatorTestsBase
 
         public Task ReleaseAsync(Workspace workspace, CancellationToken cancellationToken = default) =>
             _inner.ReleaseAsync(workspace, cancellationToken);
+
+        public Task ReleaseAsync(
+            Workspace workspace,
+            bool deleteBranch,
+            CancellationToken cancellationToken = default) =>
+            _inner.ReleaseAsync(workspace, deleteBranch, cancellationToken);
 
         public async Task SweepAsync(IReadOnlySet<string> ownedFolders, CancellationToken cancellationToken = default)
         {
@@ -753,6 +771,12 @@ public abstract partial class RunCoordinatorTestsBase
 
         public Task ReleaseAsync(Workspace workspace, CancellationToken cancellationToken = default) =>
             _inner.ReleaseAsync(workspace, cancellationToken);
+
+        public Task ReleaseAsync(
+            Workspace workspace,
+            bool deleteBranch,
+            CancellationToken cancellationToken = default) =>
+            _inner.ReleaseAsync(workspace, deleteBranch, cancellationToken);
 
         public Task SweepAsync(IReadOnlySet<string> ownedFolders, CancellationToken cancellationToken = default) =>
             _inner.SweepAsync(ownedFolders, cancellationToken);
@@ -890,6 +914,12 @@ public abstract partial class RunCoordinatorTestsBase
 
         public Task ReleaseAsync(Workspace workspace, CancellationToken cancellationToken = default) =>
             _inner.ReleaseAsync(workspace, cancellationToken);
+
+        public Task ReleaseAsync(
+            Workspace workspace,
+            bool deleteBranch,
+            CancellationToken cancellationToken = default) =>
+            _inner.ReleaseAsync(workspace, deleteBranch, cancellationToken);
 
         public Task SweepAsync(IReadOnlySet<string> ownedFolders, CancellationToken cancellationToken = default) =>
             _inner.SweepAsync(ownedFolders, cancellationToken);

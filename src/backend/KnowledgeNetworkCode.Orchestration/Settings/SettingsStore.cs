@@ -95,6 +95,7 @@ public sealed class SettingsStore(
             RunsAtOnce = runs.CurrentValue.RunsAtOnce,
             SilenceNoteMinutes = runs.CurrentValue.SilenceNoteMinutes,
             SilenceStopMinutes = runs.CurrentValue.SilenceStopMinutes,
+            ReleaseEndedRunsAfterDays = runs.CurrentValue.ReleaseEndedRunsAfterDays,
             PrepareLimitMinutes = runs.CurrentValue.PrepareLimitMinutes,
             LandLimitMinutes = runs.CurrentValue.LandLimitMinutes,
             AfterStepLimitMinutes = runs.CurrentValue.AfterStepLimitMinutes,
@@ -203,6 +204,7 @@ public sealed class SettingsStore(
 
         Set(runSection, nameof(RunOptions.SilenceNoteMinutes), settings.Runs.SilenceNoteMinutes);
         Set(runSection, nameof(RunOptions.SilenceStopMinutes), settings.Runs.SilenceStopMinutes);
+        Set(runSection, nameof(RunOptions.ReleaseEndedRunsAfterDays), settings.Runs.ReleaseEndedRunsAfterDays);
         Set(runSection, nameof(RunOptions.PrepareLimitMinutes), settings.Runs.PrepareLimitMinutes);
         Set(runSection, nameof(RunOptions.LandLimitMinutes), settings.Runs.LandLimitMinutes);
         Set(runSection, nameof(RunOptions.AfterStepLimitMinutes), settings.Runs.AfterStepLimitMinutes);
@@ -301,6 +303,7 @@ public sealed class SettingsStore(
             RunsAtOnce = settings.Runs.RunsAtOnce,
             SilenceNoteMinutes = settings.Runs.SilenceNoteMinutes,
             SilenceStopMinutes = settings.Runs.SilenceStopMinutes,
+            ReleaseEndedRunsAfterDays = settings.Runs.ReleaseEndedRunsAfterDays,
             PrepareLimitMinutes = settings.Runs.PrepareLimitMinutes,
             LandLimitMinutes = settings.Runs.LandLimitMinutes,
             AfterStepLimitMinutes = settings.Runs.AfterStepLimitMinutes,

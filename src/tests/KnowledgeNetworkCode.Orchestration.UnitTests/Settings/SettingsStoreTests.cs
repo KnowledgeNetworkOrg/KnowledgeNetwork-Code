@@ -29,6 +29,8 @@ public sealed class SettingsStoreTests
         computer.RootElement.GetProperty("Computer").GetProperty("HomeRepositories")[0].GetString()
             .ShouldBe("C:/work/one");
         computer.RootElement.GetProperty("Runs").GetProperty("RunsAtOnce").GetInt32().ShouldBe(3);
+        computer.RootElement.GetProperty("Runs").TryGetProperty("ReleaseEndedRunsAfterDays", out _)
+            .ShouldBeFalse();
 
         user.RootElement.TryGetProperty("Computer", out _).ShouldBeFalse();
         user.RootElement.TryGetProperty("Runs", out var runs).ShouldBeTrue();
@@ -43,7 +45,13 @@ public sealed class SettingsStoreTests
 
         await store.SaveAsync(new ToolSettings
         {
-            Runs = new RunOptions { SilenceNoteMinutes = 1, SilenceStopMinutes = 2, PrepareLimitMinutes = 40 },
+            Runs = new RunOptions
+            {
+                SilenceNoteMinutes = 1,
+                SilenceStopMinutes = 2,
+                ReleaseEndedRunsAfterDays = 30,
+                PrepareLimitMinutes = 40,
+            },
             Judge = new JudgeOptions { TimeLimitMinutes = 7 },
         });
 
@@ -53,6 +61,7 @@ public sealed class SettingsStoreTests
 
         runs.GetProperty("SilenceNoteMinutes").GetInt32().ShouldBe(1);
         runs.GetProperty("SilenceStopMinutes").GetInt32().ShouldBe(2);
+        runs.GetProperty("ReleaseEndedRunsAfterDays").GetInt32().ShouldBe(30);
         runs.GetProperty("PrepareLimitMinutes").GetInt32().ShouldBe(40);
         judge.GetProperty("TimeLimitMinutes").GetInt32().ShouldBe(7);
     }
@@ -220,10 +229,14 @@ public sealed class SettingsStoreTests
         var computer = new FixedOptions<ComputerOptions>(
             new ComputerOptions { Name = "laptop", HomeRepositories = ["C:/one"] });
 
-        var read = NewStore(folder, computer: computer).Read();
+        var read = NewStore(
+            folder,
+            runs: new FixedOptions<RunOptions>(new RunOptions { ReleaseEndedRunsAfterDays = 30 }),
+            computer: computer).Read();
 
         read.Computer.Name.ShouldBe("laptop");
         read.Computer.HomeRepositories.ShouldBe(["C:/one"]);
+        read.Runs.ReleaseEndedRunsAfterDays.ShouldBe(30);
     }
 
     [Fact]

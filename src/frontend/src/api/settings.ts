@@ -65,6 +65,8 @@ export interface RunSettings {
   silenceNoteMinutes: number
   /** Silent minutes before a step is stopped; 0 turns the stop off. */
   silenceStopMinutes: number
+  /** Days an ended run keeps its working copy; 0 never releases it. */
+  releaseEndedRunsAfterDays: number
 }
 
 export interface JudgeSettings {

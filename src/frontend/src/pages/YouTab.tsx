@@ -54,6 +54,19 @@ export function YouTab({
         />
 
         <Field
+          label="Release an ended run's working copy after this many days"
+          hint="Checked when the tool starts. The run stays on its card and its branch stays on GitHub, but it can no longer be retried; run again is still there. 0 means never."
+          value={String(runs.releaseEndedRunsAfterDays)}
+          inputMode="numeric"
+          onChange={(text) =>
+            onChange({
+              ...settings,
+              runs: { ...runs, releaseEndedRunsAfterDays: Number(text.replace(/\D/g, '')) || 0 },
+            })
+          }
+        />
+
+        <Field
           label="Stop a session after this many minutes"
           hint="A session that runs longer is stopped and recorded as not run. The run never waits longer than this for its judge."
           value={judge.timeLimitMinutes === 0 ? '' : String(judge.timeLimitMinutes)}

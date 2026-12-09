@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Run, RunPauseConcern, RunStep } from '../api/runs'
-import { cardAnswerOf, cardChangedSince, factsOf } from './openedCardParts'
+import { cardAnswerOf, cardChangedSince, factsOf, workingCopyReleased } from './openedCardParts'
 
 const review = (over: Partial<RunStep> = {}) =>
   ({
@@ -81,6 +81,23 @@ const pause = (over: Partial<RunPauseConcern> = {}) => ({
   answer: null,
   ifContinuedWithoutResolution: null,
   concerns: [concern(over)],
+})
+
+describe('workingCopyReleased', () => {
+  const ended = (over: Partial<Run>) =>
+    ({
+      state: 'Failed',
+      branch: 'run/31-the-agent-steps-aaaaaaaa',
+      directory: 'C:/runs/31-aaaaaaaa',
+      ...over,
+    }) as Run
+
+  it('is true only for an unfinished run with a branch and no working copy', () => {
+    expect(workingCopyReleased(ended({ directory: null }))).toBe(true)
+    expect(workingCopyReleased(ended({}))).toBe(false)
+    expect(workingCopyReleased(ended({ branch: null, directory: null }))).toBe(false)
+    expect(workingCopyReleased(ended({ state: 'Finished', directory: null }))).toBe(false)
+  })
 })
 
 describe('cardAnswerOf', () => {

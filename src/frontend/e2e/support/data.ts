@@ -754,6 +754,7 @@ export const settings = (): SettingsView => ({
       runsAtOnce: 2,
       silenceNoteMinutes: 20,
       silenceStopMinutes: 60,
+      releaseEndedRunsAfterDays: 14,
     },
     judge: { timeLimitMinutes: 15 },
     harnesses: { compactAt: {} },

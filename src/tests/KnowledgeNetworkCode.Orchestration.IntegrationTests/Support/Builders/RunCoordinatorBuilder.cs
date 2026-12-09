@@ -64,6 +64,8 @@ internal sealed class RunCoordinatorBuilder(IRunStore store)
 
     private IBranchClient? branches;
 
+    private IRepositoryFiles? repositoryFiles;
+
     private IBoardStatusWriter? board;
 
     private IMachinePower? power;
@@ -232,6 +234,13 @@ internal sealed class RunCoordinatorBuilder(IRunStore store)
         return this;
     }
 
+    public RunCoordinatorBuilder WithRepositoryFiles(IRepositoryFiles repositoryFiles)
+    {
+        this.repositoryFiles = repositoryFiles;
+
+        return this;
+    }
+
     public RunCoordinatorBuilder WithBoard(IBoardStatusWriter board)
     {
         this.board = board;
@@ -291,6 +300,7 @@ internal sealed class RunCoordinatorBuilder(IRunStore store)
             pullRequests ?? new PretendPullRequests(),
             givenSignIn,
             branches ?? new PretendBranches(),
+            repositoryFiles ?? new PretendRepositoryFiles(),
             stepCommits,
             seal,
             startValues,

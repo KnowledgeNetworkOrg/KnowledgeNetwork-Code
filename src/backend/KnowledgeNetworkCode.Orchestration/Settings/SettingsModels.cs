@@ -138,6 +138,8 @@ public sealed class ToolSettings
             && Runs.SilenceStopMinutes > 0
             && Runs.SilenceStopMinutes <= Runs.SilenceNoteMinutes =>
             "The second silence must be longer than the first.",
+        _ when Runs.ReleaseEndedRunsAfterDays < 0 =>
+            "The number of days must be 0 or more. 0 means ended runs are never released.",
         _ when Judge.TimeLimitMinutes < 1 =>
             "The conflict judge's time limit must be 1 minute or more.",
         _ => null,

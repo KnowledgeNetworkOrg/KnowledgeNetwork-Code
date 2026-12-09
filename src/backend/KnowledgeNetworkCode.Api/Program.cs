@@ -295,18 +295,9 @@ else
         {
             await app.Services.GetRequiredService<IRunCoordinator>().EndInterruptedRunsAsync();
 
-            // Not awaited: a slow or offline GitHub must not hold the start.
-            _ = app.Services.GetRequiredService<IRunCoordinator>()
-                .LetGoOfMergedAndClosedAsync()
-                .ContinueWith(
-                    task => app.Services.GetRequiredService<ILoggerFactory>()
-                        .CreateLogger("LetGoOfMergedAndClosedRuns")
-                        .LogWarning(
-                            task.Exception,
-                            "Could not let go of runs whose pull request ended outside the tool."),
-                    CancellationToken.None,
-                    TaskContinuationOptions.OnlyOnFaulted,
-                    TaskScheduler.Default);
+            // Not awaited: a slow or offline GitHub must not hold the start. Each pass logs its own
+            // fault, so one failing never skips the other.
+            _ = StartupPassesAsync(app.Services);
         }
     }
     catch (RunsDatabaseRefusedException ex) when (ex.Problem is RunsDatabaseProblem.Older or RunsDatabaseProblem.Newer)
@@ -447,6 +438,33 @@ if (launching)
 }
 
 return exitCode;
+
+/// <summary>The startup passes that may talk to GitHub, each failing on its own.</summary>
+static async Task StartupPassesAsync(IServiceProvider services)
+{
+    var coordinator = services.GetRequiredService<IRunCoordinator>();
+    var loggerFactory = services.GetRequiredService<ILoggerFactory>();
+
+    try
+    {
+        await coordinator.LetGoOfMergedAndClosedAsync();
+    }
+    catch (Exception ex)
+    {
+        loggerFactory.CreateLogger("LetGoOfMergedAndClosedRuns").LogWarning(
+            ex, "Could not let go of runs whose pull request ended outside the tool.");
+    }
+
+    try
+    {
+        await coordinator.ReleaseExpiredRunsAsync();
+    }
+    catch (Exception ex)
+    {
+        loggerFactory.CreateLogger("ReleaseExpiredRuns").LogWarning(
+            ex, "Could not release the working copies of runs that ended long ago.");
+    }
+}
 
 /// <summary>Keeps a failed start on screen in a pane that would otherwise close instantly.</summary>
 static void HoldTheWindowOpen()

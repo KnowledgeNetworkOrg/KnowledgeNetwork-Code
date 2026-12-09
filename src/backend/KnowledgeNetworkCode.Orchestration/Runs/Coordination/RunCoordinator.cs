@@ -272,6 +272,18 @@ public interface IRunCoordinator
     /// Discard's line. Nothing here throws out of it, and the tool stopping ends the pass quietly.
     /// </remarks>
     Task LetGoOfMergedAndClosedAsync(CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Releases the working copy of every ended run whose ending is older than the setting says.
+    /// </summary>
+    /// <remarks>
+    /// Only a failed, cancelled or interrupted run, or a finished run with no pull request, is a
+    /// candidate. Before its folder goes, what the run left uncommitted is committed and pushed,
+    /// and nothing is released unless GitHub already holds the same tip. The row stays, with its
+    /// branch and any pull request; only <see cref="Run.Directory"/> is cleared. Meant for startup,
+    /// once, after <see cref="LetGoOfMergedAndClosedAsync"/>. Nothing in it throws.
+    /// </remarks>
+    Task ReleaseExpiredRunsAsync(CancellationToken cancellationToken = default);
 }
 
 public sealed class RunCoordinator(
@@ -287,6 +299,7 @@ public sealed class RunCoordinator(
     IPullRequestClient pullRequests,
     IForgeSignIn signIn,
     IBranchClient branches,
+    IRepositoryFiles repositoryFiles,
     IStepCommits commits,
     StepSeal seal,
     IHowARunGoesSource howARunGoes,
@@ -913,6 +926,252 @@ public sealed class RunCoordinator(
                 _letGoFailures.TryRemove(key, out _);
             }
         }
+    }
+
+    public async Task ReleaseExpiredRunsAsync(CancellationToken cancellationToken = default)
+    {
+        var days = runOptions.CurrentValue.ReleaseEndedRunsAfterDays;
+
+        if (days <= 0)
+        {
+            return;
+        }
+
+        using var pass = CancellationTokenSource.CreateLinkedTokenSource(_stopping.Token, cancellationToken);
+
+        IReadOnlyList<Run> candidates;
+
+        try
+        {
+            candidates = runs.All();
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(
+                ex, "Could not read the stored runs, so no ended run is released this pass.");
+
+            return;
+        }
+
+        foreach (var candidate in candidates)
+        {
+            if (_stopping.IsCancellationRequested || pass.IsCancellationRequested)
+            {
+                return;
+            }
+
+            if (!ReleaseCandidate(candidate, days))
+            {
+                continue;
+            }
+
+            try
+            {
+                await WithWriterSlotAsync(
+                    candidate.Id, () => ReleaseExpiredRunHeldAsync(candidate.Id, days, pass.Token));
+            }
+            catch (OperationCanceledException) when (pass.IsCancellationRequested)
+            {
+                return;
+            }
+            catch (Exception ex)
+            {
+                logger.LogWarning(
+                    ex, "Could not release the working copy of ended run {RunId}", candidate.Id);
+            }
+        }
+    }
+
+    /// <summary>Whether a run is ended, old enough, and still names a folder to release.</summary>
+    private bool ReleaseCandidate(Run run, int days)
+    {
+        if (run.Directory is not { Length: > 0 })
+        {
+            return false;
+        }
+
+        var counted = run.State is RunState.Failed or RunState.Cancelled or RunState.Interrupted
+            || (run.State is RunState.Finished && run.PullRequestNumber is null);
+
+        if (!counted)
+        {
+            return false;
+        }
+
+        // TotalDays rather than TimeSpan.FromDays: a hand-typed setting of millions must not
+        // overflow the multiplication FromDays makes.
+        var endedAt = run.FinishedAt ?? run.StartedAt;
+
+        return (time.GetUtcNow() - endedAt).TotalDays >= days;
+    }
+
+    /// <summary>The release itself, with the run's one-writer slot already held by the caller.</summary>
+    private async Task<PersonActionResult?> ReleaseExpiredRunHeldAsync(
+        string id, int days, CancellationToken token)
+    {
+        // Read again with the slot held: a person's retry, discard or answer may have moved the run
+        // between the pass choosing it and reaching it.
+        if (runs.Find(id) is not { } run || !ReleaseCandidate(run, days))
+        {
+            return null;
+        }
+
+        if (_parts.Live.IsStopping(id))
+        {
+            return null;
+        }
+
+        // An interrupted run's draft is rebuilt from this copy in the background at startup.
+        await _parts.Live.UnderWay(id);
+
+        if (run.Directory is not { Length: > 0 } directory)
+        {
+            return null;
+        }
+
+        var workingCopy = File.Exists(Path.Combine(directory, ".git"))
+            || Directory.Exists(Path.Combine(directory, ".git"));
+
+        if (workingCopy)
+        {
+            if (run.State is not RunState.Finished)
+            {
+                await WriteLeftoversAsync(run, directory, token);
+            }
+
+            if (run.Branch is not { Length: > 0 } branch)
+            {
+                logger.LogWarning("Run {RunId} has no branch, so its working copy is kept.", id);
+
+                return null;
+            }
+
+            if (!await SameTipAsync(run, branch, directory, token))
+            {
+                return null;
+            }
+        }
+
+        var workspace = _parts.Workspaces.Take(run);
+
+        if (workspace is null)
+        {
+            logger.LogWarning("Run {RunId} has no working-copy handle, so its folder is kept.", id);
+
+            return null;
+        }
+
+        try
+        {
+            await workspaces.ReleaseAsync(workspace, deleteBranch: workingCopy, token);
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Could not release the working copy for run {RunId}", id);
+
+            return null;
+        }
+
+        events.Forget(id);
+        runs.Update(id, row => row with { Directory = null });
+
+        return null;
+    }
+
+    /// <summary>
+    /// Commits and pushes what an unfinished run's last attempt left, naming the step as retry does.
+    /// </summary>
+    private async Task WriteLeftoversAsync(Run run, string directory, CancellationToken token)
+    {
+        if (run.CurrentPosition is not { } position)
+        {
+            return;
+        }
+
+        var pair = ReviewPair.Containing(run, position);
+        var positions = pair is { } round
+            ? ReviewPair.NotSucceeded(run, round)
+            : [position];
+
+        if (positions.Count == 0)
+        {
+            return;
+        }
+
+        var lead = positions[0];
+        var step = run.Steps[lead];
+
+        if (step.Kind == RunStepKind.Prepare)
+        {
+            return;
+        }
+
+        foreach (var at in positions)
+        {
+            await _parts.RetryCommits.RestorePartnerAsync(run, at, directory, token);
+        }
+
+        if (await commits.AnythingChangedAsync(directory, token))
+        {
+            await _parts.RetryCommits.CommitLeftBehindAsync(
+                run, lead, step, directory, step.Attempt, token);
+        }
+    }
+
+    /// <summary>Whether GitHub's branch holds exactly the tip the working copy is on.</summary>
+    private async Task<bool> SameTipAsync(
+        Run run, string branch, string directory, CancellationToken token)
+    {
+        string local;
+
+        try
+        {
+            local = await commits.HeadAsync(directory, token);
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(
+                ex, "Could not read the working copy's tip for run {RunId}, so it is kept.", run.Id);
+
+            return false;
+        }
+
+        RepositoryHead github;
+
+        try
+        {
+            github = await repositoryFiles.HeadAsync(run.Repository, branch, token);
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(
+                ex, "Could not read {Branch} on GitHub for run {RunId}, so it is kept.", branch, run.Id);
+
+            return false;
+        }
+
+        if (github.Commit is not { Length: > 0 } tip
+            || !string.Equals(local, tip, StringComparison.OrdinalIgnoreCase))
+        {
+            logger.LogWarning(
+                "Run {RunId} has a tip GitHub does not hold, so its working copy is kept.", run.Id);
+
+            return false;
+        }
+
+        return true;
     }
 
     /// <summary>The discard itself, with the run's one-writer slot already held by the caller.</summary>

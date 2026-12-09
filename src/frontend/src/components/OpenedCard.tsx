@@ -75,6 +75,7 @@ import {
   remoteCurrentStop,
   runWords,
   stopsOf,
+  workingCopyReleased,
 } from './openedCardParts'
 import { defaultReviewPart, reviewPairAt, reviewPartOf, type ReviewRole } from './reviewStops'
 
@@ -821,6 +822,11 @@ export function OpenedCard({
               >
                 {latest.currentStep ? `retry ${latest.currentStep.toLowerCase()}` : 'retry'}
               </PillButton>
+            )}
+            {workingCopyReleased(latest) && (
+              <p className="text-xs text-ink-3">
+                Working copy released — this run can no longer be retried.
+              </p>
             )}
           </>
         )

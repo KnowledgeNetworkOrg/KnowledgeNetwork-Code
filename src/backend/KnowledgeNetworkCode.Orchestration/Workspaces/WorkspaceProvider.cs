@@ -58,6 +58,19 @@ public interface IWorkspaceProvider
     Task ReleaseAsync(Workspace workspace, CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// Gives one back, and optionally deletes its local branch whatever commits it holds.
+    /// </summary>
+    /// <remarks>
+    /// <paramref name="deleteBranch"/> is for a run whose branch's tip GitHub already has, so the
+    /// local branch records nothing that is not kept elsewhere. False behaves exactly as
+    /// <see cref="ReleaseAsync(Workspace, CancellationToken)"/>.
+    /// </remarks>
+    Task ReleaseAsync(
+        Workspace workspace,
+        bool deleteBranch,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// Rebuilds the handle to a working copy made earlier, from details written down when it was
     /// made. Runs no git, and neither checks nor creates anything on disk.
     /// </summary>
@@ -175,7 +188,13 @@ public sealed partial class WorkspaceProvider(
         }
     }
 
-    public async Task ReleaseAsync(Workspace workspace, CancellationToken cancellationToken = default)
+    public Task ReleaseAsync(Workspace workspace, CancellationToken cancellationToken = default) =>
+        ReleaseAsync(workspace, deleteBranch: false, cancellationToken);
+
+    public async Task ReleaseAsync(
+        Workspace workspace,
+        bool deleteBranch,
+        CancellationToken cancellationToken = default)
     {
         if (!InstanceLock.Covers(workspace.Directory))
         {
@@ -204,7 +223,14 @@ public sealed partial class WorkspaceProvider(
             await git.TryRunAsync(
                 workspace.CachePath, ["worktree", "prune"], cancellationToken: cancellationToken);
 
-            await DeleteBranchIfUntouchedAsync(workspace, cancellationToken);
+            if (deleteBranch)
+            {
+                await DeleteBranchAsync(workspace, cancellationToken);
+            }
+            else
+            {
+                await DeleteBranchIfUntouchedAsync(workspace, cancellationToken);
+            }
 
             logger.LogInformation("Released working copy {Id} for {Repository}", workspace.Id, workspace.Repository);
         }
@@ -605,6 +631,24 @@ public sealed partial class WorkspaceProvider(
         {
             logger.LogDebug(
                 "Left the empty branch {Branch} in place: {Error}",
+                workspace.Branch, deleted.StandardError.Trim());
+        }
+    }
+
+    /// <summary>
+    /// Removes the run's branch whatever commits it holds. A branch already gone is not an error.
+    /// </summary>
+    private async Task DeleteBranchAsync(Workspace workspace, CancellationToken cancellationToken)
+    {
+        var deleted = await git.TryRunAsync(
+            workspace.CachePath,
+            ["branch", "-D", workspace.Branch],
+            cancellationToken: cancellationToken);
+
+        if (!deleted.Succeeded)
+        {
+            logger.LogDebug(
+                "Left the branch {Branch} in place: {Error}",
                 workspace.Branch, deleted.StandardError.Trim());
         }
     }

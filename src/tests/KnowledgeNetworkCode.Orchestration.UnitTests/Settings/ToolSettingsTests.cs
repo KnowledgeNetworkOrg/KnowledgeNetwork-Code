@@ -149,6 +149,16 @@ public sealed class ToolSettingsTests
         settings.WhyRefused().ShouldBe("The second silence must be longer than the first.");
     }
 
+    [Fact]
+    public void WhyRefused_NegativeDaysToRelease_Refuses()
+    {
+        var settings = Complete();
+        settings.Runs = new RunOptions { RunsAtOnce = 2, ReleaseEndedRunsAfterDays = -1 };
+
+        settings.WhyRefused().ShouldBe(
+            "The number of days must be 0 or more. 0 means ended runs are never released.");
+    }
+
     [Theory]
     [InlineData(0, 5)]
     [InlineData(30, 0)]

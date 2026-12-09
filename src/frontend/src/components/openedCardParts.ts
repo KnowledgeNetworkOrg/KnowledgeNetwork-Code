@@ -9,6 +9,7 @@ import {
 } from '../ds/components'
 import type { RunEvent } from '../api/runEvents'
 import {
+  endedUnfinished,
   gateOf,
   type HeldFileAnswer,
   type PullRequestRun,
@@ -313,6 +314,10 @@ export const runWords = (run: Run) => {
       return `cancelled at ${at}`
   }
 }
+
+/** Whether an ended run's working copy has been released, so it can no longer be retried. */
+export const workingCopyReleased = (run: Run) =>
+  endedUnfinished(run.state) && Boolean(run.branch) && !run.directory
 
 /** The card's runs numbered as the picker says them: the oldest is run 1, a cancelled run included. */
 export const numbered = (runs: Run[]) =>

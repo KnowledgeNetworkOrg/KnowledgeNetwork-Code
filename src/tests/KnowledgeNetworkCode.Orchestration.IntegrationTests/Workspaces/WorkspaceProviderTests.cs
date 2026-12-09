@@ -264,6 +264,47 @@ public sealed class WorkspaceProviderTests
         branches.StandardOutput.ShouldNotContain("run/33-df75be8e", Case.Sensitive);
     }
 
+    [NeedsGitFactTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ReleaseAsync_BranchWithCommits_IsDeletedOnlyWhenAsked(bool deleteBranch)
+    {
+        using var workspace = await TempWorkspace.NewAsync("33-df75be8e");
+
+        var folder = Path.Combine(workspace.Runs, "33-df75be8e");
+        var branch = "run/33-df75be8e";
+
+        await File.WriteAllTextAsync(Path.Combine(folder, "work.txt"), "a change\n");
+        await workspace.Git.RunAsync(folder, ["add", "--all"]);
+        await workspace.Git.RunAsync(folder, ["commit", "--message", "A commit on the run's branch"]);
+
+        var head = await workspace.Git.RunAsync(workspace.Clone, ["rev-parse", "main"]);
+        var provider = NewProvider(workspace.Root, workspace.Git);
+
+        await provider.ReleaseAsync(
+            provider.Rebuild(
+                "someone/some-repo",
+                folder,
+                branch,
+                "main",
+                head.StandardOutput.Trim(),
+                DateTimeOffset.UtcNow),
+            deleteBranch);
+
+        Directory.Exists(folder).ShouldBeFalse();
+
+        var branches = await workspace.Git.RunAsync(workspace.Clone, ["branch", "--list", branch]);
+
+        if (deleteBranch)
+        {
+            branches.StandardOutput.ShouldNotContain(branch, Case.Sensitive);
+        }
+        else
+        {
+            branches.StandardOutput.ShouldContain(branch, Case.Sensitive);
+        }
+    }
+
     [Fact]
     public async Task SweepAsync_OwnedPathDiffersInCaseAndTrailingSeparator_KeepsTheFolder()
     {
