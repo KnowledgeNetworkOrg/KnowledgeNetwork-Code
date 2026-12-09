@@ -41,6 +41,37 @@ internal sealed class PretendPullRequests : IPullRequestClient
     /// <summary>The pull request whose state it was asked for, or null when it was never asked.</summary>
     public (string Repository, int Number)? StateAsked { get; private set; }
 
+    /// <summary>The batched state reads, with the repository and numbers each asked for.</summary>
+    public List<(string Repository, IReadOnlyCollection<int> Numbers)> StatesAsked { get; } = [];
+
+    /// <summary>The states set for particular pull request numbers.</summary>
+    private readonly Dictionary<int, PullRequestState> _statesFor = [];
+
+    /// <summary>The pull request numbers GitHub does not have.</summary>
+    private readonly HashSet<int> _goneFor = [];
+
+    /// <summary>The repositories whose batched state read is refused, with the sentence.</summary>
+    private readonly Dictionary<string, string> _refuseStatesFor = new(StringComparer.Ordinal);
+
+    /// <summary>Sets what the batched read answers for one pull request, and the single read too.</summary>
+    public void StateFor(int number, PullRequestState state) => _statesFor[number] = state;
+
+    /// <summary>Makes GitHub no longer have this pull request, for either read.</summary>
+    public void GoneFor(int number) => _goneFor.Add(number);
+
+    /// <summary>Refuses the batched read of a repository, or lifts the refusal when <paramref name="why"/> is null.</summary>
+    public void RefuseStatesFor(string repository, string? why)
+    {
+        if (why is null)
+        {
+            _refuseStatesFor.Remove(repository);
+        }
+        else
+        {
+            _refuseStatesFor[repository] = why;
+        }
+    }
+
     /// <summary>
     /// What <see cref="StateAsync"/> reports. Open by default; a close or a merge changes it, as
     /// GitHub's would.
@@ -48,7 +79,8 @@ internal sealed class PretendPullRequests : IPullRequestClient
     public PullRequestState State { get; set; } = PullRequestState.Open;
 
     /// <summary>
-    /// What it was asked to do, in order, as words: open, update, ready, close, state, reopen, merge.
+    /// What it was asked to do, in order, as words: open, update, ready, close, state, states,
+    /// reopen, merge.
     /// </summary>
     /// <remarks>
     /// The only way to check an ordering from the outside — that a draft's body is rebuilt before
@@ -74,7 +106,10 @@ internal sealed class PretendPullRequests : IPullRequestClient
     /// <summary>Set to make reading the state fail, for a GitHub that cannot be reached.</summary>
     public string? RefuseState { get; set; }
 
-    /// <summary>Run while the state is being read, so a test can hold a discard open.</summary>
+    /// <summary>
+    /// Run while a state is being read, by either the single read or the batched one, so a test can
+    /// hold whichever comes first.
+    /// </summary>
     public Func<Task>? WhenStateAsked { get; init; }
 
     /// <summary>Set to make reopening fail, for a draft an interrupt left open.</summary>
@@ -253,6 +288,11 @@ internal sealed class PretendPullRequests : IPullRequestClient
 
         Closed = (repository, number);
         State = PullRequestState.Closed;
+
+        if (_statesFor.ContainsKey(number))
+        {
+            _statesFor[number] = PullRequestState.Closed;
+        }
     }
 
     public async Task<PullRequestState> StateAsync(
@@ -268,6 +308,16 @@ internal sealed class PretendPullRequests : IPullRequestClient
             await hold();
         }
 
+        if (_goneFor.Contains(number))
+        {
+            throw Gone(number);
+        }
+
+        if (_statesFor.TryGetValue(number, out var stateFor))
+        {
+            return stateFor;
+        }
+
         if (RefuseState is { } why)
         {
             throw new GitHubCliException(why);
@@ -275,6 +325,47 @@ internal sealed class PretendPullRequests : IPullRequestClient
 
         return State;
     }
+
+    public async Task<IReadOnlyDictionary<int, PullRequestState>> StatesAsync(
+        string repository,
+        IReadOnlyCollection<int> numbers,
+        CancellationToken cancellationToken = default)
+    {
+        Calls.Add("states");
+        StatesAsked.Add((repository, numbers));
+
+        if (WhenStateAsked is { } hold)
+        {
+            await hold();
+        }
+
+        if (_refuseStatesFor.TryGetValue(repository, out var why))
+        {
+            throw new GitHubCliException(why);
+        }
+
+        if (RefuseState is { } refused)
+        {
+            throw new GitHubCliException(refused);
+        }
+
+        var states = new Dictionary<int, PullRequestState>();
+
+        foreach (var number in numbers)
+        {
+            if (_goneFor.Contains(number))
+            {
+                continue;
+            }
+
+            states[number] = _statesFor.TryGetValue(number, out var stateFor) ? stateFor : State;
+        }
+
+        return states;
+    }
+
+    private static GitHubCliException Gone(int number) =>
+        new($"GraphQL: Could not resolve to a PullRequest with the number of {number}. (repository.pullRequest)");
 
     public Task ReopenAsync(
         string repository,
@@ -314,5 +405,10 @@ internal sealed class PretendPullRequests : IPullRequestClient
         // behind the look of a merge that never took place.
         Merged = (repository, number);
         State = PullRequestState.Merged;
+
+        if (_statesFor.ContainsKey(number))
+        {
+            _statesFor[number] = PullRequestState.Merged;
+        }
     }
 }

@@ -1,3 +1,5 @@
+using System.Globalization;
+using System.Text.RegularExpressions;
 using KnowledgeNetworkCode.Orchestration.GitHub;
 using Microsoft.Extensions.Logging.Abstractions;
 using Shouldly;
@@ -302,5 +304,156 @@ public sealed class PullRequestClientTests
 
         (await Should.ThrowAsync<GitHubCliException>(() => client.StateAsync("someone/some-repo", 50)))
             .ShouldBeOfType<GitHubCliException>();
+    }
+
+    [Fact]
+    public async Task StatesAsync_Always_AsksOneRequestAndReadsEachState()
+    {
+        var gh = new PretendGh(
+            """{"data":{"repository":{"pr50":{"state":"OPEN"},"pr51":{"state":"MERGED"},"pr52":null}}}""");
+
+        var states = await new PullRequestClient(gh, NullLogger<PullRequestClient>.Instance)
+            .StatesAsync("someone/some-repo", [50, 51, 52]);
+
+        // A missing alias is left out rather than guessed at.
+        states.Keys.ShouldBe([50, 51]);
+        states[50].ShouldBe(PullRequestState.Open);
+        states[51].ShouldBe(PullRequestState.Merged);
+
+        gh.Args.Take(2).ShouldBe(["api", "graphql"]);
+
+        var args = gh.Args.ToList();
+        var ownerAt = args.IndexOf("owner=someone");
+        ownerAt.ShouldBeGreaterThan(0);
+        args[ownerAt - 1].ShouldBe("-f");
+
+        var nameAt = args.IndexOf("name=some-repo");
+        nameAt.ShouldBeGreaterThan(0);
+        args[nameAt - 1].ShouldBe("-f");
+
+        var query = gh.Args.Single(argument => argument.StartsWith("query=", StringComparison.Ordinal));
+
+        query.ShouldContain("pr50: pullRequest(number: 50)");
+        query.ShouldContain("pr51: pullRequest(number: 51)");
+        query.ShouldContain("pr52: pullRequest(number: 52)");
+    }
+
+    [Theory]
+    [InlineData("not json")]
+    [InlineData("{\"data\":{\"repository\":{\"pr50\":{\"state\":\"DRAFT\"}}}}")]
+    [InlineData("{}")]
+    [InlineData("{\"data\":{\"repository\":null}}")]
+    public async Task StatesAsync_ReplyNotAKnownState_Throws(string output)
+    {
+        // A state misread as open would close a merged pull request, so anything else is refused.
+        var client = new PullRequestClient(new PretendGh(output), NullLogger<PullRequestClient>.Instance);
+
+        (await Should.ThrowAsync<GitHubCliException>(() => client.StatesAsync("someone/some-repo", [50])))
+            .ShouldBeOfType<GitHubCliException>();
+    }
+
+    [Fact]
+    public async Task StatesAsync_MoreNumbersThanTheCap_AsksInChunksOfFifty()
+    {
+        var gh = new AnsweringGh(args =>
+        {
+            var states = string.Join(
+                ",",
+                Aliases(args).Select(number => $"\"pr{number}\":{{\"state\":\"OPEN\"}}"));
+
+            return Task.FromResult("{\"data\":{\"repository\":{" + states + "}}}");
+        });
+
+        var states = await new PullRequestClient(gh, NullLogger<PullRequestClient>.Instance)
+            .StatesAsync("someone/some-repo", [.. Enumerable.Range(1, 120)]);
+
+        gh.Calls.Select(call => Aliases(call).Count).ShouldBe([50, 50, 20]);
+        states.Count.ShouldBe(120);
+    }
+
+    [Fact]
+    public async Task StatesAsync_ChunkHoldsAMissingPullRequest_ReadsEachOneAlone()
+    {
+        var gh = new AnsweringGh(args =>
+        {
+            if (args.Contains("graphql"))
+            {
+                throw new GitHubCliException(
+                    "The GitHub CLI exited with code 1: gh: Could not resolve to a PullRequest with the number of 51. (repository.pullRequest)",
+                    notFound: true);
+            }
+
+            var number = int.Parse(args[2], CultureInfo.InvariantCulture);
+
+            if (number == 51)
+            {
+                throw new GitHubCliException(
+                    "GraphQL: Could not resolve to a PullRequest with the number of 51. (repository.pullRequest)");
+            }
+
+            return Task.FromResult("{\"state\":\"OPEN\"}");
+        });
+
+        var states = await new PullRequestClient(gh, NullLogger<PullRequestClient>.Instance)
+            .StatesAsync("someone/some-repo", [50, 51]);
+
+        states.Keys.ShouldBe([50]);
+        states[50].ShouldBe(PullRequestState.Open);
+        gh.Calls.Count.ShouldBe(3);
+    }
+
+    [Fact]
+    public async Task StatesAsync_RepositoryMissing_AsksNothingMore()
+    {
+        var gh = new AnsweringGh(_ => throw new GitHubCliException(
+            "The GitHub CLI exited with code 1: GraphQL: Could not resolve to a Repository with the name 'someone/gone'. (repository)",
+            notFound: true));
+
+        var states = await new PullRequestClient(gh, NullLogger<PullRequestClient>.Instance)
+            .StatesAsync("someone/gone", [50]);
+
+        states.ShouldBeEmpty();
+        gh.Calls.Count.ShouldBe(1);
+    }
+
+    [Fact]
+    public async Task StatesAsync_OtherRefusal_Throws()
+    {
+        // "Could not resolve host" is a network failure, not a gone pull request, so the run is kept.
+        var gh = new AnsweringGh(_ => throw new GitHubCliException(
+            "The GitHub CLI exited with code 1: Could not resolve host: github.com"));
+
+        (await Should.ThrowAsync<GitHubCliException>(() => new PullRequestClient(
+                gh, NullLogger<PullRequestClient>.Instance)
+            .StatesAsync("someone/some-repo", [50])))
+            .ShouldBeOfType<GitHubCliException>();
+    }
+
+    private static readonly Regex AliasNumbers = new(@"pr(\d+): pullRequest\(number: \d+\)");
+
+    private static IReadOnlyList<int> Aliases(IReadOnlyList<string> args)
+    {
+        var query = args.Single(argument => argument.StartsWith("query=", StringComparison.Ordinal));
+
+        return
+        [
+            .. AliasNumbers.Matches(query)
+                .Select(match => int.Parse(match.Groups[1].Value, CultureInfo.InvariantCulture)),
+        ];
+    }
+
+    /// <summary>A GitHub CLI that answers by a function of the arguments, and records each call.</summary>
+    private sealed class AnsweringGh(Func<IReadOnlyList<string>, Task<string>> answer) : IGhCliRunner
+    {
+        public List<IReadOnlyList<string>> Calls { get; } = [];
+
+        public async Task<string> RunAsync(
+            IReadOnlyList<string> args,
+            CancellationToken cancellationToken = default)
+        {
+            Calls.Add(args);
+
+            return await answer(args);
+        }
     }
 }

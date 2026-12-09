@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.Json;
+using KnowledgeNetworkCode.Orchestration.Runs.Coordination;
 using Microsoft.Extensions.Logging;
 
 namespace KnowledgeNetworkCode.Orchestration.GitHub;
@@ -131,6 +132,19 @@ public interface IPullRequestClient
     Task<PullRequestState> StateAsync(string repository, int number, CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// Reads the states of many pull requests, in one request per chunk of fifty.
+    /// </summary>
+    /// <remarks>
+    /// A pull request GitHub cannot find is left out of the answer and the rest are still read.
+    /// Any other failure is thrown: a state misread as open would close a merged pull request.
+    /// </remarks>
+    /// <exception cref="GitHubCliException">GitHub refused, or the CLI could not be run.</exception>
+    Task<IReadOnlyDictionary<int, PullRequestState>> StatesAsync(
+        string repository,
+        IReadOnlyCollection<int> numbers,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// Reopens a run's closed pull request, so a retried run's work is visible for review again.
     /// </summary>
     /// <remarks>It stays a draft: the work is not finished until landing marks it ready.</remarks>
@@ -158,6 +172,8 @@ public interface IPullRequestClient
 public sealed class PullRequestClient(IGhCliRunner gh, ILogger<PullRequestClient> logger)
     : IPullRequestClient
 {
+    private const int StatesPerRequest = 50;
+
     public async Task<PullRequest> OpenAsync(
         NewPullRequest request,
         CancellationToken cancellationToken = default)
@@ -392,6 +408,140 @@ public sealed class PullRequestClient(IGhCliRunner gh, ILogger<PullRequestClient
             _ => throw new GitHubCliException(
                 $"The GitHub CLI reported '{state ?? "(nothing)"}' for pull request #{number}, which is no state this tool knows."),
         };
+    }
+
+    public async Task<IReadOnlyDictionary<int, PullRequestState>> StatesAsync(
+        string repository,
+        IReadOnlyCollection<int> numbers,
+        CancellationToken cancellationToken = default)
+    {
+        if (!RepositoryName.IsOwnerSlashName(repository))
+        {
+            throw new GitHubCliException(
+                $"'{repository}' is not an owner/name repository, so its pull requests cannot be read.");
+        }
+
+        var parts = repository.Split('/');
+        var variables = new[]
+        {
+            GraphQlVariable.Text("owner", parts[0]),
+            GraphQlVariable.Text("name", parts[1]),
+        };
+        var states = new Dictionary<int, PullRequestState>();
+
+        foreach (var chunk in numbers.Distinct().Chunk(StatesPerRequest))
+        {
+            foreach (var (number, state) in await ReadStatesChunkAsync(
+                repository, variables, chunk, cancellationToken))
+            {
+                states[number] = state;
+            }
+        }
+
+        return states;
+    }
+
+    /// <summary>
+    /// Reads one chunk, falling back to one read per number when the chunk names a pull request
+    /// that no longer exists.
+    /// </summary>
+    /// <remarks>
+    /// gh exits 1 on any GraphQL error and drops the whole answer, so one gone pull request would
+    /// otherwise keep every other run of its repository unread for ever.
+    /// </remarks>
+    private async Task<IReadOnlyDictionary<int, PullRequestState>> ReadStatesChunkAsync(
+        string repository,
+        IReadOnlyList<GraphQlVariable> variables,
+        int[] chunk,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            var query = "query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { "
+                + string.Join(" ", chunk.Select(number => $"pr{number}: pullRequest(number: {number}) {{ state }}"))
+                + " } }";
+            var output = await gh.GraphQlAsync(query, variables, cancellationToken);
+
+            return StatesIn(output, chunk);
+        }
+        catch (GitHubCliException ex) when (ex.NotFound || PublishedWorkUndo.PullRequestGone(ex))
+        {
+            if (ex.Message.Contains("Could not resolve to a Repository", StringComparison.OrdinalIgnoreCase))
+            {
+                return new Dictionary<int, PullRequestState>();
+            }
+
+            var answered = new Dictionary<int, PullRequestState>();
+
+            foreach (var number in chunk)
+            {
+                try
+                {
+                    answered[number] = await StateAsync(repository, number, cancellationToken);
+                }
+                catch (GitHubCliException gone) when (PublishedWorkUndo.PullRequestGone(gone))
+                {
+                    // Left out of the answer, as a missing alias is.
+                }
+            }
+
+            return answered;
+        }
+    }
+
+    /// <summary>The states in a GraphQL answer, leaving out an alias that is null or absent.</summary>
+    private static IReadOnlyDictionary<int, PullRequestState> StatesIn(
+        string output, IReadOnlyList<int> numbers)
+    {
+        JsonDocument document;
+
+        try
+        {
+            document = JsonDocument.Parse(output);
+        }
+        catch (JsonException ex)
+        {
+            throw new GitHubCliException(
+                $"The GitHub CLI did not return JSON for the pull requests' states. It printed: {output.Trim()}",
+                ex);
+        }
+
+        using (document)
+        {
+            if (document.RootElement.ValueKind != JsonValueKind.Object
+                || !document.RootElement.TryGetProperty("data", out var data)
+                || data.ValueKind != JsonValueKind.Object
+                || !data.TryGetProperty("repository", out var repository)
+                || repository.ValueKind != JsonValueKind.Object)
+            {
+                throw new GitHubCliException(
+                    $"The GitHub CLI did not say the states of the pull requests. It printed: {output.Trim()}");
+            }
+
+            var states = new Dictionary<int, PullRequestState>();
+
+            foreach (var number in numbers)
+            {
+                if (!repository.TryGetProperty($"pr{number}", out var pullRequest)
+                    || pullRequest.ValueKind != JsonValueKind.Object
+                    || !pullRequest.TryGetProperty("state", out var state)
+                    || state.ValueKind != JsonValueKind.String)
+                {
+                    continue;
+                }
+
+                states[number] = state.GetString() switch
+                {
+                    "OPEN" => PullRequestState.Open,
+                    "CLOSED" => PullRequestState.Closed,
+                    "MERGED" => PullRequestState.Merged,
+                    var other => throw new GitHubCliException(
+                        $"The GitHub CLI reported '{other ?? "(nothing)"}' for pull request #{number}, which is no state this tool knows."),
+                };
+            }
+
+            return states;
+        }
     }
 
     public async Task ReopenAsync(

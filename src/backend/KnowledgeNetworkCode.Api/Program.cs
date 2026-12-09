@@ -294,6 +294,19 @@ else
         else
         {
             await app.Services.GetRequiredService<IRunCoordinator>().EndInterruptedRunsAsync();
+
+            // Not awaited: a slow or offline GitHub must not hold the start.
+            _ = app.Services.GetRequiredService<IRunCoordinator>()
+                .LetGoOfMergedAndClosedAsync()
+                .ContinueWith(
+                    task => app.Services.GetRequiredService<ILoggerFactory>()
+                        .CreateLogger("LetGoOfMergedAndClosedRuns")
+                        .LogWarning(
+                            task.Exception,
+                            "Could not let go of runs whose pull request ended outside the tool."),
+                    CancellationToken.None,
+                    TaskContinuationOptions.OnlyOnFaulted,
+                    TaskScheduler.Default);
         }
     }
     catch (RunsDatabaseRefusedException ex) when (ex.Problem is RunsDatabaseProblem.Older or RunsDatabaseProblem.Newer)

@@ -69,6 +69,20 @@ public class RunsController(
             ? NoContent()
             : Conflict(new { error = "The queue is not held." });
 
+    /// <summary>
+    /// Asks the tool to let go of runs whose pull request merged, or that finished and whose pull
+    /// request was closed, on GitHub; the browser asks on every poll, the server's limit decides
+    /// whether a pass runs, and the answer is 204 either way.
+    /// </summary>
+    [HttpPost("let-go")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    public IActionResult LetGo()
+    {
+        _ = runs.LetGoOfMergedAndClosedAsync();
+
+        return NoContent();
+    }
+
     /// <summary>One run in full.</summary>
     [HttpGet("{id}")]
     [ProducesResponseType(typeof(Run), StatusCodes.Status200OK)]

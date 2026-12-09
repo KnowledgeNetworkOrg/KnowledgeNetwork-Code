@@ -300,6 +300,21 @@ public sealed class RunsControllerTests
         (await controller.Merge("0badcafe")).ShouldBeOfType<NoContentResult>();
     }
 
+    [Fact]
+    public void LetGo_Always_StartsThePassWithoutWaitingForIt()
+    {
+        // The board's poll must not be held by a pass that reads GitHub while a slow one is running.
+        var (controller, runs, _) = New(refusing: false);
+        runs.LetGoOfMergedAndClosedAsync(Arg.Any<CancellationToken>())
+            .Returns(new TaskCompletionSource().Task);
+
+        var result = controller.LetGo();
+
+        result.ShouldBeOfType<NoContentResult>();
+        runs.Received(1).LetGoOfMergedAndClosedAsync(
+            Arg.Is<CancellationToken>(token => !token.CanBeCanceled));
+    }
+
     private static StartRunRequest Request(string? itemId) => new()
     {
         Repository = "owner/name",

@@ -54,6 +54,15 @@ internal static class DescribedRuns
             Detail = detail,
         });
 
+    /// <summary>Marks a step a person cancelled on purpose: an ending, not a fault.</summary>
+    public static Run Cancelled(this Run run, int position, string detail) =>
+        run.WithStep(position, step => step with
+        {
+            State = RunStepState.Cancelled,
+            FinishedAt = DateTimeOffset.UtcNow,
+            Detail = detail,
+        });
+
     /// <summary>Marks a decision a person rested the run at: still live, and not ended.</summary>
     public static Run Paused(this Run run, int position) =>
         run.WithStep(position, step => step with { State = RunStepState.Paused });

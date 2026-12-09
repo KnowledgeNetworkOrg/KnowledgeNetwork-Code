@@ -151,6 +151,7 @@ function usualReplies(app: App): Array<[method: string, path: RegExp, reply: (ca
     ],
     ['GET', /^\/api\/runs\/queue$/, () => ({ json: idleQueue() })],
     ['POST', /^\/api\/runs\/queue\/release$/, () => NO_CONTENT],
+    ['POST', /^\/api\/runs\/let-go$/, () => NO_CONTENT],
     [
       'GET',
       /^\/api\/runs\/[^/]+\/events$/,

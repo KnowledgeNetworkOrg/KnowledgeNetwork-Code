@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { fetchBoard, type ProjectBoard } from '../api/board'
 import { ApiError, messageOf } from '../api/http'
+import { letGoOfRuns } from '../api/runs'
 
 /** Refresh interval. Polling is the phase-one sync; webhooks later change the trigger, not the page. */
 const REFRESH_MS = 30_000
@@ -99,10 +100,15 @@ export function useBoardRead({
   useEffect(() => {
     const controller = new AbortController()
     void load(controller.signal)
+    void letGoOfRuns().catch(() => {})
 
     // Out of sight it keeps reading: its reads are the only word on whether GitHub is there, and
     // the Runs page's writes go by that word.
-    const timer = setInterval(() => void load(controller.signal), REFRESH_MS)
+    const timer = setInterval(() => {
+      void load(controller.signal)
+      // Every poll asks, and the server's own five-minute limit decides whether a pass runs.
+      void letGoOfRuns().catch(() => {})
+    }, REFRESH_MS)
 
     return () => {
       controller.abort()

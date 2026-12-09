@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using KnowledgeNetworkCode.Orchestration.Agents;
 using KnowledgeNetworkCode.Orchestration.Git;
 using KnowledgeNetworkCode.Orchestration.GitHub;
@@ -259,6 +260,18 @@ public interface IRunCoordinator
     /// strand on disk.
     /// </remarks>
     Task EndInterruptedRunsAsync(CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Forgets the runs whose pull request ended outside the tool: a merged one is forgotten as the
+    /// merge button forgets it, and a finished run whose pull request was closed is discarded as
+    /// Discard does it. A failed, interrupted or cancelled run with a closed pull request is kept.
+    /// </summary>
+    /// <remarks>
+    /// Reads GitHub once per repository for the runs that have ended, and only at startup and then
+    /// at most once every five minutes. A merged run writes nothing on its card; a closed one gets
+    /// Discard's line. Nothing here throws out of it, and the tool stopping ends the pass quietly.
+    /// </remarks>
+    Task LetGoOfMergedAndClosedAsync(CancellationToken cancellationToken = default);
 }
 
 public sealed class RunCoordinator(
@@ -297,6 +310,18 @@ public sealed class RunCoordinator(
     /// through the run's own <see cref="LiveAttempt"/>.
     /// </summary>
     private readonly CancellationTokenSource _stopping = new();
+
+    private static readonly TimeSpan LetGoEvery = TimeSpan.FromMinutes(5);
+
+    private const string RepositoryFailurePrefix = "repository:";
+
+    private const string RunFailurePrefix = "run:";
+
+    private readonly ConcurrentDictionary<string, byte> _letGoFailures = new(StringComparer.Ordinal);
+
+    private int _letGoRunning;
+
+    private DateTimeOffset? _letGoStartedAt;
 
     private readonly CoordinatorParts _parts = new(
         runs,
@@ -723,11 +748,179 @@ public sealed class RunCoordinator(
         string id, CancellationToken stopWaiting = default, bool localOnly = false) =>
         WithWriterSlotAsync(id, () => DiscardHeldAsync(id, undoPublished: !localOnly, stopWaiting));
 
+    public async Task LetGoOfMergedAndClosedAsync(CancellationToken cancellationToken = default)
+    {
+        // One pass at a time; a call that arrives mid-pass leaves at once and does not touch the clock.
+        if (Interlocked.CompareExchange(ref _letGoRunning, 1, 0) != 0)
+        {
+            return;
+        }
+
+        try
+        {
+            var startedAt = time.GetUtcNow();
+
+            if (_letGoStartedAt is { } last && startedAt - last < LetGoEvery)
+            {
+                return;
+            }
+
+            _letGoStartedAt = startedAt;
+
+            using var pass = CancellationTokenSource.CreateLinkedTokenSource(_stopping.Token, cancellationToken);
+
+            try
+            {
+                await LetGoAsync(pass.Token);
+            }
+            catch (OperationCanceledException)
+            {
+                // The tool or the caller stopped the pass; the next one looks again.
+            }
+            catch (Exception ex)
+            {
+                logger.LogWarning(ex, "Could not let go of runs whose pull request ended outside the tool.");
+            }
+        }
+        finally
+        {
+            Interlocked.Exchange(ref _letGoRunning, 0);
+        }
+    }
+
+    private IReadOnlyList<Run> LetGoCandidates() =>
+        [.. runs.All().Where(run =>
+            run.PullRequestNumber is not null
+            && run.State.IsEnded()
+            && !_parts.Live.IsStopping(run.Id))];
+
+    private async Task LetGoAsync(CancellationToken token)
+    {
+        var candidates = LetGoCandidates();
+        var states = new Dictionary<string, IReadOnlyDictionary<int, PullRequestState>>(StringComparer.Ordinal);
+
+        // Read before any slot is taken: a slot held across a slow gh would make a person's buttons
+        // answer "busy" for no reason.
+        foreach (var group in candidates.GroupBy(run => run.Repository, StringComparer.Ordinal))
+        {
+            if (_stopping.IsCancellationRequested)
+            {
+                return;
+            }
+
+            var numbers = group.Select(run => run.PullRequestNumber!.Value).Distinct().ToList();
+
+            try
+            {
+                states[group.Key] = await pullRequests.StatesAsync(group.Key, numbers, token);
+                _letGoFailures.TryRemove(RepositoryFailurePrefix + group.Key, out _);
+            }
+            catch (OperationCanceledException) when (token.IsCancellationRequested)
+            {
+                return;
+            }
+            catch (Exception ex)
+            {
+                if (_letGoFailures.TryAdd(RepositoryFailurePrefix + group.Key, 0))
+                {
+                    logger.LogWarning(
+                        ex,
+                        "Could not read the pull request states for {Repository}, so its runs are kept this pass.",
+                        group.Key);
+                }
+            }
+        }
+
+        foreach (var run in candidates)
+        {
+            if (_stopping.IsCancellationRequested)
+            {
+                return;
+            }
+
+            // A repository whose read was refused is skipped whole for this pass.
+            if (!states.TryGetValue(run.Repository, out var inRepository))
+            {
+                continue;
+            }
+
+            var number = run.PullRequestNumber!.Value;
+
+            if (!inRepository.TryGetValue(number, out var state))
+            {
+                if (_letGoFailures.TryAdd(RunFailurePrefix + run.Id, 0))
+                {
+                    logger.LogWarning(
+                        "GitHub has no pull request #{Number} for run {RunId}, so the run is kept this pass.",
+                        number,
+                        run.Id);
+                }
+
+                continue;
+            }
+
+            _letGoFailures.TryRemove(RunFailurePrefix + run.Id, out _);
+
+            try
+            {
+                if (state is PullRequestState.Merged)
+                {
+                    await WithWriterSlotAsync(
+                        run.Id, () => DiscardHeldAsync(run.Id, undoPublished: false, token));
+                }
+                else if (state is PullRequestState.Closed && run.State is RunState.Finished)
+                {
+                    await WithWriterSlotAsync(
+                        run.Id, () => DiscardHeldAsync(run.Id, undoPublished: true, token));
+                }
+            }
+            catch (OperationCanceledException) when (token.IsCancellationRequested)
+            {
+                return;
+            }
+            catch (Exception ex)
+            {
+                logger.LogWarning(
+                    ex,
+                    "Could not let go of run {RunId} after pull request #{Number} ended.",
+                    run.Id,
+                    number);
+            }
+        }
+
+        ForgetStaleFailureKeys();
+    }
+
+    /// <summary>
+    /// Drops the remembered failures that no longer describe anything, so a later one is logged again.
+    /// </summary>
+    private void ForgetStaleFailureKeys()
+    {
+        var repositories = LetGoCandidates().Select(run => run.Repository).ToHashSet(StringComparer.Ordinal);
+
+        foreach (var key in _letGoFailures.Keys)
+        {
+            if (key.StartsWith(RepositoryFailurePrefix, StringComparison.Ordinal))
+            {
+                if (!repositories.Contains(key[RepositoryFailurePrefix.Length..]))
+                {
+                    _letGoFailures.TryRemove(key, out _);
+                }
+            }
+            else if (key.StartsWith(RunFailurePrefix, StringComparison.Ordinal)
+                     && runs.Find(key[RunFailurePrefix.Length..]) is null)
+            {
+                _letGoFailures.TryRemove(key, out _);
+            }
+        }
+    }
+
     /// <summary>The discard itself, with the run's one-writer slot already held by the caller.</summary>
     /// <param name="undoPublished">
     /// False for <see cref="MergeAsync"/>, which has just merged the pull request or read it as
-    /// merged, so there is nothing to undo and no need to read its state again, and for a
-    /// local-only discard, which leaves what the run published alone.
+    /// merged, so there is nothing to undo and no need to read its state again; for a local-only
+    /// discard, which leaves what the run published alone; and for
+    /// <see cref="LetGoOfMergedAndClosedAsync"/> finding a pull request merged outside the tool.
     /// </param>
     private async Task<PersonActionResult?> DiscardHeldAsync(
         string id, bool undoPublished, CancellationToken stopWaiting = default)

@@ -621,6 +621,9 @@ export const fetchRunQueue = (signal?: AbortSignal) =>
 export const releaseRunQueue = (signal?: AbortSignal) =>
   request<void>('/api/runs/queue/release', { method: 'POST', signal })
 
+/** Asks the tool to let go of ended runs whose pull request merged or closed on GitHub. */
+export const letGoOfRuns = () => request<void>('/api/runs/let-go', { method: 'POST' })
+
 /** The backend's `WorkflowStep`, as far as the preview reads it. */
 export interface WorkflowStepApi {
   name: RunStepName

@@ -2254,3 +2254,14 @@ test('A failed read of another computer’s runs keeps the last answer drawn', a
   await expect.poll(() => failures).toBeGreaterThan(0)
   await expect(face(page)).toContainText('Running on another computer, started by cookc.')
 })
+
+test('The open board asks the tool to let go of ended runs when it opens and on every thirty-second read', async ({ page, app }) => {
+  // The server's five-minute limit decides whether a pass runs; the browser still asks on every poll.
+  await app.open()
+  await app.settle()
+  await expect.poll(() => app.sent('POST', '/api/runs/let-go').length).toBe(1)
+
+  await page.clock.runFor(REFRESH_MS)
+  await app.settle()
+  await expect.poll(() => app.sent('POST', '/api/runs/let-go').length).toBe(2)
+})
