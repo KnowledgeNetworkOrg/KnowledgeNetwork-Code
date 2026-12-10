@@ -36,19 +36,16 @@ public sealed class AgentStepRunnerRunAsyncSessionTests : AgentStepRunnerTestsBa
     }
 
     [Theory]
-    [InlineData(false, AgentOutcome.Succeeded)]
-    [InlineData(true, AgentOutcome.Failed)]
-    [InlineData(true, AgentOutcome.CouldNotRun)]
-    public async Task RunAsync_TheCostGate_RecordsOnlyAStartedAgentWhenTheSwitchIsOn(
-        bool recordRunActivity,
-        AgentOutcome outcome)
+    [InlineData(AgentOutcome.Succeeded)]
+    [InlineData(AgentOutcome.Failed)]
+    [InlineData(AgentOutcome.CouldNotRun)]
+    public async Task RunAsync_Outcome_RecordsACostOnlyForAnAgentThatStarted(AgentOutcome outcome)
     {
-        // Off unless a Development start turns it on (#202); a failed step still spent (#197); and
-        // no agent ran, so a row of zeroes would read as a step that spent nothing.
+        // A failed step still spent (#197); a step whose agent could not start did not, so a row of
+        // zeroes would read as a step that spent nothing.
         using var repository = new SeededRepository();
 
         var canStart = outcome != AgentOutcome.CouldNotRun;
-        var recorded = recordRunActivity && canStart;
 
         var costs = new PretendStepCosts();
         IAgentHarness agent = canStart
@@ -57,13 +54,12 @@ public sealed class AgentStepRunnerRunAsyncSessionTests : AgentStepRunnerTestsBa
 
         var result = await new AgentStepRunnerBuilder(new TestAgentRegistry(agent), repository.Commits)
             .WithCosts(costs)
-            .WithDiagnostics(Options.Create(new DiagnosticsOptions { RecordRunActivity = recordRunActivity }))
             .Build()
             .RunAsync(RunBuilder.Usual().InDirectory(repository.Path).OnBranch(RunBranch).Build(), 1, Brief);
 
         result.Outcome.ShouldBe(outcome);
 
-        if (recorded)
+        if (canStart)
         {
             costs.Recorded.ShouldHaveSingleItem().Outcome.ShouldBe(outcome);
         }
@@ -74,7 +70,7 @@ public sealed class AgentStepRunnerRunAsyncSessionTests : AgentStepRunnerTestsBa
     }
 
     [Fact]
-    public async Task RunAsync_SwitchOn_RecordsTheStepsCost()
+    public async Task RunAsync_StepRan_RecordsTheStepsCost()
     {
         using var repository = new SeededRepository();
 
@@ -98,7 +94,6 @@ public sealed class AgentStepRunnerRunAsyncSessionTests : AgentStepRunnerTestsBa
         var costs = new PretendStepCosts();
         var result = await new AgentStepRunnerBuilder(new TestAgentRegistry(agent), repository.Commits)
             .WithCosts(costs)
-            .WithDiagnostics(Options.Create(new DiagnosticsOptions { RecordRunActivity = true }))
             .Build()
             .RunAsync(run, 1, Brief);
 
@@ -144,7 +139,6 @@ public sealed class AgentStepRunnerRunAsyncSessionTests : AgentStepRunnerTestsBa
                 new TestAgentRegistry(ScriptedAgent.Saying("1. Read the card.\nAssumptions: none")),
                 repository.Commits)
             .WithCosts(costs)
-            .WithDiagnostics(Options.Create(new DiagnosticsOptions { RecordRunActivity = true }))
             .WithTime(time)
             .Build()
             .RunAsync(run, 1, Brief);
@@ -172,7 +166,6 @@ public sealed class AgentStepRunnerRunAsyncSessionTests : AgentStepRunnerTestsBa
             .WithLogger(factory.CreateLogger<AgentStepRunner>())
             .WithLoggerFactory(factory)
             .WithCosts(new PretendStepCosts { Throws = true })
-            .WithDiagnostics(Options.Create(new DiagnosticsOptions { RecordRunActivity = true }))
             .Build()
             .RunAsync(run, 1, Brief);
 

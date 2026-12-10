@@ -119,7 +119,6 @@ public sealed class AgentStepRunner(
     ResolveStep resolveStep,
     StepSeal seal,
     IStepCosts costs,
-    IOptions<DiagnosticsOptions> diagnostics,
     ILockedFilesGuard lockedFiles,
     IOptionsMonitor<RunOptions> runOptions,
     TimeProvider time,
@@ -365,8 +364,7 @@ public sealed class AgentStepRunner(
             ranWithOnceKnown = ranWith;
 
             // A step that failed, timed out or ran out of allowance still spent (#197).
-            if (diagnostics.Value.RecordRunActivity
-                && watched.Outcome != AgentOutcome.CouldNotRun)
+            if (watched.Outcome != AgentOutcome.CouldNotRun)
             {
                 costRecording.RecordCost(run, position, step, ranWith, watched);
             }
@@ -718,7 +716,7 @@ public sealed class AgentStepRunner(
                     PressesCount = PressesCount(assignment.Role, watched, null, judged),
                     TouchedFiles = touchedFiles,
                     WordsFile = StepFiles.PathOf(run, step.Id, step with { RanWith = ranWith }),
-                    Cost = diagnostics.Value.RecordRunActivity && watched.Outcome != AgentOutcome.CouldNotRun
+                    Cost = watched.Outcome != AgentOutcome.CouldNotRun
                         ? costRecording.CostOf(run, position, step, ranWith, watched)
                         : null,
                 },

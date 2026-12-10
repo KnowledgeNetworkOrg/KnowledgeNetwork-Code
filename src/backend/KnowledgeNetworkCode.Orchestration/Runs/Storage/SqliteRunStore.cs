@@ -233,6 +233,17 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts, IJudgeSessions
         transaction.Commit();
     }
 
+    public RunSpend SpentBy(string runId)
+    {
+        using var connection = OpenConnection();
+
+        var rows = connection.Query<StepCostRow>(
+            "SELECT * FROM StepCosts WHERE RunId = @RunId ORDER BY Number",
+            new { RunId = runId });
+
+        return RunSpend.Of(rows.Select(row => row.ToCost()));
+    }
+
     /// <summary>Writes one cost row inside the caller's transaction (§14).</summary>
     private static void InsertCost(SqliteConnection connection, SqliteTransaction transaction, StepCost cost) =>
         connection.Execute(
@@ -1541,6 +1552,91 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts, IJudgeSessions
                 BranchCommit = BranchCommit,
             };
         }
+    }
+
+    /// <summary>One row of <c>StepCosts</c>, read back as a <see cref="StepCost"/>.</summary>
+    private sealed class StepCostRow
+    {
+        public required string RunId { get; init; }
+
+        public required int PositionWhenWritten { get; init; }
+
+        public required int StepId { get; init; }
+
+        public required int Attempt { get; init; }
+
+        public required string Kind { get; init; }
+
+        public required string Name { get; init; }
+
+        public required string Origin { get; init; }
+
+        public int? Round { get; init; }
+
+        public required string Agent { get; init; }
+
+        public required string Program { get; init; }
+
+        public string? Model { get; init; }
+
+        public string? Effort { get; init; }
+
+        public required string Outcome { get; init; }
+
+        public required string FinishedAt { get; init; }
+
+        public required long DurationMs { get; init; }
+
+        public long? ModelMs { get; init; }
+
+        public required int Turns { get; init; }
+
+        public double? SizeInDollars { get; init; }
+
+        public long? InputTokens { get; init; }
+
+        public long? OutputTokens { get; init; }
+
+        public long? CacheReadTokens { get; init; }
+
+        public long? CacheWriteTokens { get; init; }
+
+        public long? ReasoningTokens { get; init; }
+
+        public StepCost ToCost() => new()
+        {
+            RunId = RunId,
+            PositionWhenWritten = PositionWhenWritten,
+            StepId = StepId,
+            Attempt = Attempt,
+            Kind = Enum.Parse<RunStepKind>(Kind),
+            Name = Name,
+            Origin = Enum.Parse<RunStepOrigin>(Origin),
+            Round = Round,
+            Agent = Agent,
+            Program = Program,
+            Model = Model,
+            Effort = Effort,
+            Outcome = Enum.Parse<AgentOutcome>(Outcome),
+            FinishedAt = DateTimeOffset.Parse(FinishedAt, CultureInfo.InvariantCulture),
+            Duration = TimeSpan.FromMilliseconds(DurationMs),
+            Turns = Turns,
+            SizeInDollars = (decimal?)SizeInDollars,
+            Usage = ModelMs is null
+                && InputTokens is null
+                && OutputTokens is null
+                && CacheReadTokens is null
+                && CacheWriteTokens is null
+                && ReasoningTokens is null
+                ? null
+                : new AgentUsage(
+                    InputTokens,
+                    OutputTokens,
+                    CacheReadTokens,
+                    CacheWriteTokens,
+                    ReasoningTokens,
+                    ModelMs is { } modelMs ? TimeSpan.FromMilliseconds(modelMs) : null),
+        };
     }
 
     /// <summary>One row of <c>JudgeSessions</c>, read back as a <see cref="JudgeSession"/>.</summary>

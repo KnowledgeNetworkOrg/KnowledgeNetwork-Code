@@ -27,6 +27,7 @@ public class RunsController(
     IRunCoordinator runs,
     IRunEventHub events,
     IJudgeSessions judgeSessions,
+    IStepCosts costs,
     IHostApplicationLifetime lifetime,
     ListedBoards boards,
     CardBoards cardBoards,
@@ -116,6 +117,15 @@ public class RunsController(
         runs.Find(id) is null
             ? NotFound(new { error = $"There is no run called '{id}'." })
             : Ok(judgeSessions.Of(id));
+
+    /// <summary>What each of the run's attempts spent, and the run's total.</summary>
+    [HttpGet("{id}/spend")]
+    [ProducesResponseType(typeof(RunSpend), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public ActionResult<RunSpend> Spend(string id) =>
+        runs.Find(id) is null
+            ? NotFound(new { error = $"There is no run called '{id}'." })
+            : Ok(costs.SpentBy(id));
 
     /// <summary>
     /// Watches one run's narration: the agent's own words from inside each of its steps, tagged

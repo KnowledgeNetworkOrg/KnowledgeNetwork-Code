@@ -31,8 +31,6 @@ internal sealed class AgentStepRunnerBuilder(IAgentHarnessRegistry agents, IStep
 
     private IStepCosts costs = new PretendStepCosts();
 
-    private IOptions<DiagnosticsOptions> diagnostics = Options.Create(new DiagnosticsOptions());
-
     private IBaseMerge? baseMerge;
 
     private ILockedFilesGuard lockedFilesGuard = new PretendLockedFiles();
@@ -101,13 +99,6 @@ internal sealed class AgentStepRunnerBuilder(IAgentHarnessRegistry agents, IStep
         return this;
     }
 
-    public AgentStepRunnerBuilder WithDiagnostics(IOptions<DiagnosticsOptions> diagnostics)
-    {
-        this.diagnostics = diagnostics;
-
-        return this;
-    }
-
     public AgentStepRunnerBuilder WithBaseMerge(IBaseMerge baseMerge)
     {
         this.baseMerge = baseMerge;
@@ -156,7 +147,6 @@ internal sealed class AgentStepRunnerBuilder(IAgentHarnessRegistry agents, IStep
                 NullLogger<ResolveStep>.Instance),
             seal,
             costs,
-            diagnostics,
             lockedFilesGuard,
             runOptions,
             time,

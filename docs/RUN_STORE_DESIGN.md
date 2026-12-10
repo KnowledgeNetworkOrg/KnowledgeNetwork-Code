@@ -754,10 +754,13 @@ Discard puts the card back in. A file at version 4 had the column added with `AL
 stored before it read the column as none. A file at version 3 took both upgrades in turn, and one
 at version 0, 1 or 2 started afresh at version 5.
 
-**The switch.** `Diagnostics:RecordRunActivity` decides whether rows are written: false in
-`appsettings.json`, true in `appsettings.Development.json`, so the owner's `start.cmd` runs record.
-The table is created whatever the switch says, so the file's version never depends on
-configuration; only the writing is switched. #182's event table reuses the same switch.
+**The rows are always written (epic #438, 2026-12-09).** `Diagnostics:RecordRunActivity` no longer
+decides whether a step's cost is kept; it is kept for #182's event table only. Nothing reads it
+until #182 is built. The table is created whatever the switch says, so the file's version never
+depends on configuration.
+
+**Read back by `SpentBy`, served at `GET /api/runs/{id}/spend`.** `IStepCosts.SpentBy` sums a
+run's rows in C#, and the address hands the page each attempt and the run's total.
 
 **Numbers and names only, never words (ADR-001).** The step's name, the model and the program are
 names. The agent's closing sentence is not here, and neither is anything else it said.

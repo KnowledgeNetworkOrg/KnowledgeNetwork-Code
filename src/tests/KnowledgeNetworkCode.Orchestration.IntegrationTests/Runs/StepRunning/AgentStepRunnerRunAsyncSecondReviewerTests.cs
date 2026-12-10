@@ -230,6 +230,29 @@ public sealed class AgentStepRunnerRunAsyncSecondReviewerTests : AgentStepRunner
         page.ShouldContain("The first reviewer went fine.", Case.Sensitive);
     }
 
+    [Fact]
+    public async Task RunReviewAsync_ReviewerRan_DraftCarriesTheStepsCost()
+    {
+        using var repository = new SeededRepository();
+
+        var run = await ThroughACleanReviewAsync(repository);
+        var reviewer = new ScriptedAgent(Passed);
+
+        var read = await new AgentStepRunnerBuilder(new TestAgentRegistry(reviewer), repository.Commits)
+            .Build()
+            .RunReviewAsync(run, 4, Brief);
+
+        read.Draft.ShouldNotBeNull();
+
+        var cost = read.Draft!.Cost.ShouldNotBeNull();
+
+        cost.StepId.ShouldBe(run.Steps[4].Id);
+        cost.Attempt.ShouldBe(run.Steps[4].Attempt);
+        cost.Outcome.ShouldBe(AgentOutcome.Succeeded);
+        cost.SizeInDollars.ShouldBe(0.1m);
+        cost.Turns.ShouldBe(3);
+    }
+
     [NeedsGitFact]
     public async Task RecordCancelAsync_SecondReviewerStoppedWithItsPartnersWordsMoved_CommitsNoRemovalOfThem()
     {

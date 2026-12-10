@@ -18,4 +18,7 @@ internal sealed class PretendStepCosts : IStepCosts
 
         Recorded.Add(cost);
     }
+
+    public RunSpend SpentBy(string runId) =>
+        RunSpend.Of(Recorded.Where(cost => string.Equals(cost.RunId, runId, StringComparison.OrdinalIgnoreCase)));
 }

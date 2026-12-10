@@ -2466,7 +2466,130 @@ public sealed class SqliteRunStoreTests : IDisposable
         connection.ExecuteScalar<long>("SELECT COUNT(*) FROM StepCosts WHERE RunId = @Id", new { Id = other.Id }).ShouldBe(1);
     }
 
-    private static StepCost Cost(string runId, AgentUsage? usage = null) => new()
+    [Fact]
+    public void SpentBy_RowsOfTwoRuns_SumsOnlyTheRunsOwnInTheOrderWritten()
+    {
+        var store = NewStore();
+
+        store.Record(Cost("a3f21b9c", dollars: 0.1m));
+        store.Record(Cost("bbbbbbbb", dollars: 0.9m));
+        store.Record(Cost("a3f21b9c", dollars: 0.2m));
+
+        var spend = store.SpentBy("a3f21b9c");
+
+        spend.Attempts.Count.ShouldBe(2);
+        spend.Attempts[0].SizeInDollars.ShouldBe(0.1m);
+        spend.Attempts[1].SizeInDollars.ShouldBe(0.2m);
+        spend.SizeInDollars.ShouldBe(0.3m);
+        spend.AttemptsWithoutAFigure.ShouldBe(0);
+    }
+
+    [Fact]
+    public void SpentBy_RowRecorded_ReadsBackEveryFigureTheAgentReported()
+    {
+        var store = NewStore();
+        var finishedAt = new DateTimeOffset(2026, 9, 30, 12, 34, 56, TimeSpan.Zero);
+
+        store.Record(new StepCost
+        {
+            RunId = "a3f21b9c",
+            PositionWhenWritten = 3,
+            StepId = 3,
+            Attempt = 2,
+            Kind = RunStepKind.Edit,
+            Name = "Fix",
+            Origin = RunStepOrigin.ReviewLoop,
+            Round = 2,
+            Agent = "claude",
+            Program = "claude-code 2.1.269",
+            Model = "claude-sonnet-5",
+            Effort = "xhigh",
+            Outcome = AgentOutcome.Failed,
+            FinishedAt = finishedAt,
+            Duration = TimeSpan.FromMilliseconds(4321),
+            Turns = 7,
+            SizeInDollars = 0.1559284m,
+            Usage = new AgentUsage(4, 485, 35127, 35761, 94, TimeSpan.FromMilliseconds(8122)),
+        });
+
+        var spend = store.SpentBy("a3f21b9c");
+        var attempt = spend.Attempts.ShouldHaveSingleItem();
+
+        attempt.StepId.ShouldBe(3);
+        attempt.Attempt.ShouldBe(2);
+        attempt.Outcome.ShouldBe(AgentOutcome.Failed);
+        attempt.FinishedAt.ShouldBe(finishedAt);
+        attempt.Model.ShouldBe("claude-sonnet-5");
+        attempt.DurationMs.ShouldBe(4321);
+        attempt.Turns.ShouldBe(7);
+        attempt.SizeInDollars!.Value.ShouldBe(0.1559284m, 0.0000001m);
+
+        var usage = attempt.Usage.ShouldNotBeNull();
+
+        usage.InputTokens.ShouldBe(4);
+        usage.OutputTokens.ShouldBe(485);
+        usage.CacheReadTokens.ShouldBe(35127);
+        usage.CacheWriteTokens.ShouldBe(35761);
+        usage.ReasoningTokens.ShouldBe(94);
+        usage.ModelTime.ShouldBe(TimeSpan.FromMilliseconds(8122));
+
+        spend.SizeInDollars!.Value.ShouldBe(0.1559284m, 0.0000001m);
+        spend.DurationMs.ShouldBe(4321);
+        spend.Turns.ShouldBe(7);
+
+        var total = spend.Usage.ShouldNotBeNull();
+
+        total.InputTokens.ShouldBe(4);
+        total.OutputTokens.ShouldBe(485);
+        total.CacheReadTokens.ShouldBe(35127);
+        total.CacheWriteTokens.ShouldBe(35761);
+        total.ReasoningTokens.ShouldBe(94);
+        total.ModelTime.ShouldBeNull();
+    }
+
+    [Fact]
+    public void SpentBy_RowWithNoUsage_ReadsBackNullUsage()
+    {
+        var store = NewStore();
+
+        store.Record(Cost("a3f21b9c", usage: null));
+
+        var spend = store.SpentBy("a3f21b9c");
+
+        spend.Attempts.ShouldHaveSingleItem().Usage.ShouldBeNull();
+        spend.Usage.ShouldBeNull();
+    }
+
+    [Fact]
+    public void SpentBy_RunWithNoRows_GivesAnEmptyTotal()
+    {
+        var store = NewStore();
+
+        var spend = store.SpentBy("a3f21b9c");
+
+        spend.Attempts.ShouldBeEmpty();
+        spend.SizeInDollars.ShouldBeNull();
+        spend.AttemptsWithoutAFigure.ShouldBe(0);
+        spend.DurationMs.ShouldBeNull();
+        spend.Turns.ShouldBeNull();
+        spend.Usage.ShouldBeNull();
+    }
+
+    [Fact]
+    public void SpentBy_AfterRemove_GivesAnEmptyTotal()
+    {
+        var store = NewStore();
+        var run = NewRun();
+
+        store.Add(run);
+        store.Record(Cost(run.Id));
+
+        store.Remove(run.Id).ShouldBeTrue();
+
+        store.SpentBy(run.Id).Attempts.ShouldBeEmpty();
+    }
+
+    private static StepCost Cost(string runId, AgentUsage? usage = null, decimal? dollars = 0.1m) => new()
     {
         RunId = runId,
         PositionWhenWritten = 1,
@@ -2484,7 +2607,7 @@ public sealed class SqliteRunStoreTests : IDisposable
         FinishedAt = DateTimeOffset.UtcNow,
         Duration = TimeSpan.FromSeconds(2),
         Turns = 3,
-        SizeInDollars = 0.1m,
+        SizeInDollars = dollars,
         Usage = usage,
     };
 

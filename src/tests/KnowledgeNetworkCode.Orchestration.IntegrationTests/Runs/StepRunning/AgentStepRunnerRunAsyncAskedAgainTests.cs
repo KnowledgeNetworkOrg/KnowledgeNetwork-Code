@@ -5,7 +5,6 @@ using KnowledgeNetworkCode.Orchestration.Runs.LiveUpdates;
 using KnowledgeNetworkCode.Orchestration.Runs.RunModel;
 using KnowledgeNetworkCode.Orchestration.Runs.StepRunning;
 using Microsoft.Extensions.Logging;
-using Microsoft.Extensions.Options;
 using Shouldly;
 
 namespace KnowledgeNetworkCode.Orchestration.IntegrationTests.Runs.StepRunning;
@@ -330,7 +329,6 @@ public sealed class AgentStepRunnerRunAsyncAskedAgainTests : AgentStepRunnerTest
         var agent = ScriptedAgent.AskedAgain(AgentStepRunnerBuilder.Buttons, [CheckPress("PASS")]);
         var result = await new AgentStepRunnerBuilder(new TestAgentRegistry(agent), repository.Commits)
             .WithCosts(costs)
-            .WithDiagnostics(Options.Create(new DiagnosticsOptions { RecordRunActivity = true }))
             .Build()
             .RunAsync(run, position, Brief);
 

@@ -331,10 +331,53 @@ public sealed class RunsControllerTests
         EarlierBoard = new ProjectKey(owner, number),
     };
 
+    [Fact]
+    public void Spend_RunOnThisComputer_AnswersWhatTheStoreSumsForIt()
+    {
+        var costs = Substitute.For<IStepCosts>();
+        var spend = new RunSpend
+        {
+            Attempts = [new AttemptSpend
+            {
+                StepId = 3,
+                Attempt = 1,
+                Outcome = AgentOutcome.Succeeded,
+                FinishedAt = new DateTimeOffset(2026, 12, 9, 10, 0, 0, TimeSpan.Zero),
+                SizeInDollars = 0.42m,
+            }],
+            SizeInDollars = 0.42m,
+        };
+
+        costs.SpentBy("a3f21b9c").Returns(spend);
+
+        var (controller, runs, _) = New(refusing: false, costs: costs);
+
+        runs.Find("a3f21b9c").Returns(RunBuilder.Usual().Build());
+
+        controller.Spend("a3f21b9c")
+            .Result.ShouldBeOfType<OkObjectResult>().Value.ShouldBeSameAs(spend);
+    }
+
+    [Fact]
+    public void Spend_NoSuchRun_AnswersNotFoundAndReadsNoCosts()
+    {
+        var costs = Substitute.For<IStepCosts>();
+        var (controller, _, _) = New(refusing: false, costs: costs);
+
+        var result = controller.Spend("nope");
+
+        var notFound = result.Result.ShouldBeOfType<NotFoundObjectResult>();
+
+        notFound.Value!.GetType().GetProperty("error")!.GetValue(notFound.Value)
+            .ShouldBe("There is no run called 'nope'.");
+        costs.DidNotReceive().SpentBy(Arg.Any<string>());
+    }
+
     private static (RunsController Controller, IRunCoordinator Runs, IGitHubBoardClient Client) New(
         bool refusing,
         ListedProject[]? projects = null,
-        IHowARunGoesSource? howARunGoes = null)
+        IHowARunGoesSource? howARunGoes = null,
+        IStepCosts? costs = null)
     {
         var runs = Substitute.For<IRunCoordinator>();
         runs.StartAsync(Arg.Any<StartRunRequest>(), Arg.Any<CancellationToken>())
@@ -381,6 +424,7 @@ public sealed class RunsControllerTests
             runs,
             Substitute.For<IRunEventHub>(),
             Substitute.For<IJudgeSessions>(),
+            costs ?? Substitute.For<IStepCosts>(),
             Substitute.For<IHostApplicationLifetime>(),
             boards,
             new CardBoards(writer, client),

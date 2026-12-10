@@ -112,6 +112,8 @@ internal sealed class WatchedRunStore(SqliteRunStore inner) : DelegatingRunStore
 
     public void Record(StepCost cost) => Announced(() => { _sqlite.Record(cost); return true; });
 
+    public RunSpend SpentBy(string runId) => _sqlite.SpentBy(runId);
+
     public int Begin(JudgeSessionStart start) => Announced(() => _sqlite.Begin(start));
 
     public void Complete(string runId, int number, JudgeSessionEnd end) =>
