@@ -19,6 +19,13 @@ internal abstract class DelegatingStepCommits : IStepCommits
         string directory, CancellationToken cancellationToken = default) =>
         Inner.ChangedPathsAsync(directory, cancellationToken);
 
+    public virtual Task<IReadOnlyList<ChangedFile>> ChangedFilesAsync(
+        string directory,
+        string baseBranch,
+        string baseCommit,
+        CancellationToken cancellationToken = default) =>
+        Inner.ChangedFilesAsync(directory, baseBranch, baseCommit, cancellationToken);
+
     public virtual Task<DiffSize> MeasureAsync(
         string directory, string from, string to, CancellationToken cancellationToken = default) =>
         Inner.MeasureAsync(directory, from, to, cancellationToken);

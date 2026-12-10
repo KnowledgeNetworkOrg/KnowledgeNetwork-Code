@@ -490,4 +490,50 @@ public sealed class StepCommitsTests : StepCommitsContract
 
         paths.Order(StringComparer.Ordinal).ShouldBe(["GUIDE.md", "README.md"]);
     }
+
+    [NeedsGitFact]
+    public async Task ChangedFilesAsync_AddedChangedRemovedAndMovedFiles_NamesEachWithItsKind()
+    {
+        // Real git proves what the stub cannot: that its own -z answer, with rename detection left
+        // at the default setting, reads as this code expects, and that the run's records really
+        // are left out.
+        using var repository = await TemplateRepository.NewAsync();
+
+        await repository.WriteAsync("src/changed.cs", "before\n");
+        await repository.WriteAsync("src/removed.cs", "gone\n");
+        await repository.WriteAsync("src/moved.cs", "unchanged\n");
+
+        var start = await repository.Commits.WriteAsync(new StepCommitRequest
+        {
+            Directory = repository.Path,
+            Subject = "Start #866",
+            StageEverything = true,
+        });
+
+        await repository.WriteAsync("src/changed.cs", "after\n");
+        File.Delete(Path.Combine(repository.Path, "src", "removed.cs"));
+        File.Move(
+            Path.Combine(repository.Path, "src", "moved.cs"),
+            Path.Combine(repository.Path, "src", "moved café.cs"));
+        await repository.WriteAsync("src/added.cs", "added\n");
+        await repository.WriteAsync(".kncode/runs/x.md", "# Run x\n");
+
+        await repository.Commits.WriteAsync(new StepCommitRequest
+        {
+            Directory = repository.Path,
+            Subject = "Change #866",
+            StageEverything = true,
+        });
+
+        var files = await repository.Commits.ChangedFilesAsync(repository.Path, "main", start);
+
+        files.ShouldBe(
+        [
+            new ChangedFile("src/added.cs", FileChange.Added),
+            new ChangedFile("src/changed.cs", FileChange.Changed),
+            new ChangedFile("src/moved café.cs", FileChange.Added),
+            new ChangedFile("src/moved.cs", FileChange.Removed),
+            new ChangedFile("src/removed.cs", FileChange.Removed),
+        ]);
+    }
 }

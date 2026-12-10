@@ -62,6 +62,168 @@ public sealed class StepCommitsTests
             Arg.Any<CancellationToken>());
     }
 
+    [Fact]
+    public async Task ChangedFilesAsync_Always_AsksForEverythingButTheRunRecords()
+    {
+        var (commits, git) = Given();
+
+        await commits.ChangedFilesAsync("somewhere", "main", "abc123");
+
+        await git.Received(1).RunAsync(
+            "somewhere",
+            Arg.Is<IReadOnlyList<string>>(args => args.SequenceEqual(
+                new[]
+                {
+                    "--no-optional-locks", "diff", "--name-status", "-z", "--no-renames",
+                    "abc123", "HEAD", "--",
+                }.Concat(ExceptBookkeeping))),
+            Arg.Any<TimeSpan?>(),
+            Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task ChangedFilesAsync_MergeBaseFound_DiffsFromIt()
+    {
+        var git = Substitute.For<IGitRunner>();
+        git.TryRunAsync(
+                "somewhere",
+                Arg.Is<IReadOnlyList<string>>(args => args.SequenceEqual(
+                    new[] { "--no-optional-locks", "merge-base", "HEAD", "origin/main" })),
+                Arg.Any<TimeSpan?>(),
+                Arg.Any<CancellationToken>())
+            .Returns(new ProcessResult(0, "base123\n", ""));
+        git.RunAsync(
+                Arg.Any<string>(),
+                Arg.Any<IReadOnlyList<string>>(),
+                Arg.Any<TimeSpan?>(),
+                Arg.Any<CancellationToken>())
+            .Returns(new ProcessResult(0, "", ""));
+
+        var commits = new StepCommits(
+            git, Options.Create(new WorkspaceOptions()), NullLogger<StepCommits>.Instance);
+
+        await commits.ChangedFilesAsync("somewhere", "main", "abc123");
+
+        await git.Received(1).TryRunAsync(
+            "somewhere",
+            Arg.Is<IReadOnlyList<string>>(args => args.SequenceEqual(
+                new[] { "--no-optional-locks", "merge-base", "HEAD", "origin/main" })),
+            Arg.Any<TimeSpan?>(),
+            Arg.Any<CancellationToken>());
+
+        await git.Received(1).RunAsync(
+            "somewhere",
+            Arg.Is<IReadOnlyList<string>>(args => args.SequenceEqual(
+                new[]
+                {
+                    "--no-optional-locks", "diff", "--name-status", "-z", "--no-renames",
+                    "base123", "HEAD", "--",
+                }.Concat(ExceptBookkeeping))),
+            Arg.Any<TimeSpan?>(),
+            Arg.Any<CancellationToken>());
+    }
+
+    [Theory]
+    [InlineData(128, "")]
+    [InlineData(0, "")]
+    public async Task ChangedFilesAsync_MergeBaseUnknown_DiffsFromTheStartingCommit(
+        int exitCode, string output)
+    {
+        var git = Substitute.For<IGitRunner>();
+        git.TryRunAsync(
+                Arg.Any<string>(),
+                Arg.Any<IReadOnlyList<string>>(),
+                Arg.Any<TimeSpan?>(),
+                Arg.Any<CancellationToken>())
+            .Returns(new ProcessResult(exitCode, output, ""));
+        git.RunAsync(
+                Arg.Any<string>(),
+                Arg.Any<IReadOnlyList<string>>(),
+                Arg.Any<TimeSpan?>(),
+                Arg.Any<CancellationToken>())
+            .Returns(new ProcessResult(0, "", ""));
+
+        var commits = new StepCommits(
+            git, Options.Create(new WorkspaceOptions()), NullLogger<StepCommits>.Instance);
+
+        await commits.ChangedFilesAsync("somewhere", "main", "abc123");
+
+        await git.Received(1).RunAsync(
+            "somewhere",
+            Arg.Is<IReadOnlyList<string>>(args => args.SequenceEqual(
+                new[]
+                {
+                    "--no-optional-locks", "diff", "--name-status", "-z", "--no-renames",
+                    "abc123", "HEAD", "--",
+                }.Concat(ExceptBookkeeping))),
+            Arg.Any<TimeSpan?>(),
+            Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task ChangedFilesAsync_NameStatusAnswer_NamesEachFileWithItsKind()
+    {
+        var git = Substitute.For<IGitRunner>();
+        git.TryRunAsync(
+                Arg.Any<string>(),
+                Arg.Any<IReadOnlyList<string>>(),
+                Arg.Any<TimeSpan?>(),
+                Arg.Any<CancellationToken>())
+            .Returns(new ProcessResult(0, "", ""));
+        git.RunAsync(
+                Arg.Any<string>(),
+                Arg.Any<IReadOnlyList<string>>(),
+                Arg.Any<TimeSpan?>(),
+                Arg.Any<CancellationToken>())
+            .Returns(new ProcessResult(
+                0,
+                "M\0zzz.cs\0T\0src/link.cs\0A\0src/a.cs\0D\0src/z.cs\0A\0two words café \"quoted\".cs\0"
+                + "M\0Z.cs\0A\0 leading.cs\0M\0trailing.cs \0",
+                ""));
+
+        var commits = new StepCommits(
+            git, Options.Create(new WorkspaceOptions()), NullLogger<StepCommits>.Instance);
+
+        var files = await commits.ChangedFilesAsync("somewhere", "main", "abc123");
+
+        files.ShouldBe(
+        [
+            new ChangedFile(" leading.cs", FileChange.Added),
+            new ChangedFile("Z.cs", FileChange.Changed),
+            new ChangedFile("src/a.cs", FileChange.Added),
+            new ChangedFile("src/link.cs", FileChange.Changed),
+            new ChangedFile("src/z.cs", FileChange.Removed),
+            new ChangedFile("trailing.cs ", FileChange.Changed),
+            new ChangedFile("two words café \"quoted\".cs", FileChange.Added),
+            new ChangedFile("zzz.cs", FileChange.Changed),
+        ]);
+    }
+
+    [Fact]
+    public async Task ChangedFilesAsync_GitFails_Throws()
+    {
+        var git = Substitute.For<IGitRunner>();
+        git.TryRunAsync(
+                Arg.Any<string>(),
+                Arg.Any<IReadOnlyList<string>>(),
+                Arg.Any<TimeSpan?>(),
+                Arg.Any<CancellationToken>())
+            .Returns(new ProcessResult(0, "", ""));
+        git.RunAsync(
+                Arg.Any<string>(),
+                Arg.Any<IReadOnlyList<string>>(),
+                Arg.Any<TimeSpan?>(),
+                Arg.Any<CancellationToken>())
+            .Returns<Task<ProcessResult>>(_ => Task.FromException<ProcessResult>(
+                new GitCommandException("git failed", GitFailure.Unknown, 1, "fatal: bad revision")));
+
+        var commits = new StepCommits(
+            git, Options.Create(new WorkspaceOptions()), NullLogger<StepCommits>.Instance);
+
+        await Should.ThrowAsync<GitCommandException>(() =>
+            commits.ChangedFilesAsync("somewhere", "main", "abc123"));
+    }
+
     [Theory]
     [InlineData("1\t2\ta.txt\n3\t4\tb.txt\n", 2, 4, 6)]
     [InlineData("-\t-\timage.png\n", 1, 0, 0)]

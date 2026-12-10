@@ -48,6 +48,19 @@ public sealed class IStepCommitsTests
     }
 
     [Fact]
+    public async Task ChangedFilesAsync_NotOverridden_PassesToInner()
+    {
+        IReadOnlyList<ChangedFile> files = [new ChangedFile("src/Reader.cs", FileChange.Changed)];
+        var inner = Substitute.For<IStepCommits>();
+        inner.ChangedFilesAsync("somewhere", "main", "9f3b0cb", Token).Returns(files);
+
+        var commits = new PassThrough(inner);
+
+        (await commits.ChangedFilesAsync("somewhere", "main", "9f3b0cb", Token)).ShouldBeSameAs(files);
+        await inner.Received(1).ChangedFilesAsync("somewhere", "main", "9f3b0cb", Token);
+    }
+
+    [Fact]
     public async Task MeasureAsync_NotOverridden_PassesToInner()
     {
         var size = new DiffSize(3, 10, 2);

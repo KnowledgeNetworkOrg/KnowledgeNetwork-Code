@@ -19,6 +19,13 @@ internal sealed class PretendCommits : IStepCommits
     public Task<IReadOnlyList<string>> ChangedPathsAsync(string directory, CancellationToken cancellationToken = default) =>
         Task.FromResult<IReadOnlyList<string>>([]);
 
+    public Task<IReadOnlyList<ChangedFile>> ChangedFilesAsync(
+        string directory,
+        string baseBranch,
+        string baseCommit,
+        CancellationToken cancellationToken = default) =>
+        Task.FromResult<IReadOnlyList<ChangedFile>>([]);
+
     public Task<DiffSize> MeasureAsync(
         string directory, string from, string to, CancellationToken cancellationToken = default) =>
         Task.FromResult(DiffSize.Nothing);

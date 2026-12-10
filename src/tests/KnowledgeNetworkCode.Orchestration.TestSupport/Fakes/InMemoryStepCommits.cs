@@ -31,6 +31,9 @@ internal sealed class InMemoryStepCommits : IStepCommits
     /// <summary>Whether a push succeeds. False models a working copy with no remote.</summary>
     public bool PushSucceeds { get; set; }
 
+    /// <summary>What <see cref="ChangedFilesAsync"/> answers.</summary>
+    public IReadOnlyList<ChangedFile> ChangedFilesToReturn { get; set; } = [];
+
     /// <summary>What <see cref="MeasureAsync"/> answers.</summary>
     public DiffSize SizeToReturn { get; set; } = DiffSize.Nothing;
 
@@ -114,6 +117,13 @@ internal sealed class InMemoryStepCommits : IStepCommits
             return Task.FromResult<IReadOnlyList<string>>(paths);
         }
     }
+
+    public Task<IReadOnlyList<ChangedFile>> ChangedFilesAsync(
+        string directory,
+        string baseBranch,
+        string baseCommit,
+        CancellationToken cancellationToken = default) =>
+        Task.FromResult(ChangedFilesToReturn);
 
     public Task<DiffSize> MeasureAsync(
         string directory,

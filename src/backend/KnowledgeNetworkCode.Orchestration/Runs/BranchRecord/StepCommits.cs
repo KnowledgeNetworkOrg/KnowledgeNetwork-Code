@@ -108,6 +108,21 @@ public interface IStepCommits
     /// </remarks>
     Task<IReadOnlyList<string>> ChangedPathsAsync(string directory, CancellationToken cancellationToken = default);
 
+    /// <summary>
+    /// The files the run has changed so far, one row for each path, measured from where it left its
+    /// base branch.
+    /// </summary>
+    /// <remarks>
+    /// <b>Committed work only.</b> A step that is still working has not recorded its edits yet, so
+    /// they are not here. A rename is shown as the old path removed and the new path added, so each
+    /// row carries one path and one kind.
+    /// </remarks>
+    Task<IReadOnlyList<ChangedFile>> ChangedFilesAsync(
+        string directory,
+        string baseBranch,
+        string baseCommit,
+        CancellationToken cancellationToken = default);
+
     /// <summary>How much changed between two commits.</summary>
     Task<DiffSize> MeasureAsync(
         string directory,
@@ -329,6 +344,50 @@ public sealed class StepCommits(
         }
 
         return paths;
+    }
+
+    public async Task<IReadOnlyList<ChangedFile>> ChangedFilesAsync(
+        string directory,
+        string baseBranch,
+        string baseCommit,
+        CancellationToken cancellationToken = default)
+    {
+        // The merge base is where the branch and its base last shared, so a base merged into the
+        // branch by a Resolve is not counted as the run's own change. The stored commit is the
+        // answer when git cannot find that ancestor: an older run, or a base never fetched.
+        var mergeBase = await git.TryRunAsync(
+            directory,
+            ["--no-optional-locks", "merge-base", "HEAD", $"origin/{baseBranch}"],
+            cancellationToken: cancellationToken);
+
+        var start = mergeBase.Succeeded && mergeBase.StandardOutput.Trim() is { Length: > 0 } found
+            ? found
+            : baseCommit;
+
+        // --no-optional-locks: an AI may ask at any moment while the tool is committing a step in
+        // the same folder, and this read must never hold a lock that commit needs.
+        var result = await git.RunAsync(
+            directory,
+            [
+                "--no-optional-locks", "diff", "--name-status", "-z", "--no-renames",
+                start, "HEAD", "--", .. ExceptBookkeeping,
+            ],
+            cancellationToken: cancellationToken);
+
+        var entries = result.StandardOutput.Split('\0');
+        var files = new List<ChangedFile>();
+
+        for (var at = 0; at + 1 < entries.Length; at += 2)
+        {
+            files.Add(new ChangedFile(entries[at + 1], entries[at] switch
+            {
+                "A" => FileChange.Added,
+                "D" => FileChange.Removed,
+                _ => FileChange.Changed,
+            }));
+        }
+
+        return files.OrderBy(file => file.Path, StringComparer.Ordinal).ToList();
     }
 
     public async Task<DiffSize> MeasureAsync(
