@@ -1,5 +1,7 @@
+using KnowledgeNetworkCode.Orchestration.Git;
 using KnowledgeNetworkCode.Orchestration.Runs.BranchRecord;
 using KnowledgeNetworkCode.Orchestration.Runs.RunModel;
+using NSubstitute;
 using Shouldly;
 
 namespace KnowledgeNetworkCode.Orchestration.UnitTests.Runs.BranchRecord;
@@ -189,6 +191,132 @@ public sealed class StepFilesTests
             () => StepFiles.WriteAsync(folder.Path, path, "1. Read the card.", CancellationToken.None));
 
         DiskErrors.Includes(thrown).ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task ReadWordsAsync_StepWithNoCommit_GivesNothingAndAsksNoGit()
+    {
+        var commits = Substitute.For<IStepCommits>();
+        var run = RunBuilder.Usual().Build();
+        var step = run.Steps[0];
+
+        var words = await StepFiles.ReadWordsAsync(
+            commits, "a-folder", run, step, CancellationToken.None);
+
+        words.ShouldBeEmpty();
+        await commits.DidNotReceive().FileAsync(
+            Arg.Any<string>(),
+            Arg.Any<string>(),
+            Arg.Any<string>(),
+            Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task ReadWordsAsync_FileChangedOnDiskAfterTheCommit_GivesTheSealedWords()
+    {
+        using var folder = new TempFolder();
+        var commits = new InMemoryStepCommits();
+        commits.Start(folder.Path);
+        var run = RunBuilder
+            .WithSteps(StepBuilder.Prepare(), StepBuilder.Plan())
+            .InDirectory(folder.Path)
+            .Build();
+
+        var commit = await commits.SealWordsAsync(run, 1, "The sealed plan.");
+        run = run.Recording(1, commit, null);
+        var step = run.Steps[1];
+        var written = Path.Combine(
+            folder.Path,
+            StepFiles.PathOf(run, step.Id, step).Replace('/', Path.DirectorySeparatorChar));
+        await File.WriteAllTextAsync(written, "Changed after the commit.");
+
+        var words = await StepFiles.ReadWordsAsync(
+            commits, folder.Path, run, step, CancellationToken.None);
+
+        words.ShouldBe("The sealed plan.");
+    }
+
+    [Fact]
+    public async Task ReadWordsAsync_WordsEndWithPressedFindings_LeavesTheFindingsOut()
+    {
+        using var folder = new TempFolder();
+        var commits = new InMemoryStepCommits();
+        commits.Start(folder.Path);
+        var run = RunBuilder
+            .WithSteps(StepBuilder.Prepare(), StepBuilder.Plan())
+            .InDirectory(folder.Path)
+            .Build();
+        var findings = new StepFindings
+        {
+            Reports =
+            [
+                new FindingReport
+                {
+                    Id = "R1-1",
+                    Bucket = FindingBucket.MustFix,
+                    What = "The name is wrong.",
+                },
+            ],
+        };
+        const string words = "The plan, before its findings.";
+
+        var commit = await commits.SealWordsAsync(run, 1, StepFiles.WithFindings(words, findings));
+        run = run.Recording(1, commit, null);
+
+        var read = await StepFiles.ReadWordsAsync(
+            commits, folder.Path, run, run.Steps[1], CancellationToken.None);
+
+        read.ShouldBe(words);
+    }
+
+    [Fact]
+    public async Task ReadWordsAsync_GitCannotBeRun_Throws()
+    {
+        using var folder = new TempFolder();
+        var run = RunBuilder
+            .WithSteps(StepBuilder.Prepare(), StepBuilder.Plan())
+            .InDirectory(folder.Path)
+            .Build();
+        run = run.Recording(1, "abc123", null);
+        var commits = Substitute.For<IStepCommits>();
+        var failure = new GitCommandException(
+            "git failed", GitFailure.CouldNotRunGit, 128, "fatal: git could not run");
+        commits.FileAsync(
+                folder.Path,
+                "abc123",
+                Arg.Any<string>(),
+                Arg.Any<CancellationToken>())
+            .Returns<Task<string>>(_ => Task.FromException<string>(failure));
+
+        var thrown = await Should.ThrowAsync<GitCommandException>(
+            () => StepFiles.ReadWordsAsync(
+                commits, folder.Path, run, run.Steps[1], CancellationToken.None));
+
+        thrown.ShouldBe(failure);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("gone")]
+    public void WorkingCopyOf_NoDirectoryOrFolderGone_GivesNull(string? directory)
+    {
+        using var folder = new TempFolder();
+        var run = RunBuilder
+            .Usual()
+            .InDirectory(directory == "gone" ? Path.Combine(folder.Path, "gone") : directory)
+            .Build();
+
+        StepFiles.WorkingCopyOf(run).ShouldBeNull();
+    }
+
+    [Fact]
+    public void WorkingCopyOf_FolderOnDisk_GivesIt()
+    {
+        using var folder = new TempFolder();
+        var run = RunBuilder.Usual().InDirectory(folder.Path).Build();
+
+        StepFiles.WorkingCopyOf(run).ShouldBe(folder.Path);
     }
 
     private static RunStep Step(RunStepKind kind, string name, RunPerformer performer) =>

@@ -8,7 +8,7 @@ public sealed class HowIsThisRunGoing(IRunCoordinator runs) : ICommand
 {
     public CommandDescription Description { get; } = new(
         "how_is_this_run_going",
-        "Gives one run's facts and a row for each of its steps with its state and one-sentence detail, but not what the steps wrote.",
+        "Gives one run's facts and a row for each of its steps with its state and one-sentence detail, but not what the steps wrote; ask `what_did_this_step_say` for one step's words.",
         CommandGroup.Read,
         [new CommandInput("run", "The run's id.", true)]);
 

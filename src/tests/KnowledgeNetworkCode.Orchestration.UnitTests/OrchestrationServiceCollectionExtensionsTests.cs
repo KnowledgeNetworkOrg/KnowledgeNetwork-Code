@@ -99,6 +99,16 @@ public sealed class OrchestrationServiceCollectionExtensionsTests
     }
 
     [Fact]
+    public void AddOrchestration_Always_OffersTheStepAndJudgeReadCommandsInTheCatalogue()
+    {
+        using var built = new ConfiguredListedBoards(null);
+        var names = built.Get<CommandCatalogue>().Commands.Select(command => command.Name).ToList();
+
+        names.ShouldContain("what_did_this_step_say");
+        names.ShouldContain("what_did_the_judge_report");
+    }
+
+    [Fact]
     public async Task AddOrchestration_Always_RegistersTheMcpServerOverTheCatalogue()
     {
         using var built = new ConfiguredListedBoards(null);

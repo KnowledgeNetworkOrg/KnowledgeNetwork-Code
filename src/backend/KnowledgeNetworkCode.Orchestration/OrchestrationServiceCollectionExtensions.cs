@@ -233,6 +233,8 @@ public static class OrchestrationServiceCollectionExtensions
         services.AddSingleton<ICommand, WhatIsWaitingOnThePerson>();
         services.AddSingleton<ICommand, WhatDidTheReviewersFind>();
         services.AddSingleton<ICommand, WhichFilesDidThisRunChange>();
+        services.AddSingleton<ICommand, WhatDidThisStepSay>();
+        services.AddSingleton<ICommand, WhatDidTheJudgeReport>();
         services.AddSingleton<HeldResults>();
         services.AddSingleton<ICommand, MoreOfAHeldResult>();
         services.AddSingleton<CommandCatalogue>();

@@ -710,7 +710,7 @@ public sealed class RunCoordinator(
         // rather than a refusal: the page has a run to draw, just no words for it. A copy already
         // gone — deleted by hand, or lost on a restart — is the same answer, because git cannot be
         // asked anything in a folder that is not there.
-        if (run.Directory is not { Length: > 0 } directory || !Directory.Exists(directory))
+        if (StepFiles.WorkingCopyOf(run) is not { } directory)
         {
             return [];
         }
@@ -721,19 +721,12 @@ public sealed class RunCoordinator(
         {
             var step = run.Steps[position];
 
-            // No commit means the step left nothing sealed anywhere: a step not reached yet, a
-            // person's gate still waiting, or one whose commit failed. None of those has words.
-            if (step.Commit is not { Length: > 0 } commit)
-            {
-                continue;
-            }
-
             string text;
 
             try
             {
-                text = StepFiles.WithoutFindings(await commits.FileAsync(
-                    directory, commit, StepFiles.PathOf(run, step.Id, step), cancellationToken));
+                text = await StepFiles.ReadWordsAsync(
+                    commits, directory, run, step, cancellationToken);
             }
             catch (GitCommandException)
             {

@@ -108,6 +108,38 @@ public static class StepFiles
         }
     }
 
+    /// <summary>
+    /// The run's working copy when this computer still has it, or null for one that never got one
+    /// and one whose folder was let go or deleted.
+    /// </summary>
+    public static string? WorkingCopyOf(Run run) =>
+        run.Directory is { Length: > 0 } directory && Directory.Exists(directory) ? directory : null;
+
+    /// <summary>
+    /// One step's words as its commit sealed them, or empty when it has no commit or the commit
+    /// holds no file for it.
+    /// </summary>
+    /// <remarks>
+    /// A git failure is left to the caller: what it means differs between the page and a command.
+    /// </remarks>
+    public static async Task<string> ReadWordsAsync(
+        IStepCommits commits,
+        string directory,
+        Run run,
+        RunStep step,
+        CancellationToken cancellationToken)
+    {
+        // No commit means the step left nothing sealed anywhere: a step not reached yet, a person's
+        // gate still waiting, or one whose commit failed. None of those has words.
+        if (step.Commit is not { Length: > 0 } commit)
+        {
+            return "";
+        }
+
+        return WithoutFindings(await commits.FileAsync(
+            directory, commit, PathOf(run, step.Id, step), cancellationToken));
+    }
+
     /// <summary>The path of one step's file, as git names a path.</summary>
     public static string PathOf(Run run, int id, RunStep step) =>
         PathOf(run, id, step.Name, PerformerOf(run, step));
