@@ -69,6 +69,23 @@ public sealed class OrchestrationServiceCollectionExtensionsTests
     }
 
     [Fact]
+    public void AddOrchestration_Always_OffersMoreOfAHeldResultInTheCatalogue()
+    {
+        using var built = new ConfiguredListedBoards(null);
+
+        built.Get<CommandCatalogue>().Commands
+            .ShouldContain(command => command.Name == "more_of_a_held_result");
+    }
+
+    [Fact]
+    public void AddOrchestration_Always_RegistersOneHeldResultsForTheWholeTool()
+    {
+        using var built = new ConfiguredListedBoards(null);
+
+        built.Get<HeldResults>().ShouldBeSameAs(built.Get<HeldResults>());
+    }
+
+    [Fact]
     public void AddOrchestration_Always_OffersTheRunReadCommandsInTheCatalogue()
     {
         using var built = new ConfiguredListedBoards(null);

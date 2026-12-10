@@ -182,7 +182,8 @@ public sealed class WhatDidTheReviewersFindTests
     private static Task<CommandAnswer> Ask(IRunCoordinator coordinator, string id) =>
         new CommandCatalogue(
                 [new WhatDidTheReviewersFind(coordinator)],
-                NullLogger<CommandCatalogue>.Instance)
+                NullLogger<CommandCatalogue>.Instance,
+                new HeldResults())
             .RunAsync(
                 "what_did_the_reviewers_find",
                 new Dictionary<string, string> { ["run"] = id },

@@ -263,7 +263,10 @@ public sealed class WhyIsThisRunWaitingTests
     }
 
     private static Task<CommandAnswer> Ask(IRunCoordinator coordinator, string id) =>
-        new CommandCatalogue([new WhyIsThisRunWaiting(coordinator)], NullLogger<CommandCatalogue>.Instance)
+        new CommandCatalogue(
+                [new WhyIsThisRunWaiting(coordinator)],
+                NullLogger<CommandCatalogue>.Instance,
+                new HeldResults())
             .RunAsync(
                 "why_is_this_run_waiting",
                 new Dictionary<string, string> { ["run"] = id },

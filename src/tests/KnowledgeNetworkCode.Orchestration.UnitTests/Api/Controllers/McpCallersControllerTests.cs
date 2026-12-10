@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using KnowledgeNetworkCode.Api.Controllers;
+using KnowledgeNetworkCode.Capabilities;
 using KnowledgeNetworkCode.Orchestration.Buttons;
 using KnowledgeNetworkCode.Orchestration.Mcp;
 using KnowledgeNetworkCode.Orchestration.Startup;
@@ -16,7 +17,7 @@ public sealed class McpCallersControllerTests
     public void Get_Always_ListsCallersWithoutFingerprintsAndGivesTheAddress()
     {
         using var folder = new TempFolder();
-        var (callers, controller) = Built(folder);
+        var (callers, controller, _) = Built(folder);
         var made = callers.Make("Claude Code");
 
         var result = controller.Get().ShouldBeOfType<OkObjectResult>();
@@ -39,6 +40,7 @@ public sealed class McpCallersControllerTests
         var callers = NewCallers(folder);
         var controller = new McpCallersController(
             callers,
+            new HeldResults(),
             new ButtonServer(NullLogger<ButtonServer>.Instance),
             NullLogger<McpCallersController>.Instance);
 
@@ -51,7 +53,7 @@ public sealed class McpCallersControllerTests
     public void Post_NewName_AnswersTheSecretOnce()
     {
         using var folder = new TempFolder();
-        var (callers, controller) = Built(folder);
+        var (callers, controller, _) = Built(folder);
 
         var result = controller.Post(new McpCallerRequest("Claude Code"))
             .ShouldBeOfType<OkObjectResult>();
@@ -76,7 +78,7 @@ public sealed class McpCallersControllerTests
     public void Post_RefusedOrMissingName_Answers400WithTheSentence(string? name, string sentence)
     {
         using var folder = new TempFolder();
-        var (callers, controller) = Built(folder);
+        var (callers, controller, _) = Built(folder);
 
         callers.Make("Taken");
 
@@ -90,7 +92,7 @@ public sealed class McpCallersControllerTests
     public void Delete_KnownId_Answers204AndTheSecretStopsFinding()
     {
         using var folder = new TempFolder();
-        var (callers, controller) = Built(folder);
+        var (callers, controller, _) = Built(folder);
         var made = callers.Make("Claude Code");
 
         controller.Delete(made.Caller.Id).ShouldBeOfType<NoContentResult>();
@@ -99,10 +101,23 @@ public sealed class McpCallersControllerTests
     }
 
     [Fact]
+    public void Delete_KnownId_DropsTheCallersHeldResults()
+    {
+        using var folder = new TempFolder();
+        var (callers, controller, held) = Built(folder);
+        var made = callers.Make("Claude Code");
+        var handle = held.Hold(made.Caller.Id, "the held answer");
+
+        controller.Delete(made.Caller.Id).ShouldBeOfType<NoContentResult>();
+
+        held.Find(made.Caller.Id, handle).ShouldBeNull();
+    }
+
+    [Fact]
     public void Delete_UnknownId_Answers404WithTheSentence()
     {
         using var folder = new TempFolder();
-        var (_, controller) = Built(folder);
+        var (_, controller, _) = Built(folder);
 
         var result = controller.Delete("000000000000")
             .ShouldBeOfType<NotFoundObjectResult>();
@@ -120,6 +135,7 @@ public sealed class McpCallersControllerTests
         var callers = NewCallers(folder);
         var controller = new McpCallersController(
             callers,
+            new HeldResults(),
             new ButtonServer(NullLogger<ButtonServer>.Instance) { EngineAddress = "http://127.0.0.1:5000" },
             NullLogger<McpCallersController>.Instance);
 
@@ -132,15 +148,18 @@ public sealed class McpCallersControllerTests
         callers.All.ShouldBeEmpty();
     }
 
-    private static (McpCallers Callers, McpCallersController Controller) Built(TempFolder folder)
+    private static (McpCallers Callers, McpCallersController Controller, HeldResults Held) Built(
+        TempFolder folder)
     {
         var callers = NewCallers(folder);
+        var held = new HeldResults();
         var controller = new McpCallersController(
             callers,
+            held,
             new ButtonServer(NullLogger<ButtonServer>.Instance) { EngineAddress = "http://127.0.0.1:5000" },
             NullLogger<McpCallersController>.Instance);
 
-        return (callers, controller);
+        return (callers, controller, held);
     }
 
     private static McpCallers NewCallers(TempFolder folder) =>

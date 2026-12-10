@@ -133,7 +133,10 @@ public sealed class HowIsThisRunGoingTests
     }
 
     private static Task<CommandAnswer> Ask(IRunCoordinator coordinator, string id) =>
-        new CommandCatalogue([new HowIsThisRunGoing(coordinator)], NullLogger<CommandCatalogue>.Instance)
+        new CommandCatalogue(
+                [new HowIsThisRunGoing(coordinator)],
+                NullLogger<CommandCatalogue>.Instance,
+                new HeldResults())
             .RunAsync(
                 "how_is_this_run_going",
                 new Dictionary<string, string> { ["run"] = id },

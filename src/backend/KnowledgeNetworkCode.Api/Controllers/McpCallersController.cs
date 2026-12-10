@@ -1,3 +1,4 @@
+using KnowledgeNetworkCode.Capabilities;
 using KnowledgeNetworkCode.Orchestration.Buttons;
 using KnowledgeNetworkCode.Orchestration.Mcp;
 using Microsoft.AspNetCore.Mvc;
@@ -16,6 +17,7 @@ namespace KnowledgeNetworkCode.Api.Controllers;
 [Route("api/mcp-callers")]
 public class McpCallersController(
     McpCallers callers,
+    HeldResults heldResults,
     ButtonServer buttons,
     ILogger<McpCallersController> logger) : ControllerBase
 {
@@ -72,9 +74,14 @@ public class McpCallersController(
     {
         try
         {
-            return callers.Withdraw(id)
-                ? NoContent()
-                : NotFound(new { error = "There is no AI application with that id." });
+            if (!callers.Withdraw(id))
+            {
+                return NotFound(new { error = "There is no AI application with that id." });
+            }
+
+            heldResults.ForgetCaller(id);
+
+            return NoContent();
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {

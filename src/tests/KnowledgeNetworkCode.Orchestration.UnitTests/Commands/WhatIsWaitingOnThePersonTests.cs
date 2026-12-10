@@ -207,7 +207,8 @@ public sealed class WhatIsWaitingOnThePersonTests
     private static Task<CommandAnswer> Ask(IRunCoordinator coordinator) =>
         new CommandCatalogue(
                 [new WhatIsWaitingOnThePerson(coordinator)],
-                NullLogger<CommandCatalogue>.Instance)
+                NullLogger<CommandCatalogue>.Instance,
+                new HeldResults())
             .RunAsync(
                 "what_is_waiting_on_the_person",
                 new Dictionary<string, string>(),

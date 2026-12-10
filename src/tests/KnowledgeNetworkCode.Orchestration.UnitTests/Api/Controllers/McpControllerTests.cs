@@ -60,7 +60,10 @@ public sealed class McpControllerTests
 
     private static McpServer Server(McpCallers callers) =>
         new(
-            new CommandCatalogue([new EchoCommand()], NullLogger<CommandCatalogue>.Instance),
+            new CommandCatalogue(
+                [new EchoCommand()],
+                NullLogger<CommandCatalogue>.Instance,
+                new HeldResults()),
             callers,
             NullLogger<McpServer>.Instance);
 

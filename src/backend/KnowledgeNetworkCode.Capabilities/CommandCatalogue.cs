@@ -11,7 +11,12 @@ public sealed class CommandCatalogue
 
     private readonly ILogger<CommandCatalogue> logger;
 
-    public CommandCatalogue(IEnumerable<ICommand> commands, ILogger<CommandCatalogue> logger)
+    private readonly HeldResults held;
+
+    public CommandCatalogue(
+        IEnumerable<ICommand> commands,
+        ILogger<CommandCatalogue> logger,
+        HeldResults held)
     {
         this.commands = new Dictionary<string, ICommand>(StringComparer.Ordinal);
 
@@ -33,6 +38,7 @@ public sealed class CommandCatalogue
         }
 
         this.logger = logger;
+        this.held = held;
         Commands = [.. this.commands.Values
             .Select(command => command.Description)
             .OrderBy(description => description.Name, StringComparer.Ordinal)];
@@ -73,7 +79,7 @@ public sealed class CommandCatalogue
 
         try
         {
-            return await command.RunAsync(new CommandCall(caller, inputs), cancellationToken);
+            return HeldIfTooLong(await command.RunAsync(new CommandCall(caller, inputs), cancellationToken), caller);
         }
         catch (OperationCanceledException)
         {
@@ -89,5 +95,24 @@ public sealed class CommandCatalogue
 
             return CommandAnswer.Refused(RefusalKind.Failed, "The tool went wrong while answering.");
         }
+    }
+
+    private CommandAnswer HeldIfTooLong(CommandAnswer answer, Caller caller)
+    {
+        if (answer.Refusal is not null)
+        {
+            return answer;
+        }
+
+        var text = answer.Json();
+
+        if (text.Length <= HeldResults.Limit)
+        {
+            return answer;
+        }
+
+        var handle = held.Hold(caller.Id, text);
+
+        return CommandAnswer.Of(HeldPart.Of(handle, text, 0));
     }
 }

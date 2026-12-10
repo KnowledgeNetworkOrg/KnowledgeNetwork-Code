@@ -255,7 +255,10 @@ public sealed class HowAreTheRunsGoingTests
 
     private static Task<CommandAnswer> Ask(
         IRunCoordinator coordinator, params (string Name, string Value)[] inputs) =>
-        new CommandCatalogue([new HowAreTheRunsGoing(coordinator)], NullLogger<CommandCatalogue>.Instance)
+        new CommandCatalogue(
+                [new HowAreTheRunsGoing(coordinator)],
+                NullLogger<CommandCatalogue>.Instance,
+                new HeldResults())
             .RunAsync(
                 "how_are_the_runs_going",
                 inputs.ToDictionary(input => input.Name, input => input.Value),

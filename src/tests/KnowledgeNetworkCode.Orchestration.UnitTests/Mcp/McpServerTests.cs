@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.Json.Nodes;
 using KnowledgeNetworkCode.Capabilities;
 using KnowledgeNetworkCode.Orchestration.Mcp;
@@ -237,6 +238,56 @@ public sealed class McpServerTests
         log.Entries.ShouldAllBe(entry => !entry.Message.Contains(Input, StringComparison.Ordinal));
     }
 
+    [Fact]
+    public async Task AnswerAsync_ToolsCall_BigAnswerGivesAReceiptThatTheNextCallPages()
+    {
+        using var folder = new TempFolder();
+        var callers = Callers(folder);
+        var made = callers.Make("Claude Code");
+        var held = new HeldResults();
+        var catalogue = new CommandCatalogue(
+            [new BigCommand(), new MoreOfAHeldResult(held)],
+            NullLogger<CommandCatalogue>.Instance,
+            held);
+        var server = new McpServer(catalogue, callers, NullLogger<McpServer>.Instance);
+        var whole = CommandAnswer.Of(new { text = new string('a', HeldResults.Limit) }).Json();
+
+        var first = await server.AnswerAsync(
+            $"Bearer {made.Secret}", ToolsCall("big_answer", "{}"), CancellationToken.None);
+
+        ResultOf(first)["isError"].ShouldBeNull();
+
+        var receipt = FactsOf(first);
+
+        receipt["held"]!.GetValue<bool>().ShouldBeTrue();
+
+        var handle = receipt["handle"]!.GetValue<string>();
+        var joined = new StringBuilder(receipt["text"]!.GetValue<string>());
+        int? next = receipt["next"] is null ? null : receipt["next"]!.GetValue<int>();
+
+        while (next is not null)
+        {
+            var reply = await server.AnswerAsync(
+                $"Bearer {made.Secret}",
+                ToolsCall("more_of_a_held_result", $$"""{"handle":"{{handle}}","from":"{{next}}"}"""),
+                CancellationToken.None);
+
+            var part = FactsOf(reply);
+
+            part["from"]!.GetValue<int>().ShouldBe(next.Value);
+            joined.Append(part["text"]!.GetValue<string>());
+            next = part["next"] is null ? null : part["next"]!.GetValue<int>();
+        }
+
+        joined.ToString().ShouldBe(whole);
+
+        var list = await server.AnswerAsync(
+            $"Bearer {made.Secret}", ToolsList(), CancellationToken.None);
+
+        Tools(list).Select(tool => tool!["name"]!.GetValue<string>())
+            .ShouldContain("more_of_a_held_result");
+    }
+
     private static McpCallers Callers(TempFolder folder) =>
         new(
             KnowledgeNetworkCode.Orchestration.Startup.DataFolder.Resolve(folder.Path),
@@ -250,7 +301,8 @@ public sealed class McpServerTests
         var echo = new EchoCommand();
         var catalogue = new CommandCatalogue(
             [echo, new ActCommand(), new ThrowingCommand()],
-            NullLogger<CommandCatalogue>.Instance);
+            NullLogger<CommandCatalogue>.Instance,
+            new HeldResults());
 
         return (new McpServer(catalogue, callers, log ?? NullLogger<McpServer>.Instance), echo);
     }
@@ -338,5 +390,17 @@ public sealed class McpServerTests
 
         public Task<CommandAnswer> RunAsync(CommandCall call, CancellationToken cancellationToken) =>
             throw new InvalidOperationException("The command went wrong.");
+    }
+
+    private sealed class BigCommand : ICommand
+    {
+        public CommandDescription Description { get; } = new(
+            "big_answer",
+            "Answers a long text.",
+            CommandGroup.Read,
+            []);
+
+        public Task<CommandAnswer> RunAsync(CommandCall call, CancellationToken cancellationToken) =>
+            Task.FromResult(CommandAnswer.Of(new { text = new string('a', HeldResults.Limit) }));
     }
 }

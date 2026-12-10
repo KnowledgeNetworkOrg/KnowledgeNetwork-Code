@@ -21,4 +21,14 @@ public sealed class CommandAnswerTests
         answer.Json().ShouldBe(
             """{"refused":{"kind":"NoSuchThing","sentence":"There is no such thing."}}""");
     }
+
+    [Fact]
+    public void Json_TextOutsideBasicLatin_WritesItAsEscapesOnly()
+    {
+        var answer = CommandAnswer.Of(new { text = "中文😀<" });
+
+        var json = answer.Json();
+
+        json.Any(character => character >= 128).ShouldBeFalse();
+    }
 }

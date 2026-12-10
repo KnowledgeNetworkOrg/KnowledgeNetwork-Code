@@ -232,6 +232,8 @@ public static class OrchestrationServiceCollectionExtensions
         services.AddSingleton<ICommand, HowIsThisRunGoing>();
         services.AddSingleton<ICommand, WhatIsWaitingOnThePerson>();
         services.AddSingleton<ICommand, WhatDidTheReviewersFind>();
+        services.AddSingleton<HeldResults>();
+        services.AddSingleton<ICommand, MoreOfAHeldResult>();
         services.AddSingleton<CommandCatalogue>();
 
         // The MCP address and the secrets an outside AI application reaches it with (ADR-016 §2).
