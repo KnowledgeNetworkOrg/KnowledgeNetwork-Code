@@ -2902,6 +2902,37 @@ public sealed class SqliteRunStoreTests : IDisposable
     }
 
     [Fact]
+    public void Complete_ASituationNamingARemovedCriterion_ReadsBackAsStored()
+    {
+        var store = NewStore();
+        var run = store.Add(NewRun());
+        var number = store.Begin(Start(run, JudgeMoment.AfterRound));
+
+        store.Complete(
+            run.Id,
+            number,
+            End(JudgeSessionOutcome.Done) with
+            {
+                Situations =
+                [
+                    new JudgeSituation
+                    {
+                        Criterion = "no-cost-figure",
+                        Seen = "A step reported no cost.",
+                        Evidence = "numbers.json",
+                        WrittenBy = "judge",
+                    },
+                ],
+            });
+
+        var session = store.Of(run.Id).ShouldHaveSingleItem();
+
+        session.Situations.ShouldHaveSingleItem().Criterion.ShouldBe("no-cost-figure");
+        session.Situations[0].Seen.ShouldBe("A step reported no cost.");
+        session.Situations[0].Evidence.ShouldBe("numbers.json");
+    }
+
+    [Fact]
     public void Add_StepsOfTheReviewBlock_ReadTheirPartsBack()
     {
         // The part rides in the same JSON step list, so a row written before the block reads it as null.

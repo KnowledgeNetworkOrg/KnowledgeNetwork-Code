@@ -25,11 +25,13 @@ number of tries. This record decides how that changes:
   the tests run first and are fixed until they pass, then the reviewers review it all, and the tests
   run again on what they signed off. A failing test is a Must fix finding, and every fix the block
   makes is both tested and reviewed, unless a person or the cost ceiling lets it through, and then
-  the pull request names it.
+  the pull request names it. *(Withdrawn 2026-12-09 by the owner, #859: the addendum of that date;
+  a person alone lets it through.)*
 - **A merge conflict has its own loop,** at the end of the run in Delivery, apart from the review.
   What it changes is named in the pull request, and reviewed once under Exhaustive.
 - **A loop stops when it stops getting anywhere,** not after a fixed number of tries.
 - **A run pauses when it has spent its cost ceiling,** and is never failed for it.
+  *(Withdrawn 2026-12-09 by the owner, #859: the addendum of that date; there is no pause for cost.)*
 - **A conflict judge watches each run on the side,** records what goes wrong, and may ask the
   person (ADR-014).
 - **Each review is posted on the pull request's lines,** as a copy the owner can read there.
@@ -464,6 +466,8 @@ decision rather than a setting, as ADR-001 §6 requires.
   on loop limits.)*
   *(Narrowed 2026-10-22 by ADR-012's addendum of 2026-10-22: the numbers have a team default in the
   profile, which a person may override.)*
+  *(Withdrawn 2026-12-09 by the owner, #859: the addendum of that date; the numbers stay as the
+  person's settings, and no cost ceiling is to be built.)*
 - **`(again)`.** Today a review marks a Must fix that repeats one raised anywhere in the thread
   with `(again)`, and the loop pauses at once. It keeps doing so until the count is built. From
   then, a repeated finding is an open finding in the count, and the level's patience decides.
@@ -476,6 +480,9 @@ decision rather than a setting, as ADR-001 §6 requires.
 
 *(Parked 2026-10-13 by the owner: cost is an epic of its own, and this section waits for it. See
 the addendum of that date on the cost ceiling.)*
+
+*(Withdrawn 2026-12-09 by the owner, #859: the addendum of that date withdraws this section and
+the parking of it. Cost is reported, never acted on.)*
 
 - **One amount, set in Settings, for every level.** The default is not picked yet: it is set from
   a couple of weeks of real runs once the always-kept total exists. Only two runs with costs were
@@ -519,6 +526,8 @@ the addendum of that date on the cost ceiling.)*
   the cost ceiling's (§7) and the conflict judge's question (ADR-014). *(The cost ceiling's is
   parked, 2026-10-13: the addendum of that date on the cost ceiling.)* Every other pause is a loop's
   own. A Check is always in a loop, since a person never places one outside the review block (§1).
+  *(Withdrawn 2026-12-09 by the owner, #859: the addendum of that date; there is one pause outside a
+  loop, the conflict judge's.)*
   *(Narrowed 2026-10-13 by ADR-010's addendum on locked files: a third decision belongs to no loop,
   after a step whose commit held locked files. Its choices are Allow, Drop and Pause run, and it is
   never one of the reasons below: it comes first and alone, directly after the step.)*
@@ -534,6 +543,8 @@ the addendum of that date on the cost ceiling.)*
 - **Its three choices:**
   - **Continue with feedback:** another round, or another ceiling's worth, with the person's words.
     The words reach every later agent step (#153).
+    *(Withdrawn 2026-12-09 by the owner, #859: the addendum of that date; "or another ceiling's
+    worth" is withdrawn, so it is another round with the person's words.)*
   - **Continue without resolution:** the loop ends with the problem open, and the pull request's
     description says what was left, under the headings in §10. In the review block it ends the part
     it was asked in, tests or reviews (§1).
@@ -666,6 +677,11 @@ reviewer is #416, #568, #569 and #570, and reviewers side by side #417. The post
 #421, the Land loop's review under Exhaustive #422, and the conflict judge #432, #433 and #434.
 Levels exist, so the line below no longer applies.)*
 
+*(Changed 2026-12-09 by the owner, #859: the row "The cost ceiling (§7)" is withdrawn, and #412 is
+closed as not planned. The always-kept cost total, #411, is a reporting card, not a step toward a
+ceiling, so the sentence of the note above that says #411 and #412 are parked no longer holds; the
+rest of that note stands.)*
+
 Until a level exists, every run behaves as today.
 
 ## Settled while writing this record
@@ -724,7 +740,7 @@ instead (ADR-014), so how often each happens is counted rather than argued.
 - **The cost pause** (§7): it sits before the step it held back, never skips a step the workflow
   placed, both Continues grant another ceiling's worth from what was spent at the pause, Continue
   without resolution ends a loop only at a step that loop added, and a Retry is not checked against
-  it.
+  it. *(Withdrawn 2026-12-09 by the owner, #859: the addendum of that date; there is no cost pause.)*
 - **One decision between two steps** carries every reason that falls there (§8).
 - **A post that fails does not fail the run,** and a Retry posts again (§9). *(Changed
   2026-10-14 by the addendum of that date on posting reviews: a Retry posts nothing of its own.)*
@@ -813,6 +829,9 @@ any more, so a line outside the changes no longer matters.)*
 - **A limit on how long a paused run waits.**
 
 ## Addendum, 2026-10-13 — the cost ceiling is parked
+
+*(Withdrawn 2026-12-09 by the owner, #859: the addendum of that date withdraws this one, and the
+ceiling with it.)*
 
 Decided by the owner on 2026-10-13. What a run may spend, and what happens when it reaches that
 limit, is a decision that will change as runs are measured. Cost becomes an epic of its own, so §7
@@ -1174,3 +1193,13 @@ first Check. §3's Exhaustive is also offered in the pick now that it has this c
 - **Then:** both clean goes on to Land; otherwise one Fix answers both lists, then the Land loop's Check and the trial merge. A flag from either reviewer asks the person once. Continue anyway ends the review and the run still tries the trial merge; its open findings are named under Continued with open findings. Nothing after that review is reviewed again.
 - **Other levels:** unchanged. No Land review, and the pull request names the Land loop's changes.
 - **No review block, no Land review:** such a run has no reviews to extend and posts no comment (the addendum of 2026-10-14).
+
+## Addendum, 2026-12-09 — the cost ceiling is withdrawn (#859)
+
+Decided by the owner on 2026-12-09, with epic #438 reshaped to cost reporting only: there is no ceiling, no pause for cost, and no limit.
+
+§7, the cost ceiling's mark in §8, and every place this record says "the cost ceiling" pauses, bounds or lets a change through are **withdrawn**, not parked.
+
+What bounds a loop is the person's limits (the addendum of 2026-10-13 on loop limits, and of 2026-10-28, #418), the conflict judge and the person. Cost is reported, never acted on.
+
+The conflict judge's sessions were never held back, and now nothing is: ADR-014's addendum of the same date.

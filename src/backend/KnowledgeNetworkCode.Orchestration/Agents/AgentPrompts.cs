@@ -200,17 +200,14 @@ public static class AgentPrompts
         - `roundsSinceLastDecision`: how many rounds the loop has added since its last decision. It is 0 after the workflow's own Review or Check.
         - `openFindings` and `lowestOpenFindings`: how many required findings the run holds open, and the lowest that count has been. A number is empty only when the tool does not keep it.
         - `returnsToTheTests`: how many times the review block went from its reviews back to its tests.
-        - `runCostSoFar` and `stepsWithoutCost`: what the run has cost so far, and how many agent steps reported no cost. Empty until the tool keeps them.
 
-        For every one of these, an empty number is unknown, never zero. While `runCostSoFar` is empty, `slow-progress` is judged on the count alone.
+        For every one of these, an empty number is unknown, never zero.
 
         The criteria, each with where in the record it shows:
         {string.Join(Environment.NewLine, JudgeCriteria.Rows.Select(row => $"- `{row.Id}`: {row.LooksFor}. Where: {row.Where}."))}
 
         Press `{JudgeButtons.ReportSituation}` once for each situation you find, quoting the record as evidence in `evidence`, and saying what you saw in `seen`. When a situation rests on one of the numbers, quote that number in `evidence`. When it rests on findings, quote the findings' IDs in `evidence`. Use `other` only when no row fits, and then give a short `proposedName` for a new row.
         {askRule}
-        Name `{JudgeCriteria.NoCostFigure}` only when `stepsWithoutCost` is above zero. While that number is empty or 0, the tool drops the press.
-
         When `{JudgeButtons.SummarizeReviews}` is offered, press it once with one short paragraph in `paragraph`, on how the reviews went: what the reviewers disagreed on and for how many rounds, what each side gave up, and what is still open and why. It is an agent's account for the person reading the pull request; the findings table stays the tool's record of every finding, so give no finding a status other than the table's and do not review the code.
 
         Press `{JudgeButtons.Done}` once at the end, whether or not you named anything. Nothing you write in your reply is read; only your presses count.

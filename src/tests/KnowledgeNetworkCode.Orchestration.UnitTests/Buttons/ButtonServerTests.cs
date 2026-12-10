@@ -259,7 +259,7 @@ public sealed class ButtonServerTests
     }
 
     [Fact]
-    public void Answer_NoCostFigure_IsRecorded()
+    public void Answer_TheWithdrawnCostCriterion_IsRefused()
     {
         var server = Server();
         var session = server.OpenJudge("run", 1, JudgeMoment.AfterRound);
@@ -268,9 +268,8 @@ public sealed class ButtonServerTests
             TokenOf(session),
             PressJudge(JudgeButtons.ReportSituation, new { criterion = "no-cost-figure", seen = "x", evidence = "y" }));
 
-        Result(reply)["isError"].ShouldBeNull();
-        Text(reply).ShouldContain("Recorded", Case.Sensitive);
-        session.Situations.ShouldHaveSingleItem().Criterion.ShouldBe(JudgeCriteria.NoCostFigure);
+        Result(reply)["isError"]!.GetValue<bool>().ShouldBeTrue();
+        session.Situations.ShouldBeEmpty();
     }
 
     [Theory]

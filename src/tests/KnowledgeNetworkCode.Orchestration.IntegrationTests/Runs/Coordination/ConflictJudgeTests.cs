@@ -775,7 +775,7 @@ public sealed class ConflictJudgeTests : IDisposable
     }
 
     [Fact]
-    public async Task RunAsync_TheNumbersFile_HoldsAllSixFields()
+    public async Task RunAsync_TheNumbersFile_HoldsAllFourFields()
     {
         var folder = NewFolder();
         string? written = null;
@@ -799,32 +799,12 @@ public sealed class ConflictJudgeTests : IDisposable
             "openFindings",
             "lowestOpenFindings",
             "returnsToTheTests",
-            "runCostSoFar",
-            "stepsWithoutCost",
         };
 
         file.RootElement.EnumerateObject().Select(property => property.Name)
             .ShouldBe(expected, ignoreOrder: true);
         report.RootElement.GetProperty("numbers").EnumerateObject().Select(property => property.Name)
             .ShouldBe(expected, ignoreOrder: true);
-    }
-
-    [Fact]
-    public async Task RunAsync_NoCostFigureWhileTheCountIsEmpty_IsNotRecorded()
-    {
-        var folder = NewFolder();
-        var (judge, store, _, _) = Make(folder, buttons => ScriptedAgent.Judging(
-            buttons,
-            [(JudgeCriteria.NoCostFigure, "A step reported no cost.", "numbers.json", null)]));
-        var run = StoredRun(store, folder);
-
-        await judge.RunAsync(run.Id, JudgeMoment.AfterRound, 3, null);
-
-        store.Of(run.Id).ShouldHaveSingleItem().Situations.ShouldBeEmpty();
-
-        using var report = JsonDocument.Parse(await File.ReadAllTextAsync(SingleReport(folder)));
-
-        report.RootElement.GetProperty("situations").GetArrayLength().ShouldBe(0);
     }
 
     [Fact]

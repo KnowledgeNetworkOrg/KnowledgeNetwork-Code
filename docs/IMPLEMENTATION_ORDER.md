@@ -19,6 +19,8 @@ engine (#484).
 is rewritten around several projects on one computer and runs seen from other computers while
 under way. The settings cards are its first stage, and it comes before milestone 3.
 
+**Amended on 2026-12-09 for epic #438** (#859): cost is reporting only, and no ceiling is planned.
+
 ## How this file stays true
 
 - **Nothing here changes because a card merged.** A line that would need editing when work
@@ -55,8 +57,9 @@ tests (the **Check**) find, and the loop at **Land**, the last step, which resol
 there. A **pause** stops a run between two steps and asks a person to choose: continue with
 feedback, continue without resolution, or pause the run. The **second reviewer** joins the review
 to sign it off, preselected on a different model; a **strictness level** is one of five
-named rows for how hard the review loop is; a **cost ceiling** is a spending limit for one run. The
-**run engine** is the backend part that takes a card through its steps
+named rows for how hard the review loop is; a **cost ceiling** is a spending limit for one run.
+*(Withdrawn 2026-12-09 by the owner, #859: no ceiling is planned; cost is reported, never acted on.)*
+The **run engine** is the backend part that takes a card through its steps
 (`src/backend/KnowledgeNetworkCode.Orchestration/Runs/`), and the **coordinator** is its central class,
 which starts runs, takes a person's actions and walks a run's steps until the engine refactor
 splits it. *(Changed 2026-10-16: the coordinator was "the backend part that walks a run's steps".)*
@@ -149,7 +152,9 @@ strictness level, review and test become one sealed block that tests first, and 
 pauses a run, never fails it. *(The cost ceiling is parked, 2026-10-13: cost is an epic of its own,
 ADR-013's addendum of that date on the cost ceiling. The fixed round limits do not give way: they
 are the person's settings, its addendum on loop limits.)* *(Narrowed 2026-10-22 by ADR-012's addendum of 2026-10-22: they
-have a team default in the profile, which the person's own setting overrides.)* The rules are
+have a team default in the profile, which the person's own setting overrides.)* *(Withdrawn
+2026-12-09 by the owner, #859: no cost ceiling is built or planned, and no run pauses for cost.)*
+The rules are
 `ADR-013-reviews-run-to-agreement-and-loops-end-on-progress.md` (owner, 2026-10-12 and 2026-10-13,
 #328's six decisions, revised with the owner's answers to its audit). A conflict judge watches each
 run and records what goes wrong (`ADR-014-a-conflict-judge-watches-each-run.md`). The owner still
@@ -179,14 +184,16 @@ once (ADR-013 §10).
 - **The conflict judge records before the rules it tests are built.** Its first card, after the button
   server (#251) and the always-kept cost total (#411), collects what goes wrong in today's runs, so
   the counts exist before the fixed limits go (ADR-014). *(Changed 2026-11-01, #552: it did not
-  wait for #411, which is parked with all cost work in #438.)*
+  wait for #411, which is parked with all cost work in #438.)* *(Changed 2026-12-09 by the owner,
+  #859: #411 is a reporting card, no longer parked, and neither waits for the other.)*
 - **Progress is measured, and the cost ceiling built, before the round limits go.** Without a count
   of open findings that holds across rounds, nothing stops a loop whose every review finds something
   new; without a ceiling, nothing stops one that creeps (ADR-013 §6). *(Changed 2026-10-13: the
   round limits do not go. They are the person's settings, and a measure or a ceiling only adds to
   them; ADR-013's addendum of that date on loop limits.)* *(Changed 2026-11-01, #552: the
   progress measure is not built; only the person's limit stops the review loop, ADR-013's addendum
-  of 2026-10-28, #418.)*
+  of 2026-10-28, #418.)* *(Changed 2026-12-09 by the owner, #859: no cost ceiling is built, and the
+  note of 2026-11-01 stands.)*
 - **Two reviewers one after the other before two side by side.** Running them together changes how
   a run walks its steps, so it comes once the second reviewer works, and runs alone.
 - **A run's cost is kept before a ceiling is checked against it.** Today cost is stored only where
@@ -194,7 +201,9 @@ once (ADR-013 §10).
   ceiling's default amount is set from real runs after it (ADR-013 §7). *(The ceiling is parked,
   2026-10-13. Whether the always-kept total (#411), which the conflict judge's first card waits
   on, stays here or goes with the cost epic is still the owner's to say.)* *(Changed 2026-11-01,
-  #552: it went with the cost epic, #438, and carries the `parked` label.)*
+  #552: it went with the cost epic, #438, and carries the `parked` label.)* *(Changed 2026-12-09 by
+  the owner, #859: #411 is the reporting card of #438 and carries no `parked` label, and no ceiling
+  is checked against any cost.)*
 - **Smaller cards that only change what agents are told, or only what the pull request says,** run
   beside the rest.
 

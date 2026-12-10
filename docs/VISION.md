@@ -560,6 +560,8 @@ addendum of 2026-09-24). *(Or at a pause outside a loop: the addendum of
   concern and is asked again until each is answered or the person ends it.)*
   *(The cost ceiling is parked, 2026-10-13: ADR-013's addendum of that date on the cost
   ceiling.)*
+  *(Withdrawn 2026-12-09 by the owner, #859: ADR-013's addendum of that date; no cost ceiling is
+  built, so a run does not pause for cost.)*
 - **"What a person may set is still a quantity"** gains one kind: a strictness level, picked by
   name from rows fixed in code (ADR-013 §3). A level chooses among shapes fixed in code, one reviewer
   or two and a review at Land or none; a person never writes a level, and never shapes a loop. The
@@ -581,6 +583,8 @@ being built (ADR-013, ADR-014, milestone 2 of `IMPLEMENTATION_ORDER.md`).
 the strictness levels and the conflict judge exist today. The cost ceiling stays parked with all
 cost work (#438), and the progress measure was replaced by the person's round limit (ADR-013,
 addendum of 2026-10-28).)*
+*(Withdrawn 2026-12-09 by the owner, #859: the cost ceiling is withdrawn, not parked; epic #438 is
+cost reporting only.)*
 
 - **This narrows** "What is undecided" in part two (it is built here, not moved or called across),
   and "candidates, not a schedule" in the MVP section (part two is scheduled; part three is not).

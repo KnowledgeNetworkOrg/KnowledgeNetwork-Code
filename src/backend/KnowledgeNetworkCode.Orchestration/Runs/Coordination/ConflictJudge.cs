@@ -358,23 +358,6 @@ public sealed class ConflictJudge(
 
             situations.AddRange(pressed.Situations);
 
-            if (numbers.StepsWithoutCost is null or <= 0)
-            {
-                foreach (var named in situations
-                    .Where(situation => situation.Criterion == JudgeCriteria.NoCostFigure
-                        && situation.WrittenBy == "judge")
-                    .ToList())
-                {
-                    situations.Remove(named);
-
-                    logger.LogInformation(
-                        "Run {RunId} judge session {Session} named {Criterion} while the tool has no count of steps without a cost",
-                        run.Id,
-                        number,
-                        JudgeCriteria.NoCostFigure);
-                }
-            }
-
             if (cancelled)
             {
                 outcome = JudgeSessionOutcome.Dropped;
@@ -1119,8 +1102,6 @@ public sealed class ConflictJudge(
                 openFindings = numbers.OpenFindings,
                 lowestOpenFindings = numbers.LowestOpenFindings,
                 returnsToTheTests = numbers.ReturnsToTheTests,
-                runCostSoFar = numbers.RunCostSoFar,
-                stepsWithoutCost = numbers.StepsWithoutCost,
             },
             outcome = outcome == JudgeSessionOutcome.Done ? "done" : "didNotRun",
             situations,

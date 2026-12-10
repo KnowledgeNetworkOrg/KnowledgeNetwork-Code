@@ -205,6 +205,8 @@ as well as dollars) are this record's reading of "cost data", for the owner to c
   stopping writes no commit of its own, so its spending is not recorded.
 - **Always written.** `StepCosts` rows are written only when diagnostics are on; the trailers are
   written on every run.
+  *(Changed 2026-12-09 by the owner, #859: epic #438's card #411 takes the `StepCosts` rows out from
+  under the diagnostics switch, so they too are now always written.)*
 - **The run record page shows it.** `.kncode/runs/<id>.md` gains a table of what each step spent,
   read from the earlier commits' trailers and, for the step being committed, from the figures about
   to be written to its own. The page is rebuilt before every step's commit, so its last version
@@ -265,6 +267,9 @@ as well as dollars) are this record's reading of "cost data", for the owner to c
   #313 is parked with the cost epic, #438, and #90 runs without it, so a run let go before the
   trailers exist loses its cost. Its board drawing is safe already, through #302's block. #91 still
   runs after #90.)*
+  *(Changed 2026-12-09 by the owner, #859: #313 is no longer parked. Epic #438 is cost reporting only
+  and #313 is its lasting record, first in its order. A run merged before it landed lost its
+  cost.)*
 - **The cost trailers (§6)** — a new card, #313: the trailers only.
 - **#302** builds the block in §2. Its line that time and cost "stay on the computer that ran it"
   now reads that they travel in the step commits (§6). The block has no character budget until the

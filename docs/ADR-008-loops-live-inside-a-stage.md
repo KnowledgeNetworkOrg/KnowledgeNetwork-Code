@@ -247,6 +247,10 @@ each point of the addendum of 2026-10-12:
 | 5. Reviews on the pull request are copies | stands as accepted on 2026-10-12; where each finding's line comes from is still a proposal, for the posting card (#421) to settle with #213 | §9 |
 | 6. Reviewed to agreement is the aim | stands, except under Exhaustive, where the Land loop reviews its Resolves and Fixes once | §10 |
 
+*(Withdrawn 2026-12-09 by the owner, #859: point 1's "until each measure and the cost ceiling are
+built" and point 2 are withdrawn by ADR-013's addendum of 2026-12-09. No cost ceiling is built, so
+no pause for cost exists.)*
+
 *(Changed 2026-10-14 by ADR-013's addendum of that date on posting reviews: point 5's proposal is
 settled there. A run's reviews are one comment, posted once it has published, and each finding is
 a row linked to the line its own press names.)*

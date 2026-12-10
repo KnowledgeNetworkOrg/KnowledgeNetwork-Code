@@ -2245,9 +2245,6 @@ public sealed class AgentPromptsTests
         prompt.ShouldContain("roundsSinceLastDecision", Case.Sensitive);
         prompt.ShouldContain("openFindings", Case.Sensitive);
         prompt.ShouldContain("lowestOpenFindings", Case.Sensitive);
-        prompt.ShouldContain("runCostSoFar", Case.Sensitive);
-        prompt.ShouldContain("stepsWithoutCost", Case.Sensitive);
-        prompt.ShouldContain("no-cost-figure", Case.Sensitive);
         prompt.ShouldContain("an empty number is unknown, never zero", Case.Sensitive);
         prompt.ShouldContain("Do NOT edit, create or delete any file", Case.Sensitive);
         prompt.ShouldContain("not one of the run's steps", Case.Sensitive);
@@ -2275,7 +2272,16 @@ public sealed class AgentPromptsTests
         prompt.ShouldContain(
             "how many times the review block went from its reviews back to its tests",
             Case.Sensitive);
-        prompt.ShouldContain("While `runCostSoFar` is empty, `slow-progress` is judged on the count alone", Case.Sensitive);
+    }
+
+    [Fact]
+    public void Judge_Always_SaysNothingOfCost()
+    {
+        // Every moment, the reading of an answer included: the judge is handed no cost (#859).
+        foreach (var moment in Enum.GetValues<JudgeMoment>())
+        {
+            AgentPrompts.Judge(Brief, moment).ShouldNotContain("cost", Case.Insensitive, moment.ToString());
+        }
     }
 
     [Fact]

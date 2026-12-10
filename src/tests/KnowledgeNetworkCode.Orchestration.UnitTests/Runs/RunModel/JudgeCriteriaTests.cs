@@ -24,7 +24,6 @@ public sealed class JudgeCriteriaTests
             "back-and-forth",
             "reader-edited",
             "out-of-scope",
-            JudgeCriteria.NoCostFigure,
             "rule-gap",
             "other",
         };
@@ -44,6 +43,18 @@ public sealed class JudgeCriteriaTests
             row.Where.ShouldNotContain("once built");
             row.LooksFor.ShouldNotEndWith(".");
             row.Where.ShouldNotEndWith(".");
+        }
+    }
+
+    [Fact]
+    public void Rows_Always_SayNothingOfCost()
+    {
+        foreach (var row in JudgeCriteria.Rows)
+        {
+            row.LooksFor.Contains("cost", StringComparison.OrdinalIgnoreCase).ShouldBeFalse();
+            row.LooksFor.Contains("ceiling", StringComparison.OrdinalIgnoreCase).ShouldBeFalse();
+            row.Where.Contains("cost", StringComparison.OrdinalIgnoreCase).ShouldBeFalse();
+            row.Where.Contains("ceiling", StringComparison.OrdinalIgnoreCase).ShouldBeFalse();
         }
     }
 

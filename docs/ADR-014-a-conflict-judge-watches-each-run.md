@@ -89,7 +89,9 @@ In the owner's words, 2026-10-13:
   arrival at Land that publishes.)*
 - **Its cost counts** toward the run's total and its cost ceiling (ADR-013 §7), and is shown apart
   from the steps' cost. The ceiling never holds back a judge session. *(The cost ceiling is parked,
-  2026-10-13: ADR-013's addendum of that date on the cost ceiling.)*
+  2026-10-13: ADR-013's addendum of that date on the cost ceiling.)* *(Withdrawn 2026-12-09 by the
+  owner, #859: ADR-013's addendum of that date; a judge session's cost is recorded on its row and
+  shown on the page, and is added to nothing, since #411's total covers the steps only.)*
 
 ### 2. When it runs
 
@@ -119,7 +121,8 @@ In the owner's words, 2026-10-13:
   what the measures miss.
 - **The judge is handed the tool's own numbers** (the loop's count and low, its rounds without
   progress, the run's cost, the steps that reported no cost) and reads facts the tool can check
-  from the record, rather than guessing them.
+  from the record, rather than guessing them. *(Withdrawn 2026-12-09 by the owner, #859: the
+  addendum of that date; the judge is handed no cost, and its numbers are the four the tool keeps.)*
 - **The first list**, from the audit:
 
 | ID | What it looks for |
@@ -145,6 +148,11 @@ In the owner's words, 2026-10-13:
 
 *(Narrowed 2026-10-14 by the addendum of that date: `stand-off` holds from the first round in
 which two reviewers hold opposite answers on one finding, not only after two.)*
+
+*(Withdrawn 2026-12-09 by the owner, #859: the addendum of that date; the row `slow-progress` above
+loses its cost clause and `no-cost-figure` is removed. `slow-progress` reads
+"a loop that keeps making progress one finding at a time", and the judge's numbers are the four the
+tool keeps.)*
 
 ### 4. Where reports go
 
@@ -181,7 +189,9 @@ which two reviewers hold opposite answers on one finding, not only after two.)*
 - **The question is a pause outside a loop** (ADR-013 §8): an ordinary decision with the three
   choices, sitting before the next step and carrying no loop. When the round already added a decision
   of its own, or the cost ceiling would hold back the next step, the question rides in that one
-  decision, and the person answers once (ADR-013 §8). *(Narrowed 2026-10-13 by ADR-010's addendum
+  decision, and the person answers once (ADR-013 §8). *(Withdrawn 2026-12-09 by the owner, #859: the
+  addendum of that date; "or the cost ceiling would hold back the next step" is withdrawn, so the
+  question rides in the round's decision when there is one.)* *(Narrowed 2026-10-13 by ADR-010's addendum
   on locked files: the question never rides in a locked-files decision, which comes first and
   alone.)* *(Reversed 2026-10-14 by the addendum of that date: each held locked file is one more
   concern in the same pause, and a question the answer leaves unanswered is asked again.)*
@@ -241,6 +251,9 @@ the judge asks and the one pause that carries every concern is #433, and the led
 publishing is #443. The always-kept cost total (#411) was not waited for: it is parked with all
 cost work in #438.)*
 
+*(Changed 2026-12-09 by the owner, #859: #438 is cost reporting only, and #411 is its reporting
+card. It no longer waits for the conflict judge, nor the conflict judge for it.)*
+
 ## Settled while writing this record
 
 The owner decided the judge, its folder, counting rather than arguing, the audit's edge cases as its
@@ -249,6 +262,8 @@ criteria, its right to escalate, and the escalation in the pull request. The wri
 - **Its own pick in Settings,** stored on the run when it starts, a cheap model by default (§1).
   *(Narrowed 2026-10-22 by ADR-012's addendum of 2026-10-22, as §1 is.)*
 - **The ceiling never holds back a judge session,** though its cost counts (§1).
+  *(Withdrawn 2026-12-09 by the owner, #859: the addendum of that date; there is no ceiling to hold
+  one back, and its cost counts toward nothing.)*
 - **The tool checks the working copy after a judge session,** and treats a change as a reader's
   (§1).
 - **It is not a step** (§1).
@@ -270,6 +285,8 @@ criteria, its right to escalate, and the escalation in the pull request. The wri
 
 - **A session after every round,** on a cheap model by default. It counts toward the run's cost,
   and the ceiling does not hold it back.
+  *(Withdrawn 2026-12-09 by the owner, #859: the addendum of that date; its cost is recorded on its
+  row and shown on the page, and is added to nothing.)*
 - **A report is a model's judgement,** evidence to count rather than fact. The fixed rows, the
   quoted evidence and the tool's own numbers keep each one checkable.
 - **A new kind of thing beside the steps.** The run's page needs a place for it, and the store a row
@@ -549,3 +566,13 @@ concern to the addendum of 2026-10-14, "one pause, every concern", and changes n
   what those say is held; Land's own check reads the approved text. Closing this is left to a later
   card, as card #628 puts the draft's read outside its scope.
 - **Built today.** Card #628, pull request #666.
+
+## Addendum, 2026-12-09 — the judge is handed no cost (#859)
+
+Decided by the owner on 2026-12-09, with epic #438 reshaped to cost reporting only (ADR-013's addendum of the same date).
+
+A judge session's cost is recorded on its `JudgeSessions` row and shown on the page apart from the steps' cost, and is added to nothing: #411's total covers the steps only.
+
+The criteria table loses `no-cost-figure`, and `slow-progress` loses its cost clause. The judge's numbers are the four the tool keeps: `roundsSinceLastDecision`, `openFindings`, `lowestOpenFindings` and `returnsToTheTests`.
+
+The session file loses the two cost numbers, `runCostSoFar` and `stepsWithoutCost`. Its `formatVersion` stays 1: they were always null, and nothing reads the reports back.

@@ -19,9 +19,6 @@ public static class JudgeCriteria
     /// <summary>The row the tool writes when a session failed, ran out of time, or never pressed done.</summary>
     public const string DidNotRun = "judge-did-not-run";
 
-    /// <summary>The row a judge may name only when the tool's count of steps without a cost is above zero.</summary>
-    public const string NoCostFigure = "no-cost-figure";
-
     public static readonly IReadOnlyList<JudgeCriterion> Rows =
     [
         new("reworded-repeat",
@@ -55,8 +52,8 @@ public static class JudgeCriteria
             "two reviewers holding opposite answers on one finding, from the first round it shows in",
             "the findings file: one finding's answers and raisings again, by reviewer; and the two reviewers' words files"),
         new("slow-progress",
-            "a loop that keeps making progress one finding at a time while its cost grows",
-            "the tool's numbers, `numbers.json`: `openFindings`, `lowestOpenFindings` and `roundsSinceLastDecision`, with `runCostSoFar` when it has a figure"),
+            "a loop that keeps making progress one finding at a time",
+            "the tool's numbers, `numbers.json`: `openFindings`, `lowestOpenFindings` and `roundsSinceLastDecision`"),
         new("back-and-forth",
             "the review block went back from its reviews to its tests twice or more",
             "the tool's numbers, `numbers.json`: `returnsToTheTests`; and the order of the block's steps on the run's page"),
@@ -66,9 +63,6 @@ public static class JudgeCriteria
         new("out-of-scope",
             "the change edits what the card does not ask for, and no agent flagged scope",
             "the card and the change"),
-        new(NoCostFigure,
-            "agent steps that reported no cost, so the ceiling cannot hold",
-            "the tool's numbers, numbers.json: stepsWithoutCost"),
         new("rule-gap",
             "the run reached a state no record says how to handle",
             "anywhere"),

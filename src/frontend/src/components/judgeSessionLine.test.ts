@@ -196,6 +196,12 @@ describe('judgeSessionLine', () => {
     expect(judgeSessionLine(named, run).outcome).toBe('named 2 situations')
   })
 
+  it('judgeSessionLine_DoneWithARemovedCriterion_CountsItLikeAnyOther', () => {
+    const named = session({ situations: [situation({ criterion: 'no-cost-figure' })] })
+
+    expect(judgeSessionLine(named, run).outcome).toBe('named 1 situation')
+  })
+
   it('judgeSessionLine_DoneWithTheToolsOwnSituation_CountsOnlyTheJudges', () => {
     const named = session({
       situations: [situation(), situation({ criterion: 'reader-edited', writtenBy: 'tool' })],

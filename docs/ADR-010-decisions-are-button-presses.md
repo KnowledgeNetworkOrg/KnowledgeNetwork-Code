@@ -347,7 +347,9 @@ change such a file is a decision, so by §1 it arrives as a button press.
   same step is ADR-013 §8's one decision, after it. The same marks go beside ADR-013 §8, ADR-014 §5,
   ADR-008 §5 and VISION's addendum of 2026-10-13. *(Reversed 2026-10-14 by ADR-014's addendum of
   that date: it is combined. Each held file is one more concern in ADR-013 §8's one decision, beside
-  the loop's, the reviewers' and the judge's.)*
+  the loop's, the reviewers' and the judge's.)* *(Withdrawn 2026-12-09 by the owner, #859:
+  ADR-013's addendum of that date; there is no cost ceiling's pause, so this bullet's "cost
+  ceiling's reason" is withdrawn.)*
 - **An ADR changes only by a mark or an addendum.** When a locked document needs to change, its old
   text is never rewritten or deleted: the change is a dated mark beside the passage (Narrowed,
   Superseded, Amended, Reversed or Changed, with the date and the card or ADR that did it) or a
