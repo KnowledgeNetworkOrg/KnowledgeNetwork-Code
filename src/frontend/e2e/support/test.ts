@@ -8,7 +8,7 @@ import { test as base, expect, type Request } from '@playwright/test'
 import type { BoardConfig, ProjectBoard } from '../../src/api/board'
 import type { McpCallersView } from '../../src/api/mcpCallers'
 import type { RunEvent } from '../../src/api/runEvents'
-import type { JudgeSession, Run, StartRunRequest, StepWords } from '../../src/api/runs'
+import type { JudgeSession, Run, RunSpend, StartRunRequest, StepWords } from '../../src/api/runs'
 import type { SettingsView, ToolSettings } from '../../src/api/settings'
 import {
   NOW,
@@ -158,6 +158,20 @@ function usualReplies(app: App): Array<[method: string, path: RegExp, reply: (ca
       () => ({ body: streamOf(app.events), contentType: 'text/event-stream' }),
     ],
     ['GET', /^\/api\/runs\/[^/]+\/words$/, () => ({ json: [] satisfies StepWords[] })],
+    [
+      'GET',
+      /^\/api\/runs\/[^/]+\/spend$/,
+      () => ({
+        json: {
+          attempts: [],
+          sizeInDollars: null,
+          attemptsWithoutAFigure: 0,
+          durationMs: null,
+          turns: null,
+          usage: null,
+        } satisfies RunSpend,
+      }),
+    ],
     [
       'GET',
       /^\/api\/runs\/[^/]+\/judge-sessions$/,

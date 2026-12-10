@@ -18,15 +18,18 @@ import {
   OUTSIDE_CARD_TEXT,
   ownRunProfile,
   pausedRun,
+  progress,
   remoteRun,
   reviewedRun,
+  run,
   runDefaults,
   runProfileValues,
   runProfiles,
   twoReviewerRun,
+  workflow,
 } from './support/data'
 import { expect, test } from './support/test'
-import type { JudgeSession, PullRequestRun, Run } from '../src/api/runs'
+import type { JudgeSession, PullRequestRun, Run, RunSpend } from '../src/api/runs'
 
 const ENDING_SENTENCE =
   'The tests end here, and the check that did not pass is left and recorded on the pull request. The reviews come next.'
@@ -320,6 +323,98 @@ test('A round of two reviewers is one tab with two marks, and the switch keeps e
   await expect(second).toHaveAttribute('aria-pressed', 'false')
   await expect(dialog(page).locator('b').filter({ hasText: '0:10' })).toHaveCount(1)
   await expect(dialog(page).locator('b').filter({ hasText: '0:20' })).toHaveCount(0)
+})
+
+test('An opened run shows a finished agent step’s cost, turns and tokens, and the run’s total in its header, with what was not reported left out', async ({
+  page,
+  app,
+}) => {
+  const spend: RunSpend = {
+    attempts: [
+      {
+        stepId: 2,
+        attempt: 1,
+        outcome: 'Succeeded',
+        finishedAt: '2026-10-05T11:55:00Z',
+        model: 'sonnet',
+        durationMs: 4_321,
+        turns: 8,
+        sizeInDollars: 0.31,
+        usage: {
+          inputTokens: 12_400,
+          outputTokens: 3_100,
+          cacheReadTokens: null,
+          cacheWriteTokens: null,
+          reasoningTokens: null,
+          modelTime: null,
+        },
+      },
+      ...Array.from({ length: 5 }, (_, at) => ({
+        stepId: 10 + at,
+        attempt: 1,
+        outcome: 'Succeeded',
+        finishedAt: '2026-10-05T11:55:00Z',
+        model: null,
+        durationMs: null,
+        turns: null,
+        sizeInDollars: 0.01,
+        usage: null,
+      })),
+      ...Array.from({ length: 3 }, (_, at) => ({
+        stepId: 20 + at,
+        attempt: 1,
+        outcome: 'Succeeded',
+        finishedAt: '2026-10-05T11:55:00Z',
+        model: null,
+        durationMs: null,
+        turns: null,
+        sizeInDollars: null,
+        usage: null,
+      })),
+    ],
+    sizeInDollars: 0.28,
+    attemptsWithoutAFigure: 3,
+    durationMs: 4_321,
+    turns: 8,
+    usage: {
+      inputTokens: 1_200_000,
+      outputTokens: 85_000,
+      cacheReadTokens: null,
+      cacheWriteTokens: null,
+      reasoningTokens: null,
+      modelTime: null,
+    },
+  }
+
+  app.runs = [run('Working', progress(workflow(), 3, 'Running'))]
+  app.answer('GET', '/api/runs/run-1/spend', { json: spend })
+  await app.open()
+  await openPopup(page)
+
+  await dialog(page).getByRole('tab', { name: 'plan', exact: true }).click()
+
+  const facts = dialog(page).locator('[data-part="step-head"]').locator('..')
+
+  await expect(facts.locator('b').filter({ hasText: '$0.31' })).toHaveCount(1)
+  await expect(facts.locator('span').filter({ hasText: /^turns8$/ })).toHaveCount(1)
+  await expect(facts.locator('b').filter({ hasText: '12.4k in, 3.1k out' })).toHaveCount(1)
+
+  await expect(dialog(page).locator('span').filter({ hasText: /^\$0\.28step cost so far$/ })).toHaveCount(1)
+  await expect(dialog(page).locator('span').filter({ hasText: /^1\.2Mtokens in, 85k out$/ })).toHaveCount(1)
+  await expect(dialog(page).locator('b').filter({ hasText: '3 of 9' })).toHaveCount(1)
+  await expect(dialog(page)).toContainText(
+    "Each cost is the agent's own estimate at pay-as-you-go prices, not a bill. On a subscription it measures use, not spend.",
+  )
+
+  await dialog(page).getByRole('tab', { name: 'edit', exact: true }).click()
+
+  await expect(facts.locator('span').filter({ hasText: /^cost/ })).toHaveCount(0)
+
+  app.runs = [finishedRun()]
+  await page.clock.runFor(POLL_MS)
+
+  await expect(dialog(page).locator('span').filter({ hasText: /^\$0\.28step cost$/ })).toHaveCount(1)
+  await expect(dialog(page)).not.toContainText('step cost so far')
 })
 
 test('A card that has never run shows the steps start would run, none of them can be picked, and change… redraws who does them', async ({

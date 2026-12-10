@@ -11,6 +11,7 @@ import type { RunEvent } from '../api/runEvents'
 import {
   endedUnfinished,
   gateOf,
+  type AttemptSpend,
   type HeldFileAnswer,
   type PullRequestRun,
   type PullRequestRunStep,
@@ -23,6 +24,7 @@ import {
 } from '../api/runs'
 import { compactionName } from '../api/settings'
 import type { RunChoice } from '../hooks/useHeldStart'
+import { attemptFactsOf } from './spending'
 import { timesOf } from './stepRepeats'
 import {
   composedState,
@@ -207,8 +209,8 @@ export const clock = (seconds: number) => {
   return hours > 0 ? `${hours}:${String(minutes).padStart(2, '0')}:${rest}` : `${minutes}:${rest}`
 }
 
-/** What a step says about itself: who did it and with what, and how long it took. */
-export const factsOf = (run: Run, step: RunStep) => {
+/** What a step says about itself: who did it and with what, how long it took, and what it spent. */
+export const factsOf = (run: Run, step: RunStep, attempt?: AttemptSpend) => {
   const facts: Array<{ label: string; value: string }> = []
 
   if (step.performer === 'Agent') {
@@ -229,6 +231,8 @@ export const factsOf = (run: Run, step: RunStep) => {
   if (step.durationSeconds !== null) {
     facts.push({ label: 'time', value: clock(step.durationSeconds) })
   }
+
+  if (attempt !== undefined) facts.push(...attemptFactsOf(attempt))
 
   return facts
 }

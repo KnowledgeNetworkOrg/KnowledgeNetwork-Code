@@ -1,6 +1,7 @@
 import type { JudgeSession, Run } from '../api/runs'
 import { ago } from './howLongAgo'
 import { stopCountOf } from './reviewStops'
+import { dollarsWords } from './spending'
 
 /** One judge session's line, in parts the card joins with " · ". */
 export interface JudgeSessionLine {
@@ -90,5 +91,5 @@ export const judgeSessionLine = (session: JudgeSession, run: Run): JudgeSessionL
   moment: momentWords(session, run),
   step: stepWords(session, run),
   outcome: outcomeWords(session),
-  cost: session.sizeInDollars === null ? null : `$${session.sizeInDollars.toFixed(2)}`,
+  cost: dollarsWords(session.sizeInDollars),
 })

@@ -7,6 +7,7 @@ import {
   CardChip,
   CardComments,
   CardLink,
+  CardMeta,
   CardPopup,
   CardRunState,
   CardWhere,
@@ -46,6 +47,7 @@ import { anyChange, canStartWith, sentChoiceOf, useAgentChoice } from '../hooks/
 import { useIssueCard } from '../hooks/useIssueCard'
 import { useRunEvents } from '../hooks/useRunEvents'
 import { useJudgeSessions } from '../hooks/useJudgeSessions'
+import { useRunSpend } from '../hooks/useRunSpend'
 import { useRunWords } from '../hooks/useRunWords'
 import { useWorkflow } from '../hooks/useWorkflow'
 import type { SentChoice } from '../hooks/useHeldStart'
@@ -78,6 +80,13 @@ import {
   workingCopyReleased,
 } from './openedCardParts'
 import { defaultReviewPart, reviewPairAt, reviewPartOf, type ReviewRole } from './reviewStops'
+import {
+  attemptFactsOf,
+  attemptLine,
+  earlierAttemptsOf,
+  shownAttemptOf,
+  totalOf,
+} from './spending'
 
 const FOCUSABLE =
   'button:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])'
@@ -406,6 +415,17 @@ export function OpenedCard({
     keep: true,
   })
   const judgeSessions = useJudgeSessions(viewed, `${finished}:${attempts}`, hidden)
+  const spend = useRunSpend(viewed, `${finished}:${attempts}`)
+  const shownStep =
+    viewed !== undefined && shownPosition !== null ? viewed.steps[shownPosition] : undefined
+  const shownSpend = shownStep === undefined ? undefined : shownAttemptOf(spend, shownStep)
+  const earlierSpend = shownStep === undefined ? [] : earlierAttemptsOf(spend, shownStep)
+  const totalFacts = viewed === undefined ? [] : totalOf(spend, ended(viewed.state))
+  const showsFigures =
+    viewed !== undefined &&
+    ((shownSpend !== undefined && attemptFactsOf(shownSpend).length > 0) ||
+      earlierSpend.some((one) => attemptLine(one) !== null) ||
+      totalFacts.length > 0)
   const issue = useIssueCard(card.repository, card.number)
 
   const prStep = showingPr ? shownBlock.steps.find((one) => one.key === selected) : undefined
@@ -1015,6 +1035,7 @@ export function OpenedCard({
             </>
           ) : undefined
         }
+        meta={totalFacts.length > 0 ? <CardMeta facts={totalFacts} /> : undefined}
         runs={
           <RunPicker
             runs={[
@@ -1086,6 +1107,7 @@ export function OpenedCard({
             key={`${viewed.id}-${shownPosition}`}
             run={viewed}
             position={shownPosition}
+            spend={spend}
             events={events}
             words={words}
             wordsError={wordsError}
@@ -1106,6 +1128,13 @@ export function OpenedCard({
           <PrStepDetail step={prStep} review={shownBlock?.review} assumptions={shownBlock?.assumptions} />
         ) : (
           text
+        )}
+
+        {showsFigures && (
+          <p className="text-[12px] text-ink-3">
+            Each cost is the agent's own estimate at pay-as-you-go prices, not a bill. On a
+            subscription it measures use, not spend.
+          </p>
         )}
 
         {viewed !== undefined && <JudgeSessions run={viewed} sessions={judgeSessions} />}

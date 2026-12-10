@@ -247,6 +247,10 @@ describe('judgeSessionLine', () => {
     expect(judgeSessionLine(session({ sizeInDollars: 0.04 }), run).cost).toBe('$0.04')
   })
 
+  it('judgeSessionLine_CostUnderHalfACent_SaysLessThanACent', () => {
+    expect(judgeSessionLine(session({ sizeInDollars: 0.004 }), run).cost).toBe('<$0.01')
+  })
+
   it('judgeSessionLine_WithoutACost_ShowsNone', () => {
     expect(judgeSessionLine(session(), run).cost).toBeNull()
   })

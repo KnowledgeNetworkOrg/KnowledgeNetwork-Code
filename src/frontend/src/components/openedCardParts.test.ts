@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { Run, RunPauseConcern, RunStep } from '../api/runs'
+import type { AttemptSpend, Run, RunPauseConcern, RunStep } from '../api/runs'
 import { cardAnswerOf, cardChangedSince, factsOf, workingCopyReleased } from './openedCardParts'
 
 const review = (over: Partial<RunStep> = {}) =>
@@ -51,6 +51,44 @@ describe('factsOf', () => {
     expect(factsOf(run, review({ compactAt: null }))).not.toContainEqual(
       expect.objectContaining({ label: 'compact at' }),
     )
+  })
+
+  it('factsOf_AgentStepWithSpending_PutsCostTurnsAndTokensAfterTime', () => {
+    const attempt: AttemptSpend = {
+      stepId: 1,
+      attempt: 1,
+      outcome: 'Succeeded',
+      finishedAt: '2026-10-20T11:01:00Z',
+      model: 'opus',
+      durationMs: 90_000,
+      turns: 8,
+      sizeInDollars: 0.31,
+      usage: {
+        inputTokens: 12_400,
+        outputTokens: 3_100,
+        cacheReadTokens: null,
+        cacheWriteTokens: null,
+        reasoningTokens: null,
+        modelTime: null,
+      },
+    }
+
+    expect(factsOf(run, review({ durationSeconds: 90 }), attempt)).toEqual([
+      { label: 'agent', value: 'claude' },
+      { label: 'model', value: 'opus' },
+      { label: 'time', value: '1:30' },
+      { label: 'cost', value: '$0.31' },
+      { label: 'turns', value: '8' },
+      { label: 'tokens', value: '12.4k in, 3.1k out' },
+    ])
+  })
+
+  it('factsOf_StepWithNoAttempt_AddsNoCostFact', () => {
+    expect(factsOf(run, review({ durationSeconds: 90 }))).toEqual([
+      { label: 'agent', value: 'claude' },
+      { label: 'model', value: 'opus' },
+      { label: 'time', value: '1:30' },
+    ])
   })
 })
 

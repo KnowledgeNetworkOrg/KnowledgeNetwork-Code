@@ -556,6 +556,38 @@ export interface JudgeSession {
 export const fetchJudgeSessions = (id: string, signal?: AbortSignal) =>
   request<JudgeSession[]>(`/api/runs/${id}/judge-sessions`, { signal })
 
+/** What one agent step attempt spent, as the run's spend address serves it. */
+export interface AttemptSpend {
+  /** The `id` of the step this attempt belongs to. */
+  stepId: number
+  attempt: number
+  outcome: string
+  finishedAt: string
+  model: string | null
+  /** Null when the row holds none, never zero. */
+  durationMs: number | null
+  /** Null when the row holds none, never zero. */
+  turns: number | null
+  sizeInDollars: number | null
+  usage: AgentUsage | null
+}
+
+/** What a run's attempts spent, and their totals. */
+export interface RunSpend {
+  attempts: AttemptSpend[]
+  /** Null when no attempt has a figure, rather than zero. */
+  sizeInDollars: number | null
+  /** Rows with no dollar figure, so the page can say "3 of 9". */
+  attemptsWithoutAFigure: number
+  durationMs: number | null
+  turns: number | null
+  usage: AgentUsage | null
+}
+
+/** The run's stored spend, one row per attempt, and its totals. */
+export const fetchRunSpend = (id: string, signal?: AbortSignal) =>
+  request<RunSpend>(`/api/runs/${id}/spend`, { signal })
+
 /**
  * Answers a run waiting at a person's step, and lets it carry on.
  *

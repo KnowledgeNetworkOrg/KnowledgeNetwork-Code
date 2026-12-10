@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { CARD_DROP_REASONS, StepDetail } from '../ds/components'
 import type { RunEvent } from '../api/runEvents'
 import { messageOf } from '../api/http'
-import { answerRun, type Run, type StepWords } from '../api/runs'
+import { answerRun, type Run, type RunSpend, type StepWords } from '../api/runs'
 import {
   cardAnswerOf,
   cardChangedSince,
@@ -14,6 +14,7 @@ import {
   troubleOf,
 } from './openedCardParts'
 import { reviewPairAt, stopCountOf, type ReviewRole } from './reviewStops'
+import { attemptLine, earlierAttemptsOf, shownAttemptOf } from './spending'
 
 const LABEL = 'text-[10.5px] font-semibold tracking-wide text-ink-3 uppercase'
 
@@ -71,6 +72,7 @@ const WORDS_LABEL: Partial<Record<string, string>> = {
 export function StepStop({
   run,
   position,
+  spend,
   events,
   words,
   wordsError,
@@ -85,6 +87,8 @@ export function StepStop({
 }: {
   run: Run
   position: number
+  /** The run's stored spend, for the shown attempt and its earlier ones. */
+  spend: RunSpend | null
   /** The run's events, all of them: this stop takes its own by position. */
   events: RunEvent[]
   /** The run's words, or null while they are being read. */
@@ -110,6 +114,11 @@ export function StepStop({
   const state = stopState(run, position)
   const chip = chipOf(state)
   const own = events.filter((event) => event.position === position)
+  const attempt = shownAttemptOf(spend, step)
+  const earlier = earlierAttemptsOf(spend, step).flatMap((one) => {
+    const line = attemptLine(one)
+    return line === null ? [] : [{ attempt: one.attempt, line }]
+  })
 
   // The answer the server turned down, with its sentence. The answer box says "Sent" for good once
   // it has been pressed, so a refusal needs a new, empty box; the words are kept beside it to copy.
@@ -206,7 +215,7 @@ export function StepStop({
         state={chip.state}
         label={chip.label}
         round={stopCountOf(run, position)}
-        facts={factsOf(run, step)}
+        facts={factsOf(run, step, attempt)}
         switcher={switcher}
         now={
           state === 'running' && step.detail ? { sentence: step.detail } : undefined
@@ -243,6 +252,16 @@ export function StepStop({
         }
         events={eventsOf(step, own)}
       >
+        {earlier.length > 0 && (
+          <div className="flex flex-col gap-1">
+            {earlier.map(({ attempt: n, line }) => (
+              <p key={n} className="text-[12px] text-ink-3">
+                {line}
+              </p>
+            ))}
+          </div>
+        )}
+
         {sentence && <p className="text-[13px] leading-relaxed text-ink-2">{sentence}</p>}
 
         {state === 'paused' && (
