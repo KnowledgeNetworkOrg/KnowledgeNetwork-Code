@@ -1130,9 +1130,14 @@ public sealed class AgentStepRunner(
                 Session = watched.SessionId,
                 Attempt = step.Attempt,
                 Held = held,
+                Spending = SpendingOf(watched),
             },
             cancellationToken);
     }
+
+    /// <summary>What a watched attempt spent, as its commit's trailers record it.</summary>
+    internal static StepSpending SpendingOf(WatchedAgent watched) =>
+        new(watched.SizeInDollars, watched.Duration, watched.Turns, watched.Usage);
 
     /// <summary>
     /// Commits whatever a Review or a Check left in the working copy besides its record and words,

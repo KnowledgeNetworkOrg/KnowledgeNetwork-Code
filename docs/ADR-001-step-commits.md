@@ -146,6 +146,9 @@ Proposed, not settled. An example of what the landing code would write:
 `Outcome`. The code's list is `src/backend/KnowledgeNetworkCode.Orchestration/Runs/StepTrailers.cs`.)*
 *(Narrowed 2026-10-13 by ADR-010's addendum on locked files: a step whose commit changed locked
 files adds one `Held` trailer per file, before `Outcome`.)*
+*(Changed 2026-12-09 by ADR-011 §6: a step commit now carries up to twenty trailers, plus one
+`Held` per locked file; the code's list is
+`src/backend/KnowledgeNetworkCode.Orchestration/Runs/BranchRecord/StepTrailers.cs`.)*
 
 ```
 Add board write-back for card #42
@@ -185,6 +188,13 @@ and `Cause`, what caused the attempt: `card`, `person` for a resume, `retry` res
 gains the word `stopped`, for a step a person ended on purpose.
 *(Superseded 2026-09-15 by ADR-003's addendum of that date: the word is `cancelled`, not `stopped`;
 `interrupted` joined it by #74. Marked 2026-10-13.)*
+
+**Added 2026-10-07 by `ADR-011-a-runs-lasting-record-is-its-pull-request.md` §6:** eight more
+trailers, written by the tool on an agent step's commit, between the `Held` trailers and `Outcome`:
+`Cost-Usd`, `Duration`, `Turns`, `Input-Tokens`, `Output-Tokens`, `Cache-Read-Tokens`,
+`Cache-Write-Tokens` and `Reasoning-Tokens`. A figure the agent did not report is left out, never
+written as zero. `Cost-Usd` is the agent's own estimate at pay-as-you-go prices, not a bill
+(epic #438).
 
 **Trailers are not free-form.** Git only recognises a trailer block if it is the last
 paragraph and every line in it parses. A stray blank line, or a body paragraph that

@@ -49,6 +49,7 @@ public static class StepTrailers
     /// <param name="attempt">Left out for a commit that is no attempt's record: a person's answer.</param>
     /// <param name="cause">From <see cref="CauseOf"/>.</param>
     /// <param name="held">The locked files the commit changed, one trailer each (ADR-010, addendum of 2026-10-13).</param>
+    /// <param name="spending">What the attempt spent, or null when this commit is no attempt's report of one.</param>
     public static IReadOnlyList<KeyValuePair<string, string>> For(
         Run run,
         string step,
@@ -60,7 +61,8 @@ public static class StepTrailers
         string? sessionId = null,
         int? attempt = null,
         string? cause = null,
-        IReadOnlyList<string>? held = null)
+        IReadOnlyList<string>? held = null,
+        StepSpending? spending = null)
     {
         var trailers = Opening(run, step, id, position, stepBase);
 
@@ -83,6 +85,11 @@ public static class StepTrailers
         foreach (var path in held ?? [])
         {
             trailers.Add(new KeyValuePair<string, string>(LockedFilesGuard.Trailer, path));
+        }
+
+        if (spending is { } report)
+        {
+            trailers.AddRange(SpendingTrailers(report));
         }
 
         // "needs-input" is the third value ADR-001 reserves. The person's step is deliberately not
@@ -177,6 +184,46 @@ public static class StepTrailers
         if (cause is { Length: > 0 })
         {
             yield return new("Cause", cause);
+        }
+    }
+
+    /// <summary>
+    /// The spending trailers, in order, leaving out every figure the agent did not report: a
+    /// dollar amount or token count it never gave is absent, never zero.
+    /// </summary>
+    private static IEnumerable<KeyValuePair<string, string>> SpendingTrailers(StepSpending spending)
+    {
+        if (spending.SizeInDollars is { } dollars)
+        {
+            yield return new("Cost-Usd", dollars.ToString("0.0000", CultureInfo.InvariantCulture));
+        }
+
+        if (spending.Duration > TimeSpan.Zero)
+        {
+            yield return new("Duration", spending.Duration.TotalSeconds.ToString("0.0", CultureInfo.InvariantCulture));
+        }
+
+        if (spending.Turns > 0)
+        {
+            yield return new("Turns", spending.Turns.ToString(CultureInfo.InvariantCulture));
+        }
+
+        if (spending.Usage is { } usage)
+        {
+            foreach (var (key, count) in new (string Key, long? Count)[]
+            {
+                ("Input-Tokens", usage.InputTokens),
+                ("Output-Tokens", usage.OutputTokens),
+                ("Cache-Read-Tokens", usage.CacheReadTokens),
+                ("Cache-Write-Tokens", usage.CacheWriteTokens),
+                ("Reasoning-Tokens", usage.ReasoningTokens),
+            })
+            {
+                if (count is { } value)
+                {
+                    yield return new(key, value.ToString(CultureInfo.InvariantCulture));
+                }
+            }
         }
     }
 

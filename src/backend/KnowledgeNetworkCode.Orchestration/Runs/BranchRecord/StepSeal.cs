@@ -102,7 +102,8 @@ public sealed class StepSeal(
                 request.Session,
                 request.Attempt,
                 request.Attempt is { } attempt ? StepTrailers.CauseOf(attempt) : null,
-                request.Held),
+                request.Held,
+                request.Spending),
         };
     }
 }
@@ -148,4 +149,7 @@ public sealed record StepSealRequest
     public int? Attempt { get; init; }
 
     public IReadOnlyList<string> Held { get; init; } = [];
+
+    /// <summary>What the attempt spent, or null for a commit that reports none.</summary>
+    public StepSpending? Spending { get; init; }
 }
