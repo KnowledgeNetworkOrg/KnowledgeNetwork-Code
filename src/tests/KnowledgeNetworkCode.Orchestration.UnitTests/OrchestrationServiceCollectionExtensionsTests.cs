@@ -69,6 +69,18 @@ public sealed class OrchestrationServiceCollectionExtensionsTests
     }
 
     [Fact]
+    public void AddOrchestration_Always_OffersTheRunReadCommandsInTheCatalogue()
+    {
+        using var built = new ConfiguredListedBoards(null);
+        var names = built.Get<CommandCatalogue>().Commands.Select(command => command.Name).ToList();
+
+        names.ShouldContain("how_are_the_runs_going");
+        names.ShouldContain("how_is_this_run_going");
+        names.ShouldContain("what_is_waiting_on_the_person");
+        names.ShouldContain("what_did_the_reviewers_find");
+    }
+
+    [Fact]
     public async Task AddOrchestration_Always_RegistersTheMcpServerOverTheCatalogue()
     {
         using var built = new ConfiguredListedBoards(null);
