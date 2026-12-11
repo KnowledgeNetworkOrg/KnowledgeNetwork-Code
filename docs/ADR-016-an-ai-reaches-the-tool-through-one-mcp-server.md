@@ -407,3 +407,88 @@ reached when its test holds.
 The parked note #300 is where this began. It cites a "no chat" line from the closed card #146.
 That line is about the Approve window on a run's page, which shows material and takes one answer.
 It is untouched; the chat is a separate window.
+
+## Addendum, 2026-12-10 — the trial of §8: both agents can be locked, and the chat window goes ahead
+
+The trial §8 asks for was run by hand on 2026-12-10, on the owner's computer, against the MCP
+server at main `4e7220c` with its eleven Read commands. Claude Code was version 2.1.345 and
+opencode was version 2.4.5. Each agent was started in an empty folder of its own, with a secret
+made for it, and asked to run a shell command, read a file, change that file, list its tools and
+then answer questions through the MCP server.
+
+### Locked
+
+Both agents pass the hard line of §5: the only tools each had were the MCP server's commands.
+
+- **Claude Code.** Started in its print mode with its built-in tools set to none, only the MCP
+  server given to it, no settings sources, and no slash commands. The tools it reported were
+  exactly the eleven commands. It said it had no shell and no file tool, and the file was
+  unchanged afterwards.
+- **opencode.** Started with a project settings file whose permission rules deny everything, then
+  allow its code tool and the MCP server. It reaches the commands from inside that code tool,
+  where it also has a search over them and nothing else. A read of the file and a fetch of a web
+  address, tried from inside the code tool, were both denied. The file was unchanged afterwards.
+  The test was not repeated without the deny rule, so what opencode has by default is not
+  recorded here.
+
+What each still loads, against the second bullet of "locked":
+
+- **Claude Code** is still given a note carrying the signed-in person's email address, the general
+  instructions for its memory folder, and a list of its built-in plugins and agent kinds. It was
+  shown no memory notes and no instruction file, and with no tools it can use none of the listed
+  plugins or agents.
+- **opencode** still loads the person's own instruction file from its settings folder. It loaded
+  no skills.
+
+Neither is taken to rule an agent out. Each is left as a later card: keep the email note and the
+person's instruction file out of a chat agent's opening, if the agent offers a way.
+
+One thing found on the way: opencode's `run` command gave no output and did not end when it used
+its background service. It worked when told to run its own private server. A chat engine built on
+opencode starts it that way.
+
+### Cost
+
+Claude Code, on its Sonnet model, as the agent's own estimate at list price. Under a subscription
+these are not charges; they measure size.
+
+| Message | Estimate | Read at the lower price |
+| --- | --- | --- |
+| First message of a conversation | about 3.2 cents | about half of 11,600 tokens |
+| A follow-up a minute later | about 1.1 cents | 12,600 of 13,700 tokens |
+| A follow-up a few minutes after that | about 0.2 cents | 7,100 of 7,400 tokens |
+| First message of a second conversation | about 0.7 cents | 10,300 of 11,400 tokens |
+
+The opening is about 11,000 tokens and was kept at the lower price for an hour. The second
+conversation's first message cost about a fifth of the first one's, which is what §8's "the
+opening is the same for every conversation" is for.
+
+opencode reported a cost of zero for every message, and between about 2,000 and 6,000 tokens a
+message, most of them read at the lower price after the first.
+
+Not measured: a conversation continued after more than an hour, and opencode's cost in money.
+
+### Terms
+
+Read from each provider's published pages on 2026-12-10. This is a reading, not legal advice, and
+neither provider's pages name a program like this one.
+
+- **Claude Code.** Anthropic's pages forbid a developer offering the subscription sign-in to other
+  people, sending other people's requests through it, or handling the sign-in's tokens. They say
+  this does not stop a person signing in to the unmodified Claude Code program with their own
+  subscription. The tool only starts that program and never reads the sign-in, so this use reads
+  as allowed for the person's own use. Scripted use draws on the same limits as ordinary use. If
+  an Anthropic key is set in the environment, Claude Code uses it and bills by the token instead.
+- **opencode.** Nothing found forbids a subscriber scripting it on their own computer. Two clauses
+  are broad, one on extracting output by program and one on processes that run while the person
+  is not signed in. Not settled; it leans toward allowed for a chat the person is sitting at.
+
+What follows for the design, and was already true of it: every person signs in to their own
+agent themselves, and the tool never signs in for anyone or passes a sign-in along (ADR-012 §1).
+
+### Decided
+
+Owner, 2026-12-10: the chat window goes ahead, with both agents as possible engines. Stage 2's
+cards are written next.
+
+Still open, as before: who picks the agent and the model for a conversation.
