@@ -196,6 +196,7 @@ public static class OrchestrationServiceCollectionExtensions
 
         // Which boards the settings list, asked of by everything that reads the board or writes to it.
         services.AddSingleton<ListedBoards>();
+        services.AddSingleton<BoardReader>();
 
         // The card's project board, found once and kept, for the reporter and the run start.
         services.AddSingleton<CardBoards>();
@@ -237,6 +238,7 @@ public static class OrchestrationServiceCollectionExtensions
         services.AddSingleton<ICommand, WhatDidTheJudgeReport>();
         services.AddSingleton<ReadableRepositories>();
         services.AddSingleton<ICommand, WhatDoesThisCardSay>();
+        services.AddSingleton<ICommand, HowIsTheBoardGoing>();
         services.AddSingleton<HeldResults>();
         services.AddSingleton<ICommand, MoreOfAHeldResult>();
         services.AddSingleton<CommandCatalogue>();

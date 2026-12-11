@@ -250,6 +250,37 @@ public sealed class BoardControllerTests
     }
 
     [Fact]
+    public async Task Get_BoardNotFound_Returns404WithItsSentence()
+    {
+        var client = Substitute.For<IGitHubBoardClient>();
+        client.GetBoardAsync("acme", 1, Arg.Any<CancellationToken>())
+            .ThrowsAsync(new ProjectBoardNotFoundException("no such project"));
+        var controller = Controller(client);
+
+        var result = await controller.Get(null, CancellationToken.None);
+
+        var answer = result.Result.ShouldBeOfType<NotFoundObjectResult>();
+
+        answer.Value!.GetType().GetProperty("error")!.GetValue(answer.Value).ShouldBe("no such project");
+    }
+
+    [Fact]
+    public async Task Get_GitHubFails_Returns502WithItsSentence()
+    {
+        var client = Substitute.For<IGitHubBoardClient>();
+        client.GetBoardAsync("acme", 1, Arg.Any<CancellationToken>())
+            .ThrowsAsync(new GitHubCliException("no access"));
+        var controller = Controller(client);
+
+        var result = await controller.Get(null, CancellationToken.None);
+
+        var answer = result.Result.ShouldBeOfType<ObjectResult>();
+
+        answer.StatusCode.ShouldBe(502);
+        answer.Value!.GetType().GetProperty("error")!.GetValue(answer.Value).ShouldBe("no access");
+    }
+
+    [Fact]
     public async Task GetProjects_ARefusingProject_StillAsksForItsOwner()
     {
         var client = Substitute.For<IGitHubBoardClient>();
@@ -394,5 +425,6 @@ public sealed class BoardControllerTests
             Substitute.For<IPullRequestRunReader>(),
             remote ?? Substitute.For<IRemoteRunReader>(),
             boards,
+            new BoardReader(client, boards),
             NullLogger<BoardController>.Instance);
 }

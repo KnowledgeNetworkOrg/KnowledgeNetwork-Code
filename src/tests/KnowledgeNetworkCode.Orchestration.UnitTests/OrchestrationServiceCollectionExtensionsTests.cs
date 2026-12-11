@@ -97,6 +97,7 @@ public sealed class OrchestrationServiceCollectionExtensionsTests
         names.ShouldContain("what_did_the_reviewers_find");
         names.ShouldContain("which_files_did_this_run_change");
         names.ShouldContain("what_does_this_card_say");
+        names.ShouldContain("how_is_the_board_going");
     }
 
     [Fact]

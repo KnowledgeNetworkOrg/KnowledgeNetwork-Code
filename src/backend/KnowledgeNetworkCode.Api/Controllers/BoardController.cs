@@ -24,6 +24,7 @@ public class BoardController(
     IPullRequestRunReader pullRequestRuns,
     IRemoteRunReader remoteRuns,
     ListedBoards boards,
+    BoardReader boardReader,
     ILogger<BoardController> logger) : ControllerBase
 {
     /// <summary>The project board, as columns of cards: the first listed board unless a project is named.</summary>
@@ -37,27 +38,11 @@ public class BoardController(
     {
         try
         {
-            var first = boards.First.Board;
-
-            var location = string.IsNullOrWhiteSpace(project)
-                ? new ProjectLocation(first.Owner, first.ProjectNumber)
+            ProjectLocation? location = string.IsNullOrWhiteSpace(project)
+                ? null
                 : await boardClient.ResolveProjectAsync(project, cancellationToken);
 
-            var drawn = await boardClient.GetBoardAsync(location.Owner, location.Number, cancellationToken);
-
-            // Only a listed board's cards offer a run: the column mapping a run moves its card by
-            // belongs to a listed board. A board whose project's picked branch is missing is not
-            // configured either, and carries the sentence why, even when it is also the shipped
-            // board that stands in while no project gives one.
-            var refusal = boards.RefusalFor(location.Owner, location.Number);
-
-            return Ok(drawn with
-            {
-                Owner = location.Owner,
-                Number = location.Number,
-                Configured = refusal is null && boards.Find(location.Owner, location.Number) is not null,
-                SettingsRefusal = refusal,
-            });
+            return Ok(await boardReader.ReadAsync(location, cancellationToken));
         }
         catch (ProjectBoardNotFoundException ex)
         {
