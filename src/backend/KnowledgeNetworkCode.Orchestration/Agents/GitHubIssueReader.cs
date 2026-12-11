@@ -30,7 +30,16 @@ public sealed record IssueCardDetail(
     string Author,
     DateTimeOffset CreatedAt,
     int CommentCount,
-    IReadOnlyList<IssueCardComment> Comments);
+    IReadOnlyList<IssueCardComment> Comments)
+{
+    public string Title { get; init; } = "";
+
+    public string State { get; init; } = "";
+
+    public string Url { get; init; } = "";
+
+    public IReadOnlyList<string> Labels { get; init; } = [];
+}
 
 /// <summary>
 /// Reads the text of an issue.
@@ -39,7 +48,7 @@ public sealed record IssueCardDetail(
 /// Separate from the board client on purpose. The board draws cards, and drawing a card never
 /// needed the issue body or its comments, so the board query does not ask for them — fetching
 /// bodies for a hundred cards to display none of them would be waste. This asks for one issue,
-/// when a run is about to be pointed at it or a person opens its card.
+/// when a run is about to be pointed at it, a person opens its card, or an AI asks for it.
 /// </remarks>
 public interface IGitHubIssueReader
 {
@@ -49,7 +58,8 @@ public interface IGitHubIssueReader
         int number,
         CancellationToken cancellationToken = default);
 
-    /// <summary>The issue's text and the facts beside it, for a person opening its card.</summary>
+    /// <summary>The issue's text and the facts beside it, for a person opening its card or an AI
+    /// asking for it.</summary>
     /// <exception cref="GitHubCliException">
     /// GitHub could not be asked, has no such issue, or answered with something unreadable: the
     /// person is told why, where a run would carry on without the text.
@@ -63,15 +73,20 @@ public interface IGitHubIssueReader
 public sealed class GitHubIssueReader(IGhCliRunner gh, ILogger<GitHubIssueReader> logger)
     : IGitHubIssueReader
 {
-    /// <summary>The card's text and its newest comments, for a person opening its card. Asked as
-    /// <c>issueOrPullRequest</c> because a board card can be either. <c>last</c>, not <c>first</c>:
-    /// with <c>first</c> a long thread's OLDEST comments would be the ones fetched, and shown as the
-    /// latest three.</summary>
+    /// <summary>The card's text, its facts and its newest comments, for a person opening its card
+    /// or an AI asking for it.
+    /// Asked as <c>issueOrPullRequest</c> because a board card can be either. <c>last</c>, not
+    /// <c>first</c>: with <c>first</c> a long thread's OLDEST comments would be the ones fetched,
+    /// and shown as the latest three.</summary>
     private const string CardQuery = """
         query($owner: String!, $name: String!, $number: Int!) {
           repository(owner: $owner, name: $name) {
             issueOrPullRequest(number: $number) {
               ... on Issue {
+                title
+                state
+                url
+                labels(first: 20) { nodes { name } }
                 body
                 author { login }
                 createdAt
@@ -81,6 +96,10 @@ public sealed class GitHubIssueReader(IGhCliRunner gh, ILogger<GitHubIssueReader
                 }
               }
               ... on PullRequest {
+                title
+                state
+                url
+                labels(first: 20) { nodes { name } }
                 body
                 author { login }
                 createdAt
@@ -310,7 +329,13 @@ public sealed class GitHubIssueReader(IGhCliRunner gh, ILogger<GitHubIssueReader
                 Author(card),
                 card.GetProperty("createdAt").GetDateTimeOffset(),
                 CardCommentCount(card),
-                CardComments(card));
+                CardComments(card))
+            {
+                Title = Text(card, "title"),
+                State = Text(card, "state"),
+                Url = Text(card, "url"),
+                Labels = CardLabels(card),
+            };
         }
         catch (Exception ex) when (ex is JsonException or KeyNotFoundException or InvalidOperationException or FormatException)
         {
@@ -349,6 +374,30 @@ public sealed class GitHubIssueReader(IGhCliRunner gh, ILogger<GitHubIssueReader
                     : null,
                 node.GetProperty("createdAt").GetDateTimeOffset(),
                 node.GetProperty("body").GetString() ?? "")),
+        ];
+    }
+
+    private static string Text(JsonElement root, string name) =>
+        root.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String
+            ? value.GetString() ?? ""
+            : "";
+
+    private static IReadOnlyList<string> CardLabels(JsonElement issue)
+    {
+        if (!issue.TryGetProperty("labels", out var labels)
+            || labels.ValueKind != JsonValueKind.Object
+            || !labels.TryGetProperty("nodes", out var nodes)
+            || nodes.ValueKind != JsonValueKind.Array)
+        {
+            return [];
+        }
+
+        return
+        [
+            .. nodes.EnumerateArray()
+                .Where(node => node.ValueKind == JsonValueKind.Object)
+                .Select(node => Text(node, "name"))
+                .Where(name => name.Length > 0),
         ];
     }
 

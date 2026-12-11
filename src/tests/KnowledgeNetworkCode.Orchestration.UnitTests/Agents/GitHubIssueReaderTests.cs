@@ -62,6 +62,61 @@ public sealed class GitHubIssueReaderTests
     }
 
     [Fact]
+    public async Task ReadCardAsync_Always_AsksForTitleStateLinkAndLabelNames()
+    {
+        var gh = new PretendGh(
+            """{"data":{"repository":{"issueOrPullRequest":{"body":"x","createdAt":"2026-10-05T09:00:00Z"}}}}""");
+
+        await Reader(gh).ReadCardAsync("someone/some-repo", 262);
+
+        gh.Args[9].ShouldContain("title", Case.Sensitive);
+        gh.Args[9].ShouldContain("state", Case.Sensitive);
+        gh.Args[9].ShouldContain("url", Case.Sensitive);
+        gh.Args[9].ShouldContain("labels(first: 20)", Case.Sensitive);
+        gh.Args[9].ShouldContain("... on Issue", Case.Sensitive);
+        gh.Args[9].ShouldContain("... on PullRequest", Case.Sensitive);
+    }
+
+    [Fact]
+    public async Task ReadCardAsync_CardWithTitleStateLinkAndLabels_ReadsThem()
+    {
+        var gh = new PretendGh(
+            """
+            {"data":{"repository":{"issueOrPullRequest":{
+              "body":"x",
+              "author":{"login":"cookc"},
+              "createdAt":"2026-10-05T09:00:00Z",
+              "title":"The agent steps",
+              "state":"MERGED",
+              "url":"https://github.com/someone/some-repo/pull/262",
+              "labels":{"nodes":[{"name":"bug"},{"name":"help wanted"},{}]}
+            }}}}
+            """);
+
+        var card = await Reader(gh).ReadCardAsync("someone/some-repo", 262);
+
+        card.Title.ShouldBe("The agent steps");
+        card.State.ShouldBe("MERGED");
+        card.Url.ShouldBe("https://github.com/someone/some-repo/pull/262");
+        card.Labels.ShouldBe(["bug", "help wanted"]);
+    }
+
+    [Fact]
+    public async Task ReadCardAsync_CardWithoutTitleStateLinkOrLabels_ReadsThemEmpty()
+    {
+        // The reader's existing answers carry none of these, so any missing member must read as
+        // empty rather than throw.
+        var card = await Reader(new PretendGh(
+                """{"data":{"repository":{"issueOrPullRequest":{"body":"x","author":{"login":"cookc"},"createdAt":"2026-10-05T09:00:00Z"}}}}"""))
+            .ReadCardAsync("someone/some-repo", 262);
+
+        card.Title.ShouldBe("");
+        card.State.ShouldBe("");
+        card.Url.ShouldBe("");
+        card.Labels.ShouldBeEmpty();
+    }
+
+    [Fact]
     public async Task ReadCardAsync_PullRequestCard_ReadsItsTextAndComments()
     {
         // A board card can be a pull request, and it opens in the same popup. GitHub has no Issue
