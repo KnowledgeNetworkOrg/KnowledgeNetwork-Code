@@ -288,6 +288,304 @@ public sealed class McpServerTests
             .ShouldContain("more_of_a_held_result");
     }
 
+    [Fact]
+    public async Task AnswerAsync_ChatKeyOpen_AnswersToolsList()
+    {
+        using var folder = new TempFolder();
+        var callers = Callers(folder);
+        var chatKeys = new ChatKeys();
+
+        using var key = chatKeys.Open("one", "card", _ => { });
+        var server = Server(callers, chatKeys: chatKeys).Server;
+
+        var reply = await server.AnswerAsync(
+            $"Bearer {key.Secret}", ToolsList(), CancellationToken.None);
+
+        reply.Status.ShouldBe(200);
+        Tools(reply).Select(tool => tool!["name"]!.GetValue<string>()).ShouldContain("echo");
+    }
+
+    [Fact]
+    public async Task AnswerAsync_ChatKeyDropped_Answers401()
+    {
+        using var folder = new TempFolder();
+        var callers = Callers(folder);
+        var chatKeys = new ChatKeys();
+        var key = chatKeys.Open("one", "card", _ => { });
+        var server = Server(callers, chatKeys: chatKeys).Server;
+
+        key.Dispose();
+
+        var reply = await server.AnswerAsync(
+            $"Bearer {key.Secret}", ToolsList(), CancellationToken.None);
+
+        reply.Status.ShouldBe(401);
+        reply.Body.ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task AnswerAsync_ChatKeyOpen_GivesTheCommandAChatCaller()
+    {
+        using var folder = new TempFolder();
+        var callers = Callers(folder);
+        var chatKeys = new ChatKeys();
+
+        using var key = chatKeys.Open("one", "board", _ => { });
+        var (server, echo) = Server(callers, chatKeys: chatKeys);
+
+        await server.AnswerAsync(
+            $"Bearer {key.Secret}",
+            ToolsCall("echo", """{"text":"hello"}"""),
+            CancellationToken.None);
+
+        echo.LastCall.ShouldNotBeNull();
+        echo.LastCall.Caller.Id.ShouldBe("chat-one");
+        echo.LastCall.Caller.Kind.ShouldBe(CallerKind.Chat);
+        echo.LastCall.Caller.ChatPlaceKind.ShouldBe("board");
+    }
+
+    [Fact]
+    public async Task AnswerAsync_ChatKeyOpen_RecordsAnAnsweredCall()
+    {
+        using var folder = new TempFolder();
+        var callers = Callers(folder);
+        var chatKeys = new ChatKeys();
+        var recorded = new List<McpCallMade>();
+
+        using var key = chatKeys.Open("one", "card", recorded.Add);
+        var server = Server(callers, chatKeys: chatKeys).Server;
+
+        await server.AnswerAsync(
+            $"Bearer {key.Secret}",
+            ToolsCall("echo", """{"text":"hello"}"""),
+            CancellationToken.None);
+
+        recorded.ShouldBe([new McpCallMade("echo", Refused: false)]);
+    }
+
+    [Fact]
+    public async Task AnswerAsync_ChatKeyOpenAndCommandUnknown_RecordsARefusedCall()
+    {
+        using var folder = new TempFolder();
+        var callers = Callers(folder);
+        var chatKeys = new ChatKeys();
+        var recorded = new List<McpCallMade>();
+
+        using var key = chatKeys.Open("one", "card", recorded.Add);
+        var server = Server(callers, chatKeys: chatKeys).Server;
+
+        await server.AnswerAsync(
+            $"Bearer {key.Secret}", ToolsCall("missing", """{"x":1}"""), CancellationToken.None);
+
+        recorded.ShouldBe([new McpCallMade("(unknown command)", Refused: true)]);
+    }
+
+    [Fact]
+    public async Task AnswerAsync_ChatKeyOpenAndInputsWrong_RecordsARefusedCall()
+    {
+        using var folder = new TempFolder();
+        var callers = Callers(folder);
+        var chatKeys = new ChatKeys();
+        var recorded = new List<McpCallMade>();
+
+        using var key = chatKeys.Open("one", "card", recorded.Add);
+        var server = Server(callers, chatKeys: chatKeys).Server;
+
+        await server.AnswerAsync(
+            $"Bearer {key.Secret}", ToolsCall("echo", "{}"), CancellationToken.None);
+
+        recorded.ShouldBe([new McpCallMade("echo", Refused: true)]);
+    }
+
+    [Fact]
+    public async Task AnswerAsync_ChatKeyOpenAndCommandFails_RecordsARefusedCall()
+    {
+        using var folder = new TempFolder();
+        var callers = Callers(folder);
+        var chatKeys = new ChatKeys();
+        var recorded = new List<McpCallMade>();
+
+        using var key = chatKeys.Open("one", "card", recorded.Add);
+        var server = Server(callers, chatKeys: chatKeys).Server;
+
+        await server.AnswerAsync(
+            $"Bearer {key.Secret}", ToolsCall("goes_wrong", "{}"), CancellationToken.None);
+
+        recorded.ShouldBe([new McpCallMade("goes_wrong", Refused: true)]);
+    }
+
+    [Fact]
+    public async Task AnswerAsync_ChatKeyOpen_RecordsCallsInTheOrderTheyWereAnswered()
+    {
+        using var folder = new TempFolder();
+        var callers = Callers(folder);
+        var chatKeys = new ChatKeys();
+        var recorded = new List<McpCallMade>();
+
+        using var key = chatKeys.Open("one", "card", recorded.Add);
+        var server = Server(callers, chatKeys: chatKeys).Server;
+
+        await server.AnswerAsync(
+            $"Bearer {key.Secret}",
+            ToolsCall("echo", """{"text":"hello"}"""),
+            CancellationToken.None);
+        await server.AnswerAsync(
+            $"Bearer {key.Secret}", ToolsCall("missing", "{}"), CancellationToken.None);
+        await server.AnswerAsync(
+            $"Bearer {key.Secret}", ToolsCall("goes_wrong", "{}"), CancellationToken.None);
+
+        recorded.ShouldBe(
+        [
+            new McpCallMade("echo", Refused: false),
+            new McpCallMade("(unknown command)", Refused: true),
+            new McpCallMade("goes_wrong", Refused: true),
+        ]);
+    }
+
+    [Fact]
+    public async Task AnswerAsync_BigAnswerOfOneTurn_IsFoundByTheNextTurnOfTheSameChat()
+    {
+        using var folder = new TempFolder();
+        var callers = Callers(folder);
+        var chatKeys = new ChatKeys();
+        var held = new HeldResults();
+        var catalogue = new CommandCatalogue(
+            [new BigCommand(), new MoreOfAHeldResult(held)],
+            NullLogger<CommandCatalogue>.Instance,
+            held);
+        var server = new McpServer(catalogue, callers, NullLogger<McpServer>.Instance, chatKeys);
+        var first = chatKeys.Open("one", "card", _ => { });
+
+        var reply = await server.AnswerAsync(
+            $"Bearer {first.Secret}", ToolsCall("big_answer", "{}"), CancellationToken.None);
+
+        var receipt = FactsOf(reply);
+        var handle = receipt["handle"]!.GetValue<string>();
+        var whole = CommandAnswer.Of(new { text = new string('a', HeldResults.Limit) }).Json();
+
+        first.Dispose();
+
+        using var second = chatKeys.Open("one", "card", _ => { });
+
+        var joined = new StringBuilder(receipt["text"]!.GetValue<string>());
+        var next = receipt["next"] is null ? (int?)null : receipt["next"]!.GetValue<int>();
+
+        while (next is not null)
+        {
+            var part = await server.AnswerAsync(
+                $"Bearer {second.Secret}",
+                ToolsCall(
+                    "more_of_a_held_result",
+                    $$"""{"handle":"{{handle}}","from":"{{next}}"}"""),
+                CancellationToken.None);
+
+            var facts = FactsOf(part);
+
+            facts["from"]!.GetValue<int>().ShouldBe(next.Value);
+            joined.Append(facts["text"]!.GetValue<string>());
+            next = facts["next"] is null ? (int?)null : facts["next"]!.GetValue<int>();
+        }
+
+        joined.ToString().ShouldBe(whole);
+    }
+
+    [Fact]
+    public async Task AnswerAsync_TwoChatsOpen_BigAnswerOfOneIsNotFoundByTheOther()
+    {
+        using var folder = new TempFolder();
+        var callers = Callers(folder);
+        var chatKeys = new ChatKeys();
+        var held = new HeldResults();
+        var catalogue = new CommandCatalogue(
+            [new BigCommand(), new MoreOfAHeldResult(held)],
+            NullLogger<CommandCatalogue>.Instance,
+            held);
+        var server = new McpServer(catalogue, callers, NullLogger<McpServer>.Instance, chatKeys);
+
+        using var one = chatKeys.Open("one", "card", _ => { });
+        using var two = chatKeys.Open("two", "card", _ => { });
+
+        var reply = await server.AnswerAsync(
+            $"Bearer {one.Secret}", ToolsCall("big_answer", "{}"), CancellationToken.None);
+        var handle = FactsOf(reply)["handle"]!.GetValue<string>();
+
+        var part = await server.AnswerAsync(
+            $"Bearer {two.Secret}",
+            ToolsCall("more_of_a_held_result", $$"""{"handle":"{{handle}}"}"""),
+            CancellationToken.None);
+
+        RefusalOf(part)["sentence"]!.GetValue<string>()
+            .ShouldContain("There is no held result", Case.Sensitive);
+    }
+
+    [Fact]
+    public async Task AnswerAsync_ChatKeyOpen_LogNamesTheChatAndNotTheKey()
+    {
+        using var folder = new TempFolder();
+        var callers = Callers(folder);
+        var chatKeys = new ChatKeys();
+        var log = new RecordingLogger<McpServer>();
+
+        using var key = chatKeys.Open("distinctive-chat", "card", _ => { });
+        var server = Server(callers, log, chatKeys).Server;
+
+        await server.AnswerAsync(
+            $"Bearer {key.Secret}",
+            ToolsCall("echo", """{"text":"hello"}"""),
+            CancellationToken.None);
+
+        log.Entries.ShouldContain(entry =>
+            entry.Level == LogLevel.Information
+            && entry.Message.Contains("chat-distinctive-chat", StringComparison.Ordinal)
+            && entry.Message.Contains("Chat distinctive-chat", StringComparison.Ordinal));
+        var hex = key.Secret[4..];
+        log.Entries.ShouldAllBe(entry => !entry.Message.Contains(key.Secret, StringComparison.Ordinal));
+        log.Entries.ShouldAllBe(entry => !entry.Message.Contains(hex, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task AnswerAsync_ChatKeyCallbackThrows_StillAnswersTheCall()
+    {
+        using var folder = new TempFolder();
+        var callers = Callers(folder);
+        var chatKeys = new ChatKeys();
+
+        using var key = chatKeys.Open(
+            "one", "card", _ => throw new InvalidOperationException("The record failed."));
+        var server = Server(callers, chatKeys: chatKeys).Server;
+
+        var reply = await server.AnswerAsync(
+            $"Bearer {key.Secret}",
+            ToolsCall("echo", """{"text":"hello"}"""),
+            CancellationToken.None);
+
+        ResultOf(reply)["isError"].ShouldBeNull();
+        FactsOf(reply)["echoed"]!.GetValue<string>().ShouldBe("hello");
+    }
+
+    [Fact]
+    public async Task AnswerAsync_ApplicationSecretWithChatKeysRegistered_StillAnswersAsAnApplication()
+    {
+        using var folder = new TempFolder();
+        var callers = Callers(folder);
+        var chatKeys = new ChatKeys();
+        var recorded = new List<McpCallMade>();
+        var made = callers.Make("Claude Code");
+
+        using var key = chatKeys.Open("one", "card", recorded.Add);
+        var (server, echo) = Server(callers, chatKeys: chatKeys);
+
+        await server.AnswerAsync(
+            $"Bearer {made.Secret}",
+            ToolsCall("echo", """{"text":"hello"}"""),
+            CancellationToken.None);
+
+        echo.LastCall.ShouldNotBeNull();
+        echo.LastCall.Caller.Kind.ShouldBe(CallerKind.AiApplication);
+        echo.LastCall.Caller.ChatPlaceKind.ShouldBeNull();
+        recorded.ShouldBeEmpty();
+    }
+
     private static McpCallers Callers(TempFolder folder) =>
         new(
             KnowledgeNetworkCode.Orchestration.Startup.DataFolder.Resolve(folder.Path),
@@ -296,7 +594,8 @@ public sealed class McpServerTests
 
     private static (McpServer Server, EchoCommand Echo) Server(
         McpCallers callers,
-        ILogger<McpServer>? log = null)
+        ILogger<McpServer>? log = null,
+        ChatKeys? chatKeys = null)
     {
         var echo = new EchoCommand();
         var catalogue = new CommandCatalogue(
@@ -304,7 +603,7 @@ public sealed class McpServerTests
             NullLogger<CommandCatalogue>.Instance,
             new HeldResults());
 
-        return (new McpServer(catalogue, callers, log ?? NullLogger<McpServer>.Instance), echo);
+        return (new McpServer(catalogue, callers, log ?? NullLogger<McpServer>.Instance, chatKeys), echo);
     }
 
     private static McpRequest ToolsList() =>

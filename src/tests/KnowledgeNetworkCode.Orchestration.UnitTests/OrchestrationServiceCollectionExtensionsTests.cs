@@ -3,6 +3,7 @@ using KnowledgeNetworkCode.Capabilities;
 using KnowledgeNetworkCode.Orchestration.Agents;
 using KnowledgeNetworkCode.Orchestration.Board;
 using KnowledgeNetworkCode.Orchestration.Chats.ChatStorage;
+using KnowledgeNetworkCode.Orchestration.ChatTurns;
 using KnowledgeNetworkCode.Orchestration.Mcp;
 using KnowledgeNetworkCode.Orchestration.Runs.RunModel;
 using KnowledgeNetworkCode.Orchestration.Runs.StepRunning;
@@ -157,6 +158,53 @@ public sealed class OrchestrationServiceCollectionExtensionsTests
 
         tools.ShouldContain(tool =>
             tool!["name"]!.GetValue<string>() == "why_is_this_run_waiting");
+    }
+
+    [Fact]
+    public async Task AddOrchestration_Always_RegistersOneChatKeysForTheMcpServer()
+    {
+        using var built = new ConfiguredListedBoards(null);
+        using var key = built.Get<ChatKeys>().Open("one", "card", _ => { });
+        var body =
+            """{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28"}}}""";
+
+        var reply = await built.Get<McpServer>().AnswerAsync(
+            $"Bearer {key.Secret}",
+            new McpRequest(body, "2026-07-28", "tools/list", null),
+            CancellationToken.None);
+
+        reply.Status.ShouldBe(200);
+    }
+
+    [Fact]
+    public void AddOrchestration_Always_RegistersOneChatLiveHub()
+    {
+        using var built = new ConfiguredListedBoards(null);
+
+        built.Get<IChatLiveHub>().ShouldBeSameAs(built.Get<IChatLiveHub>());
+    }
+
+    [Fact]
+    public void AddOrchestration_ChatSectionInTheUserFile_IsReadAsTheChatSetting()
+    {
+        using var built = new ConfiguredListedBoards(
+            """{ "Chat": { "Agent": "claude", "Model": "sonnet" } }""");
+
+        var chat = built.Get<IOptionsMonitor<ChatOptions>>().CurrentValue;
+
+        chat.Agent.ShouldBe("claude");
+        chat.Model.ShouldBe("sonnet");
+    }
+
+    [Fact]
+    public void AddOrchestration_NoChatSection_LeavesTheChatSettingUnset()
+    {
+        using var built = new ConfiguredListedBoards(null);
+
+        var chat = built.Get<IOptionsMonitor<ChatOptions>>().CurrentValue;
+
+        chat.Agent.ShouldBeNull();
+        chat.Model.ShouldBeNull();
     }
 
     private static IEnumerable<IPostConfigureOptions<T>> PostConfigures<T>(ServiceCollection services)

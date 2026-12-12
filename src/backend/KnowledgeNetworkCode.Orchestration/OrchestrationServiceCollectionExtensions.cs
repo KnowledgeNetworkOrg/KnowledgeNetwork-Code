@@ -3,6 +3,7 @@ using KnowledgeNetworkCode.Orchestration.Agents;
 using KnowledgeNetworkCode.Orchestration.Board;
 using KnowledgeNetworkCode.Orchestration.Buttons;
 using KnowledgeNetworkCode.Orchestration.Chats.ChatStorage;
+using KnowledgeNetworkCode.Orchestration.ChatTurns;
 using KnowledgeNetworkCode.Orchestration.Commands;
 using KnowledgeNetworkCode.Orchestration.Git;
 using KnowledgeNetworkCode.Orchestration.GitHub;
@@ -48,6 +49,7 @@ public static class OrchestrationServiceCollectionExtensions
         services.Configure<HomeRepositoryOptions>(configuration);
         services.Configure<JudgeOptions>(configuration.GetSection(JudgeOptions.SectionName));
         services.Configure<HarnessOptions>(configuration.GetSection(HarnessOptions.SectionName));
+        services.Configure<ChatOptions>(configuration.GetSection(ChatOptions.SectionName));
 
         // Every place this tool keeps something comes from the one data folder, never from a
         // setting of its own (#538).
@@ -260,7 +262,14 @@ public static class OrchestrationServiceCollectionExtensions
         // One instance of each, so a secret made on the page is found by the address at once and a
         // withdrawn one stops at once.
         services.AddSingleton<McpCallers>();
+        services.AddSingleton<ChatKeys>();
         services.AddSingleton<McpServer>();
+
+        // A chat's live feed and the line its first message starts with. One instance of each,
+        // for the same reason as the run event hub: the half writing and every watcher reading
+        // have to be looking at the same thing.
+        services.AddSingleton<IChatLiveHub, ChatLiveHub>();
+        services.AddSingleton<ChatPlaceLine>();
 
         // Starting the whole tool from one file. Registered here like everything else, but used
         // only when the engine is told it is the one-file start; on an ordinary run nothing below

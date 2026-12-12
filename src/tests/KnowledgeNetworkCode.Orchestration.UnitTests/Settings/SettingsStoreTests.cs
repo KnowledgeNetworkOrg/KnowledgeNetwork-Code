@@ -192,6 +192,24 @@ public sealed class SettingsStoreTests
     }
 
     [Fact]
+    public async Task SaveAsync_ChatSection_Survives()
+    {
+        using var folder = new TempFolder();
+        var store = NewStore(folder);
+
+        await File.WriteAllTextAsync(
+            store.UserFilePath,
+            """{ "Chat": { "Agent": "claude", "Model": "sonnet" } }""");
+
+        await store.SaveAsync(new ToolSettings());
+
+        var chat = (await Read(folder, store.UserFilePath)).RootElement.GetProperty("Chat");
+
+        chat.GetProperty("Agent").GetString().ShouldBe("claude");
+        chat.GetProperty("Model").GetString().ShouldBe("sonnet");
+    }
+
+    [Fact]
     public async Task SaveAsync_UserFileCannotBeParsed_RefusesAndWritesNeitherFile()
     {
         using var folder = new TempFolder();

@@ -5,12 +5,14 @@ using Microsoft.Extensions.Logging;
 namespace KnowledgeNetworkCode.Orchestration.Mcp;
 
 /// <summary>
-/// The one MCP address an outside AI application calls the tool's commands through, reached only
-/// with a secret the person made.
+/// The one MCP address an outside AI application or a chat's running turn calls the tool's commands
+/// through, reached with a secret the person made or with the key of a chat's turn.
 /// </summary>
 /// <remarks>
 /// One instance for the process, so a withdrawn secret stops every call at once. It offers only
 /// Read commands, so nothing reached through this address changes a run, a card or the screen.
+/// A command receives the caller as built, so a held large answer is kept under the chat's id and
+/// found again on a later turn of the same chat.
 /// </remarks>
 public sealed class McpServer
 {
@@ -20,13 +22,19 @@ public sealed class McpServer
 
     private readonly CommandCatalogue _catalogue;
     private readonly McpCallers _callers;
+    private readonly ChatKeys? _chatKeys;
     private readonly ILogger<McpServer> _logger;
     private readonly IReadOnlyList<McpTool> _offered;
 
-    public McpServer(CommandCatalogue catalogue, McpCallers callers, ILogger<McpServer> logger)
+    public McpServer(
+        CommandCatalogue catalogue,
+        McpCallers callers,
+        ILogger<McpServer> logger,
+        ChatKeys? chatKeys = null)
     {
         _catalogue = catalogue;
         _callers = callers;
+        _chatKeys = chatKeys;
         _logger = logger;
         _offered =
         [
@@ -42,11 +50,25 @@ public sealed class McpServer
         McpRequest request,
         CancellationToken cancellationToken)
     {
-        var caller = _callers.Find(SecretOf(authorization));
+        var secret = SecretOf(authorization);
+        var made = _callers.Find(secret);
+        Caller caller;
+        OpenChatKey? chatKey = null;
 
-        if (caller is null)
+        if (made is not null)
         {
-            return Task.FromResult(new McpReply(401, null));
+            caller = new Caller(made.Id, made.Name);
+        }
+        else
+        {
+            chatKey = _chatKeys?.Find(secret);
+
+            if (chatKey is null)
+            {
+                return Task.FromResult(new McpReply(401, null));
+            }
+
+            caller = chatKey.Caller;
         }
 
         return McpProtocol.AnswerAsync(
@@ -54,7 +76,7 @@ public sealed class McpServer
             ServerName,
             ServerVersion,
             _offered,
-            (name, arguments, token) => CallAsync(caller, name, arguments, token),
+            (name, arguments, token) => CallAsync(caller, chatKey, name, arguments, token),
             cancellationToken);
     }
 
@@ -82,7 +104,8 @@ public sealed class McpServer
     }
 
     private async Task<McpToolResult> CallAsync(
-        McpCaller caller,
+        Caller caller,
+        OpenChatKey? chatKey,
         string name,
         JsonNode? arguments,
         CancellationToken cancellationToken)
@@ -93,6 +116,7 @@ public sealed class McpServer
                 RefusalKind.NoSuchThing, $"There is no command called '{name}'.");
 
             Log(caller, "(unknown command)", missing.Refusal!.Kind);
+            chatKey?.Record(new McpCallMade("(unknown command)", Refused: true));
 
             return new McpToolResult(missing.Json(), Refused: true);
         }
@@ -104,14 +128,15 @@ public sealed class McpServer
             var refused = CommandAnswer.Refused(RefusalKind.WrongInput, refusal!);
 
             Log(caller, name, refused.Refusal!.Kind);
+            chatKey?.Record(new McpCallMade(name, Refused: true));
 
             return new McpToolResult(refused.Json(), Refused: true);
         }
 
-        var answer = await _catalogue.RunAsync(
-            name, inputs, new Caller(caller.Id, caller.Name), cancellationToken);
+        var answer = await _catalogue.RunAsync(name, inputs, caller, cancellationToken);
 
         Log(caller, name, answer.Refusal?.Kind);
+        chatKey?.Record(new McpCallMade(name, answer.Refusal is not null));
 
         return new McpToolResult(answer.Json(), Refused: answer.Refusal is not null);
     }
@@ -143,7 +168,7 @@ public sealed class McpServer
         return (inputs, null);
     }
 
-    private void Log(McpCaller caller, string command, RefusalKind? refusal) =>
+    private void Log(Caller caller, string command, RefusalKind? refusal) =>
         _logger.LogInformation(
             "Caller {CallerId} ({CallerName}) called {Command}: {Outcome}",
             caller.Id,
