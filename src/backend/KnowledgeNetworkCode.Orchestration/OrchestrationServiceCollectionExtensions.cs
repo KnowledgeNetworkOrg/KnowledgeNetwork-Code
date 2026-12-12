@@ -2,6 +2,7 @@ using KnowledgeNetworkCode.Capabilities;
 using KnowledgeNetworkCode.Orchestration.Agents;
 using KnowledgeNetworkCode.Orchestration.Board;
 using KnowledgeNetworkCode.Orchestration.Buttons;
+using KnowledgeNetworkCode.Orchestration.Chats.ChatStorage;
 using KnowledgeNetworkCode.Orchestration.Commands;
 using KnowledgeNetworkCode.Orchestration.Git;
 using KnowledgeNetworkCode.Orchestration.GitHub;
@@ -221,6 +222,15 @@ public static class OrchestrationServiceCollectionExtensions
         services.AddSingleton<IStepCosts>(provider => provider.GetRequiredService<SqliteRunStore>());
         services.AddSingleton<IJudgeSessions>(provider => provider.GetRequiredService<SqliteRunStore>());
         services.AddSingleton<IJudgeSessionList, JudgeSessionList>();
+
+        // The chats, one text file each in a folder of their own, so a wipe of the runs database never
+        // reaches them. One instance: it alone knows which replies it is writing now.
+        services.AddSingleton<ChatFileStore>(provider => new ChatFileStore(
+            dataFolder.Chats,
+            provider.GetRequiredService<ILogger<ChatFileStore>>(),
+            provider.GetRequiredService<TimeProvider>()));
+        services.AddSingleton<IChatStore>(provider => provider.GetRequiredService<ChatFileStore>());
+
         // The built-in list. The card that stores the workflow replaces this line.
         services.AddSingleton<IWorkflowSource, DefaultWorkflowSource>();
 

@@ -2,6 +2,7 @@ using System.Text.Json.Nodes;
 using KnowledgeNetworkCode.Capabilities;
 using KnowledgeNetworkCode.Orchestration.Agents;
 using KnowledgeNetworkCode.Orchestration.Board;
+using KnowledgeNetworkCode.Orchestration.Chats.ChatStorage;
 using KnowledgeNetworkCode.Orchestration.Mcp;
 using KnowledgeNetworkCode.Orchestration.Runs.RunModel;
 using KnowledgeNetworkCode.Orchestration.Runs.StepRunning;
@@ -91,6 +92,27 @@ public sealed class OrchestrationServiceCollectionExtensionsTests
         using var built = new ConfiguredListedBoards(null);
 
         built.Get<HeldResults>().ShouldBeSameAs(built.Get<HeldResults>());
+    }
+
+    [Fact]
+    public void AddOrchestration_Always_RegistersOneChatStoreForTheWholeTool()
+    {
+        var data = DataFolder.Resolve(Path.Combine(Path.GetTempPath(), "kn-data"));
+        var user = UserFolder.Resolve(Path.Combine(Path.GetTempPath(), "kn-user"));
+        var services = new ServiceCollection();
+
+        services.AddOrchestration(
+            Substitute.For<IConfiguration>(),
+            data,
+            user,
+            new BoardOptions { Owner = "shipped", ProjectNumber = 5 });
+
+        services.Count(service => service.ServiceType == typeof(ChatFileStore)).ShouldBe(1);
+        services.Count(service => service.ServiceType == typeof(IChatStore)).ShouldBe(1);
+        services.Single(service => service.ServiceType == typeof(ChatFileStore))
+            .Lifetime.ShouldBe(ServiceLifetime.Singleton);
+        services.Single(service => service.ServiceType == typeof(IChatStore))
+            .Lifetime.ShouldBe(ServiceLifetime.Singleton);
     }
 
     [Fact]

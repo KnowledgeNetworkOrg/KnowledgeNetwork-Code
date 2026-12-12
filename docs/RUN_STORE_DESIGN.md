@@ -950,6 +950,13 @@ from GitHub for each project's shared file at its picked branch.)*
 secrets outside AI applications call the MCP server with. The secrets themselves are never
 stored.)*
 
+*(**Added 2026-12-11, #878:** the folder also holds `chats\`, one text file per chat, in a folder
+per place (`chats\card\owner\repo\number`, `chats\board\owner\project`). The lines are only ever
+added to; a reader skips what it does not know, and each file carries its own version on its first
+line (an older file is converted as it is read, a newer one is skipped and left alone), so there is
+no folder-wide layout version and nothing to wipe. The tool never deletes a chat file, and a wipe
+of the runs database never touches them.)*
+
 - **The folder** is `%LocalAppData%\KnowledgeNetwork-Code` unless the `DataFolder` key names another,
   from the command line, the environment or `appsettings.json`; never from a settings file.
   Nothing moved on disk for anybody who never changed a setting. The key chooses

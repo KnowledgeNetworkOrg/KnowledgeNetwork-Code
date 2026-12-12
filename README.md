@@ -147,10 +147,13 @@ Nothing else is carried outside the tree.
 `%LOCALAPPDATA%\KnowledgeNetwork-Code`: the runs database, the logs,
 the runs' working copies and the clones they are cut from, opencode's configuration
 home, `shared-file-copies.json`, the last copy read from GitHub of each project's
-shared file, and `mcp-callers.json`, the fingerprints of the secrets outside AI
-applications call the MCP server with. One copy of the tool runs per data folder; a second start on the same folder is
-refused. To keep the tool's data somewhere else, or a separate tool for a test, give it
-another, empty folder with `--DataFolder <path>` or the `DataFolder` environment variable.
+shared file, `mcp-callers.json`, the fingerprints of the secrets outside AI
+applications call the MCP server with, and `chats`, one text file for each chat the
+tool has held, in a folder per place; they are yours to read, move or delete, and the
+tool never deletes one. One copy of the tool runs per data folder; a second start on
+the same folder is refused. To keep the tool's data somewhere else, or a separate
+tool for a test, give it another, empty folder with `--DataFolder <path>` or the
+`DataFolder` environment variable.
 A folder that already holds runs cannot be copied or moved: each run names its working
 copy by full path, so such a start is refused. Start it where it was, or start empty by
 moving `runs.db`, its `runs.db-wal` and `runs.db-shm` side files and `workspaces\runs`

@@ -33,7 +33,7 @@ public sealed class DataFolderTests
         var data = DataFolder.Resolve(Path.Combine(Path.GetTempPath(), "kn-data"));
 
         string[] kept =
-            [data.RunsDatabase, data.SettingsFile, data.Logs, data.Workspaces, data.OpencodeHome, data.LockFile, data.SharedFileCopies, data.McpCallers];
+            [data.RunsDatabase, data.SettingsFile, data.Logs, data.Workspaces, data.OpencodeHome, data.LockFile, data.SharedFileCopies, data.McpCallers, data.Chats];
 
         kept.ShouldAllBe(path => data.Holds(path));
     }
@@ -45,6 +45,17 @@ public sealed class DataFolderTests
 
         data.Holds(data.McpCallers).ShouldBeTrue();
         data.McpCallers.ShouldBe(Path.Combine(data.Path, "mcp-callers.json"));
+    }
+
+    [Fact]
+    public void Chats_Always_IsInsideTheDataFolderAndApartFromTheRunsDatabase()
+    {
+        var data = DataFolder.Resolve(Path.Combine(Path.GetTempPath(), "kn-data"));
+
+        data.Holds(data.Chats).ShouldBeTrue();
+        data.Chats.ShouldBe(Path.Combine(data.Path, "chats"));
+        data.Chats.ShouldNotBe(data.RunsDatabase);
+        data.RunsDatabase.StartsWith(data.Chats, StringComparison.OrdinalIgnoreCase).ShouldBeFalse();
     }
 
     [Fact]

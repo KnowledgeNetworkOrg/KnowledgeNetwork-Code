@@ -6,8 +6,8 @@ namespace KnowledgeNetworkCode.Orchestration.Startup;
 /// <summary>
 /// The one folder that holds everything this copy of the tool keeps on this computer: the runs
 /// database, the logs, the working copies and their shared clones, opencode's configuration home,
-/// the copies of each project's shared file last read from GitHub, and the fingerprints of the
-/// secrets an AI application calls the MCP server with.
+/// the copies of each project's shared file last read from GitHub, the fingerprints of the
+/// secrets an AI application calls the MCP server with, and the chats.
 /// </summary>
 /// <remarks>
 /// Set in one place and locked as one (#538). A copy given a separate location for only some of
@@ -86,6 +86,12 @@ public sealed class DataFolder
 
     /// <summary>One folder per conflict judge session, holding its copies of the run.</summary>
     public string Judge => Inside("judge");
+
+    /// <summary>
+    /// One folder per kind of place, then one text file per chat, added to and never rewritten; the
+    /// person may read, move or delete them.
+    /// </summary>
+    public string Chats => Inside("chats");
 
     /// <summary>The conflict reports, one file per judge session, kept across runs.</summary>
     public string ConflictReports => Inside("conflict-reports");

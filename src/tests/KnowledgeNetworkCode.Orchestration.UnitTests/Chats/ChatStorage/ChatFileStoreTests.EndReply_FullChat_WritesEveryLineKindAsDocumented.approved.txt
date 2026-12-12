@@ -1,0 +1,7 @@
+{"type":"started","at":"2026-12-11T22:15:30.0000000+00:00","version":1,"place":{"kind":"board","key":"acme/5","keepsSessions":true},"agent":"claude","model":"sonnet"}
+{"type":"person","at":"2026-12-11T22:15:41.0000000+00:00","n":1,"text":"What is blocking this card?"}
+{"type":"replyBegan","at":"2026-12-11T22:15:42.0000000+00:00","n":2}
+{"type":"session","at":"2026-12-11T22:15:44.0000000+00:00","name":"ses_abc123"}
+{"type":"replyEnded","at":"2026-12-11T22:15:53.0000000+00:00","reply":2,"outcome":"answered","text":"Two reviews are open.","usage":{"inputTokens":1200,"outputTokens":300,"cacheReadTokens":900,"cacheWriteTokens":100,"reasoningTokens":50,"modelMs":4200},"sizeInDollars":0.0123,"commands":[{"command":"what_does_this_card_say","result":"answered"}]}
+{"type":"setAside","at":"2026-12-11T22:15:53.0000000+00:00"}
+{"type":"current","at":"2026-12-11T22:15:54.0000000+00:00"}
