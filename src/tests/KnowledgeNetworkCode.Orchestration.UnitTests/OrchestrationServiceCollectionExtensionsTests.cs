@@ -207,6 +207,14 @@ public sealed class OrchestrationServiceCollectionExtensionsTests
         chat.Model.ShouldBeNull();
     }
 
+    [Fact]
+    public void AddOrchestration_Always_RegistersOneChatCoordinator()
+    {
+        using var built = new ConfiguredListedBoards(null);
+
+        built.Get<IChatCoordinator>().ShouldBeSameAs(built.Get<IChatCoordinator>());
+    }
+
     private static IEnumerable<IPostConfigureOptions<T>> PostConfigures<T>(ServiceCollection services)
         where T : class =>
         services

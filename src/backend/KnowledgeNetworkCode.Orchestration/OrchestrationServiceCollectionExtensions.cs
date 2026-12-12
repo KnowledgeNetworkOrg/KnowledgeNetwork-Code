@@ -270,6 +270,7 @@ public static class OrchestrationServiceCollectionExtensions
         // have to be looking at the same thing.
         services.AddSingleton<IChatLiveHub, ChatLiveHub>();
         services.AddSingleton<ChatPlaceLine>();
+        services.AddSingleton<IChatCoordinator, ChatCoordinator>();
 
         // Starting the whole tool from one file. Registered here like everything else, but used
         // only when the engine is told it is the one-file start; on an ordinary run nothing below
