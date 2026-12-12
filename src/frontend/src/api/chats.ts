@@ -125,6 +125,10 @@ export const sendChatMessage = (
 export const stopChat = (id: string, signal?: AbortSignal) =>
   request<void>(`/api/chats/${encodeURIComponent(id)}/stop`, { method: 'POST', signal })
 
+/** Makes a set-aside chat of a board its place's current chat again. */
+export const makeChatCurrent = (id: string, signal?: AbortSignal) =>
+  request<void>(`/api/chats/${encodeURIComponent(id)}/make-current`, { method: 'POST', signal })
+
 /** Starts a new chat at the place, setting the current one aside. */
 export const startFreshChat = (place: ChatPlaceRef, signal?: AbortSignal) =>
   postJson<ChatView>('/api/chats/start-fresh', { kind: place.kind, key: place.key }, signal)

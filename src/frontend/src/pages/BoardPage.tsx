@@ -73,6 +73,9 @@ import { otherHolders } from '../components/otherHolders'
 import { OpenedCard } from '../components/OpenedCard'
 import { hasChatMark } from '../components/cardChatParts'
 import { useChatMarks } from '../hooks/useChatMarks'
+import { GeneralChatPane } from '../components/GeneralChatPane'
+import { boardChatKey } from '../components/chatThreads'
+import { readChatPaneOpen, writeChatPaneOpen } from '../components/chatPaneOpen'
 import { ColumnCard } from '../components/board/ColumnCard'
 import {
   cardRemoteRun,
@@ -167,6 +170,13 @@ export function BoardPage({
   onOpenItem?: () => void
 }) {
   const [actionError, setActionError] = useState<{ title: string; message: string } | null>(null)
+  const [chatOpen, setChatOpen] = useState(() => {
+    try {
+      return readChatPaneOpen(window.localStorage)
+    } catch {
+      return false
+    }
+  })
   // A cancel that was taken but is still finishing: a plain notice, not an error.
   const [actionNotice, setActionNotice] = useState<{ title: string; message: string } | null>(null)
   // The runs whose cancel is still finishing in the background, by id: their Cancel stays out of
@@ -287,6 +297,18 @@ export function BoardPage({
   const board = base === null ? null : ownDone ? withOwnDone(base) : base
 
   const projectId = board?.projectId ?? null
+  const chatKey = boardChatKey(board?.owner ?? null, board?.number ?? null)
+
+  const toggleChat = () => {
+    const next = !chatOpen
+    setChatOpen(next)
+    try {
+      writeChatPaneOpen(window.localStorage, next)
+    } catch {
+      // The choice still holds for this visit; only the memory of it is refused.
+    }
+  }
+
   const configured = board?.configured ?? false
   const settingsRefusal = board?.settingsRefusal ?? null
   // The board's own id is unknown until the first read, so the stored sorts are taken the first time
@@ -1411,81 +1433,91 @@ export function BoardPage({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      {/* The board's own keys and focus: the frame draws the scroll row, so the handlers sit round it. */}
-      <div
-        ref={keysRef}
-        tabIndex={-1}
-        onKeyDown={moveFocus}
-        onKeyDownCapture={boardKeys}
-        onBlur={boardBlur}
-        className="flex min-h-0 flex-1 flex-col outline-none"
-      >
-        <BoardFrame
-          tools={<RefreshButton busy={isRefreshing} onClick={() => void load()} updated={board ? formatTime(board.fetchedAt) : undefined} />}
-          filters={
-            <FilterRow
-              value={filter}
-              onChange={setFilter}
-              options={FilterOptions(cards.map((card) => filterable(card)))}
-            />
-          }
-          notice={
-            noticeShown && (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-                {/* With a board on screen a failed read is the band's to say. */}
-                {readFailed && (
-                  <Notice tone="danger" title="Could not read the board">
-                    <span style={{ fontFamily: 'var(--font-mono)' }}>{error}</span>
-                  </Notice>
-                )}
+      <div className="flex min-h-0 flex-1">
+        {/* The board's own keys and focus: the frame draws the scroll row, so the handlers sit round it. */}
+        <div
+          ref={keysRef}
+          tabIndex={-1}
+          onKeyDown={moveFocus}
+          onKeyDownCapture={boardKeys}
+          onBlur={boardBlur}
+          className="flex min-h-0 flex-1 min-w-0 flex-col outline-none"
+        >
+          <BoardFrame
+            tools={
+              <>
+                <RefreshButton busy={isRefreshing} onClick={() => void load()} updated={board ? formatTime(board.fetchedAt) : undefined} />
+                <PillButton size="md" selected={chatOpen} disabled={chatKey === null} title="Open or close the chat for this board" onClick={toggleChat}>chat</PillButton>
+              </>
+            }
+            filters={
+              <FilterRow
+                value={filter}
+                onChange={setFilter}
+                options={FilterOptions(cards.map((card) => filterable(card)))}
+              />
+            }
+            notice={
+              noticeShown && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                  {/* With a board on screen a failed read is the band's to say. */}
+                  {readFailed && (
+                    <Notice tone="danger" title="Could not read the board">
+                      <span style={{ fontFamily: 'var(--font-mono)' }}>{error}</span>
+                    </Notice>
+                  )}
 
-                {actionError && (
-                  <Notice tone="danger" title={actionError.title}>
-                    <span style={{ display: 'block', fontFamily: 'var(--font-mono)' }}>
-                      {actionError.message}
-                    </span>
-                    <span style={{ display: 'block', marginTop: 8 }}>
-                      <PillButton size="sm" onClick={() => setActionError(null)}>
-                        dismiss
-                      </PillButton>
-                    </span>
-                  </Notice>
-                )}
+                  {actionError && (
+                    <Notice tone="danger" title={actionError.title}>
+                      <span style={{ display: 'block', fontFamily: 'var(--font-mono)' }}>
+                        {actionError.message}
+                      </span>
+                      <span style={{ display: 'block', marginTop: 8 }}>
+                        <PillButton size="sm" onClick={() => setActionError(null)}>
+                          dismiss
+                        </PillButton>
+                      </span>
+                    </Notice>
+                  )}
 
-                {actionNotice && (
-                  <Notice tone="info" title={actionNotice.title}>
-                    <span style={{ display: 'block', fontFamily: 'var(--font-mono)' }}>
-                      {actionNotice.message}
-                    </span>
-                    <span style={{ display: 'block', marginTop: 8 }}>
-                      <PillButton size="sm" onClick={() => setActionNotice(null)}>
-                        dismiss
-                      </PillButton>
-                    </span>
-                  </Notice>
-                )}
+                  {actionNotice && (
+                    <Notice tone="info" title={actionNotice.title}>
+                      <span style={{ display: 'block', fontFamily: 'var(--font-mono)' }}>
+                        {actionNotice.message}
+                      </span>
+                      <span style={{ display: 'block', marginTop: 8 }}>
+                        <PillButton size="sm" onClick={() => setActionNotice(null)}>
+                          dismiss
+                        </PillButton>
+                      </span>
+                    </Notice>
+                  )}
 
-                {isFirstLoad && <BoardLoading />}
+                  {isFirstLoad && <BoardLoading />}
 
-                {board && offline && (
-                  <GitHubUnreachable since={formatTime(lastReached ?? board.fetchedAt)} onRetry={() => void load()} />
-                )}
+                  {board && offline && (
+                    <GitHubUnreachable since={formatTime(lastReached ?? board.fetchedAt)} onRetry={() => void load()} />
+                  )}
 
-                {noMatch && <NoMatchNote query={FilterWords(filter)} onClear={() => setFilter(EMPTY_FILTER)} />}
-              </div>
-            )
-          }
-          columns={columns}
-          scrollRef={boardRef}
-          // Under an open popup the board's air is behind its backdrop, so what reaches here is an Esc
-          // pressed outside it, in the header: it closes the popup, as the popup's own Esc does.
-          onBackgroundClick={
-            openedCard !== undefined
-              ? () => closePopup(openedCard.itemId)
-              : () => !justDragged.current && grown !== null && shrink(grown)
-          }
-          placedByHand={placedByHand}
-        />
+                  {noMatch && <NoMatchNote query={FilterWords(filter)} onClear={() => setFilter(EMPTY_FILTER)} />}
+                </div>
+              )
+            }
+            columns={columns}
+            scrollRef={boardRef}
+            // Under an open popup the board's air is behind its backdrop, so what reaches here is an Esc
+            // pressed outside it, in the header: it closes the popup, as the popup's own Esc does.
+            onBackgroundClick={
+              openedCard !== undefined
+                ? () => closePopup(openedCard.itemId)
+                : () => !justDragged.current && grown !== null && shrink(grown)
+            }
+            placedByHand={placedByHand}
+          />
+        </div>
+        {chatOpen && chatKey !== null && (
+          <GeneralChatPane key={chatKey} boardKey={chatKey} onClose={toggleChat} />
+        )}
       </div>
 
       {openedCard && (
