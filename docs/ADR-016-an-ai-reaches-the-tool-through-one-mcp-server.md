@@ -492,3 +492,58 @@ Owner, 2026-12-10: the chat window goes ahead, with both agents as possible engi
 cards are written next.
 
 Still open, as before: who picks the agent and the model for a conversation.
+
+## Addendum, 2026-12-11 — a chat belongs to a place, a general chat reads the others, and reading is built before writing
+
+Owner, 2026-12-11. Stage 2 is built in two halves. The **reading half** is the chat going to the
+tool for what it holds: the Read commands, and the tool keeping and showing the chat itself. The
+**writing half** is the person feeding something back into the tool through the chat: findings,
+efforts the person names, and later the proposals of §3. The reading half is built first.
+
+In the reading half, §6 is narrowed as follows.
+
+- **A chat belongs to a place.** A place chat sits at a set place in the tool, the opened card
+  first, and the tool's first message to the AI names that place from what the tool already holds
+  on this computer; nothing is gathered or sent until the person sends a message. Coming back to
+  the place shows its chat. A place chat is short-lived: there is one running chat per place, with
+  no list of sessions; the person can start it fresh, and the earlier one is kept.
+- **A general chat sits on the board, one per project board.** It is given nothing about the board
+  up front and asks for what it needs. It is the lasting kind of chat: it has sessions, a list of
+  earlier conversations the person picks from and carries on in.
+- **Every chat's messages are stored whole, as they are said, in one store.** That store is what
+  the general chat reads. Nothing is summarised by an AI on the way in.
+- **The general chat can read the place chats and its own other sessions**, through Read commands
+  that list them and open one. These commands answer only the tool's own chat, never an outside AI
+  application. A place chat cannot read another chat.
+- **Efforts and findings are not built in the reading half.** §6's passages on efforts, findings,
+  the last message at closing and the findings given to a later conversation are deferred to the
+  writing half, which decides whether they are built as written.
+- **A place chat opens with a question already chosen for the place.** It is sent when the person
+  presses, not before.
+- **The chat's access key tells the tool which chat is calling.** §6 ends a conversation's secret
+  when the conversation is closed. A chat at a place is never closed, so the tool makes the key
+  and ends it as it needs to; how long one lives is a detail of the build.
+- **Chats are kept on this computer as plain files, one per chat, in one folder of the tool's
+  own**, the way the agents' own programs keep their sessions. A file only grows: each message is
+  a line added at its end. The folder is apart from the runs database, so a wipe of the runs
+  database leaves every chat in place. There is no layout version for the folder and no wipe of
+  chats. Each file carries its own version number on its first line: a newer version of the tool
+  converts an older file as it reads it and ignores what it does not know, and leaves alone a file
+  it cannot read, including one written by a newer tool than itself. A version never causes a
+  wipe, a question or a refusal to start. The tool never deletes a chat file, by age, because a
+  card is done, or otherwise; the person manages the folder.
+- **One agent and one model for every chat, chosen in settings.** This settles "who picks the
+  agent and the model" under *Still open*: there is one chat default, and no picker in the chat
+  box at first.
+- **Spending is shown in the chat and recorded nowhere else**, in line with "cost is reporting
+  only" (2026-12-09).
+
+Stage 2's test in "What it changes in the cards" becomes two:
+
+- **Stage 2, reading.** Reached when a chat held on a card is still there when the person returns
+  to that card, and the general chat, asked what was discussed on that card, answers from the
+  stored chat without the person carrying anything across.
+- **Stage 2, writing.** Reached as stage 2 was written: what one chat found reaches a later one
+  without the person carrying it, by findings or by whatever the writing half decides.
+
+Nothing in §1 to §5, §7 or §8 changes, and the addendum of 2026-12-10 stands.
