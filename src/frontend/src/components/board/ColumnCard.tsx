@@ -1,4 +1,6 @@
+import { MessageSquare } from 'lucide-react'
 import {
+  CARD_RELATION,
   CardFilterProp,
   CardRunOf,
   FilterCard,
@@ -40,6 +42,7 @@ export function ColumnCard({
   repoLabels,
   tabIndex,
   stillCancelling,
+  hasChat,
   actions,
 }: {
   card: BoardCard
@@ -65,6 +68,8 @@ export function ColumnCard({
   tabIndex: number
   /** The runs whose cancel is still finishing in the background, by id: their Cancel stays disabled. */
   stillCancelling: string[]
+  /** Whether this card's place holds a chat, drawn as a small mark on its face. */
+  hasChat: boolean
   actions: CardActions
 }) {
   const closed = isClosed(card)
@@ -72,6 +77,7 @@ export function ColumnCard({
   // A local run wins in every state, even when another computer's is newer.
   const remote = run === null ? remoteRunOf(card, remoteRuns) : null
   const drawn = run !== null ? cardRun(run) : remote !== null ? cardRemoteRun(remote) : undefined
+  const faceFilter = CardFilterProp(FilterCard(card, run), filter)
 
   // "Cancel run" is wired only where the server would accept it. Publishing is short, and half of it
   // is worse. A paused run, or one at a gate, has no agent going, and cancelling it closes its
@@ -86,6 +92,7 @@ export function ColumnCard({
         data-card={card.itemId}
         data-slot={card.itemId}
         onPointerDown={(event) => actions.pick(card, column, index, event)}
+        style={{ position: 'relative' }}
       >
         <IssueCard
           onOpen={hasIssue(card) ? () => actions.open(card.itemId) : undefined}
@@ -96,11 +103,30 @@ export function ColumnCard({
           size={card.size ?? undefined}
           done={closed}
           run={drawn}
-          filter={CardFilterProp(FilterCard(card, run), filter)}
+          filter={faceFilter}
           saving={isSaving}
           tabIndex={tabIndex}
           onClick={hasIssue(card) ? () => actions.grow(card.itemId) : undefined}
         />
+        {hasChat && (
+          <span
+            role="img"
+            aria-label="This card has a chat"
+            title="This card has a chat"
+            style={{
+              position: 'absolute',
+              top: 10,
+              right: 11,
+              pointerEvents: 'none',
+              color: 'var(--text-3)',
+              display: 'flex',
+              opacity:
+                faceFilter !== undefined && !faceFilter.hit ? CARD_RELATION.unrelatedOpacity : 1,
+            }}
+          >
+            <MessageSquare size={13} aria-hidden />
+          </span>
+        )}
       </div>
     )
   }

@@ -750,7 +750,7 @@ test('A board other than the one in Settings offers no run, and says why', async
   await app.open()
 
   await openPopup(page)
-  await expect(dialog(page).getByRole('button', { name: /start/i })).toHaveCount(0)
+  await expect(dialog(page).getByRole('button', { name: /start$/i })).toHaveCount(0)
   await expect(dialog(page).getByRole('button', { name: 'change…' })).toHaveCount(0)
   await expect(dialog(page).getByText('Runs start from the boards that the projects listed in Settings name.')).toBeVisible()
 
@@ -773,7 +773,7 @@ test('A board whose project lost its picked branch says so where a run would sta
 
   await openPopup(page)
   await expect(dialog(page).getByText(sentence)).toBeVisible()
-  await expect(dialog(page).getByRole('button', { name: /start/i })).toHaveCount(0)
+  await expect(dialog(page).getByRole('button', { name: /start$/i })).toHaveCount(0)
   await page.keyboard.press('Escape')
 
   await expect(grown(page).getByText(sentence)).toBeVisible()
@@ -806,7 +806,7 @@ test('On the board set in Settings a card still offers Run', async ({ page, app 
   await app.open()
 
   await openPopup(page)
-  await expect(dialog(page).getByRole('button', { name: /start/i })).toBeVisible()
+  await expect(dialog(page).getByRole('button', { name: /start$/i })).toBeVisible()
 
   await page.keyboard.press('Escape')
   await expect(dialog(page)).toHaveCount(0)

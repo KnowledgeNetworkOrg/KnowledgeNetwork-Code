@@ -437,6 +437,107 @@ public sealed class ChatsControllerTests
         JsonOf(result.Value)["error"]!.GetValue<string>().ShouldBe(refusal.Sentence);
     }
 
+    [Fact]
+    public void Places_CardKind_ListsEachCardPlaceThatHoldsAChatOnceInOrder()
+    {
+        var otherCard = ChatPlaces.Card("acme/shop", 7);
+        var store = Substitute.For<IChatStore>();
+        var body = new MemoryStream();
+        var controller = Built(store, Substitute.For<IChatCoordinator>(), Substitute.For<IChatLiveHub>(), out body);
+
+        store.List().Returns(
+        [
+            AListing(CardPlace),
+            AListing(otherCard),
+            AListing(CardPlace),
+        ]);
+
+        var result = controller.Places("card").Result.ShouldBeOfType<OkObjectResult>();
+        var places = result.Value.ShouldBeOfType<ChatPlacesView>();
+
+        places.Kind.ShouldBe("card");
+        places.Keys.ShouldBe(new[] { "acme/shop/7", "owner/name/12" });
+        store.Received(1).List(null);
+        store.DidNotReceive().List(Arg.Is<ChatPlace>(place => place != null));
+    }
+
+    [Fact]
+    public void Places_ChatsOfAnotherKind_AreLeftOut()
+    {
+        var store = Substitute.For<IChatStore>();
+        var body = new MemoryStream();
+        var controller = Built(store, Substitute.For<IChatCoordinator>(), Substitute.For<IChatLiveHub>(), out body);
+
+        store.List().Returns([AListing(CardPlace), AListing(BoardPlace)]);
+
+        controller.Places("card").Result.ShouldBeOfType<OkObjectResult>()
+            .Value.ShouldBeOfType<ChatPlacesView>()
+            .Keys.ShouldBe(new[] { "owner/name/12" });
+
+        controller.Places("board").Result.ShouldBeOfType<OkObjectResult>()
+            .Value.ShouldBeOfType<ChatPlacesView>()
+            .Keys.ShouldBe(new[] { "owner/3" });
+    }
+
+    [Fact]
+    public void Places_PlaceWhoseOnlyChatIsSetAside_IsStillListed()
+    {
+        var store = Substitute.For<IChatStore>();
+        var body = new MemoryStream();
+        var controller = Built(store, Substitute.For<IChatCoordinator>(), Substitute.For<IChatLiveHub>(), out body);
+
+        store.List().Returns([AListing(CardPlace, isCurrent: false)]);
+
+        controller.Places("card").Result.ShouldBeOfType<OkObjectResult>()
+            .Value.ShouldBeOfType<ChatPlacesView>()
+            .Keys.ShouldBe(new[] { "owner/name/12" });
+    }
+
+    [Theory]
+    [InlineData(null, false)]
+    [InlineData("", false)]
+    [InlineData("run", false)]
+    [InlineData("x/y", false)]
+    [InlineData(" Card ", true)]
+    public void Places_KindThatIsNeitherCardNorBoard_Returns400WithTheSentence(string? kind, bool isCard)
+    {
+        var store = Substitute.For<IChatStore>();
+        var body = new MemoryStream();
+        var controller = Built(store, Substitute.For<IChatCoordinator>(), Substitute.For<IChatLiveHub>(), out body);
+
+        store.List().Returns([]);
+
+        if (isCard)
+        {
+            controller.Places(kind).Result.ShouldBeOfType<OkObjectResult>();
+            store.Received(1).List();
+            return;
+        }
+
+        var result = controller.Places(kind).Result.ShouldBeOfType<BadRequestObjectResult>();
+
+        JsonOf(result.Value)["error"]!.GetValue<string>()
+            .ShouldBe("That is not a place a chat can belong to.");
+        store.DidNotReceive().List(Arg.Any<ChatPlace?>());
+    }
+
+    [Fact]
+    public void Places_NoChats_ReturnsAnEmptyList()
+    {
+        var store = Substitute.For<IChatStore>();
+        var body = new MemoryStream();
+        var controller = Built(store, Substitute.For<IChatCoordinator>(), Substitute.For<IChatLiveHub>(), out body);
+
+        store.List().Returns([]);
+
+        controller.Places("card").Result.ShouldBeOfType<OkObjectResult>()
+            .Value.ShouldBeOfType<ChatPlacesView>()
+            .Keys.ShouldBeEmpty();
+    }
+
+    private static ChatListing AListing(ChatPlace place, bool isCurrent = true) =>
+        new("0000abcd", place, "claude", "test-model", At, At, isCurrent, 1, "hello");
+
     private static ChatsController Built(
         IChatStore store,
         IChatCoordinator coordinator,

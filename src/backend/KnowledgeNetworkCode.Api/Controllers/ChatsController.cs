@@ -190,6 +190,29 @@ public class ChatsController(
     [ProducesResponseType(StatusCodes.Status409Conflict)]
     public IActionResult MakeCurrent(string id) => Answered(coordinator.MakeCurrent(id));
 
+    /// <summary>The keys of this computer's places of one kind that hold a chat.</summary>
+    [HttpGet("places")]
+    [ProducesResponseType(typeof(ChatPlacesView), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    public ActionResult<ChatPlacesView> Places([FromQuery] string? kind)
+    {
+        var kindText = kind?.Trim().ToLowerInvariant();
+
+        if (kindText != ChatPlaces.CardKind && kindText != ChatPlaces.BoardKind)
+        {
+            return BadRequest(new { error = NotAPlaceSentence });
+        }
+
+        var keys = store.List()
+            .Where(listing => listing.Place.Kind == kindText)
+            .Select(listing => listing.Place.Key)
+            .Distinct()
+            .OrderBy(key => key, StringComparer.Ordinal)
+            .ToList();
+
+        return Ok(new ChatPlacesView(kindText, keys));
+    }
+
     /// <summary>
     /// The place a request names, or null when no place is spelled that way. Trimming and
     /// lower-casing the kind and the key here is the one place either happens.
@@ -288,3 +311,6 @@ public sealed record ChatPlaceRequest(string? Kind, string? Key);
 
 /// <summary>The numbers of the person's message and the reply that will answer it.</summary>
 public sealed record ChatSendAnswer(string ChatId, int PersonMessage, int Reply);
+
+/// <summary>The keys of this computer's places of one kind that hold a chat.</summary>
+public sealed record ChatPlacesView(string Kind, IReadOnlyList<string> Keys);

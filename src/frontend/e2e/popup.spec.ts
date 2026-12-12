@@ -584,7 +584,7 @@ test('A card with a run under way on another computer opens it read-only, with n
   }
 
   await expect(popup.getByRole('button', { name: 'change…', exact: true })).toBeVisible()
-  await expect(popup.getByRole('button', { name: /start/ })).toBeEnabled()
+  await expect(popup.getByRole('button', { name: /start$/ })).toBeEnabled()
 })
 
 test('A card whose run on another computer lists the whole workflow opens on the step the run is at, and back to the current step goes there', async ({
@@ -895,7 +895,10 @@ test('An opened card reads the conflict judge sessions newest first, and its sor
   await app.open()
   await openPopup(page)
 
-  const lines = dialog(page).locator('summary')
+  const sessions = dialog(page)
+    .locator('section')
+    .filter({ has: page.getByRole('heading', { name: 'Conflict judge' }) })
+  const lines = sessions.locator('summary')
 
   await expect(lines).toHaveCount(8)
   await expect(lines.first()).toContainText('6 min ago')
@@ -936,8 +939,11 @@ for (const { width, layout } of [
     const box = await body.boundingBox()
     if (box === null) throw new Error('The popup body is not on the page')
 
-    await dialog(page).locator('summary').last().click()
-    await expect(dialog(page).locator('details').last()).toHaveJSProperty('open', true)
+    const sessions = dialog(page)
+      .locator('section')
+      .filter({ has: page.getByRole('heading', { name: 'Conflict judge' }) })
+    await sessions.locator('summary').last().click()
+    await expect(sessions.locator('details').last()).toHaveJSProperty('open', true)
 
     await expect.poll(async () => (await body.boundingBox())?.height).toBe(box.height)
 

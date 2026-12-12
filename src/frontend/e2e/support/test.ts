@@ -10,6 +10,7 @@ import type { McpCallersView } from '../../src/api/mcpCallers'
 import type { RunEvent } from '../../src/api/runEvents'
 import type { JudgeSession, Run, RunSpend, StartRunRequest, StepWords } from '../../src/api/runs'
 import type { SettingsView, ToolSettings } from '../../src/api/settings'
+import { chatStream, noChat } from './chat'
 import {
   NOW,
   agents,
@@ -132,6 +133,14 @@ function usualReplies(app: App): Array<[method: string, path: RegExp, reply: (ca
     ['GET', /^\/api\/board\/remote-runs$/, () => ({ json: [] })],
     ['POST', /^\/api\/board\/(archive|close|reopen)$/, () => NO_CONTENT],
     ['POST', /^\/api\/board\/items\/[^/]+\/move$/, () => NO_CONTENT],
+    ['GET', /^\/api\/chats\/places$/, () => ({ json: { kind: 'card', keys: [] } })],
+    ['GET', /^\/api\/chats\/current$/, () => ({ json: noChat() })],
+    ['GET', /^\/api\/chats$/, () => ({ json: [] })],
+    [
+      'GET',
+      /^\/api\/chats\/[^/]+\/events$/,
+      () => ({ body: chatStream([]), contentType: 'text/event-stream' }),
+    ],
     ['GET', /^\/api\/runs\/defaults$/, () => ({ json: runDefaults() })],
     ['GET', /^\/api\/run-profiles$/, () => ({ json: runProfiles() })],
     ['GET', /^\/api\/runs$/, () => ({ json: app.runs })],

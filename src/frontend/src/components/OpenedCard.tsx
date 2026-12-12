@@ -52,6 +52,7 @@ import { useRunWords } from '../hooks/useRunWords'
 import { useWorkflow } from '../hooks/useWorkflow'
 import type { SentChoice } from '../hooks/useHeldStart'
 import { ArchiveButton, SAVING_TITLE } from './ArchiveButton'
+import { CardChat } from './CardChat'
 import { JudgeSessions } from './JudgeSessions'
 import { isMerging, mergePullRequest, MERGE_FAILED_TITLE, MERGED_NOT_MOVED_TITLE } from './mergePullRequest'
 import { ConfirmationText, RunChoices } from './RunChoices'
@@ -230,6 +231,7 @@ export function OpenedCard({
   onMerged,
   onNotice,
   onArchived,
+  onChatSent,
 }: {
   card: BoardCard
   /** The shown project, whose item ids the card carries. */
@@ -272,6 +274,8 @@ export function OpenedCard({
   /** A sentence about something an action did not do, shown in the board's notice. */
   onNotice?: (title: string, message: string) => void
   onArchived: (itemId: string) => Promise<void>
+  /** Told which card place a chat was just begun at, so its face carries a mark. */
+  onChatSent?: (key: string) => void
 }) {
   const headerBottom = useHeaderBottom()
 
@@ -1138,6 +1142,16 @@ export function OpenedCard({
         )}
 
         {viewed !== undefined && <JudgeSessions run={viewed} sessions={judgeSessions} />}
+
+        {card.repository !== null && card.number !== null && (
+          <CardChat
+            repository={card.repository}
+            number={card.number}
+            title={card.title}
+            run={latest ?? null}
+            onSent={(key) => onChatSent?.(key)}
+          />
+        )}
       </CardPopup>
 
       {warning !== null && (

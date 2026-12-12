@@ -71,6 +71,8 @@ import { isMerging, mergePullRequest, MERGE_FAILED_TITLE, MERGED_NOT_MOVED_TITLE
 import { HolderWarning } from '../components/HolderWarning'
 import { otherHolders } from '../components/otherHolders'
 import { OpenedCard } from '../components/OpenedCard'
+import { hasChatMark } from '../components/cardChatParts'
+import { useChatMarks } from '../hooks/useChatMarks'
 import { ColumnCard } from '../components/board/ColumnCard'
 import {
   cardRemoteRun,
@@ -254,6 +256,7 @@ export function BoardPage({
 
   // The board's own read says when to ask again; hidden, the remote runs have no reason to poll.
   const remoteRuns = useRemoteRuns(read, active)
+  const { marks: chatMarks, note: noteChat } = useChatMarks(active, opened !== null)
 
   // A mark lives only until its run has ended (or gone): the cancel's own answer does not carry a
   // new run, so the polled list is what says the work came to rest.
@@ -1311,6 +1314,7 @@ export function BoardPage({
         repoLabels={repoLabels}
         tabIndex={card.itemId === tabStop ? 0 : -1}
         stillCancelling={stillCancelling}
+        hasChat={hasChatMark(chatMarks, card.repository, card.number)}
         actions={actions}
       />
     )
@@ -1396,6 +1400,7 @@ export function BoardPage({
                       repoLabels={repoLabels}
                       tabIndex={card.itemId === tabStop ? 0 : -1}
                       stillCancelling={stillCancelling}
+                      hasChat={hasChatMark(chatMarks, card.repository, card.number)}
                       actions={actions}
                     />
                   ),
@@ -1513,6 +1518,7 @@ export function BoardPage({
           onMerged={() => onMerged(openedCard.itemId)}
           onNotice={(title, message) => setActionNotice({ title, message })}
           onArchived={archived}
+          onChatSent={noteChat}
         />
       )}
 
