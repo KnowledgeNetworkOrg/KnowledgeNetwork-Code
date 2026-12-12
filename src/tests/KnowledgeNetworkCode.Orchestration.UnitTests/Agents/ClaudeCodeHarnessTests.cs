@@ -682,6 +682,186 @@ public sealed class ClaudeCodeHarnessTests
         process.Launched!.Environment!["ENABLE_TOOL_SEARCH"].ShouldBe("false");
     }
 
+    [Fact]
+    public async Task ChatAsync_NewSession_StartsLockedToTheCommandsOnly()
+    {
+        // A full equality proves every part of "locked" is there and nothing else: no permission
+        // bypass, no deny list, no setting sources, no plugins, no skills, no shell or file tools.
+        var process = new CapturedStreamingProcessRunner();
+        var harness = Harness(new PretendProcesses(), runner: process);
+
+        await DrainChat(harness, Turn());
+
+        var arguments = process.Launched!.Arguments.ToList();
+        var at = arguments.IndexOf("--mcp-config");
+
+        at.ShouldBeGreaterThan(0);
+        arguments[at + 1].ShouldNotBeNullOrWhiteSpace();
+        at.ShouldBe(arguments.IndexOf("--strict-mcp-config") + 1);
+        arguments[at + 2].ShouldBe("--setting-sources");
+
+        var rest = arguments.Take(at).Concat(arguments.Skip(at + 2)).ToList();
+
+        rest.ShouldBe(new[]
+        {
+            "-p",
+            "--output-format", "stream-json",
+            "--verbose",
+            "--model", "sonnet",
+            "--tools", "",
+            "--strict-mcp-config",
+            "--setting-sources", "",
+            "--disable-slash-commands",
+            "--allowedTools", "mcp__kncode",
+        });
+    }
+
+    [Fact]
+    public async Task ChatAsync_Always_PutsTheSecretInTheHeaderOfTheOneServer()
+    {
+        var process = new CapturedStreamingProcessRunner();
+        var harness = Harness(new PretendProcesses(), runner: process);
+        var turn = Turn(secret: "knc_0123456789abcdef");
+
+        await DrainChat(harness, turn);
+
+        var arguments = process.Launched!.Arguments.ToList();
+        var at = arguments.IndexOf("--mcp-config");
+        var config = JsonNode.Parse(arguments[at + 1])!.AsObject();
+        var servers = config["mcpServers"]!.AsObject();
+
+        servers.Count.ShouldBe(1);
+
+        var server = servers["kncode"]!.AsObject();
+
+        server["type"]!.GetValue<string>().ShouldBe("http");
+        server["url"]!.GetValue<string>().ShouldBe(turn.McpAddress);
+        server["headers"]!["Authorization"]!.GetValue<string>().ShouldBe($"Bearer {turn.Secret}");
+
+        arguments
+            .Where((_, index) => index != at + 1)
+            .ShouldAllBe(argument => !argument.Contains(turn.Secret, StringComparison.Ordinal));
+        arguments.ShouldAllBe(argument => !File.Exists(argument));
+        process.Launched.StandardInput!.ShouldNotContain(turn.Secret, Case.Sensitive);
+        process.Launched.WorkingDirectory!.ShouldNotContain(turn.Secret, Case.Sensitive);
+    }
+
+    [Fact]
+    public async Task ChatAsync_SessionGiven_ContinuesItWithTheSameLaunch()
+    {
+        var first = new CapturedStreamingProcessRunner();
+        await DrainChat(Harness(new PretendProcesses(), runner: first), Turn());
+
+        var second = new CapturedStreamingProcessRunner();
+        await DrainChat(Harness(new PretendProcesses(), runner: second), Turn(session: "ses_abc-1"));
+
+        var withResume = second.Launched!.Arguments.ToList();
+        var at = withResume.IndexOf("--resume");
+
+        at.ShouldBe(withResume.IndexOf("--verbose") + 1);
+        withResume[at + 1].ShouldBe("ses_abc-1");
+
+        var without = withResume.Where((_, index) => index != at && index != at + 1).ToList();
+
+        without.ShouldBe(first.Launched!.Arguments.ToList());
+    }
+
+    [Fact]
+    public async Task ChatAsync_Always_RunsInTheFolderWithTheMessageOnStandardInput()
+    {
+        var process = new CapturedStreamingProcessRunner();
+        var harness = Harness(new PretendProcesses(), runner: process);
+        var turn = Turn();
+
+        await DrainChat(harness, turn);
+
+        process.Launched!.WorkingDirectory.ShouldBe(turn.Folder);
+        process.Launched.StandardInput.ShouldBe(turn.Message);
+        process.Launched.Timeout.ShouldBe(turn.Timeout);
+        process.Launched.Environment.ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task ChatAsync_RecordedFirstMessage_GivesTheReplyTheEndTheSpendingAndTheSession()
+    {
+        var harness = Harness(new PretendProcesses(), runner: Recording("chat-claude-first.jsonl"));
+
+        var events = await DrainChat(harness, Turn(model: "claude-sonnet-5-5"));
+
+        var start = events.OfType<AgentRunStarted>().ShouldHaveSingleItem();
+
+        start.Model.ShouldBe("claude-sonnet-5-5");
+        start.SessionId.ShouldBe("922aa690-b4de-4ef4-ae1c-4dfb72ac6fab");
+        start.ToolCount.ShouldBe(11);
+
+        events.OfType<AgentSaid>().ShouldHaveSingleItem().Text
+            .ShouldStartWith("**There are no runs at the moment", Case.Sensitive);
+
+        var end = events.OfType<AgentRunFinished>().ShouldHaveSingleItem();
+
+        end.Outcome.ShouldBe(AgentOutcome.Succeeded);
+        end.Duration.ShouldBe(TimeSpan.FromMilliseconds(3348));
+        end.Turns.ShouldBe(3);
+        end.SizeInDollars.ShouldBe(0.0278607m);
+        end.SessionId.ShouldBe("922aa690-b4de-4ef4-ae1c-4dfb72ac6fab");
+        end.Usage.ShouldNotBeNull();
+        end.Usage!.InputTokens.ShouldBe(4);
+        end.Usage.OutputTokens.ShouldBe(387);
+        end.Usage.CacheReadTokens.ShouldBe(5507);
+        end.Usage.CacheWriteTokens.ShouldBe(5858);
+        end.Usage.ReasoningTokens.ShouldBe(107);
+    }
+
+    [Fact]
+    public async Task ChatAsync_RecordedFollowUp_GivesTheReplyTheEndTheSpendingAndTheSession()
+    {
+        var harness = Harness(new PretendProcesses(), runner: Recording("chat-claude-follow-up.jsonl"));
+
+        var events = await DrainChat(harness, Turn(model: "claude-sonnet-5-5", session: "922aa690-b4de-4ef4-ae1c-4dfb72ac6fab"));
+
+        var start = events.OfType<AgentRunStarted>().ShouldHaveSingleItem();
+
+        start.SessionId.ShouldBe("922aa690-b4de-4ef4-ae1c-4dfb72ac6fab");
+        start.ToolCount.ShouldBe(11);
+
+        events.OfType<AgentSaid>().ShouldHaveSingleItem().Text
+            .ShouldStartWith("The \"Knowledge Network - Code\" board", Case.Sensitive);
+
+        var end = events.OfType<AgentRunFinished>().ShouldHaveSingleItem();
+
+        end.Outcome.ShouldBe(AgentOutcome.Succeeded);
+        end.Duration.ShouldBe(TimeSpan.FromMilliseconds(5872));
+        end.Turns.ShouldBe(2);
+        end.SizeInDollars.ShouldBe(0.0329423m);
+        end.SessionId.ShouldBe("922aa690-b4de-4ef4-ae1c-4dfb72ac6fab");
+        end.Usage.ShouldNotBeNull();
+        end.Usage!.InputTokens.ShouldBe(6);
+        end.Usage.OutputTokens.ShouldBe(141);
+        end.Usage.CacheReadTokens.ShouldBe(12036);
+        end.Usage.CacheWriteTokens.ShouldBe(614);
+        end.Usage.ReasoningTokens.ShouldBe(0);
+    }
+
+    [Fact]
+    public async Task ChatAsync_OutputCarriesTheSecret_LogsNothing()
+    {
+        // A chat's logger must see nothing: the engine above is the one place that logs, so the
+        // secret is taken out in one place.
+        var secret = "knc_0123456789abcdef";
+        var log = new RecordingLogger<ClaudeCodeHarness>();
+        var harness = Harness(
+            new PretendProcesses(),
+            runner: new ScriptedStreamingProcessRunner(
+                new ProcessOutputLine("not json, but " + secret),
+                new ProcessErrorLine("failed with " + secret),
+                Ended(0)),
+            logger: log);
+
+        await DrainChat(harness, Turn(secret: secret));
+
+        log.Entries.ShouldBeEmpty();
+    }
+
     private static PretendProcesses HealthyMachine() =>
         new PretendProcesses().Answers("claude", new ProcessResult(0, "2.1.269 (Claude Code)", ""));
 
@@ -768,6 +948,46 @@ public sealed class ClaudeCodeHarnessTests
         return string.IsNullOrWhiteSpace(configured)
             ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".claude")
             : configured;
+    }
+
+    private static async Task<List<AgentEvent>> DrainChat(ClaudeCodeHarness harness, ChatTurn turn)
+    {
+        var events = new List<AgentEvent>();
+
+        await foreach (var next in harness.ChatAsync(turn))
+        {
+            events.Add(next);
+        }
+
+        return events;
+    }
+
+    private static ChatTurn Turn(
+        string? session = null,
+        string model = "sonnet",
+        string secret = "knc_secret") =>
+        new()
+        {
+            Folder = Path.Combine(Path.GetTempPath(), "chat"),
+            Message = "hello",
+            Model = model,
+            McpAddress = "http://127.0.0.1:5000/mcp",
+            Secret = secret,
+            ResumeSessionId = session,
+            Timeout = ChatEngine.TimeLimit,
+        };
+
+    private static ScriptedStreamingProcessRunner Recording(string name)
+    {
+        var path = Path.Combine(AppContext.BaseDirectory, "Recordings", name);
+        var lines = File.ReadAllLines(path)
+            .Where(line => line.Trim().Length > 0)
+            .Select(line => (ProcessEvent)new ProcessOutputLine(line))
+            .ToList();
+
+        lines.Add(Ended(0));
+
+        return new ScriptedStreamingProcessRunner([.. lines]);
     }
 
     private static async Task Drain(IAgentHarness harness, AgentRunRequest request)

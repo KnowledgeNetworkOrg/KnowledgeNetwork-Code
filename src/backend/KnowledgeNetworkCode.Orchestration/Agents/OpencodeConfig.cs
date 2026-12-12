@@ -184,6 +184,55 @@ public static class OpencodeConfig
     }
 
     /// <summary>
+    /// The configuration a chat runs opencode under: one remote server of the tool's own, and
+    /// nothing else a tool could reach.
+    /// </summary>
+    public static string ChatContent(string address, string secret, JsonObject personal)
+    {
+        var config = new JsonObject
+        {
+            ["$schema"] = "https://opencode.ai/config.json",
+            ["mcp"] = new JsonObject
+            {
+                ["servers"] = new JsonObject
+                {
+                    [ChatTurn.ServerName] = new JsonObject
+                    {
+                        ["type"] = "remote",
+                        ["url"] = address,
+                        ["headers"] = new JsonObject
+                        {
+                            ["Authorization"] = $"Bearer {secret}",
+                        },
+                    },
+                },
+            },
+            ["permissions"] = new JsonArray
+            {
+                // The last matching rule wins, so the catch-all deny comes first.
+                Rule("*", "*", "deny"),
+                Rule("execute", "*", "allow"),
+                Rule($"{ChatTurn.ServerName}*", "*", "allow"),
+            },
+        };
+
+        foreach (var (key, value) in personal)
+        {
+            config[key] = value?.DeepClone();
+        }
+
+        return config.ToJsonString();
+    }
+
+    private static JsonObject Rule(string action, string resource, string effect) =>
+        new()
+        {
+            ["action"] = action,
+            ["resource"] = resource,
+            ["effect"] = effect,
+        };
+
+    /// <summary>
     /// Sets the model's context to the chosen point, so opencode compacts there. The person's
     /// provider and model settings stay; only <c>limit.context</c> changes. Says whether a
     /// provider map defined the model, so the limit was written.

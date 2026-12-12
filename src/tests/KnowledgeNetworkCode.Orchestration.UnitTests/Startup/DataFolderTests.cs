@@ -58,6 +58,15 @@ public sealed class DataFolderTests
     }
 
     [Fact]
+    public void ChatFolder_Always_IsInsideTheDataFolder()
+    {
+        var data = DataFolder.Resolve(Path.Combine(Path.GetTempPath(), "kn-data"));
+
+        data.Holds(data.ChatFolder).ShouldBeTrue();
+        data.ChatFolder.ShouldBe(Path.Combine(data.Path, "chat"));
+    }
+
+    [Fact]
     public void Holds_SameFolderInOtherCaseWithTrailingSeparator_ReturnsTrue()
     {
         var data = DataFolder.Resolve(Path.Combine(Path.GetTempPath(), "kn-data"));

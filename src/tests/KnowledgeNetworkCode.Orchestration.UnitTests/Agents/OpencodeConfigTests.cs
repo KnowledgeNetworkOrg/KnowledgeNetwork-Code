@@ -255,16 +255,71 @@ public sealed class OpencodeConfigTests
     }
 
     [Fact]
-    public void PersonalProviders_NewPluralKey_IsCopied()
+    public void ChatContent_Always_DeniesEverythingThenAllowsOnlyTheCodeToolAndTheServer()
     {
+        var content = JsonNode.Parse(
+            OpencodeConfig.ChatContent("http://127.0.0.1:5000/mcp", "knc_secret", []))!;
+        var permissions = content["permissions"]!.AsArray();
+
+        permissions.Count.ShouldBe(3);
+
+        permissions[0]!["action"]!.GetValue<string>().ShouldBe("*");
+        permissions[0]!["resource"]!.GetValue<string>().ShouldBe("*");
+        permissions[0]!["effect"]!.GetValue<string>().ShouldBe("deny");
+
+        permissions[1]!["action"]!.GetValue<string>().ShouldBe("execute");
+        permissions[1]!["resource"]!.GetValue<string>().ShouldBe("*");
+        permissions[1]!["effect"]!.GetValue<string>().ShouldBe("allow");
+
+        permissions[2]!["action"]!.GetValue<string>().ShouldBe("kncode*");
+        permissions[2]!["resource"]!.GetValue<string>().ShouldBe("*");
+        permissions[2]!["effect"]!.GetValue<string>().ShouldBe("allow");
+
+        var text = content.ToJsonString();
+
+        text.Split("allow", StringSplitOptions.None).Length.ShouldBe(3);
+        text.ShouldNotContain("bash", Case.Insensitive);
+        text.ShouldNotContain("edit", Case.Insensitive);
+        text.ShouldNotContain("webfetch", Case.Insensitive);
+        text.ShouldNotContain("skill", Case.Insensitive);
+    }
+
+    [Fact]
+    public void ChatContent_Always_DefinesOneRemoteServerWithTheSecretInItsHeader()
+    {
+        var content = JsonNode.Parse(
+            OpencodeConfig.ChatContent("http://127.0.0.1:5000/mcp", "knc_secret", []))!;
+        var servers = content["mcp"]!["servers"]!.AsObject();
+
+        servers.Count.ShouldBe(1);
+
+        var server = servers["kncode"]!.AsObject();
+
+        server["type"]!.GetValue<string>().ShouldBe("remote");
+        server["url"]!.GetValue<string>().ShouldBe("http://127.0.0.1:5000/mcp");
+        server["headers"]!["Authorization"]!.GetValue<string>().ShouldBe("Bearer knc_secret");
+        content.AsObject()["mcp"]!.AsObject().ContainsKey("kncode").ShouldBeFalse();
+        content.AsObject().ContainsKey("agent").ShouldBeFalse();
+    }
+
+    [Fact]
+    public void ChatContent_PersonalProviders_CarriesThemAndNoMcpServerOfThePersons()
+    {
+        // Only the providers are copied, so a personal MCP server never reaches a chat.
         using var folder = new TempFolder("kn-opencode-");
 
         File.WriteAllText(
             Path.Combine(folder.Path, "opencode.json"),
-            """{"providers":{"local":{"models":{"m":{}}}}}""");
+            """{ "provider": { "local": {} }, "mcp": { "their-server": { "type": "local" } } }""");
 
-        var providers = OpencodeConfig.PersonalProviders(folder.Path);
+        var personal = OpencodeConfig.PersonalProviders(folder.Path);
+        var content = JsonNode
+            .Parse(OpencodeConfig.ChatContent("http://127.0.0.1:5000/mcp", "knc_secret", personal))!
+            .AsObject();
 
-        providers["providers"]!["local"].ShouldNotBeNull();
+        content["provider"].ShouldNotBeNull();
+        content["mcp"]!["servers"]!.AsObject().Count.ShouldBe(1);
+        content["mcp"]!["servers"]!["kncode"].ShouldNotBeNull();
+        content["mcp"]!["servers"]!["their-server"].ShouldBeNull();
     }
 }

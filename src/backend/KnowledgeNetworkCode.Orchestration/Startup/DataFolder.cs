@@ -90,6 +90,9 @@ public sealed class DataFolder
     /// <summary>The conflict reports, one file per judge session, kept across runs.</summary>
     public string ConflictReports => Inside("conflict-reports");
 
+    /// <summary>The one folder every chat agent runs in, empty, shared by every conversation.</summary>
+    public string ChatFolder => Inside("chat");
+
     /// <summary>The file whose open handle is the lock on this whole folder.</summary>
     /// <remarks>
     /// The name older copies gave the lock beside the runs database, which by default sat in this

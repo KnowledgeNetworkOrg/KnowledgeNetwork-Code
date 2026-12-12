@@ -127,6 +127,9 @@ public static class OrchestrationServiceCollectionExtensions
         services.AddSingleton<OpencodeHarness>();
         services.AddSingleton<IAgentHarnessRegistry, AgentHarnessRegistry>();
 
+        // Holding a locked chat on whichever agent is named (ADR-016 §5); it keeps nothing between calls.
+        services.AddSingleton<ChatEngine>();
+
         // What each agent can run, asked of the agent every time and kept nowhere: which providers
         // opencode has set up changes while the tool is running.
         services.AddSingleton<IAgentModels, AgentModels>();

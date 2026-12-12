@@ -78,6 +78,14 @@ public sealed class OrchestrationServiceCollectionExtensionsTests
     }
 
     [Fact]
+    public void AddOrchestration_Always_RegistersOneChatEngineForTheWholeTool()
+    {
+        using var built = new ConfiguredListedBoards(null);
+
+        built.Get<ChatEngine>().ShouldBeSameAs(built.Get<ChatEngine>());
+    }
+
+    [Fact]
     public void AddOrchestration_Always_RegistersOneHeldResultsForTheWholeTool()
     {
         using var built = new ConfiguredListedBoards(null);

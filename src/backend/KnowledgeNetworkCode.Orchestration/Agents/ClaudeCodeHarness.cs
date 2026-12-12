@@ -5,6 +5,7 @@ using System.Text.Json.Nodes;
 using KnowledgeNetworkCode.Orchestration.Processes;
 using KnowledgeNetworkCode.Orchestration.Settings;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 
 namespace KnowledgeNetworkCode.Orchestration.Agents;
@@ -14,7 +15,7 @@ public sealed class ClaudeCodeHarness(
     IProcessRunner collect,
     IOptions<AgentOptions> options,
     ILogger<ClaudeCodeHarness> logger,
-    IOptionsMonitor<HarnessOptions>? harnesses = null) : IAgentHarness, IAgentChoices
+    IOptionsMonitor<HarnessOptions>? harnesses = null) : IAgentHarness, IAgentChoices, IChatAgent
 {
     private const string Program = "claude";
 
@@ -87,6 +88,32 @@ public sealed class ClaudeCodeHarness(
 
         await foreach (var next in AgentProcess.StreamAsync(
             processes, launch, AgentEventReader.Translate, Note, logger, cancellationToken))
+        {
+            yield return next;
+        }
+    }
+
+    /// <summary>
+    /// Holds one chat's conversation: the tool's commands are the agent's only tools, and the
+    /// person's settings, plugins, skills and instructions are all kept out.
+    /// </summary>
+    public async IAsyncEnumerable<AgentEvent> ChatAsync(
+        ChatTurn turn,
+        [EnumeratorCancellation] CancellationToken cancellationToken = default)
+    {
+        var launch = new StreamingProcessRequest
+        {
+            FileName = Program,
+            Arguments = ChatArguments(turn),
+            WorkingDirectory = turn.Folder,
+            StandardInput = turn.Message,
+            Timeout = turn.Timeout,
+        };
+
+        // Nothing of a chat's output is logged here: the engine is the one place that logs, so the
+        // secret is taken out in one place.
+        await foreach (var next in AgentProcess.StreamAsync(
+            processes, launch, AgentEventReader.Translate, static _ => { }, NullLogger.Instance, cancellationToken))
         {
             yield return next;
         }
@@ -243,6 +270,54 @@ public sealed class ClaudeCodeHarness(
         "--setting-sources", "project",
         "--settings", Settings(),
     ];
+
+    /// <summary>
+    /// A chat's command line: no permissions to bypass, no deny list and no setting sources,
+    /// because the tool's commands are the agent's only tools.
+    /// </summary>
+    private static IReadOnlyList<string> ChatArguments(ChatTurn turn)
+    {
+        var args = new List<string>
+        {
+            "-p",
+            "--output-format", "stream-json",
+            "--verbose",
+        };
+
+        if (turn.ResumeSessionId is { Length: > 0 })
+        {
+            args.AddRange(["--resume", turn.ResumeSessionId]);
+        }
+
+        // --allowedTools takes a list, so it is last: anything after it would be read as another
+        // allowed tool. The one server is inline, never a file, so nothing lands in the folder.
+        args.AddRange(
+        [
+            "--model", turn.Model,
+            "--tools", "",
+            "--strict-mcp-config",
+            "--mcp-config", JsonSerializer.Serialize(new Dictionary<string, object>
+            {
+                ["mcpServers"] = new Dictionary<string, object>
+                {
+                    [ChatTurn.ServerName] = new Dictionary<string, object>
+                    {
+                        ["type"] = "http",
+                        ["url"] = turn.McpAddress,
+                        ["headers"] = new Dictionary<string, object>
+                        {
+                            ["Authorization"] = $"Bearer {turn.Secret}",
+                        },
+                    },
+                },
+            }),
+            "--setting-sources", "",
+            "--disable-slash-commands",
+            "--allowedTools", $"mcp__{ChatTurn.ServerName}",
+        ]);
+
+        return args;
+    }
 
     private IReadOnlyList<string> Arguments(
         string model,

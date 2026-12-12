@@ -628,6 +628,205 @@ public sealed class OpencodeHarnessTests
         config.ContainsKey("mcp").ShouldBeFalse();
     }
 
+    [Fact]
+    public async Task ChatAsync_NewSession_StartsOnAServerOfItsOwnAndNothingElse()
+    {
+        using var home = new TempFolder("kn-opencode-");
+        var process = new CapturedStreamingProcessRunner();
+        var harness = new OpencodeHarness(
+            process,
+            new ProcessRunner(),
+            Options.Create(new OpencodeOptions { HomeFolder = home.Path }),
+            NullLogger<OpencodeHarness>.Instance);
+
+        await DrainChat(harness, Turn());
+
+        process.Launched!.Arguments.ShouldBe(new[]
+        {
+            "run",
+            "--standalone",
+            "--format", "json",
+            "--model", "opencode-go/deepseek-v4.1-flash",
+        });
+    }
+
+    [Fact]
+    public async Task ChatAsync_SessionGiven_ContinuesItWithTheSameLaunch()
+    {
+        using var home = new TempFolder("kn-opencode-");
+
+        var first = new CapturedStreamingProcessRunner();
+        await DrainChat(Harness(first, home), Turn());
+
+        var second = new CapturedStreamingProcessRunner();
+        await DrainChat(Harness(second, home), Turn(session: "ses_abc-1"));
+
+        var withSession = second.Launched!.Arguments.ToList();
+        var at = withSession.IndexOf("--session");
+
+        at.ShouldBe(withSession.Count - 2);
+        withSession[at + 1].ShouldBe("ses_abc-1");
+        withSession.Take(at).ToList().ShouldBe(first.Launched!.Arguments.ToList());
+    }
+
+    [Fact]
+    public async Task ChatAsync_Always_HandsOverTheChatConfigurationInTheVariable()
+    {
+        using var home = new TempFolder("kn-opencode-");
+        var process = new CapturedStreamingProcessRunner();
+        var turn = Turn();
+
+        await DrainChat(Harness(process, home), turn);
+
+        var config = JsonNode.Parse(process.Launched!.Environment![OpencodeConfig.Variable])!.AsObject();
+        var servers = config["mcp"]!["servers"]!.AsObject();
+
+        servers.Count.ShouldBe(1);
+        servers["kncode"]!["url"]!.GetValue<string>().ShouldBe(turn.McpAddress);
+        config["permissions"]!.AsArray().Count.ShouldBe(3);
+        config.ContainsKey("agent").ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task ChatAsync_Always_KeepsThePersonsSetupOut()
+    {
+        using var home = new TempFolder("kn-opencode-");
+        var process = new CapturedStreamingProcessRunner();
+
+        await DrainChat(Harness(process, home), Turn());
+
+        var environment = process.Launched!.Environment!;
+
+        environment["XDG_CONFIG_HOME"].ShouldBe(Path.GetFullPath(home.Path));
+        environment["OPENCODE_DISABLE_CLAUDE_CODE_SKILLS"].ShouldBe("1");
+
+        var instructions = Path.Combine(home.Path, "opencode", "AGENTS.md");
+
+        File.Exists(instructions).ShouldBeTrue("the tool's own instruction file was not created");
+        File.ReadAllText(instructions).ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task ChatAsync_Always_RunsInTheFolderWithTheMessageOnStandardInput()
+    {
+        using var home = new TempFolder("kn-opencode-");
+        var process = new CapturedStreamingProcessRunner();
+        var turn = Turn();
+
+        await DrainChat(Harness(process, home), turn);
+
+        process.Launched!.WorkingDirectory.ShouldBe(turn.Folder);
+        process.Launched.Environment!["PWD"].ShouldBe(turn.Folder);
+        process.Launched.StandardInput.ShouldBe(turn.Message);
+        process.Launched.Timeout.ShouldBe(turn.Timeout);
+    }
+
+    [Fact]
+    public async Task ChatAsync_Always_PutsTheSecretOnlyInTheConfigurationVariable()
+    {
+        using var home = new TempFolder("kn-opencode-");
+        var process = new CapturedStreamingProcessRunner();
+        var secret = "knc_0123456789abcdef";
+        var turn = Turn(secret: secret);
+
+        await DrainChat(Harness(process, home), turn);
+
+        var environment = process.Launched!.Environment!;
+
+        environment[OpencodeConfig.Variable].ShouldContain(secret, Case.Sensitive);
+        process.Launched.Arguments.ShouldAllBe(argument => !argument.Contains(secret, StringComparison.Ordinal));
+        environment
+            .Where(pair => pair.Key != OpencodeConfig.Variable)
+            .ShouldAllBe(pair => !pair.Value.Contains(secret, StringComparison.Ordinal));
+        process.Launched.StandardInput!.ShouldNotContain(secret, Case.Sensitive);
+        Directory.EnumerateFiles(home.Path, "*", SearchOption.AllDirectories)
+            .ShouldAllBe(path => !File.ReadAllText(path).Contains(secret, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task ChatAsync_RecordedFirstMessage_GivesTheReplyTheEndTheSpendingAndTheSession()
+    {
+        using var home = new TempFolder("kn-opencode-");
+        var harness = Harness(Recording("chat-opencode-first.jsonl"), home);
+
+        var events = await DrainChat(harness, Turn());
+
+        var start = events.OfType<AgentRunStarted>().ShouldHaveSingleItem();
+
+        start.Model.ShouldBe("opencode-go/deepseek-v4.1-flash");
+        start.SessionId.ShouldBe("ses_d9ca32ee4ffeBp0dJ5IH60I3Gz");
+
+        var sayings = events.OfType<AgentSaid>().ToList();
+
+        sayings.Count.ShouldBe(2);
+        sayings[^1].Text.ShouldStartWith("## Runs", Case.Sensitive);
+
+        var end = events.OfType<AgentRunFinished>().ShouldHaveSingleItem();
+
+        end.Outcome.ShouldBe(AgentOutcome.Succeeded);
+        end.Turns.ShouldBe(3);
+        end.Text.ShouldBe(sayings[^1].Text);
+        end.SessionId.ShouldBe("ses_d9ca32ee4ffeBp0dJ5IH60I3Gz");
+        end.Usage.ShouldNotBeNull();
+        end.Usage!.InputTokens.ShouldBe(2778);
+        end.Usage.OutputTokens.ShouldBe(622);
+        end.Usage.CacheReadTokens.ShouldBe(4352);
+        end.Usage.CacheWriteTokens.ShouldBe(0);
+        end.Usage.ReasoningTokens.ShouldBe(269);
+    }
+
+    [Fact]
+    public async Task ChatAsync_RecordedFollowUp_GivesTheReplyTheEndTheSpendingAndTheSession()
+    {
+        using var home = new TempFolder("kn-opencode-");
+        var harness = Harness(Recording("chat-opencode-follow-up.jsonl"), home);
+
+        var events = await DrainChat(harness, Turn(session: "ses_d9ca32ee4ffeBp0dJ5IH60I3Gz"));
+
+        var start = events.OfType<AgentRunStarted>().ShouldHaveSingleItem();
+
+        start.SessionId.ShouldBe("ses_d9ca32ee4ffeBp0dJ5IH60I3Gz");
+
+        var said = events.OfType<AgentSaid>().ShouldHaveSingleItem();
+
+        said.Text.ShouldStartWith("The board is quiet", Case.Sensitive);
+
+        var end = events.OfType<AgentRunFinished>().ShouldHaveSingleItem();
+
+        end.Outcome.ShouldBe(AgentOutcome.Succeeded);
+        end.Turns.ShouldBe(1);
+        end.Text.ShouldBe(said.Text);
+        end.SessionId.ShouldBe("ses_d9ca32ee4ffeBp0dJ5IH60I3Gz");
+        end.Usage.ShouldNotBeNull();
+        end.Usage!.InputTokens.ShouldBe(729);
+        end.Usage.OutputTokens.ShouldBe(70);
+        end.Usage.CacheReadTokens.ShouldBe(3072);
+        end.Usage.CacheWriteTokens.ShouldBe(0);
+        end.Usage.ReasoningTokens.ShouldBe(36);
+    }
+
+    [Fact]
+    public async Task ChatAsync_OutputCarriesTheSecret_LogsNothing()
+    {
+        // A chat's logger must see nothing: the engine above is the one place that logs, so the
+        // secret is taken out in one place.
+        using var home = new TempFolder("kn-opencode-");
+        var secret = "knc_0123456789abcdef";
+        var log = new RecordingLogger<OpencodeHarness>();
+        var harness = new OpencodeHarness(
+            new ScriptedStreamingProcessRunner(
+                new ProcessOutputLine("not json, but " + secret),
+                new ProcessErrorLine("failed with " + secret),
+                new ProcessEnded(ProcessOutcome.Exited, 0, "", TimeSpan.Zero)),
+            new ProcessRunner(),
+            Options.Create(new OpencodeOptions { HomeFolder = home.Path }),
+            log);
+
+        await DrainChat(harness, Turn(secret: secret));
+
+        log.Entries.ShouldBeEmpty();
+    }
+
     private static PretendProcesses HealthyMachine() =>
         new PretendProcesses().Answers(OpencodePath, new ProcessResult(0, OpencodeOutput, ""));
 
@@ -652,6 +851,53 @@ public sealed class OpencodeHarnessTests
         entry.Models.ShouldBeEmpty();
         entry.DefaultModel.ShouldBe(expectedDefault);
         entry.Efforts.ShouldBeEmpty();
+    }
+
+    private static OpencodeHarness Harness(IStreamingProcessRunner runner, TempFolder home) =>
+        new(
+            runner,
+            new ProcessRunner(),
+            Options.Create(new OpencodeOptions { HomeFolder = home.Path }),
+            NullLogger<OpencodeHarness>.Instance);
+
+    private static async Task<List<AgentEvent>> DrainChat(OpencodeHarness harness, ChatTurn turn)
+    {
+        var events = new List<AgentEvent>();
+
+        await foreach (var next in harness.ChatAsync(turn))
+        {
+            events.Add(next);
+        }
+
+        return events;
+    }
+
+    private static ChatTurn Turn(
+        string? session = null,
+        string model = "opencode-go/deepseek-v4.1-flash",
+        string secret = "knc_secret") =>
+        new()
+        {
+            Folder = Path.Combine(Path.GetTempPath(), "chat"),
+            Message = "hello",
+            Model = model,
+            McpAddress = "http://127.0.0.1:5000/mcp",
+            Secret = secret,
+            ResumeSessionId = session,
+            Timeout = ChatEngine.TimeLimit,
+        };
+
+    private static ScriptedStreamingProcessRunner Recording(string name)
+    {
+        var path = Path.Combine(AppContext.BaseDirectory, "Recordings", name);
+        var lines = File.ReadAllLines(path)
+            .Where(line => line.Trim().Length > 0)
+            .Select(line => (ProcessEvent)new ProcessOutputLine(line))
+            .ToList();
+
+        lines.Add(new ProcessEnded(ProcessOutcome.Exited, 0, "", TimeSpan.Zero));
+
+        return new ScriptedStreamingProcessRunner([.. lines]);
     }
 
     private static async Task Drain(IAgentHarness harness, AgentRunRequest request)

@@ -2,6 +2,7 @@ using System.Runtime.CompilerServices;
 using KnowledgeNetworkCode.Orchestration.Processes;
 using KnowledgeNetworkCode.Orchestration.Settings;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 
 namespace KnowledgeNetworkCode.Orchestration.Agents;
@@ -27,7 +28,7 @@ public sealed class OpencodeHarness(
     IOptions<OpencodeOptions> options,
     ILogger<OpencodeHarness> logger,
     TimeProvider? time = null,
-    IOptionsMonitor<HarnessOptions>? harnesses = null) : IAgentHarness, IAgentChoices
+    IOptionsMonitor<HarnessOptions>? harnesses = null) : IAgentHarness, IAgentChoices, IChatAgent
 {
     /// <summary>
     /// The environment variable a shell keeps its current directory in, which opencode reads.
@@ -93,6 +94,45 @@ public sealed class OpencodeHarness(
 
         await foreach (var next in AgentProcess.StreamAsync(
             processes, launch, reader.Translate, Note, logger, reader.Closing, cancellationToken))
+        {
+            yield return next;
+        }
+    }
+
+    /// <summary>
+    /// Holds one chat's conversation: the tool's commands are the agent's only tools, and the
+    /// person's instructions, skills and plugins are all kept out.
+    /// </summary>
+    public async IAsyncEnumerable<AgentEvent> ChatAsync(
+        ChatTurn turn,
+        [EnumeratorCancellation] CancellationToken cancellationToken = default)
+    {
+        var reader = new OpencodeEventReader(turn.Model, time);
+
+        var home = _options.ResolveHome();
+        var personal = OpencodeConfig.PersonalProviders(PersonalConfigFolder());
+        EnsureOwnInstructions(home);
+
+        var launch = new StreamingProcessRequest
+        {
+            FileName = Program,
+            Arguments = ChatArguments(turn),
+            WorkingDirectory = turn.Folder,
+            StandardInput = turn.Message,
+            Timeout = turn.Timeout,
+            Environment = new Dictionary<string, string>
+            {
+                [OpencodeConfig.Variable] = OpencodeConfig.ChatContent(turn.McpAddress, turn.Secret, personal),
+                [ConfigHomeVariable] = home,
+                ["OPENCODE_DISABLE_CLAUDE_CODE_SKILLS"] = "1",
+                [WorkingDirectoryVariable] = turn.Folder,
+            },
+        };
+
+        // Nothing of a chat's output is logged here: the engine is the one place that logs, so the
+        // secret is taken out in one place. The secret travels in the environment only.
+        await foreach (var next in AgentProcess.StreamAsync(
+            processes, launch, reader.Translate, static _ => { }, NullLogger.Instance, reader.Closing, cancellationToken))
         {
             yield return next;
         }
@@ -177,6 +217,28 @@ public sealed class OpencodeHarness(
         if (resumeSessionId is { Length: > 0 })
         {
             args.AddRange(["--session", resumeSessionId]);
+        }
+
+        return args;
+    }
+
+    /// <summary>
+    /// A chat's command line. No agent of the step's and no <c>--auto</c>: the chat's rules are in
+    /// the configuration the environment carries, and nothing is left for it to ask about.
+    /// </summary>
+    private static IReadOnlyList<string> ChatArguments(ChatTurn turn)
+    {
+        List<string> args =
+        [
+            "run",
+            "--standalone",
+            "--format", "json",
+            "--model", turn.Model,
+        ];
+
+        if (turn.ResumeSessionId is { Length: > 0 })
+        {
+            args.AddRange(["--session", turn.ResumeSessionId]);
         }
 
         return args;
