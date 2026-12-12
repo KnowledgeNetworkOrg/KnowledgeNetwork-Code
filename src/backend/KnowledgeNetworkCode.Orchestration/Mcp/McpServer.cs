@@ -10,9 +10,10 @@ namespace KnowledgeNetworkCode.Orchestration.Mcp;
 /// </summary>
 /// <remarks>
 /// One instance for the process, so a withdrawn secret stops every call at once. It offers only
-/// Read commands, so nothing reached through this address changes a run, a card or the screen.
-/// A command receives the caller as built, so a held large answer is kept under the chat's id and
-/// found again on a later turn of the same chat.
+/// Read commands, so nothing reached through this address changes a run, a card or the screen; a
+/// few of those are offered only to the tool's own general chat. A command receives the caller as
+/// built, so a held large answer is kept under the chat's id and found again on a later turn of the
+/// same chat.
 /// </remarks>
 public sealed class McpServer
 {
@@ -24,7 +25,7 @@ public sealed class McpServer
     private readonly McpCallers _callers;
     private readonly ChatKeys? _chatKeys;
     private readonly ILogger<McpServer> _logger;
-    private readonly IReadOnlyList<McpTool> _offered;
+    private readonly IReadOnlyList<(CommandDescription Description, McpTool Tool)> _tools;
 
     public McpServer(
         CommandCatalogue catalogue,
@@ -36,11 +37,11 @@ public sealed class McpServer
         _callers = callers;
         _chatKeys = chatKeys;
         _logger = logger;
-        _offered =
+        _tools =
         [
             .. catalogue.Commands
                 .Where(command => command.Group == CommandGroup.Read)
-                .Select(ToolOf),
+                .Select(command => (command, ToolOf(command))),
         ];
     }
 
@@ -75,7 +76,7 @@ public sealed class McpServer
             request,
             ServerName,
             ServerVersion,
-            _offered,
+            OfferedTo(caller),
             (name, arguments, token) => CallAsync(caller, chatKey, name, arguments, token),
             cancellationToken);
     }
@@ -110,7 +111,7 @@ public sealed class McpServer
         JsonNode? arguments,
         CancellationToken cancellationToken)
     {
-        if (!_offered.Any(tool => string.Equals(tool.Name, name, StringComparison.Ordinal)))
+        if (!OfferedTo(caller).Any(tool => string.Equals(tool.Name, name, StringComparison.Ordinal)))
         {
             var missing = CommandAnswer.Refused(
                 RefusalKind.NoSuchThing, $"There is no command called '{name}'.");
@@ -175,6 +176,11 @@ public sealed class McpServer
             caller.Name,
             command,
             refusal is null ? "answered" : refusal.ToString());
+
+    private IReadOnlyList<McpTool> OfferedTo(Caller caller) =>
+        [.. _tools
+            .Where(entry => entry.Description.IsOfferedTo(caller))
+            .Select(entry => entry.Tool)];
 
     private static McpTool ToolOf(CommandDescription command)
     {

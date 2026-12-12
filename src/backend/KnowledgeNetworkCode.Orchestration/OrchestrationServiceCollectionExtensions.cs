@@ -254,6 +254,8 @@ public static class OrchestrationServiceCollectionExtensions
         services.AddSingleton<ReadableRepositories>();
         services.AddSingleton<ICommand, WhatDoesThisCardSay>();
         services.AddSingleton<ICommand, HowIsTheBoardGoing>();
+        services.AddSingleton<ICommand, WhichChatsWereHeld>();
+        services.AddSingleton<ICommand, WhatWasSaidInThisChat>();
         services.AddSingleton<HeldResults>();
         services.AddSingleton<ICommand, MoreOfAHeldResult>();
         services.AddSingleton<CommandCatalogue>();

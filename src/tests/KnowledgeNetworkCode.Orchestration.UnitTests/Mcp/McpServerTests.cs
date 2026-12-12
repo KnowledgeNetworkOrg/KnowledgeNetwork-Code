@@ -8,7 +8,7 @@ using Shouldly;
 
 namespace KnowledgeNetworkCode.Orchestration.UnitTests.Mcp;
 
-public sealed class McpServerTests
+public sealed partial class McpServerTests
 {
     private const string Version2026 = "2026-07-28";
 

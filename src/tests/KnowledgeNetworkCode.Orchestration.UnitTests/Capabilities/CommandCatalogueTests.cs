@@ -70,6 +70,37 @@ public sealed class CommandCatalogueTests
     }
 
     [Theory]
+    [InlineData(CallerKind.AiApplication, null, false)]
+    [InlineData(CallerKind.Chat, "card", false)]
+    [InlineData(CallerKind.Chat, "board", true)]
+    public async Task RunAsync_CommandForABoardChat_RunsOnlyForAChatAtABoard(
+        CallerKind kind, string? place, bool runs)
+    {
+        var command = FixedForChats("a_command", "board", new CommandInput("run", "The run.", true));
+        var caller = new Caller("caller-1", "The caller", kind, place);
+        var inputs = new Dictionary<string, string> { ["run"] = "abc" };
+
+        var answer = await Catalogue(command)
+            .RunAsync("a_command", inputs, caller, CancellationToken.None);
+
+        if (runs)
+        {
+            answer.Refusal.ShouldBeNull();
+            await command.Received(1)
+                .RunAsync(Arg.Any<CommandCall>(), Arg.Any<CancellationToken>());
+        }
+        else
+        {
+            answer.Facts.ShouldBeNull();
+            answer.Refusal.ShouldNotBeNull();
+            answer.Refusal!.Kind.ShouldBe(RefusalKind.NoSuchThing);
+            answer.Refusal.Sentence.ShouldBe("There is no command called 'a_command'.");
+            await command.DidNotReceive()
+                .RunAsync(Arg.Any<CommandCall>(), Arg.Any<CancellationToken>());
+        }
+    }
+
+    [Theory]
     [MemberData(nameof(BadInputs))]
     public async Task RunAsync_InputMissingBlankOrUnknown_RefusesAsWrongInputAndNamesIt(
         IReadOnlyDictionary<string, string> inputs,
@@ -193,6 +224,18 @@ public sealed class CommandCatalogueTests
 
     private static ICommand Fixed(string name, params CommandInput[] inputs) =>
         Fixed(name, CommandAnswer.Of(new { }), inputs);
+
+    private static ICommand FixedForChats(string name, string place, params CommandInput[] inputs)
+    {
+        var command = Substitute.For<ICommand>();
+
+        command.Description.Returns(new CommandDescription(
+            name, $"{name} answers something.", CommandGroup.Read, inputs, place));
+        command.RunAsync(Arg.Any<CommandCall>(), Arg.Any<CancellationToken>())
+            .Returns(CommandAnswer.Of(new { }));
+
+        return command;
+    }
 
     private static ICommand Fixed(string name, CommandAnswer answer, params CommandInput[] inputs)
     {

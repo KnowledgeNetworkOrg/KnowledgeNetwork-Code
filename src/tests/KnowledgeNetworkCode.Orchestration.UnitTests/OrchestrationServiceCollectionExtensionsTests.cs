@@ -142,6 +142,57 @@ public sealed class OrchestrationServiceCollectionExtensionsTests
     }
 
     [Fact]
+    public void AddOrchestration_Always_RegistersTheTwoChatReadingCommandsForABoardChatOnly()
+    {
+        using var built = new ConfiguredListedBoards(null);
+        var commands = built.Get<CommandCatalogue>().Commands;
+
+        foreach (var name in new[] { "which_chats_were_held", "what_was_said_in_this_chat" })
+        {
+            var found = commands.Where(command => command.Name == name).ToList();
+
+            found.Count.ShouldBe(1);
+            found[0].OnlyForChatsAt.ShouldBe("board");
+        }
+
+        commands.Single(command => command.Name == "more_of_a_held_result")
+            .OnlyForChatsAt.ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task AddOrchestration_Always_OffersTheTwoChatReadingCommandsOverTheRegisteredServerToABoardChatOnly()
+    {
+        using var built = new ConfiguredListedBoards(null);
+        var body =
+            """{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28"}}}""";
+        var made = built.Get<McpCallers>().Make("Claude Code");
+
+        var application = await built.Get<McpServer>().AnswerAsync(
+            $"Bearer {made.Secret}",
+            new McpRequest(body, "2026-07-28", "tools/list", null),
+            CancellationToken.None);
+        var applicationNames = JsonNode.Parse(application.Body!)!["result"]!["tools"]!.AsArray()
+            .Select(tool => tool!["name"]!.GetValue<string>())
+            .ToList();
+
+        applicationNames.ShouldNotContain("which_chats_were_held");
+        applicationNames.ShouldNotContain("what_was_said_in_this_chat");
+
+        using var key = built.Get<ChatKeys>().Open("board-one", "board", _ => { });
+
+        var board = await built.Get<McpServer>().AnswerAsync(
+            $"Bearer {key.Secret}",
+            new McpRequest(body, "2026-07-28", "tools/list", null),
+            CancellationToken.None);
+        var boardNames = JsonNode.Parse(board.Body!)!["result"]!["tools"]!.AsArray()
+            .Select(tool => tool!["name"]!.GetValue<string>())
+            .ToList();
+
+        boardNames.ShouldContain("which_chats_were_held");
+        boardNames.ShouldContain("what_was_said_in_this_chat");
+    }
+
+    [Fact]
     public async Task AddOrchestration_Always_RegistersTheMcpServerOverTheCatalogue()
     {
         using var built = new ConfiguredListedBoards(null);

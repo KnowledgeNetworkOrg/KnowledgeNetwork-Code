@@ -57,6 +57,11 @@ public sealed class CommandCatalogue
             return CommandAnswer.Refused(RefusalKind.NoSuchThing, $"There is no command called '{name}'.");
         }
 
+        if (!command.Description.IsOfferedTo(caller))
+        {
+            return CommandAnswer.Refused(RefusalKind.NoSuchThing, $"There is no command called '{name}'.");
+        }
+
         var described = command.Description.Inputs;
         var known = described.Select(input => input.Name).ToHashSet(StringComparer.Ordinal);
 
