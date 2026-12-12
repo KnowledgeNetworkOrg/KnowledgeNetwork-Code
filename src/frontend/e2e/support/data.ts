@@ -758,6 +758,7 @@ export const settings = (): SettingsView => ({
     },
     judge: { timeLimitMinutes: 15 },
     harnesses: { compactAt: {} },
+    chat: { agent: null, model: null },
   },
   userFilePath: 'C:/kn/user/settings.json',
   computerFilePath: 'C:/kn/user/computer.json',

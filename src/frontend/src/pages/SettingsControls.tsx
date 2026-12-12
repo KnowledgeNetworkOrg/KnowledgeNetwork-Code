@@ -90,6 +90,7 @@ export function SelectField({
   ariaLabel,
   value,
   options,
+  disabled,
   onChange,
 }: {
   label: string
@@ -97,6 +98,7 @@ export function SelectField({
   ariaLabel: string
   value: string
   options: SelectOption[]
+  disabled?: boolean
   onChange: (value: string) => void
 }) {
   const hintId = useId()
@@ -109,6 +111,7 @@ export function SelectField({
         ariaLabel={ariaLabel}
         describedBy={hint === undefined ? undefined : hintId}
         value={value}
+        disabled={disabled}
         onChange={onChange}
         options={options}
         style={{ marginTop: 6 }}

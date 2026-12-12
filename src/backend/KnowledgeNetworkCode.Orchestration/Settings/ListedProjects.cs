@@ -489,7 +489,7 @@ public sealed class ListedProjects(
         ReadIgnored(personal, [BoardOptions.SectionName, StatusMappingOptions.SectionName, "Boards"], ignored);
         ReadIgnored(
             personal,
-            ["Runs", "Judge", "Computer", "DefaultProfile", "Overrides", HarnessOptions.SectionName],
+            ["Runs", "Judge", "Computer", "DefaultProfile", "Overrides", HarnessOptions.SectionName, ChatOptions.SectionName],
             ignored);
 
         var shared = ReadShared(path, picked, ignored);
@@ -644,7 +644,7 @@ public sealed class ListedProjects(
 
         ReadIgnoredText(
             copy.Text!,
-            ["Runs", "Judge", "Computer", "ActiveProfile", "Overrides", HarnessOptions.SectionName],
+            ["Runs", "Judge", "Computer", "ActiveProfile", "Overrides", HarnessOptions.SectionName, ChatOptions.SectionName],
             name,
             ignored);
 
@@ -709,7 +709,7 @@ public sealed class ListedProjects(
 
         ReadIgnored(
             shared,
-            ["Runs", "Judge", "Computer", "ActiveProfile", "Overrides", HarnessOptions.SectionName],
+            ["Runs", "Judge", "Computer", "ActiveProfile", "Overrides", HarnessOptions.SectionName, ChatOptions.SectionName],
             ignored);
 
         var entry = ReadEntry(document);
@@ -909,7 +909,7 @@ public sealed class ListedProjects(
 
     private static string WhyIgnored(string key) => key switch
     {
-        "Runs" or "Judge" or "Computer" or HarnessOptions.SectionName =>
+        "Runs" or "Judge" or "Computer" or HarnessOptions.SectionName or ChatOptions.SectionName =>
             "These settings are read from the user and computer files, not from a project's file.",
         "DefaultProfile" =>
             "The team's default profile is named in the project's shared .kncode/settings.json.",

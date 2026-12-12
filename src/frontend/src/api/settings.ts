@@ -79,6 +79,13 @@ export interface HarnessSettings {
   compactAt: Record<string, number>
 }
 
+export interface ChatSettings {
+  /** The agent every new chat uses, or null when none is chosen. */
+  agent: string | null
+  /** The model every new chat uses, or null when none is chosen. */
+  model: string | null
+}
+
 /** The points the Settings page and the Run choices offer, in tokens. 0, Auto, is separate. */
 export const COMPACTION_POINTS = [100_000, 200_000, 400_000, 600_000, 1_000_000] as const
 
@@ -102,7 +109,13 @@ export interface ToolSettings {
   runs: RunSettings
   judge: JudgeSettings
   harnesses: HarnessSettings
+  /** The agent and model every new chat uses. */
+  chat: ChatSettings
 }
+
+/** Blank and whitespace become unset; the rest is trimmed, as the server stores it. */
+const tidy = (value: string | null | undefined) =>
+  value === null || value === undefined || value.trim() === '' ? null : value.trim()
 
 /**
  * The settings as the page holds them: a server from before the Harnesses section still gives the
@@ -113,6 +126,10 @@ export const settled = (settings: ToolSettings): ToolSettings => ({
   ...settings,
   harnesses: {
     compactAt: settings.harnesses?.compactAt ?? {},
+  },
+  chat: {
+    agent: tidy(settings.chat?.agent),
+    model: tidy(settings.chat?.model),
   },
 })
 

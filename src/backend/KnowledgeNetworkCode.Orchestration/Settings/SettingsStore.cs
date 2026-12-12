@@ -58,7 +58,8 @@ public sealed class SettingsStore(
     IOptionsMonitor<HarnessOptions> harnesses,
     IOptionsMonitor<ComputerOptions> computer,
     UserFolder folder,
-    ILogger<SettingsStore> logger) : ISettingsStore
+    ILogger<SettingsStore> logger,
+    IOptionsMonitor<ChatOptions>? chat = null) : ISettingsStore
 {
     private static readonly JsonSerializerOptions Format = new()
     {
@@ -110,6 +111,11 @@ public sealed class SettingsStore(
         Harnesses = new HarnessOptions
         {
             CompactAt = ReadPoints(harnesses.CurrentValue.CompactAt),
+        },
+        Chat = new ChatOptions
+        {
+            Agent = Tidy(chat?.CurrentValue.Agent),
+            Model = Tidy(chat?.CurrentValue.Model),
         },
     };
 
@@ -239,6 +245,32 @@ public sealed class SettingsStore(
 
         var judgeSection = Nested(root, JudgeOptions.SectionName);
         Set(judgeSection, nameof(JudgeOptions.TimeLimitMinutes), settings.Judge.TimeLimitMinutes);
+
+        var chatSection = Nested(root, ChatOptions.SectionName);
+
+        if (settings.Chat?.Agent is { } agent)
+        {
+            Set(chatSection, nameof(ChatOptions.Agent), agent);
+        }
+        else
+        {
+            Remove(chatSection, nameof(ChatOptions.Agent));
+        }
+
+        if (settings.Chat?.Model is { } model)
+        {
+            Set(chatSection, nameof(ChatOptions.Model), model);
+        }
+        else
+        {
+            Remove(chatSection, nameof(ChatOptions.Model));
+        }
+
+        // The section is kept when it still holds a key this version does not know.
+        if (chatSection.Count == 0)
+        {
+            Remove(root, ChatOptions.SectionName);
+        }
     }
 
     private static void Held<T>(JsonObject section, string name, T value, T shipped)
@@ -327,7 +359,15 @@ public sealed class SettingsStore(
                         StringComparer.OrdinalIgnoreCase)
                 : new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase),
         },
+        Chat = new ChatOptions
+        {
+            Agent = Tidy(settings.Chat?.Agent),
+            Model = Tidy(settings.Chat?.Model),
+        },
     };
+
+    private static string? Tidy(string? value) =>
+        string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 
     /// <summary>The points as launches read them, with a hand-edited number brought into range.</summary>
     private static Dictionary<string, int> ReadPoints(Dictionary<string, int>? points)

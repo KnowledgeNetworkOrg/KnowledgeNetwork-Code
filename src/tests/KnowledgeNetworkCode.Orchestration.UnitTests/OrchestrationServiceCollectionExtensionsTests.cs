@@ -53,6 +53,18 @@ public sealed class OrchestrationServiceCollectionExtensionsTests
     }
 
     [Fact]
+    public void AddOrchestration_ChatSectionInTheUserFile_ReachesTheSettingsStore()
+    {
+        using var built = new ConfiguredListedBoards(
+            """{ "Chat": { "Agent": "claude", "Model": "sonnet" } }""");
+
+        var chat = built.Get<ISettingsStore>().Read().Chat;
+
+        chat.Agent.ShouldBe("claude");
+        chat.Model.ShouldBe("sonnet");
+    }
+
+    [Fact]
     public void AddOrchestration_Always_ResolvesTheAgentStepRunnerAndItsResolveStep()
     {
         using var built = new ConfiguredListedBoards(null);

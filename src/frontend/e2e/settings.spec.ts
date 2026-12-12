@@ -406,6 +406,138 @@ test('An unavailable agent is marked beside its compaction point', async ({ page
   )
 })
 
+test('Choosing a chat agent offers its models and Save sends the pair', async ({ page, app }) => {
+  await app.open('/settings?tab=agents')
+
+  const agent = page.getByLabel('Chat agent')
+  const model = page.getByLabel('Chat model')
+
+  await expect(agent).toHaveValue('')
+  await expect(model).toBeDisabled()
+
+  await agent.selectOption('claude')
+  await expect(model).toHaveValue('claude-sonnet-5-5')
+
+  const models = await model.locator('option').evaluateAll((all) =>
+    all.map((option) => (option as HTMLOptionElement).value),
+  )
+  expect(models).toEqual(['claude-sonnet-5-5', 'claude-opus-5-5'])
+
+  await model.selectOption('claude-opus-5-5')
+  await expect(save(page)).toBeEnabled()
+  await save(page).click()
+  await expect(page.getByText('Saved at')).toBeVisible()
+
+  const sent = app.sent('PUT', '/api/settings')
+  expect(sent).toHaveLength(1)
+  expect((sent[0].body as { chat: { agent: string | null; model: string | null } }).chat).toEqual({
+    agent: 'claude',
+    model: 'claude-opus-5-5',
+  })
+
+  await expect(agent).toHaveValue('claude')
+  await expect(model).toHaveValue('claude-opus-5-5')
+  await expect(page.getByText('C:/kn/user/settings.json')).toBeVisible()
+})
+
+test('Choosing no chat agent clears both and Save sends an empty pair', async ({ page, app }) => {
+  const view = settings()
+  view.settings.chat = { agent: 'claude', model: 'claude-opus-5-5' }
+  app.answer('GET', '/api/settings', { json: view })
+
+  await app.open('/settings?tab=agents')
+
+  const agent = page.getByLabel('Chat agent')
+  const model = page.getByLabel('Chat model')
+
+  await expect(agent).toHaveValue('claude')
+  await expect(model).toHaveValue('claude-opus-5-5')
+
+  await agent.selectOption('')
+  await expect(model).toBeDisabled()
+  await expect(save(page)).toBeEnabled()
+  await save(page).click()
+  await expect(page.getByText('Saved at')).toBeVisible()
+
+  const sent = app.sent('PUT', '/api/settings')
+  expect(sent).toHaveLength(1)
+  expect((sent[0].body as { chat: { agent: string | null; model: string | null } }).chat).toEqual({
+    agent: null,
+    model: null,
+  })
+})
+
+for (const [saved, entries, hint] of [
+  [
+    'opencode',
+    () => {
+      const list = agents()
+      list[1] = {
+        ...list[1],
+        available: false,
+        unavailableReason: 'opencode is not installed',
+        models: [],
+      }
+      return list
+    },
+    'Not available: opencode is not installed.',
+  ],
+  ['gone', agents, "This computer's tool does not know this agent."],
+] as const) {
+  test(`A saved chat agent this computer cannot run, ${saved}, is still shown and marked`, async ({
+    page,
+    app,
+  }) => {
+    const view = settings()
+    view.settings.chat = { agent: saved, model: 'a-model' }
+    app.answer('GET', '/api/settings', { json: view })
+    app.answer('GET', '/api/agents', { json: entries() })
+
+    await app.open('/settings?tab=agents')
+
+    const agent = page.getByLabel('Chat agent')
+    await expect(agent).toHaveValue(saved)
+    await expect(agent.locator('option:checked')).toHaveText(`${saved} (not available)`)
+    await expect(agent).toHaveAccessibleDescription(hint)
+
+    await tab(page, 'This computer').click()
+    await page.getByRole('textbox', { name: 'Name', exact: true }).fill('proof')
+    await save(page).click()
+    await expect(page.getByText('Saved at')).toBeVisible()
+
+    const sent = app.sent('PUT', '/api/settings')
+    expect(sent).toHaveLength(1)
+    expect((sent[0].body as { chat: { agent: string | null; model: string | null } }).chat).toEqual({
+      agent: saved,
+      model: 'a-model',
+    })
+  })
+}
+
+test('When the agents cannot be read the chat choice shows what is saved and cannot be changed', async ({
+  page,
+  app,
+}) => {
+  const view = settings()
+  view.settings.chat = { agent: 'opencode', model: 'opencode/big-pickle' }
+  app.answer('GET', '/api/settings', { json: view })
+  app.answer('GET', '/api/agents', { status: 500, json: { error: 'agents are unavailable' } })
+
+  await app.open('/settings?tab=agents')
+
+  await expect(
+    page.getByText('The agents could not be read, so the chat choice cannot be changed now.'),
+  ).toBeVisible()
+
+  const agent = page.getByLabel('Chat agent')
+  const model = page.getByLabel('Chat model')
+
+  await expect(agent).toBeDisabled()
+  await expect(model).toBeDisabled()
+  await expect(agent).toHaveValue('opencode')
+  await expect(model).toHaveValue('opencode/big-pickle')
+})
+
 test('The first-start panel shows an old board with its file text', async ({ page, app }) => {
   const view = settings()
   view.oldBoards = [

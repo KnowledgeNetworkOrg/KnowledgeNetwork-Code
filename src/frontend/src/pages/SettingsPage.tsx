@@ -402,6 +402,8 @@ export function SettingsPage({ onClose }: { onClose: () => void }) {
               <AgentsTab
                 harnesses={draft.harnesses}
                 saved={view.settings.harnesses}
+                chat={draft.chat}
+                onChatChange={(chat) => setDraft({ ...draft, chat })}
                 agents={agents}
                 agentsFailed={agentsFailed}
                 onChange={(harnesses) => setDraft({ ...draft, harnesses })}

@@ -21,6 +21,7 @@ public sealed class ToolSettingsTests
     [InlineData("""{"runs":{"runsAtOnce":5},"judge":null}""", "The judge section is missing.")]
     [InlineData("""{"runs":{"runsAtOnce":5},"computer":null}""", "The computer section is missing.")]
     [InlineData("""{"runs":{"runsAtOnce":5},"harnesses":null}""", "The harnesses section is missing.")]
+    [InlineData("""{"runs":{"runsAtOnce":5},"chat":null}""", "The chat section is missing.")]
     public void WhyRefused_SectionSentAsNull_SaysWhichIsMissing(string body, string expected)
     {
         var settings = JsonSerializer.Deserialize<ToolSettings>(body, Web)!;
@@ -35,6 +36,40 @@ public sealed class ToolSettingsTests
             """{"runs":{"runsAtOnce":5},"harnesses":{"compactAt":null}}""", Web)!;
 
         settings.WhyRefused().ShouldBe("The harnesses' compaction points are missing.");
+    }
+
+    [Theory]
+    [InlineData("claude", null)]
+    [InlineData("claude", "")]
+    [InlineData("claude", "  ")]
+    [InlineData(null, "sonnet")]
+    [InlineData("  ", "sonnet")]
+    public void WhyRefused_AgentWithoutModelOrModelWithoutAgent_Refuses(string? agent, string? model)
+    {
+        var settings = Complete();
+        settings.Chat = new ChatOptions { Agent = agent, Model = model };
+
+        settings.WhyRefused().ShouldBe("Choose both an agent and a model for chat, or neither.");
+    }
+
+    [Theory]
+    [InlineData("claude", "sonnet")]
+    [InlineData(null, null)]
+    [InlineData("", " ")]
+    public void WhyRefused_ChatBothSetOrBothBlank_ReturnsNull(string? agent, string? model)
+    {
+        var settings = Complete();
+        settings.Chat = new ChatOptions { Agent = agent, Model = model };
+
+        settings.WhyRefused().ShouldBeNull();
+    }
+
+    [Fact]
+    public void WhyRefused_ChatSectionMissing_ReturnsNull()
+    {
+        var settings = JsonSerializer.Deserialize<ToolSettings>("""{"runs":{"runsAtOnce":5}}""", Web)!;
+
+        settings.WhyRefused().ShouldBeNull();
     }
 
     [Theory]

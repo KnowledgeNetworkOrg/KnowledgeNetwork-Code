@@ -51,4 +51,39 @@ describe('settled', () => {
 
     expect(settled(settings).harnesses.compactAt).toEqual({})
   })
+
+  it('settled_ChatWithBlankValues_ReadsThemAsUnset', () => {
+    const settings = {
+      computer: { name: '', homeRepositories: [], pickedBranches: [] },
+      runs: { runsAtOnce: 1, silenceNoteMinutes: 0, silenceStopMinutes: 0, releaseEndedRunsAfterDays: 0 },
+      judge: { timeLimitMinutes: 1 },
+      harnesses: { compactAt: {} },
+      chat: { agent: ' claude ', model: '' },
+    } as ToolSettings
+
+    expect(settled(settings).chat).toEqual({ agent: 'claude', model: null })
+  })
+
+  it('settled_ChatTrimmed_KeepsTheAgentBeforeTheModel', () => {
+    const settings = {
+      computer: { name: '', homeRepositories: [], pickedBranches: [] },
+      runs: { runsAtOnce: 1, silenceNoteMinutes: 0, silenceStopMinutes: 0, releaseEndedRunsAfterDays: 0 },
+      judge: { timeLimitMinutes: 1 },
+      harnesses: { compactAt: {} },
+      chat: { agent: 'claude', model: 'sonnet' },
+    } as ToolSettings
+
+    expect(Object.keys(settled(settings).chat)).toEqual(['agent', 'model'])
+  })
+
+  it('settled_MissingChat_GivesAnUnsetChat', () => {
+    const settings = {
+      computer: { name: '', homeRepositories: [], pickedBranches: [] },
+      runs: { runsAtOnce: 1, silenceNoteMinutes: 0, silenceStopMinutes: 0, releaseEndedRunsAfterDays: 0 },
+      judge: { timeLimitMinutes: 1 },
+      harnesses: { compactAt: {} },
+    } as unknown as ToolSettings
+
+    expect(settled(settings).chat).toEqual({ agent: null, model: null })
+  })
 })

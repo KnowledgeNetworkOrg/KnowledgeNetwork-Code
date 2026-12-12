@@ -97,6 +97,26 @@ public sealed class ListedProjectsTests
     }
 
     [Fact]
+    public void Ignored_ChatInAPersonalAndASharedFile_ReportsEachWithTheUsualReason()
+    {
+        using var folder = new TempFolder();
+        var a = Checkout(
+            folder,
+            "a",
+            """{ "Board": { "Owner": "a", "ProjectNumber": 2 }, "Chat": {} }""");
+        Personal(a, """{ "Chat": {} }""");
+        var projects = New(folder, computer: Computer(a));
+
+        const string reason =
+            "These settings are read from the user and computer files, not from a project's file.";
+
+        projects.Ignored.ShouldContain(value =>
+            value.Key == "Chat" && value.File == PersonalPath(a) && value.Why == reason);
+        projects.Ignored.ShouldContain(value =>
+            value.Key == "Chat" && value.File == SharedPath(a) && value.Why == reason);
+    }
+
+    [Fact]
     public void All_BoardInTheUserFile_DoesNotChangeTheShippedBoardThatIsUsed()
     {
         using var built = new ConfiguredListedBoards(

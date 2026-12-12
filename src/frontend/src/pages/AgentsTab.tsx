@@ -4,8 +4,16 @@ import {
   COMPACTION_POINTS,
   compactionName,
   harnessKeyFor,
+  type ChatSettings,
   type HarnessSettings,
 } from '../api/settings'
+import { AGENT_LABELS, labelOfAgent } from './agentLabels'
+import {
+  chatAgentOptions,
+  chatModelOptions,
+  withChatAgent,
+  withChatModel,
+} from './chatDefault'
 import { Section, SelectField, StorageNote } from './SettingsControls'
 
 /** The points the page offers; 0 is the agent's own. */
@@ -17,11 +25,6 @@ const COMPACTION_OPTIONS: SelectOption[] = [
   })),
 ]
 
-const HARNESS_NAMES: Record<string, string> = {
-  claude: 'Claude Code',
-  opencode: 'opencode',
-}
-
 const HARNESS_HINTS: Record<string, string> = {
   claude: "Claude caps this at the model's real window. Auto is Claude's own choice.",
   opencode:
@@ -31,6 +34,8 @@ const HARNESS_HINTS: Record<string, string> = {
 export function AgentsTab({
   harnesses,
   saved,
+  chat,
+  onChatChange,
   agents,
   agentsFailed,
   onChange,
@@ -38,6 +43,8 @@ export function AgentsTab({
 }: {
   harnesses: HarnessSettings
   saved: HarnessSettings
+  chat: ChatSettings
+  onChatChange: (chat: ChatSettings) => void
   agents: AgentEntry[] | null
   agentsFailed: boolean
   onChange: (harnesses: HarnessSettings) => void
@@ -51,6 +58,13 @@ export function AgentsTab({
         stored as the nearest point on the next save.
       </p>
 
+      <ChatFields
+        chat={chat}
+        onChatChange={onChatChange}
+        agents={agents}
+        agentsFailed={agentsFailed}
+      />
+
       <HarnessFields
         harnesses={harnesses}
         saved={saved}
@@ -60,11 +74,96 @@ export function AgentsTab({
       />
 
       <StorageNote>
-        These points are stored in{' '}
+        These settings are stored in{' '}
         <span className="font-mono break-all text-ink-3">{userFilePath}</span>, for every
         project.
       </StorageNote>
     </>
+  )
+}
+
+/** The one agent and model every new chat uses. */
+function ChatFields({
+  chat,
+  onChatChange,
+  agents,
+  agentsFailed,
+}: {
+  chat: ChatSettings
+  onChatChange: (chat: ChatSettings) => void
+  /** Null while the agents are being read, or when they could not be. */
+  agents: AgentEntry[] | null
+  agentsFailed: boolean
+}) {
+  const savedAgent = chat.agent !== null && chat.agent.trim() !== '' ? chat.agent : null
+  const agentOptions = chatAgentOptions(agents, savedAgent)
+  const agentValue =
+    savedAgent === null
+      ? ''
+      : (agentOptions.find((option) => option.value.toLowerCase() === savedAgent.toLowerCase())
+          ?.value ?? '')
+  const entry =
+    savedAgent === null
+      ? undefined
+      : agents?.find((one) => one.name.toLowerCase() === savedAgent.toLowerCase())
+  const hint =
+    entry !== undefined && !entry.available
+      ? `Not available: ${entry.unavailableReason ?? 'the reason is unknown'}.`
+      : agents !== null && savedAgent !== null && entry === undefined
+        ? "This computer's tool does not know this agent."
+        : 'Chats are answered by this agent.'
+
+  return (
+    <Section
+      title="Chat"
+      blurb="The agent and model every new chat uses. A chat keeps the pair it began with, so a change here applies to the next new chat."
+    >
+      {agentsFailed ? (
+        <>
+          <Notice tone="caution" size="sm">
+            The agents could not be read, so the chat choice cannot be changed now.
+          </Notice>
+          <SelectField
+            label="Agent"
+            hint={hint}
+            ariaLabel="Chat agent"
+            value={agentValue}
+            options={agentOptions}
+            disabled
+            onChange={(value) => onChatChange(withChatAgent(chat, value, agents))}
+          />
+          <SelectField
+            label="Model"
+            ariaLabel="Chat model"
+            value={chat.model ?? ''}
+            options={chatModelOptions(agents, chat.agent, chat.model)}
+            disabled
+            onChange={(value) => onChatChange(withChatModel(chat, value))}
+          />
+        </>
+      ) : agents === null ? (
+        <LoadingLine />
+      ) : (
+        <>
+          <SelectField
+            label="Agent"
+            hint={hint}
+            ariaLabel="Chat agent"
+            value={agentValue}
+            options={agentOptions}
+            onChange={(value) => onChatChange(withChatAgent(chat, value, agents))}
+          />
+          <SelectField
+            label="Model"
+            ariaLabel="Chat model"
+            value={chat.model ?? ''}
+            options={chatModelOptions(agents, chat.agent, chat.model)}
+            disabled={savedAgent === null}
+            onChange={(value) => onChatChange(withChatModel(chat, value))}
+          />
+        </>
+      )}
+    </Section>
   )
 }
 
@@ -87,7 +186,7 @@ function HarnessFields({
   const names: string[] = []
   const seen = new Set<string>()
   const listed =
-    agents?.map((entry) => entry.name) ?? (agentsFailed ? Object.keys(HARNESS_NAMES) : [])
+    agents?.map((entry) => entry.name) ?? (agentsFailed ? Object.keys(AGENT_LABELS) : [])
 
   // The agent list's spelling wins, so a hand-edited `Claude` and the agent `claude` are one row.
   for (const name of [...listed, ...Object.keys(harnesses.compactAt)]) {
@@ -114,10 +213,10 @@ function HarnessFields({
       )}
 
       {names.map((name) => {
-        const known = Object.keys(HARNESS_NAMES).find(
+        const known = Object.keys(AGENT_LABELS).find(
           (key) => key.toLowerCase() === name.toLowerCase(),
         )
-        const label = known === undefined ? name : HARNESS_NAMES[known]
+        const label = labelOfAgent(name)
         const entry = agents?.find(
           (agent) => agent.name.toLowerCase() === name.toLowerCase(),
         )

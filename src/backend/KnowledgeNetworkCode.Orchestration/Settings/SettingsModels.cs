@@ -113,6 +113,8 @@ public sealed class ToolSettings
 
     public HarnessOptions Harnesses { get; set; } = new();
 
+    public ChatOptions Chat { get; set; } = new();
+
     /// <summary>
     /// Why these settings cannot be saved, in a sentence a person reads, or null when they can.
     /// </summary>
@@ -129,7 +131,9 @@ public sealed class ToolSettings
         { Judge: null } => "The judge section is missing.",
         { Computer: null } => "The computer section is missing.",
         { Harnesses: null } => "The harnesses section is missing.",
+        { Chat: null } => "The chat section is missing.",
         _ when Harnesses.WhyRefused() is { } why => why,
+        _ when WhyChatRefused() is { } why => why,
         _ when WhyProjectsRefused() is { } why => why,
         _ when Runs.RunsAtOnce < 1 => "Runs at once must be 1 or more.",
         _ when Runs.SilenceNoteMinutes < 0 || Runs.SilenceStopMinutes < 0 =>
@@ -144,6 +148,17 @@ public sealed class ToolSettings
             "The conflict judge's time limit must be 1 minute or more.",
         _ => null,
     };
+
+    /// <summary>Why the chat pair cannot be saved, checked as one choice of two settings.</summary>
+    private string? WhyChatRefused()
+    {
+        var agent = !string.IsNullOrWhiteSpace(Chat.Agent);
+        var model = !string.IsNullOrWhiteSpace(Chat.Model);
+
+        return agent == model
+            ? null
+            : "Choose both an agent and a model for chat, or neither.";
+    }
 
     /// <summary>Why the list of checkouts cannot be saved, checked across the whole list.</summary>
     private string? WhyProjectsRefused()

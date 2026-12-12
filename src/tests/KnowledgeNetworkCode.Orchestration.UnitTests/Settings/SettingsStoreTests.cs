@@ -89,6 +89,74 @@ public sealed class SettingsStoreTests
     }
 
     [Fact]
+    public async Task SaveAsync_ChatChosen_GoesToTheUserFileTrimmed()
+    {
+        using var folder = new TempFolder();
+        var store = NewStore(folder);
+
+        await store.SaveAsync(new ToolSettings
+        {
+            Chat = new ChatOptions { Agent = " claude ", Model = " sonnet " },
+        });
+
+        var chat = (await Read(folder, store.UserFilePath)).RootElement.GetProperty("Chat");
+
+        chat.GetProperty("Agent").GetString().ShouldBe("claude");
+        chat.GetProperty("Model").GetString().ShouldBe("sonnet");
+
+        (await Read(folder, store.ComputerFilePath)).RootElement
+            .TryGetProperty("Chat", out _)
+            .ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task SaveAsync_ChatBlank_LeavesTheSectionOut()
+    {
+        using var folder = new TempFolder();
+        var store = NewStore(folder);
+
+        await File.WriteAllTextAsync(
+            store.UserFilePath,
+            """{ "Chat": { "Agent": "claude", "Model": "sonnet" } }""");
+
+        await store.SaveAsync(new ToolSettings { Chat = new ChatOptions { Agent = " ", Model = "" } });
+
+        (await Read(folder, store.UserFilePath)).RootElement
+            .TryGetProperty("Chat", out _)
+            .ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task SaveAsync_ChatBesideAnUnknownKey_ReplacesThePairAndKeepsTheKey()
+    {
+        using var folder = new TempFolder();
+        var store = NewStore(folder);
+
+        await File.WriteAllTextAsync(
+            store.UserFilePath,
+            """{ "Chat": { "Agent": "claude", "Model": "sonnet", "SomethingNew": 3 } }""");
+
+        await store.SaveAsync(new ToolSettings
+        {
+            Chat = new ChatOptions { Agent = "opencode", Model = "big-pickle" },
+        });
+
+        var replaced = (await Read(folder, store.UserFilePath)).RootElement.GetProperty("Chat");
+
+        replaced.GetProperty("Agent").GetString().ShouldBe("opencode");
+        replaced.GetProperty("Model").GetString().ShouldBe("big-pickle");
+        replaced.GetProperty("SomethingNew").GetInt32().ShouldBe(3);
+
+        await store.SaveAsync(new ToolSettings { Chat = new ChatOptions() });
+
+        var cleared = (await Read(folder, store.UserFilePath)).RootElement.GetProperty("Chat");
+
+        cleared.TryGetProperty("Agent", out _).ShouldBeFalse();
+        cleared.TryGetProperty("Model", out _).ShouldBeFalse();
+        cleared.GetProperty("SomethingNew").GetInt32().ShouldBe(3);
+    }
+
+    [Fact]
     public async Task SaveAsync_OutOfRangeCompactionPoint_IsStoredAsTheNearestPoint()
     {
         using var folder = new TempFolder();
@@ -165,6 +233,26 @@ public sealed class SettingsStoreTests
         read.Harnesses.CompactAt.ShouldNotBeNull().ShouldBeEmpty();
     }
 
+    [Theory]
+    [InlineData(" claude ", " sonnet ", "claude", "sonnet")]
+    [InlineData("claude", " ", "claude", null)]
+    [InlineData(null, null, null, null)]
+    public void Read_ChatInForce_GivesItTrimmedAndBlankAsUnset(
+        string? agent,
+        string? model,
+        string? expectedAgent,
+        string? expectedModel)
+    {
+        using var folder = new TempFolder();
+
+        var read = NewStore(
+            folder,
+            chat: new FixedOptions<ChatOptions>(new ChatOptions { Agent = agent, Model = model })).Read();
+
+        read.Chat.Agent.ShouldBe(expectedAgent);
+        read.Chat.Model.ShouldBe(expectedModel);
+    }
+
     [Fact]
     public async Task SaveAsync_UnknownKeys_Survive()
     {
@@ -201,7 +289,7 @@ public sealed class SettingsStoreTests
             store.UserFilePath,
             """{ "Chat": { "Agent": "claude", "Model": "sonnet" } }""");
 
-        await store.SaveAsync(new ToolSettings());
+        await store.SaveAsync(new ToolSettings { Chat = new ChatOptions { Agent = "claude", Model = "sonnet" } });
 
         var chat = (await Read(folder, store.UserFilePath)).RootElement.GetProperty("Chat");
 
@@ -307,14 +395,16 @@ public sealed class SettingsStoreTests
         FixedOptions<RunOptions>? runs = null,
         FixedOptions<JudgeOptions>? judge = null,
         FixedOptions<HarnessOptions>? harnesses = null,
-        FixedOptions<ComputerOptions>? computer = null) =>
+        FixedOptions<ComputerOptions>? computer = null,
+        FixedOptions<ChatOptions>? chat = null) =>
         new(
             runs ?? new FixedOptions<RunOptions>(new RunOptions()),
             judge ?? new FixedOptions<JudgeOptions>(new JudgeOptions()),
             harnesses ?? new FixedOptions<HarnessOptions>(new HarnessOptions()),
             computer ?? new FixedOptions<ComputerOptions>(new ComputerOptions()),
             UserFolder.Resolve(folder.Path),
-            NullLogger<SettingsStore>.Instance);
+            NullLogger<SettingsStore>.Instance,
+            chat ?? new FixedOptions<ChatOptions>(new ChatOptions()));
 
     private static async Task<JsonDocument> Read(TempFolder folder, string path)
     {
