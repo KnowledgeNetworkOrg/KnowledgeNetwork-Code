@@ -84,6 +84,8 @@ export interface ChatSettings {
   agent: string | null
   /** The model every new chat uses, or null when none is chosen. */
   model: string | null
+  /** The effort level a Claude Code chat sends, or null for the agent's own default. */
+  effort: string | null
 }
 
 /** The points the Settings page and the Run choices offer, in tokens. 0, Auto, is separate. */
@@ -109,7 +111,7 @@ export interface ToolSettings {
   runs: RunSettings
   judge: JudgeSettings
   harnesses: HarnessSettings
-  /** The agent and model every new chat uses. */
+  /** The agent, model and effort level a chat uses. */
   chat: ChatSettings
 }
 
@@ -130,6 +132,7 @@ export const settled = (settings: ToolSettings): ToolSettings => ({
   chat: {
     agent: tidy(settings.chat?.agent),
     model: tidy(settings.chat?.model),
+    effort: tidy(settings.chat?.effort),
   },
 })
 

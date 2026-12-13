@@ -670,6 +670,32 @@ public sealed class OpencodeHarnessTests
     }
 
     [Fact]
+    public async Task ChatAsync_EffortGiven_LeavesTheCommandLineAndConfigurationAsTheyWere()
+    {
+        using var home = new TempFolder("kn-opencode-");
+        var without = new CapturedStreamingProcessRunner();
+
+        await DrainChat(Harness(without, home), Turn());
+
+        var process = new CapturedStreamingProcessRunner();
+
+        await DrainChat(Harness(process, home), Turn(effort: "effort-probe"));
+
+        process.Launched!.Arguments.ShouldBe(without.Launched!.Arguments);
+        process.Launched.Environment!.Count.ShouldBe(without.Launched.Environment!.Count);
+
+        foreach (var (key, value) in without.Launched.Environment!)
+        {
+            process.Launched.Environment[key].ShouldBe(value);
+        }
+
+        process.Launched.Arguments.ShouldAllBe(
+            argument => !argument.Contains("effort-probe", StringComparison.Ordinal));
+        process.Launched.Environment.Values.ShouldAllBe(
+            value => !value.Contains("effort-probe", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task ChatAsync_Always_HandsOverTheChatConfigurationInTheVariable()
     {
         using var home = new TempFolder("kn-opencode-");
@@ -875,7 +901,8 @@ public sealed class OpencodeHarnessTests
     private static ChatTurn Turn(
         string? session = null,
         string model = "opencode-go/deepseek-v4.1-flash",
-        string secret = "knc_secret") =>
+        string secret = "knc_secret",
+        string? effort = null) =>
         new()
         {
             Folder = Path.Combine(Path.GetTempPath(), "chat"),
@@ -884,6 +911,7 @@ public sealed class OpencodeHarnessTests
             McpAddress = "http://127.0.0.1:5000/mcp",
             Secret = secret,
             ResumeSessionId = session,
+            Effort = effort,
             Timeout = ChatEngine.TimeLimit,
         };
 

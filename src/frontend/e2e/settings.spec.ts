@@ -430,9 +430,12 @@ test('Choosing a chat agent offers its models and Save sends the pair', async ({
 
   const sent = app.sent('PUT', '/api/settings')
   expect(sent).toHaveLength(1)
-  expect((sent[0].body as { chat: { agent: string | null; model: string | null } }).chat).toEqual({
+  expect(
+    (sent[0].body as { chat: { agent: string | null; model: string | null; effort: string | null } }).chat,
+  ).toEqual({
     agent: 'claude',
     model: 'claude-opus-5-5',
+    effort: null,
   })
 
   await expect(agent).toHaveValue('claude')
@@ -442,7 +445,7 @@ test('Choosing a chat agent offers its models and Save sends the pair', async ({
 
 test('Choosing no chat agent clears both and Save sends an empty pair', async ({ page, app }) => {
   const view = settings()
-  view.settings.chat = { agent: 'claude', model: 'claude-opus-5-5' }
+  view.settings.chat = { agent: 'claude', model: 'claude-opus-5-5', effort: null }
   app.answer('GET', '/api/settings', { json: view })
 
   await app.open('/settings?tab=agents')
@@ -461,10 +464,132 @@ test('Choosing no chat agent clears both and Save sends an empty pair', async ({
 
   const sent = app.sent('PUT', '/api/settings')
   expect(sent).toHaveLength(1)
-  expect((sent[0].body as { chat: { agent: string | null; model: string | null } }).chat).toEqual({
+  expect(
+    (sent[0].body as { chat: { agent: string | null; model: string | null; effort: string | null } }).chat,
+  ).toEqual({
     agent: null,
     model: null,
+    effort: null,
   })
+})
+
+test('Choosing Claude Code for chat offers an effort level and Save sends it', async ({ page, app }) => {
+  await app.open('/settings?tab=agents')
+
+  const agent = page.getByLabel('Chat agent')
+  const effort = page.getByLabel('Chat effort level')
+
+  await expect(agent).toHaveValue('')
+  await expect(effort).toHaveCount(0)
+
+  await agent.selectOption('claude')
+  await expect(effort).toHaveValue('')
+  await expect(effort.locator('option:checked')).toHaveText("The agent's own default")
+
+  const options = await effort.locator('option').evaluateAll((all) =>
+    all.map((option) => (option as HTMLOptionElement).value),
+  )
+  expect(options).toEqual(['', 'low', 'medium', 'high', 'xhigh', 'max'])
+
+  await effort.selectOption('high')
+  await expect(save(page)).toBeEnabled()
+  await save(page).click()
+  await expect(page.getByText('Saved at')).toBeVisible()
+
+  const sent = app.sent('PUT', '/api/settings')
+  expect(
+    (sent[0].body as { chat: { agent: string | null; model: string | null; effort: string | null } }).chat,
+  ).toEqual({
+    agent: 'claude',
+    model: 'claude-sonnet-5-5',
+    effort: 'high',
+  })
+
+  await expect(effort).toHaveValue('high')
+})
+
+test('Choosing opencode for chat shows no effort level and clears the one that was saved', async ({
+  page,
+  app,
+}) => {
+  const view = settings()
+  view.settings.chat = { agent: 'claude', model: 'claude-opus-5-5', effort: 'high' }
+  app.answer('GET', '/api/settings', { json: view })
+
+  const list = agents()
+  list[1] = { ...list[1], efforts: ['variant'], defaultEffort: 'variant' }
+  app.answer('GET', '/api/agents', { json: list })
+
+  await app.open('/settings?tab=agents')
+
+  await expect(page.getByLabel('Chat effort level')).toHaveValue('high')
+
+  await page.getByLabel('Chat agent').selectOption('opencode')
+  await expect(page.getByLabel('Chat effort level')).toHaveCount(0)
+
+  await save(page).click()
+  await expect(page.getByText('Saved at')).toBeVisible()
+
+  const sent = app.sent('PUT', '/api/settings')
+  expect(
+    (sent[0].body as { chat: { agent: string | null; model: string | null; effort: string | null } }).chat,
+  ).toEqual({
+    agent: 'opencode',
+    model: 'opencode/big-pickle',
+    effort: null,
+  })
+})
+
+test('A saved chat effort level the agent does not offer is still shown, marked and kept on a save', async ({
+  page,
+  app,
+}) => {
+  const view = settings()
+  view.settings.chat = { agent: 'claude', model: 'claude-opus-5-5', effort: 'banana' }
+  app.answer('GET', '/api/settings', { json: view })
+
+  await app.open('/settings?tab=agents')
+
+  const effort = page.getByLabel('Chat effort level')
+
+  await expect(effort).toHaveValue('banana')
+  await expect(effort.locator('option:checked')).toHaveText('banana (not offered)')
+
+  const options = await effort.locator('option').evaluateAll((all) =>
+    all.map((option) => (option as HTMLOptionElement).value),
+  )
+  expect(options).toEqual(['', 'low', 'medium', 'high', 'xhigh', 'max', 'banana'])
+
+  await tab(page, 'This computer').click()
+  await page.getByRole('textbox', { name: 'Name', exact: true }).fill('proof')
+  await save(page).click()
+  await expect(page.getByText('Saved at')).toBeVisible()
+
+  const sent = app.sent('PUT', '/api/settings')
+  expect(
+    (sent[0].body as { chat: { agent: string | null; model: string | null; effort: string | null } }).chat,
+  ).toEqual({
+    agent: 'claude',
+    model: 'claude-opus-5-5',
+    effort: 'banana',
+  })
+})
+
+test('When the agents cannot be read the chat effort level shows what is saved and cannot be changed', async ({
+  page,
+  app,
+}) => {
+  const view = settings()
+  view.settings.chat = { agent: 'claude', model: 'claude-opus-5-5', effort: 'high' }
+  app.answer('GET', '/api/settings', { json: view })
+  app.answer('GET', '/api/agents', { status: 500, json: { error: 'agents are unavailable' } })
+
+  await app.open('/settings?tab=agents')
+
+  const effort = page.getByLabel('Chat effort level')
+
+  await expect(effort).toBeDisabled()
+  await expect(effort).toHaveValue('high')
 })
 
 for (const [saved, entries, hint] of [
@@ -489,7 +614,7 @@ for (const [saved, entries, hint] of [
     app,
   }) => {
     const view = settings()
-    view.settings.chat = { agent: saved, model: 'a-model' }
+    view.settings.chat = { agent: saved, model: 'a-model', effort: null }
     app.answer('GET', '/api/settings', { json: view })
     app.answer('GET', '/api/agents', { json: entries() })
 
@@ -507,9 +632,12 @@ for (const [saved, entries, hint] of [
 
     const sent = app.sent('PUT', '/api/settings')
     expect(sent).toHaveLength(1)
-    expect((sent[0].body as { chat: { agent: string | null; model: string | null } }).chat).toEqual({
+    expect(
+      (sent[0].body as { chat: { agent: string | null; model: string | null; effort: string | null } }).chat,
+    ).toEqual({
       agent: saved,
       model: 'a-model',
+      effort: null,
     })
   })
 }
@@ -519,7 +647,7 @@ test('When the agents cannot be read the chat choice shows what is saved and can
   app,
 }) => {
   const view = settings()
-  view.settings.chat = { agent: 'opencode', model: 'opencode/big-pickle' }
+  view.settings.chat = { agent: 'opencode', model: 'opencode/big-pickle', effort: null }
   app.answer('GET', '/api/settings', { json: view })
   app.answer('GET', '/api/agents', { status: 500, json: { error: 'agents are unavailable' } })
 

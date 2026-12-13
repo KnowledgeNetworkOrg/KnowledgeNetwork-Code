@@ -13,6 +13,7 @@ const otherFile = (name: string) => path.resolve(src, name)
 const allowedFiles = new Set([
   otherFile('hooks/useChat.ts'),
   otherFile('api/chats.ts'),
+  otherFile('api/chatEffort.ts'),
   otherFile('api/http.ts'),
   otherFile('components/spending.ts'),
   otherFile('components/howLongAgo.ts'),

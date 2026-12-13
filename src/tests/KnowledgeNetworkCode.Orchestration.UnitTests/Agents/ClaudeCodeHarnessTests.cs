@@ -766,6 +766,105 @@ public sealed class ClaudeCodeHarnessTests
         without.ShouldBe(first.Launched!.Arguments.ToList());
     }
 
+    [Theory]
+    [InlineData("low", "low")]
+    [InlineData("medium", "medium")]
+    [InlineData("high", "high")]
+    [InlineData("xhigh", "xhigh")]
+    [InlineData("max", "max")]
+    [InlineData("High", "high")]
+    [InlineData(" MAX ", "max")]
+    public async Task ChatAsync_EffortGiven_PutsItAfterTheModelAndBeforeAllowedTools(
+        string given,
+        string expected)
+    {
+        var process = new CapturedStreamingProcessRunner();
+        var harness = Harness(new PretendProcesses(), runner: process);
+
+        await DrainChat(harness, Turn(effort: given));
+
+        var arguments = process.Launched!.Arguments.ToList();
+        var at = arguments.IndexOf("--mcp-config");
+
+        var rest = arguments.Take(at).Concat(arguments.Skip(at + 2)).ToList();
+
+        rest.ShouldBe(new[]
+        {
+            "-p",
+            "--output-format", "stream-json",
+            "--verbose",
+            "--model", "sonnet",
+            "--effort", expected,
+            "--tools", "",
+            "--strict-mcp-config",
+            "--setting-sources", "",
+            "--disable-slash-commands",
+            "--allowedTools", "mcp__kncode",
+        });
+    }
+
+    [Fact]
+    public async Task ChatAsync_EffortWithAResumedSession_PutsBothOnTheCommandLine()
+    {
+        var process = new CapturedStreamingProcessRunner();
+        var harness = Harness(new PretendProcesses(), runner: process);
+
+        await DrainChat(harness, Turn(session: "ses_abc-1", effort: "high"));
+
+        var arguments = process.Launched!.Arguments.ToList();
+
+        arguments.IndexOf("--resume").ShouldBe(arguments.IndexOf("--verbose") + 1);
+        arguments[arguments.IndexOf("--resume") + 1].ShouldBe("ses_abc-1");
+        arguments.IndexOf("--effort").ShouldBe(arguments.IndexOf("--model") + 2);
+        arguments[arguments.IndexOf("--effort") + 1].ShouldBe("high");
+        arguments[^2].ShouldBe("--allowedTools");
+        arguments[^1].ShouldBe("mcp__kncode");
+    }
+
+    [Theory]
+    [InlineData("banana")]
+    [InlineData("ultra")]
+    [InlineData("xhigh2")]
+    public async Task ChatAsync_EffortNotOneOfTheFive_LeavesItOffAndWarnsOnce(string effort)
+    {
+        var log = new RecordingLogger<ClaudeCodeHarness>();
+        var without = new CapturedStreamingProcessRunner();
+
+        await DrainChat(Harness(new PretendProcesses(), runner: without), Turn());
+
+        var process = new CapturedStreamingProcessRunner();
+
+        await DrainChat(
+            Harness(new PretendProcesses(), runner: process, logger: log), Turn(effort: effort));
+
+        process.Launched!.Arguments.ShouldBe(without.Launched!.Arguments);
+
+        var warning = log.Entries.ShouldHaveSingleItem();
+
+        warning.Level.ShouldBe(LogLevel.Warning);
+        warning.Message.ShouldContain(effort, Case.Sensitive);
+        warning.Message.ShouldContain("low, medium, high, xhigh, max", Case.Sensitive);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("  ")]
+    public async Task ChatAsync_EffortBlank_LeavesItOffWithoutAWarning(string effort)
+    {
+        var log = new RecordingLogger<ClaudeCodeHarness>();
+        var without = new CapturedStreamingProcessRunner();
+
+        await DrainChat(Harness(new PretendProcesses(), runner: without), Turn());
+
+        var process = new CapturedStreamingProcessRunner();
+
+        await DrainChat(
+            Harness(new PretendProcesses(), runner: process, logger: log), Turn(effort: effort));
+
+        process.Launched!.Arguments.ShouldBe(without.Launched!.Arguments);
+        log.Entries.ShouldBeEmpty();
+    }
+
     [Fact]
     public async Task ChatAsync_Always_RunsInTheFolderWithTheMessageOnStandardInput()
     {
@@ -965,7 +1064,8 @@ public sealed class ClaudeCodeHarnessTests
     private static ChatTurn Turn(
         string? session = null,
         string model = "sonnet",
-        string secret = "knc_secret") =>
+        string secret = "knc_secret",
+        string? effort = null) =>
         new()
         {
             Folder = Path.Combine(Path.GetTempPath(), "chat"),
@@ -974,6 +1074,7 @@ public sealed class ClaudeCodeHarnessTests
             McpAddress = "http://127.0.0.1:5000/mcp",
             Secret = secret,
             ResumeSessionId = session,
+            Effort = effort,
             Timeout = ChatEngine.TimeLimit,
         };
 

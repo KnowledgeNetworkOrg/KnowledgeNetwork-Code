@@ -78,6 +78,13 @@ public sealed class ChatCoordinator(
     public ChatRefusal? CannotSendNow() =>
         buttons.EngineAddress is null ? Refusal(ChatRefusalKind.NotReady) : null;
 
+    public string? CurrentEffort()
+    {
+        var effort = options.CurrentValue.Effort?.Trim();
+
+        return string.IsNullOrEmpty(effort) ? null : effort;
+    }
+
     public ChatSendResult Send(ChatPlace place, string? message, string? title)
     {
         if (string.IsNullOrWhiteSpace(message))
@@ -519,6 +526,7 @@ public sealed class ChatCoordinator(
     {
         var resume = string.IsNullOrWhiteSpace(chat.SessionName) ? null : chat.SessionName;
         var retried = false;
+        var effort = CurrentEffort();
 
         while (true)
         {
@@ -533,6 +541,7 @@ public sealed class ChatCoordinator(
                 Secret = key.Secret,
                 Message = message,
                 ResumeSessionId = resume,
+                Effort = effort,
             };
 
             AgentRunFinished? finished = null;

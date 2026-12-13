@@ -10,6 +10,7 @@ import {
   watchChatEvents,
   type ChatListingView,
   type ChatPlaceRef,
+  type ChatUses,
   type ChatView,
 } from '../api/chats'
 import {
@@ -43,7 +44,7 @@ export function useChat(place: ChatPlaceRef, options: { title: string | null; on
   const [status, setStatus] = useState<'loading' | 'ready' | 'failed'>('loading')
   const [failure, setFailure] = useState<string | null>(null)
   const [chat, setChat] = useState<ChatView | null>(null)
-  const [uses, setUses] = useState<{ agent: string; model: string } | null>(null)
+  const [uses, setUses] = useState<ChatUses | null>(null)
   const [cannotSendBecause, setCannotSendBecause] = useState<string | null>(null)
   const [live, setLive] = useState<LiveReply | null>(null)
   const [sending, setSending] = useState(false)

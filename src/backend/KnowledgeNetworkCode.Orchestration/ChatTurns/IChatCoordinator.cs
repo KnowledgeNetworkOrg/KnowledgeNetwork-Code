@@ -15,6 +15,12 @@ public interface IChatCoordinator
     /// <summary>The agent and model a new chat would use, or why none can start.</summary>
     ChatSetup Setup();
 
+    /// <summary>
+    /// The level the next message would carry as the settings stand now, trimmed, or null when
+    /// none. It says nothing about which agent can use it.
+    /// </summary>
+    string? CurrentEffort();
+
     /// <summary>Why a message cannot be sent now, or null when it can.</summary>
     ChatRefusal? CannotSendNow();
 

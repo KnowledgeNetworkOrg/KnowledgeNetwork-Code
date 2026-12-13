@@ -63,16 +63,49 @@ export function chatModelOptions(
   return options
 }
 
-/** The pair with a chosen agent, taking that agent's default model unless it is the same agent. */
+/** The effort levels of the chosen agent, then a saved level the page does not offer. */
+export function chatEffortOptions(
+  agents: AgentEntry[] | null,
+  agent: string | null,
+  savedEffort: string | null,
+): SelectOption[] {
+  const options: SelectOption[] = [{ value: '', label: "The agent's own default" }]
+
+  const chosen =
+    agent === null || agent.trim() === ''
+      ? undefined
+      : agents?.find((one) => one.name.toLowerCase() === agent.toLowerCase())
+
+  for (const word of chosen?.efforts ?? []) {
+    options.push({ value: word, label: word })
+  }
+
+  const saved = savedEffort !== null && savedEffort.trim() !== '' ? savedEffort : null
+
+  if (saved === null) return options
+
+  if (options.some((option) => option.value.toLowerCase() === saved.toLowerCase())) return options
+
+  // With the agents unread nothing is known about the saved level, so it is not called unoffered.
+  options.push(
+    agents === null
+      ? { value: saved, label: saved }
+      : { value: saved, label: `${saved} (not offered)` },
+  )
+
+  return options
+}
+
+/** The chat default with a chosen agent, taking that agent's default model unless it is the same agent. */
 export function withChatAgent(
   chat: ChatSettings,
   agent: string,
   agents: AgentEntry[] | null,
 ): ChatSettings {
-  if (agent === '') return { agent: null, model: null }
+  if (agent === '') return { agent: null, model: null, effort: null }
 
   if (chat.agent !== null && chat.agent.toLowerCase() === agent.toLowerCase()) {
-    return { agent: chat.agent, model: chat.model }
+    return { agent: chat.agent, model: chat.model, effort: chat.effort }
   }
 
   const entry = agents?.find((one) => one.name.toLowerCase() === agent.toLowerCase())
@@ -80,10 +113,16 @@ export function withChatAgent(
   return {
     agent,
     model: entry !== undefined && entry.defaultModel !== '' ? entry.defaultModel : null,
+    effort: null,
   }
 }
 
-/** The pair with a chosen model; a blank one clears the model and keeps the agent. */
+/** The chat default with a chosen model; a blank one clears the model and keeps the agent and level. */
 export function withChatModel(chat: ChatSettings, model: string): ChatSettings {
-  return { agent: chat.agent, model: model === '' ? null : model }
+  return { agent: chat.agent, model: model === '' ? null : model, effort: chat.effort }
+}
+
+/** The chat default with a chosen effort level; a blank one clears it and keeps the agent and model. */
+export function withChatEffort(chat: ChatSettings, effort: string): ChatSettings {
+  return { agent: chat.agent, model: chat.model, effort: effort === '' ? null : effort }
 }

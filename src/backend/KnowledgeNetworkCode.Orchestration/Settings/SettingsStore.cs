@@ -116,6 +116,7 @@ public sealed class SettingsStore(
         {
             Agent = Tidy(chat?.CurrentValue.Agent),
             Model = Tidy(chat?.CurrentValue.Model),
+            Effort = Tidy(chat?.CurrentValue.Effort),
         },
     };
 
@@ -266,6 +267,15 @@ public sealed class SettingsStore(
             Remove(chatSection, nameof(ChatOptions.Model));
         }
 
+        if (settings.Chat?.Effort is { } effort)
+        {
+            Set(chatSection, nameof(ChatOptions.Effort), effort);
+        }
+        else
+        {
+            Remove(chatSection, nameof(ChatOptions.Effort));
+        }
+
         // The section is kept when it still holds a key this version does not know.
         if (chatSection.Count == 0)
         {
@@ -363,6 +373,7 @@ public sealed class SettingsStore(
         {
             Agent = Tidy(settings.Chat?.Agent),
             Model = Tidy(settings.Chat?.Model),
+            Effort = Tidy(settings.Chat?.Effort),
         },
     };
 

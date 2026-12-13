@@ -64,6 +64,19 @@ public sealed class ToolSettingsTests
         settings.WhyRefused().ShouldBeNull();
     }
 
+    [Theory]
+    [InlineData("claude", "sonnet", "high")]
+    [InlineData("claude", "sonnet", "banana")]
+    [InlineData("claude", "sonnet", "  ")]
+    [InlineData(null, null, "high")]
+    public void WhyRefused_ChatEffortAnyText_ReturnsNull(string? agent, string? model, string? effort)
+    {
+        var settings = Complete();
+        settings.Chat = new ChatOptions { Agent = agent, Model = model, Effort = effort };
+
+        settings.WhyRefused().ShouldBeNull();
+    }
+
     [Fact]
     public void WhyRefused_ChatSectionMissing_ReturnsNull()
     {

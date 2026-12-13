@@ -123,6 +123,21 @@ public sealed class ChatEngine(IAgentHarnessRegistry agents, DataFolder data, IL
             yield break;
         }
 
+        string? effort = request.Effort is null ? "" : request.Effort.Trim();
+
+        if (effort.Length == 0)
+        {
+            effort = null;
+        }
+        else if (effort.Any(char.IsWhiteSpace) || effort.StartsWith('-'))
+        {
+            logger.LogWarning(
+                "Chat on {Agent} was given an effort level it cannot use, so the turn goes without one: {Effort}",
+                name,
+                effort.Shortened(40));
+            effort = null;
+        }
+
         var turn = new ChatTurn
         {
             Folder = folder,
@@ -131,6 +146,7 @@ public sealed class ChatEngine(IAgentHarnessRegistry agents, DataFolder data, IL
             McpAddress = address,
             Secret = secret,
             ResumeSessionId = session,
+            Effort = effort,
             Timeout = TimeLimit,
         };
 

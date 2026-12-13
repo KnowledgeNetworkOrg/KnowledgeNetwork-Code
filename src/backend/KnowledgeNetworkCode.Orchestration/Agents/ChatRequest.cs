@@ -18,6 +18,9 @@ public sealed record ChatRequest
     /// <summary>The agent's own id of a session to continue, or null to start a new one.</summary>
     public string? ResumeSessionId { get; init; }
 
+    /// <summary>The effort level to answer at, or null to leave it to the agent.</summary>
+    public string? Effort { get; init; }
+
     /// <summary>
     /// Prints only the record's name: a record's default printout carries every property, and one
     /// of them is the secret.

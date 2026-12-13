@@ -336,6 +336,50 @@ public sealed class ChatEngineTests
         given.Secret.ShouldBe("secret");
     }
 
+    [Theory]
+    [InlineData(" high ", "high")]
+    [InlineData(null, null)]
+    [InlineData("", null)]
+    [InlineData("  ", null)]
+    public async Task SendAsync_EffortGiven_HandsItTrimmedToTheAgent(string? effort, string? expected)
+    {
+        ChatTurn? given = null;
+        var (harness, _) = Chatting((turn, _) =>
+        {
+            given = turn;
+            return Stream([End()]);
+        });
+        using var folder = new TempFolder("kn-chat-");
+        var engine = Engine(Registry(harness), folder, out var log);
+
+        await Read(engine.SendAsync("claude", Request(effort: effort)));
+
+        given!.Effort.ShouldBe(expected);
+        log.Entries.ShouldNotContain(entry => entry.Level == LogLevel.Warning);
+    }
+
+    [Theory]
+    [InlineData("hi gh")]
+    [InlineData("-x")]
+    [InlineData("--effort")]
+    public async Task SendAsync_EffortNotUsable_LeavesItOffAndWarnsOnce(string effort)
+    {
+        ChatTurn? given = null;
+        var (harness, _) = Chatting((turn, _) =>
+        {
+            given = turn;
+            return Stream([End()]);
+        });
+        using var folder = new TempFolder("kn-chat-");
+        var engine = Engine(Registry(harness), folder, out var log);
+
+        var events = await Read(engine.SendAsync("claude", Request(effort: effort)));
+
+        events.ShouldNotBeEmpty();
+        given!.Effort.ShouldBeNull();
+        log.Entries.Count(entry => entry.Level == LogLevel.Warning).ShouldBe(1);
+    }
+
     [Fact]
     public async Task SendAsync_AgentDoesMuch_PassesUpOnlyTheStartTheReplyAndTheEnd()
     {
@@ -634,7 +678,8 @@ public sealed class ChatEngineTests
         string message = "hello",
         string address = Address,
         string secret = Secret,
-        string? resume = null) =>
+        string? resume = null,
+        string? effort = null) =>
         new()
         {
             Model = model,
@@ -642,6 +687,7 @@ public sealed class ChatEngineTests
             Secret = secret,
             Message = message,
             ResumeSessionId = resume,
+            Effort = effort,
         };
 
     private static AgentRunFinished End(

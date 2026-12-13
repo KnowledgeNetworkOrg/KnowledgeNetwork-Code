@@ -1,5 +1,6 @@
 import { LoadingLine, Notice, type SelectOption } from '../ds/components'
 import type { AgentEntry } from '../api/agents'
+import { chatTakesEffort } from '../api/chatEffort'
 import {
   COMPACTION_POINTS,
   compactionName,
@@ -10,8 +11,10 @@ import {
 import { AGENT_LABELS, labelOfAgent } from './agentLabels'
 import {
   chatAgentOptions,
+  chatEffortOptions,
   chatModelOptions,
   withChatAgent,
+  withChatEffort,
   withChatModel,
 } from './chatDefault'
 import { Section, SelectField, StorageNote } from './SettingsControls'
@@ -30,6 +33,9 @@ const HARNESS_HINTS: Record<string, string> = {
   opencode:
     "opencode compacts when its context reaches this point. It does not cap the point at the service's real window, so pick one the service allows. Auto is its own choice.",
 }
+
+const CHAT_EFFORT_HINT =
+  'The level Claude Code works at. It is read at every message, so a change applies from the next message, even in a chat already under way. With "The agent\'s own default" the tool sends no level and Claude Code uses its own.'
 
 export function AgentsTab({
   harnesses,
@@ -82,7 +88,7 @@ export function AgentsTab({
   )
 }
 
-/** The one agent and model every new chat uses. */
+/** The one agent, model and effort level chats use. */
 function ChatFields({
   chat,
   onChatChange,
@@ -113,10 +119,18 @@ function ChatFields({
         ? "This computer's tool does not know this agent."
         : 'Chats are answered by this agent.'
 
+  const effortOptions = chatEffortOptions(agents, chat.agent, chat.effort)
+  const savedEffort = chat.effort === null ? '' : chat.effort.trim()
+  const effortValue =
+    savedEffort === ''
+      ? ''
+      : (effortOptions.find((option) => option.value.toLowerCase() === savedEffort.toLowerCase())
+          ?.value ?? '')
+
   return (
     <Section
       title="Chat"
-      blurb="The agent and model every new chat uses. A chat keeps the pair it began with, so a change here applies to the next new chat."
+      blurb="The agent, model and effort level chats use. A chat keeps the agent and model it began with, so a change to those applies to the next new chat. The effort level, for Claude Code only, is read at every message."
     >
       {agentsFailed ? (
         <>
@@ -140,6 +154,17 @@ function ChatFields({
             disabled
             onChange={(value) => onChatChange(withChatModel(chat, value))}
           />
+          {chatTakesEffort(savedAgent) && (
+            <SelectField
+              label="Effort level"
+              hint={CHAT_EFFORT_HINT}
+              ariaLabel="Chat effort level"
+              value={effortValue}
+              options={effortOptions}
+              disabled
+              onChange={(value) => onChatChange(withChatEffort(chat, value))}
+            />
+          )}
         </>
       ) : agents === null ? (
         <LoadingLine />
@@ -161,6 +186,16 @@ function ChatFields({
             disabled={savedAgent === null}
             onChange={(value) => onChatChange(withChatModel(chat, value))}
           />
+          {chatTakesEffort(savedAgent) && (
+            <SelectField
+              label="Effort level"
+              hint={CHAT_EFFORT_HINT}
+              ariaLabel="Chat effort level"
+              value={effortValue}
+              options={effortOptions}
+              onChange={(value) => onChatChange(withChatEffort(chat, value))}
+            />
+          )}
         </>
       )}
     </Section>

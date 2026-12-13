@@ -431,6 +431,32 @@ test('With no agent chosen the box says so, points at Settings and cannot send',
   expect(app.sent('POST', '/api/chats/send')).toEqual([])
 })
 
+for (const [agent, model] of [
+  ['claude', 'claude-sonnet-5-5'],
+  ['opencode', 'opencode/big-pickle'],
+] as const) {
+  test(`The chat box ${
+    agent === 'claude' ? 'names' : 'leaves out'
+  } the effort level beside the agent and model, for ${agent}`, async ({
+    page,
+    app,
+  }) => {
+    app.answer('GET', '/api/chats/current', {
+      json: noChat({ uses: { agent, model, effort: 'high' } }),
+    })
+
+    await app.open()
+    await openPopup(page)
+
+    if (agent === 'claude') {
+      await expect(box(page)).toContainText(`${agent}, ${model}, high effort`)
+    } else {
+      await expect(box(page)).toContainText(`${agent}, ${model}`)
+      await expect(box(page)).not.toContainText('high effort')
+    }
+  })
+}
+
 test('Hiding the box is remembered, and a hidden box asks for nothing', async ({ page, app }) => {
   const secondTitle = 'Keep the editor open after a save'
   app.board = board({

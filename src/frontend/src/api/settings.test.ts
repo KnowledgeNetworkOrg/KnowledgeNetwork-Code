@@ -58,10 +58,10 @@ describe('settled', () => {
       runs: { runsAtOnce: 1, silenceNoteMinutes: 0, silenceStopMinutes: 0, releaseEndedRunsAfterDays: 0 },
       judge: { timeLimitMinutes: 1 },
       harnesses: { compactAt: {} },
-      chat: { agent: ' claude ', model: '' },
+      chat: { agent: ' claude ', model: '', effort: ' ' },
     } as ToolSettings
 
-    expect(settled(settings).chat).toEqual({ agent: 'claude', model: null })
+    expect(settled(settings).chat).toEqual({ agent: 'claude', model: null, effort: null })
   })
 
   it('settled_ChatTrimmed_KeepsTheAgentBeforeTheModel', () => {
@@ -70,10 +70,44 @@ describe('settled', () => {
       runs: { runsAtOnce: 1, silenceNoteMinutes: 0, silenceStopMinutes: 0, releaseEndedRunsAfterDays: 0 },
       judge: { timeLimitMinutes: 1 },
       harnesses: { compactAt: {} },
-      chat: { agent: 'claude', model: 'sonnet' },
+      chat: { agent: 'claude', model: 'sonnet', effort: 'high' },
     } as ToolSettings
 
-    expect(Object.keys(settled(settings).chat)).toEqual(['agent', 'model'])
+    expect(Object.keys(settled(settings).chat)).toEqual(['agent', 'model', 'effort'])
+  })
+
+  it('settled_ChatEffortBlankOrSpaced_ReadsItTrimmedOrUnset', () => {
+    const shape = {
+      computer: { name: '', homeRepositories: [], pickedBranches: [] },
+      runs: { runsAtOnce: 1, silenceNoteMinutes: 0, silenceStopMinutes: 0, releaseEndedRunsAfterDays: 0 },
+      judge: { timeLimitMinutes: 1 },
+      harnesses: { compactAt: {} },
+    }
+
+    expect(
+      settled({ ...shape, chat: { agent: 'claude', model: 'sonnet', effort: ' high ' } } as ToolSettings)
+        .chat.effort,
+    ).toBe('high')
+    expect(
+      settled({ ...shape, chat: { agent: 'claude', model: 'sonnet', effort: '' } } as ToolSettings).chat
+        .effort,
+    ).toBeNull()
+    expect(
+      settled({ ...shape, chat: { agent: 'claude', model: 'sonnet', effort: '  ' } } as ToolSettings).chat
+        .effort,
+    ).toBeNull()
+  })
+
+  it('settled_ChatWithoutEffortKey_GivesANullEffort', () => {
+    const settings = {
+      computer: { name: '', homeRepositories: [], pickedBranches: [] },
+      runs: { runsAtOnce: 1, silenceNoteMinutes: 0, silenceStopMinutes: 0, releaseEndedRunsAfterDays: 0 },
+      judge: { timeLimitMinutes: 1 },
+      harnesses: { compactAt: {} },
+      chat: { agent: 'claude', model: 'sonnet' },
+    } as unknown as ToolSettings
+
+    expect(settled(settings).chat).toEqual({ agent: 'claude', model: 'sonnet', effort: null })
   })
 
   it('settled_MissingChat_GivesAnUnsetChat', () => {
@@ -84,6 +118,6 @@ describe('settled', () => {
       harnesses: { compactAt: {} },
     } as unknown as ToolSettings
 
-    expect(settled(settings).chat).toEqual({ agent: null, model: null })
+    expect(settled(settings).chat).toEqual({ agent: null, model: null, effort: null })
   })
 })

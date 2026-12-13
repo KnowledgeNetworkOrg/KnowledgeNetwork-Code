@@ -128,6 +128,73 @@ public sealed class ChatsControllerTests
     }
 
     [Theory]
+    [InlineData(true, "high", "high")]
+    [InlineData(false, "high", "high")]
+    [InlineData(true, " MAX ", "max")]
+    [InlineData(false, "Xhigh", "xhigh")]
+    public void Current_EffortOneOfTheFive_ReturnsItInLowerCaseBesideAgentAndModel(
+        bool chatExists,
+        string effort,
+        string expected)
+    {
+        var store = Substitute.For<IChatStore>();
+        var coordinator = Substitute.For<IChatCoordinator>();
+        var body = new MemoryStream();
+        var controller = Built(store, coordinator, Substitute.For<IChatLiveHub>(), out body);
+
+        if (chatExists)
+        {
+            store.FindCurrent(CardPlace).Returns(AStoredChat());
+        }
+        else
+        {
+            store.FindCurrent(CardPlace).Returns((StoredChat?)null);
+        }
+
+        coordinator.Setup().Returns(new ChatSetup("claude", "test-model", null));
+        coordinator.CurrentEffort().Returns(effort);
+
+        var result = controller.Current("card", "owner/name/12").Result.ShouldBeOfType<OkObjectResult>();
+        var json = JsonOf(result.Value);
+
+        json["uses"]!["agent"]!.GetValue<string>().ShouldBe("claude");
+        json["uses"]!["model"]!.GetValue<string>().ShouldBe("test-model");
+        json["uses"]!["effort"]!.GetValue<string>().ShouldBe(expected);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("  ")]
+    [InlineData("banana")]
+    [InlineData("ultra")]
+    public void Current_EffortNotSetOrNotOneOfTheFive_ReturnsNull(string? effort)
+    {
+        var store = Substitute.For<IChatStore>();
+        var coordinator = Substitute.For<IChatCoordinator>();
+        var body = new MemoryStream();
+        var controller = Built(store, coordinator, Substitute.For<IChatLiveHub>(), out body);
+
+        store.FindCurrent(CardPlace).Returns((StoredChat?)null);
+        coordinator.Setup().Returns(new ChatSetup("claude", "test-model", null));
+
+        if (effort is null)
+        {
+            coordinator.CurrentEffort().Returns((string?)null);
+        }
+        else
+        {
+            coordinator.CurrentEffort().Returns(effort);
+        }
+
+        var result = controller.Current("card", "owner/name/12").Result.ShouldBeOfType<OkObjectResult>();
+        var json = JsonOf(result.Value);
+
+        json["uses"].ShouldNotBeNull();
+        json["uses"]!["effort"].ShouldBeNull();
+    }
+
+    [Theory]
     [InlineData("no-agent", false)]
     [InlineData("not-ready", false)]
     [InlineData("not-ready", true)]

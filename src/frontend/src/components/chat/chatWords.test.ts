@@ -7,6 +7,7 @@ import {
   NO_AGENT_SENTENCE,
   replyNote,
   spendingLine,
+  usesLine,
 } from './chatWords'
 
 const usage = (over: Partial<ChatUsage> = {}): ChatUsage => ({
@@ -114,5 +115,23 @@ describe('earlierLine', () => {
       title: 'No question was asked',
       detail: 'just now, 3 messages',
     })
+  })
+})
+
+describe('usesLine', () => {
+  it('usesLine_EffortOnClaudeCode_NamesItAfterTheModel', () => {
+    expect(usesLine({ agent: 'claude', model: 'm', effort: 'high' })).toBe('claude, m, high effort')
+    expect(usesLine({ agent: 'Claude', model: 'm', effort: ' high ' })).toBe('Claude, m, high effort')
+  })
+
+  it('usesLine_EffortOnAnotherAgentOrNotSet_LeavesItOut', () => {
+    expect(usesLine({ agent: 'opencode', model: 'm', effort: 'high' })).toBe('opencode, m')
+    expect(usesLine({ agent: 'claude', model: 'm', effort: null })).toBe('claude, m')
+    expect(usesLine({ agent: 'claude', model: 'm' })).toBe('claude, m')
+    expect(usesLine({ agent: 'claude', model: 'm', effort: '  ' })).toBe('claude, m')
+  })
+
+  it('usesLine_NoUses_IsEmpty', () => {
+    expect(usesLine(null)).toBe('')
   })
 })

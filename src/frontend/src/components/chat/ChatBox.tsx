@@ -7,7 +7,7 @@ import { ChatComposer } from './ChatComposer'
 import { ChatMessages } from './ChatMessages'
 import { EarlierChats } from './EarlierChats'
 import { nextDraft } from './chatDraft'
-import { CHAT_HELP, NO_AGENT_SENTENCE } from './chatWords'
+import { CHAT_HELP, NO_AGENT_SENTENCE, usesLine } from './chatWords'
 
 /**
  * A chat at a place: what is stored, a reply arriving a block at a time, and the actions around
@@ -92,7 +92,7 @@ export function ChatBox({
             whiteSpace: 'nowrap',
           }}
         >
-          {chat.uses !== null ? `${chat.uses.agent}, ${chat.uses.model}` : ''}
+          {usesLine(chat.uses)}
         </span>
         {withHistory && (
           <PillButton

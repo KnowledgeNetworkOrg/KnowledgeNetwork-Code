@@ -1,4 +1,5 @@
-import type { ChatCommandUse, ChatListingView, ChatReplyState, ChatUsage } from '../../api/chats'
+import type { ChatCommandUse, ChatListingView, ChatReplyState, ChatUsage, ChatUses } from '../../api/chats'
+import { chatTakesEffort } from '../../api/chatEffort'
 import { ago } from '../howLongAgo'
 import { dollarsWords, tokensWords } from '../spending'
 
@@ -74,4 +75,15 @@ export function earlierLine(listing: ChatListingView): { title: string; detail: 
     title: listing.firstQuestion ?? 'No question was asked',
     detail: `${ago(listing.startedAt)}, ${messages}`,
   }
+}
+
+/** The agent, model and, for Claude Code with a level set, the level, as the box draws them. */
+export function usesLine(uses: ChatUses | null): string {
+  if (uses === null) return ''
+
+  const effort = (uses.effort ?? '').trim()
+
+  return chatTakesEffort(uses.agent) && effort !== ''
+    ? `${uses.agent}, ${uses.model}, ${effort} effort`
+    : `${uses.agent}, ${uses.model}`
 }

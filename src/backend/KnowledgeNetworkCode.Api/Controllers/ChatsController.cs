@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using KnowledgeNetworkCode.Orchestration.Agents;
 using KnowledgeNetworkCode.Orchestration.Chats.ChatModel;
 using KnowledgeNetworkCode.Orchestration.Chats.ChatStorage;
 using KnowledgeNetworkCode.Orchestration.ChatTurns;
@@ -64,11 +65,12 @@ public class ChatsController(
 
         var chat = store.FindCurrent(place);
         var setup = coordinator.Setup();
+        var effort = ClaudeCodeHarness.KnownChatEffort(coordinator.CurrentEffort());
 
         var uses = chat is not null
-            ? new ChatUsesView(chat.Agent, chat.Model)
+            ? new ChatUsesView(chat.Agent, chat.Model, effort)
             : setup.Agent is { } agent && setup.Model is { } model
-                ? new ChatUsesView(agent, model)
+                ? new ChatUsesView(agent, model, effort)
                 : null;
 
         // The engine's address is the one thing Send checks first, so its refusal wins.
@@ -297,8 +299,8 @@ public sealed record ChatView(
 /// <summary>Where a chat is held, as the wire carries it.</summary>
 public sealed record ChatPlaceView(string Kind, string Key);
 
-/// <summary>The agent and model a chat uses, or a new one would.</summary>
-public sealed record ChatUsesView(string Agent, string Model);
+/// <summary>The agent, model and effort level a chat uses, or a new one would.</summary>
+public sealed record ChatUsesView(string Agent, string Model, string? Effort);
 
 /// <summary>The place's current chat, what a new one would use, and why nothing can be sent.</summary>
 public sealed record ChatCurrentView(ChatView? Chat, ChatUsesView? Uses, string? CannotSendBecause);

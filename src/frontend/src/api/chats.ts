@@ -53,9 +53,16 @@ export interface ChatView {
   messages: ChatMessageView[]
 }
 
+export interface ChatUses {
+  agent: string
+  model: string
+  /** Absent from a server from before the effort level, so the box draws no level. */
+  effort?: string | null
+}
+
 export interface CurrentChat {
   chat: ChatView | null
-  uses: { agent: string; model: string } | null
+  uses: ChatUses | null
   cannotSendBecause: string | null
 }
 

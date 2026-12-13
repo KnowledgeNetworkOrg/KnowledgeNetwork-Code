@@ -157,6 +157,50 @@ public sealed class SettingsStoreTests
     }
 
     [Fact]
+    public async Task SaveAsync_ChatEffortChosen_GoesToTheUserFileTrimmed()
+    {
+        using var folder = new TempFolder();
+        var store = NewStore(folder);
+
+        await store.SaveAsync(new ToolSettings
+        {
+            Chat = new ChatOptions { Agent = "claude", Model = "sonnet", Effort = " high " },
+        });
+
+        var chat = (await Read(folder, store.UserFilePath)).RootElement.GetProperty("Chat");
+
+        chat.GetProperty("Agent").GetString().ShouldBe("claude");
+        chat.GetProperty("Model").GetString().ShouldBe("sonnet");
+        chat.GetProperty("Effort").GetString().ShouldBe("high");
+
+        (await Read(folder, store.ComputerFilePath)).RootElement
+            .TryGetProperty("Chat", out _)
+            .ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task SaveAsync_ChatEffortBlank_RemovesTheKeyAndKeepsThePair()
+    {
+        using var folder = new TempFolder();
+        var store = NewStore(folder);
+
+        await File.WriteAllTextAsync(
+            store.UserFilePath,
+            """{ "Chat": { "Agent": "claude", "Model": "sonnet", "Effort": "high" } }""");
+
+        await store.SaveAsync(new ToolSettings
+        {
+            Chat = new ChatOptions { Agent = "claude", Model = "sonnet", Effort = " " },
+        });
+
+        var chat = (await Read(folder, store.UserFilePath)).RootElement.GetProperty("Chat");
+
+        chat.TryGetProperty("Effort", out _).ShouldBeFalse();
+        chat.GetProperty("Agent").GetString().ShouldBe("claude");
+        chat.GetProperty("Model").GetString().ShouldBe("sonnet");
+    }
+
+    [Fact]
     public async Task SaveAsync_OutOfRangeCompactionPoint_IsStoredAsTheNearestPoint()
     {
         using var folder = new TempFolder();
@@ -251,6 +295,21 @@ public sealed class SettingsStoreTests
 
         read.Chat.Agent.ShouldBe(expectedAgent);
         read.Chat.Model.ShouldBe(expectedModel);
+    }
+
+    [Theory]
+    [InlineData(" high ", "high")]
+    [InlineData("  ", null)]
+    [InlineData(null, null)]
+    public void Read_ChatEffortInForce_GivesItTrimmedAndBlankAsUnset(string? effort, string? expected)
+    {
+        using var folder = new TempFolder();
+
+        var read = NewStore(
+            folder,
+            chat: new FixedOptions<ChatOptions>(new ChatOptions { Effort = effort })).Read();
+
+        read.Chat.Effort.ShouldBe(expected);
     }
 
     [Fact]

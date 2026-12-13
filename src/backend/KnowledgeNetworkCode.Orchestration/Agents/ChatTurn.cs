@@ -24,6 +24,9 @@ public sealed record ChatTurn
     /// <summary>The agent's own id of a session to continue, or null to start a new one.</summary>
     public string? ResumeSessionId { get; init; }
 
+    /// <summary>The effort level to answer at. Only the Claude Code launcher reads it.</summary>
+    public string? Effort { get; init; }
+
     /// <summary>How long this one reply may take.</summary>
     public required TimeSpan Timeout { get; init; }
 

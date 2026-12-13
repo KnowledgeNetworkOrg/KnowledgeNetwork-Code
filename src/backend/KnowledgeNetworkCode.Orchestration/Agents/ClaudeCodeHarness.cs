@@ -101,10 +101,21 @@ public sealed class ClaudeCodeHarness(
         ChatTurn turn,
         [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
+        var asked = turn.Effort?.Trim();
+        var effort = KnownChatEffort(asked);
+
+        if (asked is { Length: > 0 } && effort is null)
+        {
+            logger.LogWarning(
+                "The chat effort level '{Effort}' is not one of {Efforts}, so the turn goes without one.",
+                asked.Shortened(40),
+                string.Join(", ", ClaudeEfforts));
+        }
+
         var launch = new StreamingProcessRequest
         {
             FileName = Program,
-            Arguments = ChatArguments(turn),
+            Arguments = ChatArguments(turn, effort),
             WorkingDirectory = turn.Folder,
             StandardInput = turn.Message,
             Timeout = turn.Timeout,
@@ -117,6 +128,16 @@ public sealed class ClaudeCodeHarness(
         {
             yield return next;
         }
+    }
+
+    /// <summary>The one place that says which words a chat sends.</summary>
+    public static string? KnownChatEffort(string? text)
+    {
+        var trimmed = text?.Trim();
+
+        return trimmed is null
+            ? null
+            : ClaudeEfforts.FirstOrDefault(word => word.Equals(trimmed, StringComparison.OrdinalIgnoreCase));
     }
 
     /// <summary>The configured effort, which a launch uses when the request names none.</summary>
@@ -275,7 +296,7 @@ public sealed class ClaudeCodeHarness(
     /// A chat's command line: no permissions to bypass, no deny list and no setting sources,
     /// because the tool's commands are the agent's only tools.
     /// </summary>
-    private static IReadOnlyList<string> ChatArguments(ChatTurn turn)
+    private static IReadOnlyList<string> ChatArguments(ChatTurn turn, string? effort)
     {
         var args = new List<string>
         {
@@ -289,11 +310,17 @@ public sealed class ClaudeCodeHarness(
             args.AddRange(["--resume", turn.ResumeSessionId]);
         }
 
+        args.AddRange(["--model", turn.Model]);
+
+        if (effort is not null)
+        {
+            args.AddRange(["--effort", effort]);
+        }
+
         // --allowedTools takes a list, so it is last: anything after it would be read as another
         // allowed tool. The one server is inline, never a file, so nothing lands in the folder.
         args.AddRange(
         [
-            "--model", turn.Model,
             "--tools", "",
             "--strict-mcp-config",
             "--mcp-config", JsonSerializer.Serialize(new Dictionary<string, object>
