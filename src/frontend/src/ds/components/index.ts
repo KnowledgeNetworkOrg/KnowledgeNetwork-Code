@@ -43,7 +43,7 @@ export { CardBody, ParseCardBody, CardSectionSize, CardChecklist, CardDoneWhen, 
 export type { CardBodyProps, CardBodyBlock, CardCommentsProps, CardCommentItem } from './CardBody'
 export { GrownCard, CardGitHubLink, RepoLabels } from './GrownCard'
 export type { GrownCardLink, GrownCardProps } from './GrownCard'
-export { CardPopup, CardMeta, CardWhere, OpenedAt, RunPicker, CARD_POPUP_INSET, CARD_POPUP_ASIDE, CARD_POPUP_MAX_WIDTH, CARD_POPUP_STACK_AT } from './CardPopup'
+export { CardPopup, CardMeta, CardWhere, OpenedAt, RunPicker, CARD_POPUP_INSET, CARD_POPUP_ASIDE, CARD_POPUP_PANE, CARD_POPUP_PANE_AT, CARD_POPUP_MAX_WIDTH, CARD_POPUP_STACK_AT } from './CardPopup'
 export type { CardPopupProps, RunPickerProps } from './CardPopup'
 export { UndoNotice, UNDO_MS, GitHubUnreachable, SaveFailedNotice } from './UndoNotice'
 export type { UndoNoticeProps } from './UndoNotice'

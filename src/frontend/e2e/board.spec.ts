@@ -1027,7 +1027,8 @@ test('A triple-click on a card’s face leaves its popup open', async ({ page, a
   await app.open()
   const at = await face(page).boundingBox()
   if (at === null) throw new Error('the face is not on the page')
-  const x = at.x + at.width / 2
+  // The popup's left edge clears the face's left edge but not its centre at the default window.
+  const x = at.x + 8
   const y = at.y + at.height / 2
 
   await page.mouse.dblclick(x, y)

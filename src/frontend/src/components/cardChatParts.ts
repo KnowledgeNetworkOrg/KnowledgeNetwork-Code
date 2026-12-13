@@ -25,6 +25,10 @@ export function startersOf(run: Run | null): string[] {
   return reviewed ? REVIEWED : GOING
 }
 
+/** On a wide window the remembered choice decides; on a narrow one only a press in this opening does. */
+export const chatPaneShown = (wide: boolean, hidden: boolean, asked: boolean): boolean =>
+  wide ? !hidden : asked
+
 /** Whether a board card's key is one of the keys that hold a chat. */
 export const hasChatMark = (
   keys: ReadonlySet<string>,

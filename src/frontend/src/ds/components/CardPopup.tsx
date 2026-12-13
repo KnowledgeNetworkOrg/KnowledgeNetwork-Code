@@ -36,6 +36,10 @@ export interface CardPopupProps {
   children?: ReactNode
   /** the 280px side column */
   aside?: ReactNode
+  /** a column down the right edge of the body, as tall as the body; the host passes it only while it is to be shown */
+  pane?: ReactNode
+  /** a host's button in the header's first row, after `runs` and before the ✕ */
+  paneToggle?: ReactNode
   footer?: ReactNode
   /** a layer over the body, above the footer (the agent and reviewer choice) */
   sheet?: ReactNode
@@ -56,6 +60,14 @@ export const CARD_POPUP_INSET = { top: 24, right: 70, bottom: 24, left: 70 }
  *  whole as the pipeline's first stop. */
 export const CARD_POPUP_ASIDE = 280
 
+/** The pane's width: 360 keeps the popup, widened by a pane, under 1,300px and leaves the card text
+ *  the width it has today. */
+export const CARD_POPUP_PANE = 360
+
+/** The body width from which a pane sits beside the body rather than over it: 420px of text, the
+ *  280px side column and the 360px pane. */
+export const CARD_POPUP_PANE_AT = 420 + CARD_POPUP_ASIDE + CARD_POPUP_PANE
+
 /** The popup's widest: on a wide screen it used to stretch edge to edge, the pipeline's stops
  *  drifted apart, the body's text left a field of white, and "GitHub ↗" sat a screen away from the
  *  footer's buttons. At this width the popup's width IS the reading width. Past it the popup keeps
@@ -73,6 +85,12 @@ export const CARD_POPUP_STACK_AT = 720
  *  the title's 17px and line height 1.3 that is 0.7px, rounded to a whole pixel. Change the
  *  title's size or line height and derive it again. */
 const CLOSE_LIFT = 1
+
+// The host's pane is as tall as the body; its own scroll is only a last reach, so nothing such as
+// an open list is ever out of reach while it sits beside the body.
+const PANE_BASE: CSSProperties = { flex: 'none', width: CARD_POPUP_PANE, boxSizing: 'border-box', padding: 12, background: 'var(--surface-paper)', display: 'flex', flexDirection: 'column', minHeight: 0, overflowY: 'auto' }
+const PANE_BESIDE: CSSProperties = { ...PANE_BASE, borderLeft: '1px solid var(--border-hair)' }
+const PANE_OVER: CSSProperties = { ...PANE_BASE, position: 'absolute', top: 0, right: 0, bottom: 0, maxWidth: '100%', zIndex: 1, boxShadow: 'var(--lift-3)', borderLeft: '1px solid var(--border-rule)' }
 
 /** The popup owns its keyboard: on mount focus moves into the dialog's own box (so a screen
  *  reader starts at its name), Tab and Shift+Tab cycle inside it and never reach the board
@@ -227,42 +245,51 @@ export function CardWhere({ repository, assignees = [], status, column, labels =
  * The card, opened (the grown card's open pill, or a double-click on a card): one popup per card, over the dimmed board.
  * Its regions never move whatever state the card is in, only their contents:
  *
- *   header    row 1 is the title alone, then the run picker (`runs`) and ✕; row 2 is one quiet line
+ *   header    row 1 is the title alone, then the run picker (`runs`), the host's `paneToggle` and
+ *             ✕; row 2 is one quiet line
  *             of number, state, chips and `meta`. `viewing` (an earlier run) adds a banner and hides the footer's buttons
  *   pipeline  the run's stops, the card first
  *   body      the selected stop's detail (`children`) beside the side column (`aside`), each
  *             scrolling on its own in a `PaneScroller` so its inset keeps the bar's end arrows
  *             clear of the popup's round corners. The first line still starts 16px down: 4px of
- *             padding plus the scroller's 12 inset
+ *             padding plus the scroller's 12 inset. A host's `pane` is a column down the right
+ *             edge, as tall as the body: beside it when the body has room, over it otherwise
  *   footer    the buttons for the state, as `PillButton`s
  *   sheet     an optional layer that rises over the body from the footer
  *
  * The ✕, Esc and a scrim click all go back to the GROWN card, not the face, and the popup takes
  * focus on mount, so mount it when it opens and unmount it when it closes.
  */
-export function CardPopup({ number, status, done = false, state, title, chips, meta, runs, issueUrl, prUrl, viewing, pipeline, aside, footer, sheet, onShrink, onClose, children, style }: CardPopupProps) {
+export function CardPopup({ number, status, done = false, state, title, chips, meta, runs, issueUrl, prUrl, viewing, pipeline, aside, pane, paneToggle, footer, sheet, onShrink, onClose, children, style }: CardPopupProps) {
   const back = onShrink || onClose
   // A card that is its pull request links it once, from the done body.
   const footLink = issueUrl && issueUrl !== prUrl ? issueUrl : null
   const keys = usePopupKeys(back)
   const bodyRef = useRef<HTMLDivElement>(null)
   const [narrow, setNarrow] = useState(false)
+  const [roomForPane, setRoomForPane] = useState(false)
   useLayoutEffect(() => {
     const el = bodyRef.current
     if (!el || typeof ResizeObserver === 'undefined') return
-    const ro = new ResizeObserver(() => setNarrow(el.getBoundingClientRect().width < CARD_POPUP_STACK_AT))
+    const ro = new ResizeObserver(() => {
+      const width = el.getBoundingClientRect().width
+      setNarrow(width < CARD_POPUP_STACK_AT)
+      // Rounded up so a body a fraction under the figure on a zoomed page still counts.
+      setRoomForPane(Math.ceil(width) >= CARD_POPUP_PANE_AT)
+    })
     ro.observe(el)
     return () => ro.disconnect()
   }, [])
   return (
     <div {...keys} role="dialog" aria-modal="true" aria-label={(number == null ? 'draft' : '#' + number) + ' ' + (typeof title === 'string' ? title : '')} style={{
-      position: 'relative', boxSizing: 'border-box', width: '100%', maxWidth: CARD_POPUP_MAX_WIDTH, marginLeft: 'auto', marginRight: 'auto', height: '100%', display: 'flex', flexDirection: 'column', overflow: 'hidden',
+      position: 'relative', boxSizing: 'border-box', width: '100%', maxWidth: CARD_POPUP_MAX_WIDTH + (pane ? CARD_POPUP_PANE : 0), marginLeft: 'auto', marginRight: 'auto', height: '100%', display: 'flex', flexDirection: 'column', overflow: 'hidden',
       background: 'var(--surface-paper)', border: '1px solid var(--border-rule)', borderRadius: 18, boxShadow: 'var(--lift-3)', outline: 'none', fontFamily: 'var(--font-ui)', color: 'var(--text-1)', ...(style as CSSProperties),
     }}>
       <div style={{ flex: 'none', display: 'flex', flexDirection: 'column', gap: 6, padding: '14px 18px 12px', borderBottom: '1px solid var(--border-hair)' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
           <span style={{ flex: '1 1 auto', minWidth: 0, fontSize: 17, fontWeight: 600, lineHeight: 1.3, color: done ? 'var(--text-2)' : undefined }}>{title}</span>
           {runs}
+          {paneToggle}
           <span style={{ display: 'flex', position: 'relative', top: -CLOSE_LIFT }}><IconButton size={24} glyphSize={10} title="close" onClick={back} /></span>
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', rowGap: 6 }}>
@@ -279,7 +306,7 @@ export function CardPopup({ number, status, done = false, state, title, chips, m
         </div>
       ) : null}
       {pipeline ? <div style={{ flex: 'none', padding: '14px 18px', borderBottom: '1px solid var(--border-hair)', background: 'var(--surface-canopy)' }}>{pipeline}</div> : null}
-      <div ref={bodyRef} data-narrow={narrow ? '' : undefined} style={{ flex: 1, minHeight: 0, display: 'flex' }}>
+      <div ref={bodyRef} data-narrow={narrow ? '' : undefined} style={{ flex: 1, minHeight: 0, display: 'flex', position: 'relative' }}>
         {narrow ? <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column' }}>
           <PaneScroller style={{ padding: (16 - SCROLLER_INSET) + 'px 16px', paddingRight: 16, display: 'flex', flexDirection: 'column', gap: 14 }}>{children}{aside ? <div style={{ marginTop: 6, padding: '14px 16px', borderRadius: 12, background: 'var(--surface-canopy)', border: '1px solid var(--border-hair)', display: 'flex', flexDirection: 'column', gap: 14 }}>{aside}</div> : null}</PaneScroller>
         </div> : <>
@@ -290,6 +317,7 @@ export function CardPopup({ number, status, done = false, state, title, chips, m
           <PaneScroller style={{ padding: (16 - SCROLLER_INSET) + 'px 18px', paddingRight: 18, display: 'flex', flexDirection: 'column', gap: 14 }}>{aside}</PaneScroller>
         </div> : null}
         </>}
+        {pane ? <div data-card-pane={roomForPane ? 'beside' : 'over'} style={roomForPane ? PANE_BESIDE : PANE_OVER}>{pane}</div> : null}
       </div>
       {/* The popup clips whatever leaves its box, so a sheet taller than the popup used to lose its top
           edge where no scroll could reach it. 76 is the 60 it stands above the footer plus 16 of the

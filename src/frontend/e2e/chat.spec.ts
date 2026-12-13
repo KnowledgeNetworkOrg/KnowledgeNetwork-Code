@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test'
 import { dialog, grown, openButton, openPopup } from './support/board'
-import { askingRun, board, card, CARD_TITLE } from './support/data'
+import { askingRun, board, card, CARD_TITLE, ISSUE_TEXT } from './support/data'
 import {
   chatListing,
   chatStream,
@@ -13,7 +13,9 @@ import {
 import { expect, test } from './support/test'
 import type { ChatUsage } from '../src/api/chats'
 
-const box = (page: Page) => dialog(page).getByRole('region', { name: 'Chat about this card' })
+const box = (page: Page) => dialog(page).getByRole('region', { name: 'Ask about this card' })
+const pane = (page: Page) => dialog(page).locator('[data-card-pane]')
+const toggle = (page: Page) => dialog(page).getByRole('button', { name: 'chat', exact: true })
 const message = (page: Page) => box(page).getByRole('textbox', { name: 'Message' })
 const send = (page: Page) => box(page).getByRole('button', { name: 'send', exact: true })
 const log = (page: Page) => box(page).getByRole('log', { name: 'Chat' })
@@ -26,6 +28,12 @@ const usage: ChatUsage = {
   reasoningTokens: null,
   modelTime: null,
 }
+
+// The paragraphs come before the headings, in the introduction that is always open, not in a section that starts folded.
+const longBody = [
+  ...Array.from({ length: 60 }, (_, index) => `Paragraph ${index + 1}: another short line of the card's text.`),
+  ISSUE_TEXT,
+].join('\n\n')
 
 const gateOf = () => {
   let release!: () => void
@@ -457,7 +465,95 @@ for (const [agent, model] of [
   })
 }
 
-test('Hiding the box is remembered, and a hidden box asks for nothing', async ({ page, app }) => {
+test('The chat sits in a pane down the right side of the popup, in view without scrolling, and stays in view while the card text scrolls', async ({
+  page,
+  app,
+}) => {
+  await page.setViewportSize({ width: 1600, height: 900 })
+  app.answer('GET', '/api/board/issues/acme/shop/101', {
+    json: {
+      body: longBody,
+      author: 'cookc',
+      createdAt: '2026-10-05T09:00:00Z',
+      commentCount: 0,
+      comments: [],
+    },
+  })
+  await app.open()
+  await openPopup(page)
+
+  const popup = await dialog(page).boundingBox()
+  if (popup === null) throw new Error('the popup is not on the page')
+  expect(popup.width).toBeGreaterThan(1_200)
+
+  await expect(pane(page)).toHaveAttribute('data-card-pane', 'beside')
+
+  const paneBox = await pane(page).boundingBox()
+  const github = await dialog(page).getByText('on GitHub', { exact: true }).boundingBox()
+  const body = dialog(page).locator('[data-pane-body="scroller"]').first()
+  const bodyBox = await body.boundingBox()
+  if (paneBox === null || github === null || bodyBox === null) {
+    throw new Error('the pane, the facts column or the card text is not on the page')
+  }
+
+  expect(paneBox.x).toBeGreaterThan(github.x)
+  expect(paneBox.x + paneBox.width).toBeLessThanOrEqual(popup.x + popup.width + 1)
+  expect(paneBox.y).toBeLessThanOrEqual(bodyBox.y)
+  expect(paneBox.y + paneBox.height).toBeGreaterThanOrEqual(bodyBox.y + bodyBox.height - 1)
+
+  const text = await body.evaluate((element) => ({
+    scrollHeight: element.scrollHeight,
+    clientHeight: element.clientHeight,
+    clientWidth: element.clientWidth,
+  }))
+  expect(text.scrollHeight).toBeGreaterThan(text.clientHeight)
+  expect(text.clientWidth).toBeGreaterThanOrEqual(560)
+
+  await expect(message(page)).toBeInViewport({ ratio: 1 })
+  await expect(toggle(page)).toHaveAttribute('aria-pressed', 'true')
+
+  const before = await message(page).boundingBox()
+  await body.evaluate((element) => {
+    element.scrollTop = element.scrollHeight
+  })
+  const after = await message(page).boundingBox()
+  if (before === null || after === null) throw new Error('the message box is not on the page')
+  expect(after.y).toBe(before.y)
+  expect(after.height).toBe(before.height)
+
+  await app.settle()
+  expect(app.sent('GET', '/api/chats/current')).toHaveLength(1)
+})
+
+test('The chat button shows and hides the pane, and hide chat in the pane does the same and returns focus to the button', async ({
+  page,
+  app,
+}) => {
+  await app.open()
+  await openPopup(page)
+
+  await expect(pane(page)).toBeVisible()
+  await expect(toggle(page)).toHaveAttribute('aria-pressed', 'true')
+
+  await toggle(page).click()
+  await expect(pane(page)).toHaveCount(0)
+  await expect(toggle(page)).toHaveAttribute('aria-pressed', 'false')
+  expect(await page.evaluate(() => localStorage.getItem('kn-code.chat-box-hidden'))).toBe('1')
+
+  await toggle(page).click()
+  await expect(pane(page)).toBeVisible()
+  await expect(message(page)).toBeVisible()
+  expect(await page.evaluate(() => localStorage.getItem('kn-code.chat-box-hidden'))).toBeNull()
+
+  await box(page).getByRole('button', { name: 'hide chat', exact: true }).click()
+  await expect(pane(page)).toHaveCount(0)
+  await expect(toggle(page)).toBeFocused()
+
+  await page.keyboard.press('Escape')
+  await expect(dialog(page)).toBeHidden()
+})
+
+test('Hiding the chat is remembered, and a hidden pane asks for nothing', async ({ page, app }) => {
   const secondTitle = 'Keep the editor open after a save'
   app.board = board({
     Ready: [card(), card({ itemId: 'card-b', number: 102, title: secondTitle })],
@@ -469,9 +565,9 @@ test('Hiding the box is remembered, and a hidden box asks for nothing', async ({
   await openPopup(page)
   await expect(message(page)).toBeVisible()
 
-  await box(page).getByRole('button', { name: 'hide chat', exact: true }).click()
-  await expect(box(page).getByRole('button', { name: 'show chat', exact: true })).toBeVisible()
-  await expect(message(page)).toHaveCount(0)
+  await toggle(page).click()
+  await expect(pane(page)).toHaveCount(0)
+  expect(await page.evaluate(() => localStorage.getItem('kn-code.chat-box-hidden'))).toBe('1')
 
   const before = app.sent('GET', '/api/chats/current').length
 
@@ -485,13 +581,53 @@ test('Hiding the box is remembered, and a hidden box asks for nothing', async ({
   await page.keyboard.press('Enter')
   await expect(dialog(page)).toBeVisible()
 
-  await expect(box(page).getByRole('button', { name: 'show chat', exact: true })).toBeVisible()
+  await expect(pane(page)).toHaveCount(0)
+  await expect(toggle(page)).toHaveAttribute('aria-pressed', 'false')
   await expect(message(page)).toHaveCount(0)
   await app.settle()
   expect(app.sent('GET', '/api/chats/current')).toHaveLength(before)
 
-  await box(page).getByRole('button', { name: 'show chat', exact: true }).click()
+  await toggle(page).click()
+  await expect(pane(page)).toBeVisible()
   await expect(message(page)).toBeVisible()
+})
+
+test('In a window too narrow for the pane beside the card, the chat starts closed, opens over the card when asked, and is not remembered', async ({
+  page,
+  app,
+}) => {
+  await page.setViewportSize({ width: 1000, height: 700 })
+  await app.open()
+  await openPopup(page)
+
+  await expect(pane(page)).toHaveCount(0)
+  await expect(toggle(page)).toHaveAttribute('aria-pressed', 'false')
+  await app.settle()
+  expect(app.sent('GET', '/api/chats/current')).toEqual([])
+
+  await toggle(page).click()
+  await expect(pane(page)).toHaveAttribute('data-card-pane', 'over')
+  await expect(message(page)).toBeVisible()
+  expect(await page.evaluate(() => localStorage.getItem('kn-code.chat-box-hidden'))).toBeNull()
+
+  await toggle(page).focus()
+  await page.keyboard.press('Escape')
+  await expect(dialog(page)).toBeHidden()
+
+  await openButton(page).focus()
+  await page.keyboard.press('Enter')
+  await expect(dialog(page)).toBeVisible()
+  await expect(pane(page)).toHaveCount(0)
+  await expect(toggle(page)).toHaveAttribute('aria-pressed', 'false')
+
+  await page.addInitScript(() => {
+    localStorage.setItem('kn-code.chat-box-hidden', '1')
+  })
+  await page.reload()
+  await openPopup(page)
+
+  await toggle(page).click()
+  await expect(pane(page)).toHaveAttribute('data-card-pane', 'over')
 })
 
 test('A card with a chat carries a mark on the board, and a card without one does not', async ({

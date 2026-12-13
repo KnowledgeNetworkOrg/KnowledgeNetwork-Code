@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Run, RunState, RunStep } from '../api/runs'
-import { cardPlaceOf, hasChatMark, startersOf } from './cardChatParts'
+import { cardPlaceOf, chatPaneShown, hasChatMark, startersOf } from './cardChatParts'
 
 const aRun = (over: Partial<Run> = {}): Run =>
   ({
@@ -67,5 +67,27 @@ describe('hasChatMark', () => {
   it('NoRepositoryOrNumber_IsFalse', () => {
     expect(hasChatMark(new Set(['acme/shop/12']), null, 12)).toBe(false)
     expect(hasChatMark(new Set(['acme/shop/12']), 'Acme/Shop', null)).toBe(false)
+  })
+})
+
+describe('chatPaneShown', () => {
+  it('WideAndNotHidden_IsShown', () => {
+    expect(chatPaneShown(true, false, false)).toBe(true)
+    expect(chatPaneShown(true, false, true)).toBe(true)
+  })
+
+  it('WideAndHidden_IsNotShown', () => {
+    expect(chatPaneShown(true, true, false)).toBe(false)
+    expect(chatPaneShown(true, true, true)).toBe(false)
+  })
+
+  it('NarrowAndNotAsked_IsNotShown', () => {
+    expect(chatPaneShown(false, false, false)).toBe(false)
+    expect(chatPaneShown(false, true, false)).toBe(false)
+  })
+
+  it('NarrowAndAsked_IsShown', () => {
+    expect(chatPaneShown(false, false, true)).toBe(true)
+    expect(chatPaneShown(false, true, true)).toBe(true)
   })
 })

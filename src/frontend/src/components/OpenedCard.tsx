@@ -44,6 +44,7 @@ import {
   type Run,
 } from '../api/runs'
 import { anyChange, canStartWith, sentChoiceOf, useAgentChoice } from '../hooks/useAgentChoice'
+import { useCardChatPane } from '../hooks/useCardChatPane'
 import { useIssueCard } from '../hooks/useIssueCard'
 import { useRunEvents } from '../hooks/useRunEvents'
 import { useJudgeSessions } from '../hooks/useJudgeSessions'
@@ -278,6 +279,11 @@ export function OpenedCard({
   onChatSent?: (key: string) => void
 }) {
   const headerBottom = useHeaderBottom()
+  const chatPane = useCardChatPane()
+  const chatCard =
+    card.repository !== null && card.number !== null
+      ? { repository: card.repository, number: card.number }
+      : null
 
   const scrim = useRef<HTMLDivElement>(null)
   const sheetBox = useRef<HTMLDivElement>(null)
@@ -1054,6 +1060,20 @@ export function OpenedCard({
             onPick={pickRun}
           />
         }
+        paneToggle={
+          chatCard === null ? undefined : (
+            <span ref={chatPane.buttonBox}>
+              <PillButton
+                size="sm"
+                selected={chatPane.shown}
+                title="Open or close the chat about this card"
+                onClick={chatPane.toggle}
+              >
+                chat
+              </PillButton>
+            </span>
+          )
+        }
         issueUrl={card.url ?? undefined}
         prUrl={prUrl}
         viewing={
@@ -1090,6 +1110,18 @@ export function OpenedCard({
             opened={issue.card === null ? undefined : { by: issue.card.author || undefined, at: issue.card.createdAt }}
             comments={issue.card === null ? undefined : { count: issue.card.commentCount }}
           />
+        }
+        pane={
+          chatCard !== null && chatPane.shown ? (
+            <CardChat
+              repository={chatCard.repository}
+              number={chatCard.number}
+              title={card.title}
+              run={latest ?? null}
+              onSent={(key) => onChatSent?.(key)}
+              onHide={chatPane.hide}
+            />
+          ) : undefined
         }
         footer={footer}
         sheet={sheetView}
@@ -1142,16 +1174,6 @@ export function OpenedCard({
         )}
 
         {viewed !== undefined && <JudgeSessions run={viewed} sessions={judgeSessions} />}
-
-        {card.repository !== null && card.number !== null && (
-          <CardChat
-            repository={card.repository}
-            number={card.number}
-            title={card.title}
-            run={latest ?? null}
-            onSent={(key) => onChatSent?.(key)}
-          />
-        )}
       </CardPopup>
 
       {warning !== null && (
